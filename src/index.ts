@@ -127,6 +127,9 @@ if (subcommand === 'setup') {
       // The skills are read once here and served to 2026-07-28 clients.
       const { loadBundledSkills } = await import("./skills.js");
       runtime.skills = await loadBundledSkills();
+      // Background tasks for the 2026-07-28 clients that support them.
+      const { TaskStore } = await import("./tools/tasks.js");
+      runtime.tasks = new TaskStore();
 
       // Check for updates now, then every few hours. A server can stay alive
       // for days, so a boot-only check would never see a release. The

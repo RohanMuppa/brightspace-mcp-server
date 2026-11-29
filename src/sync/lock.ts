@@ -12,9 +12,17 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { LOCK_NAME } from "./manifest.js";
 import { SyncInputError } from "./errors.js";
+import { writeFileAtomic } from "../utils/atomic-write.js";
 
 /** A lock older than this is a sync that died without cleaning up. */
 export const STALE_LOCK_MS = 60 * 60 * 1000;
+
+/**
+ * How often a running sync renews its lock's start time. A run may last two
+ * hours (maxMinutes), longer than STALE_LOCK_MS, and a lock whose owner is
+ * alive but old would be taken over by a second sync into the same folder.
+ */
+export const LOCK_HEARTBEAT_MS = 5 * 60 * 1000;
 
 export function alive(pid: unknown): boolean {
   if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return false;
@@ -24,6 +32,22 @@ export function alive(pid: unknown): boolean {
   } catch (error) {
     // EPERM: the process exists but is not ours.
     return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Errors Windows gives while antivirus or an indexer holds a file for a moment. */
+const TRANSIENT = new Set(["EPERM", "EBUSY", "EACCES"]);
+const isTransient = (error: unknown): boolean => TRANSIENT.has((error as NodeJS.ErrnoException)?.code ?? "");
+
+/** Run `attempt` again a few times, briefly apart, while it fails with a transient error. */
+async function retryTransient<T>(attempt: () => Promise<T>): Promise<T> {
+  for (let tried = 1; ; tried++) {
+    try {
+      return await attempt();
+    } catch (error) {
+      if (!isTransient(error) || tried >= 5) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 20 * tried));
+    }
   }
 }
 
@@ -45,6 +69,22 @@ function judge(content: string, now: number): { stale: boolean; pid?: unknown } 
   return { stale: !(alive(held.pid) && age >= 0 && age < STALE_LOCK_MS), pid: held.pid };
 }
 
+/**
+ * Remove the staging files a heartbeat left behind when its process was killed
+ * between writing and renaming. Called only by the holder of the lock, so no
+ * live owner's file is taken. Their names start with the lock's own, so they
+ * are dot files in the sync folder, never course files.
+ */
+async function sweepStaging(root: string): Promise<void> {
+  try {
+    for (const name of await fs.readdir(root)) {
+      if (name.startsWith(`${LOCK_NAME}.tmp-`)) await fs.rm(path.join(root, name), { force: true }).catch(() => {});
+    }
+  } catch {
+    // The folder's own problems are reported by the sync.
+  }
+}
+
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 /** A takeover in progress that has outlived this is a process that died inside it. */
 const TAKEOVER_STALE_MS = 30_000;
@@ -59,7 +99,11 @@ const TAKEOVER_STALE_MS = 30_000;
  * live one alone, so two processes cannot both discard it and both believe
  * they hold the lock.
  */
-export async function acquireSyncLock(root: string, now: () => number = Date.now): Promise<() => Promise<void>> {
+export async function acquireSyncLock(
+  root: string,
+  now: () => number = Date.now,
+  heartbeatMs: number = LOCK_HEARTBEAT_MS,
+): Promise<() => Promise<void>> {
   const file = path.join(root, LOCK_NAME);
   const guard = `${file}.takeover`;
   const token = randomBytes(12).toString("hex");
@@ -72,9 +116,35 @@ export async function acquireSyncLock(root: string, now: () => number = Date.now
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return null;
       throw error;
     }
-    return async () => {
+    // Renew the start time while the sync runs. The age rule stays in force (it is what ends a
+    // lock whose owner's pid was reused by an unrelated process), so the owner must keep proving
+    // it is alive. The file is replaced by rename, so a reader never sees half of it.
+    let released = false;
+    let inFlight: Promise<void> | undefined;
+    const beat = async (): Promise<void> => {
       try {
-        if (JSON.parse(await fs.readFile(file, "utf8")).token === token) await fs.rm(file, { force: true });
+        const held = JSON.parse(await retryTransient(() => fs.readFile(file, "utf8")));
+        if (released || held.token !== token) return;
+        await writeFileAtomic(file, JSON.stringify({ pid: process.pid, startedAt: now(), token }));
+      } catch {
+        // Gone or unreadable: the next beat, or the release, finds out.
+      }
+    };
+    const heartbeat = setInterval(() => {
+      if (inFlight || released) return;
+      inFlight = beat().finally(() => { inFlight = undefined; });
+    }, heartbeatMs);
+    heartbeat.unref();
+    await sweepStaging(root);
+    return async () => {
+      released = true;
+      clearInterval(heartbeat);
+      // A beat in the middle of its write must end first: its rename would otherwise put the
+      // lock back, with a fresh start time and a live pid, after this removed it.
+      await inFlight;
+      try {
+        const held = JSON.parse(await retryTransient(() => fs.readFile(file, "utf8")));
+        if (held.token === token) await retryTransient(() => fs.rm(file, { force: true }));
       } catch {
         // Already gone, or someone else's now: not ours to remove.
       }
@@ -87,9 +157,11 @@ export async function acquireSyncLock(root: string, now: () => number = Date.now
 
     let judged: string;
     try {
-      judged = await fs.readFile(file, "utf8");
+      judged = await retryTransient(() => fs.readFile(file, "utf8"));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; // released meanwhile: try to create it
+      // Held open by the owner's own rewrite (Windows): the owner is alive, so say so, not a raw EPERM.
+      if (isTransient(error)) throw alreadyRunning();
       throw error;
     }
     const verdict = judge(judged, now());

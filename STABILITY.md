@@ -12,6 +12,10 @@ Every tool name in [docs/reference/tools.md](docs/reference/tools.md) is stable,
 
 The server speaks MCP 2026-07-28 as well as 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 and 2024-10-07. A client that opens with `initialize` is served exactly as before: the same five revisions, tool listing, answers and error texts. A client on 2026-07-28 gets the same tools, with the same names, titles, descriptions, schemas and answer content. What that revision itself changes is not this server's: no `execution` field on a listed tool, a `_meta` on each result, and no `subscriptions/listen` (answered "method not found": the tool list never changes while the server runs).
 
+## Tasks
+
+On MCP 2026-07-28, a client that lists the `io.modelcontextprotocol/tasks` extension in a call's `_meta` may get `download_course_files` back as a task. That is the only tool that does, and no other client sees a change. The final `result` of the task is the same answer the synchronous call gives. The task's `statusMessage` wording, the poll interval and how long a finished task is kept (one hour at present) may change in any release.
+
 ## Skills
 
 The skill names `sign-in-help`, `download-course`, `weekly-briefing`, `grade-check`, `study-plan` and `course-summary` are stable: they are not renamed or removed, and a new skill is additive. The text inside a skill may change in any release, because it follows the tools and sign-in messages it describes. Skills are served only to clients on 2026-07-28.

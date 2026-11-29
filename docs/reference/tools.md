@@ -417,6 +417,11 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - By default it covers the Content area only (see the three `include` options and `everything` below). The answer ends with a line saying so and naming what it did not look at.
   - Without the options that is: the student's own submissions and instructor feedback (`get_assignments`, then `download_file` with `folderId` and `fileId`), assignment attachments (`get_assignment_files`), announcement attachments (`get_announcement_files`) and the syllabus (`get_syllabus`).
   - The tool description says the same, so an agent asked for "everything" does not stop here.
+- **Runs as a task in clients that support Tasks.** Details: [Tasks](#tasks).
+  - A client on MCP 2026-07-28 that lists `io.modelcontextprotocol/tasks` in the `_meta` of the call gets a task back at once (`resultType: "task"`, `status: "working"`, a `taskId`) instead of waiting for the pull.
+  - It polls `tasks/get`, which shows `statusMessage` as "14 of 37 files" (counts only, no file names), and can stop the pull with `tasks/cancel`.
+  - When the task is `completed`, its `result` is exactly the answer a synchronous call gives, tool errors included. A result with `isError: true` is a `completed` task, as the Tasks spec says; `failed` is kept for a JSON-RPC error.
+  - Every other client, and a `dryRun` from any client, gets the answer when the pull ends, as before.
 - Arguments:
   - `courseId` (required).
   - `downloadPath` (required). An absolute path to an existing directory. Ask the user where to save before calling. Never guess a directory.
@@ -834,3 +839,25 @@ The server serves six skills over MCP, using the Skills extension (SEP-2640, ext
 - **Where they live:** the `skills/` folder in the repository, shipped in the npm package. Each skill is a folder holding a `SKILL.md` (and optionally more `.md` files). Never a script or a binary.
 - **Stable:** the skill names (all six). The text inside may change in any release. See [STABILITY.md](../../STABILITY.md#skills).
 - **Kept true by CI:** `tests/docs/skills.test.ts` fails when a skill names a tool, argument or sign-in kind that no longer exists. How they are loaded: [architecture.md](../internals/architecture.md#skills).
+
+## Tasks
+
+Only `download_course_files` answers with a task, and only a 2026-07-28 client that lists the Tasks extension in the `_meta` of that call is given one. A client on an older revision never sees the extension in the server's capabilities, and is never sent a task.
+
+- **Which AI apps:** Claude Code 2.1.304 or newer in a terminal, the Agent SDK or GitHub Actions. The VS Code extension, local desktop sessions and subagents need 2.1.331 or newer. An app running with `MCP_PROTOCOL_NEGOTIATION=v1` or `legacy` does not speak 2026-07-28 and gets the plain answer. [Claude Code: MCP tasks](https://code.claude.com/docs/en/mcp) has the full list.
+- **Start:** `tools/call` answers `{resultType: "task", taskId, status: "working", statusMessage, createdAt, lastUpdatedAt, ttlMs, pollIntervalMs}`. `ttlMs` is counted from creation: while the task works it is the call's time limit (`maxMinutes`) plus one hour, and once it has finished it is the hour from then. `pollIntervalMs` is 5000.
+  - Before it makes a task, the server reads who you are from Brightspace once, inside the call. If you need to sign in (or the saved session was revoked), that sign-in happens in the call, with the usual approval prompt, and the task is made as soon as it has finished.
+  - No task is made when a `dryRun` is asked for, when all 32 slots are working, when the runtime is shutting down, or when that read still fails. Those calls run to the end, as for any other client.
+- **`tasks/get {taskId}`:** the same fields with `resultType: "complete"`. `statusMessage` is the progress while `working`.
+  - A `completed` task carries `result` (the tool answer). A `failed` task carries `error: {code, message}`; it is used when the work stopped unexpectedly or did not finish within its time limit plus 5 minutes ("stopped: did not finish within N minutes").
+  - A `cancelled` task says the files already saved are kept.
+- **`tasks/cancel {taskId}`:** acknowledged at once with an empty result. The task keeps reading `working`, "Stopping…", until the pull has actually stopped (and the folder's lock is released), and then reads `cancelled`. A task that already finished is left as it is.
+- **`tasks/update {taskId, inputResponses}`:** acknowledged with an empty result and otherwise ignored. No task here ever asks its client for input, so nothing is outstanding.
+- **An unknown or expired `taskId`** is JSON-RPC error -32602 ("Failed to retrieve task: Task not found"). A client that did not list the extension and calls `tasks/get`, `tasks/cancel` or `tasks/update` gets -32021.
+- **Sign-in during a task:** if the session ends mid-run and the sign-in needs your phone, the task ends `completed` with an `isError` result that has the approval number in its text, the same as a client that cannot be asked gets. Relay the number, wait for the approval, and call `download_course_files` again: files already saved are skipped.
+  - That answer is handed over once. The first `tasks/get` that reads it completed removes it, and one never read is removed after 10 minutes, so an approval number is not kept around.
+  - If the response to that `tasks/get` is lost, the retry sees "unknown task" (-32602). Just call `download_course_files` again: files already saved are skipped.
+- **How long a task is kept:** a finished task and its result are kept for one hour after it finished, then removed. A working task is not removed: it ends with its own time limit (`maxMinutes`).
+  - Tasks live in memory in the shared runtime, at most 32 at once. The runtime does not stop while a task is working or a result is still kept, so it stays up for at most an hour after the last task finished. A result is lost if the runtime stops some other way (a restart, the computer sleeping).
+  - When the runtime stops, working tasks are asked to stop, and it waits up to 30 seconds for them.
+- Not offered: `tasks/result`, `tasks/list`, `notifications/tasks`.
