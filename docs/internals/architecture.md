@@ -175,6 +175,19 @@ Read [downloads.md](downloads.md) before changing anything here.
 
 `src/types/` holds shared TypeScript types.
 
+## The MCP surface snapshot
+
+`tests/contract/mcp-surface.test.ts` connects a real SDK client to `createMcpServer` and commits what it sees under `tests/contract/__snapshots__/`. It protects what an already installed client gets from this server, so a change to the MCP SDK or to a tool cannot alter it unnoticed.
+
+- **What is frozen:**
+  - The `initialize` answer for a 2025-11-25 and a 2025-06-18 client.
+  - Every tool's name, title, description, schemas and annotations.
+  - Every prompt with its `prompts/get` text.
+  - A handful of `tools/call` answers: a validation error, an unknown tool, a call with no `arguments`, and `sign_in` while signed out.
+- **A diff means the public surface changed.** Updating it with `npx vitest run -u tests/contract` is a deliberate API change that [STABILITY.md](../../STABILITY.md) governs: additions are fine, a removal or rename is not.
+- **Adding a tool or a prompt changes the snapshot.** Update it in the same PR.
+- **Only values that differ per machine are rewritten** (version, Node and OS, paths, time zone). Each is listed at the top of the test file.
+
 ## Adding a tool
 
 1. Create `src/tools/<name>.ts`, using an existing tool as a template.
