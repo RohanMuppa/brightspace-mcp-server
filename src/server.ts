@@ -5,6 +5,7 @@
  */
 
 import { McpServer } from "@modelcontextprotocol/server";
+import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import { TokenManager, AuthRunner } from "./auth/index.js";
 import { D2LApiClient } from "./api/index.js";
 import { trackToolActivity } from "./utils/dev-activity.js";
@@ -71,6 +72,11 @@ export interface ServerRuntime {
   tokenManager: TokenManager;
   apiClient: D2LApiClient;
   authRunner?: AuthRunner;
+  /**
+   * The bundled skills, loaded once for this runtime (see loadBundledSkills).
+   * Served only to 2026-07-28 requests; absent means no skills are served.
+   */
+  skills?: SkillCatalog;
 }
 
 /**
@@ -229,6 +235,12 @@ export function createMcpServer(
   registerStudyPlannerPrompt(server);
   registerCourseSummaryPrompt(server);
   log("DEBUG", "MCP prompts registered (4 prompts)");
+
+  // Skills (SEP-2640) are served only on 2026-07-28. Attaching adds `resources`
+  // and the skills extension to the server's capabilities, which a client that
+  // opened with `initialize` must never see, so the legacy server is left as
+  // it was. The catalog is the runtime's; only the wiring happens per request.
+  if (options.era === "modern" && runtime.skills) runtime.skills.attach(server);
 
   return server;
 }

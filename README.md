@@ -132,6 +132,10 @@ Apps with a prompt picker (like Claude Desktop) also offer four one-click prompt
 - `study_planner` (optional `daysAhead`, default 7): plans study time from due dates and calendar events
 - `course_summary` (required `courseId`): syllabus, outline, assignments and grades for one course
 
+## Skills
+
+In Claude Code 2.1.331 or newer, on a 2026-07-28 connection, the server also offers two skills your assistant can load by itself: `sign-in-help` and `download-course`. They teach it what to do when sign-in needs your phone and how to save a whole course honestly. Details: [docs/reference/tools.md](docs/reference/tools.md#skills).
+
 ## When it asks you to sign in
 
 There's no separate login. Asking a question signs you in, and it stays signed in on its own most days. When your school wants two-factor again, the number to approve shows up in the answer. Approve it on your phone, and the assistant keeps checking, so the original question completes as soon as sign-in does. If it gets stuck, run this in a terminal:

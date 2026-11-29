@@ -813,3 +813,18 @@ Registration and files:
 
 - `src/prompts/index.ts` registers the prompts.
 - `src/prompts/weekly-briefing.ts`, `src/prompts/grade-audit.ts`, `src/prompts/study-planner.ts` and `src/prompts/course-summary.ts` each define one prompt.
+
+## Skills
+
+The server serves two skills over MCP, using the Skills extension (SEP-2640, extension id `io.modelcontextprotocol/skills`). A skill is a Markdown file that tells an assistant when and how to do something. They are loaded by name, not called like a tool.
+
+| Skill | What it teaches |
+|-------|-----------------|
+| `sign-in-help` | What to tell the student and what to call next when sign-in needs the phone, shows an approval number, has a stale session, or fails (each sign-in message and its fix) |
+| `download-course` | Saving a whole course with `download_course_files`: choose a folder, preview, the whole-course options, and how to report what could not be read |
+
+- **Who sees them:** only a client on protocol 2026-07-28 that supports the extension. Claude Code 2.1.331 or newer loads them. A client that opens with `initialize` (any older revision) is not offered them, and sees the same capabilities as before.
+- **How a client reads them:** `skills/list` and `skills/get` return each skill's name, description and file digests. `resources/read` returns a file at `skill://<name>/SKILL.md`. The server declares `resources` for this.
+- **Where they live:** the `skills/` folder in the repository, shipped in the npm package. Each skill is a folder holding a `SKILL.md` (and optionally more `.md` files). Never a script or a binary.
+- **Stable:** the skill names. The text inside may change in any release. See [STABILITY.md](../../STABILITY.md#skills).
+- **Kept true by CI:** `tests/docs/skills.test.ts` fails when a skill names a tool, argument or sign-in kind that no longer exists. How they are loaded: [architecture.md](../internals/architecture.md#skills).
