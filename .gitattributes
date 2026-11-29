@@ -1,0 +1,2 @@
+# The MCP surface snapshots are compared byte for byte, so they keep \n on every OS.
+tests/contract/__snapshots__/* text eol=lf

@@ -1,0 +1,1230 @@
+[
+  {
+    "name": "download_course_files",
+    "title": "Download Course Files",
+    "description": "Download a course's files to a folder on the host computer. By default this saves the Content area only, in sub-folders named after the modules. This covers the Content area only, not the whole course. It did not look at: the student's own assignment submissions and instructor feedback (get_assignments, then download_file with folderId and fileId); assignment attachments (get_assignment_files); announcement attachments (get_announcement_files); the syllabus (get_syllabus). TO SAVE MORE IN THE SAME CALL, set everything: true: use it whenever the user asks for the whole course or for everything. It also saves, under the same limits, the student's own assignment submissions, a feedback.md per assignment (score, instructor comments, rubric), the feedback attachments Brightspace lists, the instructor's assignment attachments and announcement attachments. includeSubmissions, includeAssignmentFiles and includeAnnouncementFiles pick them one by one; they cover the whole course even with moduleId. With any of them on, the answer lists only what it still did not look at. The syllabus is never saved by this tool: use get_syllabus for it. Layout: Assignments/<assignment>/feedback.md, my files/ (group assignments: submission files/, naming who submitted), assignment files/, feedback files/ (saved when Brightspace lists them), and Announcements/<date title>/. Existing Content is never moved; a module that would share the extras folder's name is saved under the next free name (\"Assignments (2)\"), and the answer names the folder used. A rerun skips files already on disk and never overwrites the user's annotated copies. feedback.md is rewritten in place on a rerun when the feedback changed (after grading, say) and the user has not edited it. If they edited it, skip and replace leave it alone and report it; keep_both writes the new text to feedback (2).md and updates that copy from then on (if that copy is edited too, it is left alone and reported). A deleted feedback.md is written again. Use this when the user wants a course (or one module) saved, not download_file once per file. Ask where to save before calling; never guess a directory. Use dryRun first on a large course. The answer counts what was downloaded, skipped, failed and not attempted, and what was not a file (links, embedded videos, broken or locked items): do not report those as missing. If the run stopped (time limit, size limit, file cap, cancel or an expired session) the extra phases may be incomplete or not have run at all, and the answer says so: call it again to continue. If the answer lists anything as unknown or says the course is not fully saved, Brightspace did not answer for it: tell the user exactly which, and never report it as none, empty or not submitted. This tool saves in a folder layout that mirrors the modules; if the student keeps their own layout (they saved with download_file and customFilename), do not use it to pull what is new. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_unsaved_course_files: it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID to download every file from."
+        },
+        "downloadPath": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absolute path to an existing directory on the HOST filesystem where the course is saved. The directory must already exist; it is not created for you, so create it first if needed. Folders named after the course's modules are created inside it. Ask the user where to save the course before calling this; never guess a directory."
+        },
+        "existing": {
+          "default": "skip",
+          "description": "What to do with a file that is already on disk. skip (default): leave it alone, so running this again only fetches what is new and never overwrites the user's annotated copies. replace: download it again over the old one. keep_both: save the new copy as 'name (1).ext' beside it, unless a copy of the same size is already there.",
+          "type": "string",
+          "enum": [
+            "skip",
+            "replace",
+            "keep_both"
+          ]
+        },
+        "moduleId": {
+          "description": "Only download this module and the modules inside it (a module id from get_course_content). Omit to download the whole course.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "dryRun": {
+          "description": "List the files that would be downloaded without downloading anything or creating any folder. Use it first on a large course.",
+          "default": false,
+          "type": "boolean"
+        },
+        "maxFiles": {
+          "default": 300,
+          "description": "Most files to download in one call (default 300). Files already on disk do not count. The rest are reported as not attempted: call again to continue, since existing files are skipped.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5000
+        },
+        "maxMinutes": {
+          "default": 8,
+          "description": "Wall-clock limit for this call in minutes (default 8). When it passes, the call stops cleanly and reports the rest as not attempted; call it again to continue, since files already on disk are skipped. Raise it only if the client allows long tool calls.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "maxTotalMB": {
+          "default": 5120,
+          "description": "Most megabytes to download in one call (default 5120, i.e. 5 GB). The rest is reported as not attempted; call again to continue.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "includeSubmissions": {
+          "description": "Also save the student's own submitted files, a feedback.md per assignment (score, instructor comments, rubric) and the feedback attachments Brightspace lists, under Assignments/<assignment>/. Off by default.",
+          "default": false,
+          "type": "boolean"
+        },
+        "includeAssignmentFiles": {
+          "description": "Also save the instructor's attachments on each assignment, under Assignments/<assignment>/assignment files/. Off by default.",
+          "default": false,
+          "type": "boolean"
+        },
+        "includeAnnouncementFiles": {
+          "description": "Also save the files attached to announcements, under Announcements/<date title>/. Off by default.",
+          "default": false,
+          "type": "boolean"
+        },
+        "everything": {
+          "description": "Shorthand that turns on includeSubmissions, includeAssignmentFiles and includeAnnouncementFiles. Use it when the user asks for the whole course or for everything. The syllabus is not included.",
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "courseId",
+        "downloadPath"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "download_dropbox_submission_file",
+    "title": "Download Dropbox Submission File",
+    "description": "Download a specific file from a student's (or group's) dropbox submission to an existing local directory (it is not created for you), for an instructor or TA. Use get_dropbox_submissions or get_dropbox_user_submissions first to find submissionId and fileId. Requires instructor or TA access to the course. IMPORTANT: Ask the user where they want to save the file before calling this tool. After identifying the file, suggest a clean readable filename and ask if they'd like to rename it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID the dropbox folder belongs to."
+        },
+        "folderId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Dropbox folder ID."
+        },
+        "submissionId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Submission ID, from get_dropbox_submissions or get_dropbox_user_submissions."
+        },
+        "fileId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "File ID within that submission."
+        },
+        "downloadPath": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absolute path to an existing local directory where the file should be saved. The directory must already exist; it is not created for you, so create it first if needed."
+        },
+        "customFilename": {
+          "description": "Custom filename for the downloaded file (include extension). If omitted, uses the original submission filename.",
+          "type": "string",
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "courseId",
+        "folderId",
+        "submissionId",
+        "fileId",
+        "downloadPath"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "download_file",
+    "title": "Download File",
+    "description": "Download a file from course content, files linked by path inside a module description (coursePath, from get_course_content's quickLink URLs with type=coursefile), instructor assignment attachments (source: assignmentAttachment with folderId + fileId), assignment submissions, or an announcement's attachments. Use this when the user wants a file from Brightspace course content, dropbox submissions, or an announcement (newsId + fileId, from get_announcements). Two response modes: (1) INLINE (default — omit downloadPath): the file comes back directly in the tool response — extracted text for PDFs and Office documents, an image block for jpeg/png/gif/webp, or a short description for anything else — so it can be read immediately without touching any filesystem. This is the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see a file the MCP server writes to its own host filesystem. (2) DISK (set downloadPath to an absolute path on the HOST filesystem the MCP server runs on): the file is saved there. The directory must already exist; it is not created for you. Ask the user where to save it before using disk mode — never guess a directory. After identifying the file, suggest a clean readable filename (e.g., 'Lecture 7 - Memory Management.pdf' instead of 'L07_CS251_2026SP_v2.pdf') and pass it as customFilename, or omit it to keep the original. If a content-topic download fails because the file isn't released yet, the response explains why when Brightspace's module/topic metadata supports it (not yet open, ended, locked, or hidden). A content topic saved with downloadPath is remembered by topic id (wherever you put it and whatever you name it), so get_unsaved_course_files can later tell what is not saved yet. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_unsaved_course_files: it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "description": "For folderId + fileId: assignmentAttachment downloads an instructor-provided handout from get_assignment_files; submission (default) downloads your own submitted file. Do not combine source with topicId or newsId.",
+          "type": "string",
+          "enum": [
+            "submission",
+            "assignmentAttachment"
+          ]
+        },
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID the file belongs to."
+        },
+        "topicId": {
+          "description": "Content topic ID to download (for course content files).",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "coursePath": {
+          "description": "A file in the course's file store, for files an instructor linked inside a module or page description instead of adding as a content topic (get_course_content lists them as courseFiles on the module). Pass one of those paths (e.g. 'Notes/Lecture 1.pdf'), the whole quickLink URL, or a '/content/enforced/<course folder>/...' link exactly as another tool (e.g. get_assignments) returned it. Not combined with topicId, folderId, or newsId.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "folderId": {
+          "description": "Dropbox folder ID. Downloads your submission by default; set source to assignmentAttachment for an instructor-provided handout.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "fileId": {
+          "description": "Specific file ID within a dropbox submission, instructor assignment attachment (with source: assignmentAttachment), or announcement attachment (with newsId).",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "newsId": {
+          "description": "Announcement (news item) ID whose attachment to download. Requires fileId.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "downloadPath": {
+          "description": "Absolute path to an existing directory where the file should be saved on disk. The directory must already exist; it is not created for you, so create it first if needed. Omit this to receive the file inline in the tool response instead — the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see files an MCP server writes to its own host filesystem. Inline mode returns extracted text for PDFs and Office documents, an image block for jpeg/png/gif/webp, and a short description (pointing back to disk mode) for anything else, capped at 10MB and 400,000 characters of extracted text.",
+          "type": "string",
+          "minLength": 1
+        },
+        "customFilename": {
+          "description": "Custom filename for the downloaded file (include extension). If not provided, uses the original filename from Brightspace.",
+          "type": "string",
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_announcement_files",
+    "title": "Get Announcement Files",
+    "description": "Read the files an instructor attached to an announcement: prompt questions, a rubric, an updated schedule, slides. Call it with just courseId to see which announcements have attachments, then with newsId and fileId to read one. Use this when the user asks what a file attached to an announcement says. Returns the text itself. Use download_file (newsId + fileId) instead when the user wants the file saved to disk.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID whose announcement attachments to look at."
+        },
+        "newsId": {
+          "description": "Announcement (news item) ID. Omit to list every announcement in the course that has attachments.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "fileId": {
+          "description": "Attachment file ID to read. Requires newsId. Omit to list the files without reading them.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "extractText": {
+          "default": true,
+          "description": "Extract readable text from the file. Works for PDF, DOCX, XLSX, PPTX, and plain text.",
+          "type": "boolean"
+        },
+        "maxChars": {
+          "default": 12000,
+          "description": "Maximum characters of extracted text to return. The response reports whether it was truncated.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_announcements",
+    "title": "Get Announcements",
+    "description": "Fetch announcements from one course with courseId, or all courses when omitted, newest first. count is 1-50 per page. Each body is the full announcement text as markdown (links kept); pagination.truncated only means more announcements remain, never that a body was cut. Continue with offset= pagination.nextOffset until it is null. Pagination metadata is in a separate JSON text block for array responses, or the pagination field with modifiedSince. A false coverageComplete means some courses were not fetched: retry from offset 0 after recovery. Without courseId, courses in unreadCourses could not be read at all; never report them as having no announcements. Offsets reflect the current filtered list; new posts can shift pages. Attachments are listed per announcement; fetch them with download_file (newsId + fileId) or read them with get_announcement_files.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "description": "Course ID to get announcements for. If omitted, returns recent announcements across all courses.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "count": {
+          "default": 10,
+          "description": "Announcements per page: 1-50 (default 10).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "offset": {
+          "default": 0,
+          "description": "Announcement offset after filtering and sorting. Continue with pagination.nextOffset; restart at 0 after a failed course becomes available.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "modifiedSince": {
+          "description": "Only return announcements last modified at or after this ISO 8601 datetime (e.g. 2026-01-15T00:00:00Z). Announcements with no modified timestamp are always included. When set, the response reports how many announcements were filtered out.",
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_assignment_files",
+    "title": "Get Assignment Files",
+    "description": "Read the files an instructor attached to an assignment: the spec or instructions PDF, a starter workbook, a rubric document. Call it with just courseId to see which assignments have attachments, then with folderId and fileId to read one. Use this when the user asks what an assignment requires, what the instructions say, or to summarize a handout. Returns the text itself. Use download_file instead when the user wants the file saved to disk.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID whose assignment attachments to look at."
+        },
+        "folderId": {
+          "description": "Assignment (dropbox folder) ID. Omit to list every assignment in the course that has attachments.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "fileId": {
+          "description": "Attachment file ID to read. Requires folderId. Omit to list the files without reading them.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "extractText": {
+          "default": true,
+          "description": "Extract readable text from the file. Works for PDF, DOCX, XLSX, PPTX, and plain text.",
+          "type": "boolean"
+        },
+        "maxChars": {
+          "default": 12000,
+          "description": "Maximum characters of extracted text to return. The response reports whether it was truncated.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_assignment_rubric",
+    "title": "Get Assignment Rubric",
+    "description": "Fetch the full grading rubric for a dropbox assignment: every criteria group, criterion, and achievement level with its points and description, plus the student's own graded outcome per criterion once it has been released. If the rubric lookup fails with anything but a 403/404, rubricsUnreadable is true and an empty rubrics list is not proof the assignment has no rubric. Use this when the user asks what a rubric wants, how an assignment will be graded, or why they got a particular score on a criterion.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID the assignment belongs to."
+        },
+        "assignmentId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Assignment (dropbox folder) ID, as returned by get_assignments."
+        }
+      },
+      "required": [
+        "courseId",
+        "assignmentId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_assignments",
+    "title": "Get Assignments",
+    "description": "Fetch assignments and quizzes for a specific course or all enrolled courses. Shows dropbox submissions and quizzes with due dates, status, and rubric info. Use this when the user asks about assignments, homework, what to submit, quizzes, or assignment details and rubrics. Read submissionStatus/attemptStatus, not just submission/attemptsUsed, to decide whether something was turned in: some tenants deny students access to submission or attempt data, in which case the status is \"unknown\" even though submission is null or attemptsUsed is 0. Never report an \"unknown\" item as missing, unsubmitted, or not attempted - say it could not be verified and point the user to Brightspace. Quizzes come from the quiz list, the course content, and the gradebook; each quiz row says which in source. A quiz with id null was found only as a content topic. A quiz row with detailsStatus \"unavailable\" was shown in the course content but Brightspace would not return its details (it may be closed, not yet open, or limited to certain students), so its dates and attempts may be missing: point the user to its link. availability (notYetOpen, open, closed) is worked out from the quiz's own start and end dates and is left out when it has none. exempt: true means Brightspace marks the user exempt from that quiz's topic; the quiz is still listed. Each course also carries quizCoverage. \"complete\" means every quiz source answered, not that every quiz is guaranteed to be listed; \"incomplete\" means a quiz source could not be read, so the course may have quizzes not listed. Never conclude that a quiz was missed or not taken because it is absent, and never present the listed quizzes as all of them. A gradeOnly row named like a quiz is a quiz whose details could not be read. A course with assignmentListUnavailable had its assignment list unread: its assignments are missing, not absent, so never say it has none due. Without courseId, courses listed in unreadCourses could not be read at all and are not in courses; never report them as having nothing due.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "description": "Course ID to get assignments for. If omitted, returns assignments for all enrolled courses.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_available_groups",
+    "title": "Get Available Groups",
+    "description": "List the groups the current user can still join themselves (self-enrollment), with spots left and when sign-up closes. Use this when a student asks which project or lab groups are open. This tool only reads; joining happens in Brightspace under Groups > Available Groups.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "description": "Course ID to list joinable groups for. If omitted, checks courses that started in the last 12 months.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "includeOlder": {
+          "default": false,
+          "description": "Without courseId, also check older and undated courses. Schools that never close a course keep years of finished courses whose sign-ups still look open.",
+          "type": "boolean"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_calendar_events",
+    "title": "Get Calendar Events",
+    "description": "Fetch course calendar events — exams, midterms, labs, recitations, review sessions, schedule changes, and deadlines instructors typed straight onto the calendar — across all your courses or one course, in a time window (default: the next 7 days). Use this when the user asks when an exam is, what's on their calendar, or what's happening this week.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "description": "Course ID to get calendar events for. If omitted, returns events across all enrolled courses.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "from": {
+          "description": "Start of the window, ISO 8601 (e.g. 2026-01-15T00:00:00Z). Defaults to now.",
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "to": {
+          "description": "End of the window, ISO 8601 (e.g. 2026-01-22T00:00:00Z). Defaults to 7 days after from.",
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "includeGenerated": {
+          "default": false,
+          "description": "Include the events Brightspace generates from assignment, quiz, and discussion due dates (marked with generatedFrom). Off by default because get_upcoming_due_dates and get_assignments already report those.",
+          "type": "boolean"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_classlist_emails",
+    "title": "Get Classlist Emails",
+    "description": "Fetch all email addresses for everyone in a course — instructors, TAs, and students. Use this when the user wants a list of emails for a class, needs to email the whole class, or wants contact info for everyone enrolled.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID to get emails for."
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_course_content",
+    "title": "Get Course Content",
+    "description": "Fetch the content tree for a course showing modules, topics, files, and links. Use this when the user asks about course materials, lecture slides, uploaded files, content structure, or what's in a course module. Use moduleTitle to filter to a specific module at any depth (e.g. 'Labs', 'Staff', 'HW12') instead of fetching the entire tree. Do not use modifiedSince to decide whether a file exists: it filters on when the instructor last edited an item, so early-uploaded files are missed (see its description). Use maxDepth to limit recursion depth for a table-of-contents view. A module or topic that isn't currently available carries isAvailable/availabilityStatus/availabilityMessage (and startDate/endDate when known) explaining why; absence of these fields means it's available now. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_unsaved_course_files: it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID to get content tree for."
+        },
+        "typeFilter": {
+          "description": "Optional filter to narrow results by content type.",
+          "default": "all",
+          "type": "string",
+          "enum": [
+            "file",
+            "link",
+            "html",
+            "video",
+            "all"
+          ]
+        },
+        "moduleTitle": {
+          "description": "Case-insensitive substring match on module titles at any depth, including modules nested inside other modules (e.g. 'Labs', 'Staff', 'HW12'). Each matching module is returned with its full subtree and a path such as 'Homeworks > HW12'; a module inside a match is not listed again. If no title matches, the response says so: that does not mean the module is empty, try search_course.",
+          "type": "string"
+        },
+        "maxDepth": {
+          "description": "Limit recursive depth of the content tree, counted from the course root even when moduleTitle is set. Depth 1 returns top-level modules with direct children only. Useful for getting a table of contents without all nested content.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "modifiedSince": {
+          "description": "Only return topics last modified at or after this ISO 8601 datetime (e.g. 2026-01-15T00:00:00Z), plus any module that contains a matching topic. Topics with no modified timestamp are always included. When set, the response reports how many topics were filtered out, and each kept module lists the topics it lost in hiddenByFilter. lastModified is when the instructor last edited the item, not when it became visible to the student, so files uploaded early and released later are missed. Never use this filter to conclude a file is absent: to check one assignment's files, call without modifiedSince or use search_course.",
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_discussions",
+    "title": "Get Discussions",
+    "description": "Fetch discussion board content for a course including forums, topics, and posts. Use this when the user asks about discussion boards, forum posts, class discussions, or wants to see what's been posted. Provide just courseId to list all forums and their topics. Add forumId to get topics and posts for a specific forum. Add both forumId and topicId to get all posts in a specific discussion topic.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID to get discussion boards for."
+        },
+        "forumId": {
+          "description": "Specific forum ID to get topics and posts for. If omitted, returns all forums.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "topicId": {
+          "description": "Specific topic ID to get posts for. Requires forumId.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_dropbox_feedback",
+    "title": "Get Dropbox Feedback",
+    "description": "Retrieve the feedback saved for a dropbox folder — score, graded state, feedback text, and rubric assessment detail. Students: omit entityType and entityId to read your OWN released feedback on an assignment (it is not hidden; use this when get_assignments shows feedback unavailable). Instructors and TAs: pass entityType and entityId to read what is already saved for any user or group, e.g. before drafting new feedback; reading another user's feedback requires instructor or TA access to the course.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID the dropbox folder belongs to."
+        },
+        "folderId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Dropbox folder ID."
+        },
+        "entityType": {
+          "description": "Whether entityId identifies an individual user or a group. Omit both entityType and entityId to read your own feedback.",
+          "type": "string",
+          "enum": [
+            "user",
+            "group"
+          ]
+        },
+        "entityId": {
+          "description": "User ID or group ID whose existing feedback to retrieve. Omit to read the signed-in user's own feedback.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "courseId",
+        "folderId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_dropbox_folders",
+    "title": "Get Dropbox Folders",
+    "description": "List all assignment/dropbox folders for a course, for an instructor or TA. Returns folder ID, name, due date, start/end dates, submission type, visibility, and whether rubrics are attached. Use this to discover folderId values before calling get_dropbox_submissions, get_dropbox_user_submissions, get_dropbox_feedback, or get_rubrics_for_object. This reads the same folder listing a student's own client uses, so it is not gated to instructor/TA accounts the way get_dropbox_submissions, get_dropbox_feedback, and download_dropbox_submission_file are.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID to list dropbox (assignment) folders for."
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_dropbox_submissions",
+    "title": "Get Dropbox Submissions",
+    "description": "List every student's (or group's) submission to a dropbox folder, for an instructor or TA — submitter names, submission dates, late status, file lists, and feedback/grading status. Use get_dropbox_folders first to find folderId. Requires instructor or TA access; a student account gets a clear note instead of data (a student's own download_file / get_assignments already cover their own submission). Results are capped by limit (default 100, max 1000); a truncated response says so and only fetches feedback for the returned slice.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID the dropbox folder belongs to."
+        },
+        "folderId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Dropbox folder ID to list submissions for. Use get_dropbox_folders to find it."
+        },
+        "activeOnly": {
+          "default": false,
+          "description": "When true, skip submissions that have already been fully graded (feedback published with a score). Default false: returns every submission, graded and ungraded.",
+          "type": "boolean"
+        },
+        "ignoreFeedback": {
+          "default": false,
+          "description": "When true, omit feedback status from each submission entry to reduce response size.",
+          "type": "boolean"
+        },
+        "limit": {
+          "default": 100,
+          "description": "Maximum submissions to return. Default 100. The response reports the true total and whether it was truncated; feedback is only fetched for the returned slice.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "courseId",
+        "folderId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_dropbox_user_submissions",
+    "title": "Get Dropbox User Submissions",
+    "description": "Retrieve all submissions made by one specific student (or group) in a dropbox folder, for an instructor or TA — useful for reviewing a single student's work before drafting feedback. Use get_dropbox_submissions or get_roster to find the userId first. Requires instructor or TA access to the course.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID the dropbox folder belongs to."
+        },
+        "folderId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Dropbox folder ID."
+        },
+        "userId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Brightspace user ID (or group ID for a group folder) whose submissions to retrieve."
+        },
+        "ignoreFeedback": {
+          "default": false,
+          "description": "When true, omit feedback status from the response.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "courseId",
+        "folderId",
+        "userId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_my_courses",
+    "title": "Get My Courses",
+    "description": "Fetch your enrolled Brightspace courses with names, codes, and IDs. Use this when the user asks about their courses, enrolled classes, what they're taking this semester, or needs a course ID for other queries.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "activeOnly": {
+          "description": "Only return currently active courses. Defaults to the server's configured activeOnly setting (true unless overridden).",
+          "type": "boolean"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_my_grades",
+    "title": "Get My Grades",
+    "description": "Fetch your grade breakdown for a specific course or all enrolled courses. Shows grade items with points, percentages, and comments. Use this when the user asks about grades, scores, marks, GPA, academic performance, or how they're doing in a class.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "description": "Course ID to get grades for. If omitted, returns grades for all enrolled courses.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_my_groups",
+    "title": "Get My Groups",
+    "description": "List the current user's project/discussion groups in a course, with each group's members. Use this when a student asks who is in their project group, lab group, or discussion group.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID to list the current user's project/discussion groups for."
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_roster",
+    "title": "Get Course Roster",
+    "description": "Fetch the roster for a course including instructors, TAs, and optionally students with their names, emails, and roles. Use this when the user asks about classmates, instructor contact info, TA emails, professor names, or who's in a class. By default returns only instructors and TAs for privacy. Use includeStudents to get full class list.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID to get roster for."
+        },
+        "includeStudents": {
+          "default": false,
+          "description": "Include students in results. Default is instructors and TAs only.",
+          "type": "boolean"
+        },
+        "searchTerm": {
+          "description": "Optional search term to filter by name.",
+          "type": "string",
+          "maxLength": 200
+        },
+        "limit": {
+          "default": 100,
+          "description": "Maximum users to return. Default 100. The response reports the true total and whether it was truncated.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_rubrics_for_object",
+    "title": "Get Rubrics for Dropbox Folder",
+    "description": "Retrieve the full rubric table (criteria, levels, and point values) attached to a dropbox folder, for an instructor or TA. Use get_dropbox_folders first to find folderId. Like get_dropbox_folders, this reads the folder listing's embedded rubric data, so it is not gated to instructor/TA accounts the way get_dropbox_submissions and get_dropbox_feedback are.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID the dropbox folder belongs to."
+        },
+        "folderId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Dropbox folder ID whose rubric(s) to retrieve full criteria/level detail for."
+        }
+      },
+      "required": [
+        "courseId",
+        "folderId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_server_info",
+    "title": "Get Server Info",
+    "description": "Report which version of the Brightspace MCP server is running, the Node.js runtime, platform, config file path, session state directory, configured school URL, whether a credential is stored, the server's local timezone and UTC offset, (once a browser sign-in has been saved) what Microsoft remembered: stay-signed-in (which keeps the Microsoft sign-in but does not by itself skip 2FA) and the Don't ask again MFA checkbox, with a plain-language note on what that means for 2FA to relay to the user, (when signed in) the account's uniqueName/displayName as signedInAs, and this process's request counters (requests: responses by status class, network errors, cache hits/misses, coalesced joins, and token refreshes). Use this for troubleshooting, when the user asks which version they have, or what timezone/account dates are being computed against. Never contacts Brightspace and never returns secrets.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_syllabus",
+    "title": "Get Course Syllabus",
+    "description": "Fetch the syllabus/overview text and optional attachment for a course. Returns the course overview description as markdown. When the syllabus lives in an external LTI tool (e.g. Simple Syllabus), lists those sources in externalSyllabusSources; their contents cannot be read. If some of those lookups could not be completed (e.g. permission denied), or a place could not be checked at all (course navbar links, which no Brightspace API exposes), externalSyllabusDiscovery says which, and an empty result is then not proof the course has no syllabus. If the attachment request fails with anything but a 404, attachmentUnreadable is true and an empty hasAttachment is not proof the course has no syllabus file. If downloadPath is provided, also downloads the syllabus attachment (e.g. PDF); the directory must already exist, since it is not created for you. IMPORTANT: You MUST ask the user where they want to save the file before calling this tool with a downloadPath.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID to get syllabus for."
+        },
+        "downloadPath": {
+          "description": "Absolute path to an existing directory where the attachment should be saved. The directory must already exist; it is not created for you, so create it first if needed.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_unsaved_course_files",
+    "title": "Get Unsaved Course Files",
+    "description": "List the file topics in a course's Content area that the student has not saved yet, by comparing topic ids with what download_file (when it saved to disk) and download_course_files saved. Use this whenever the user asks what is new, what they are missing, or to pull or sync a course. It checks the Content area only: This covers the Content area only, not the whole course. It did not look at: the student's own assignment submissions and instructor feedback (get_assignments, then download_file with folderId and fileId); assignment attachments (get_assignment_files); announcement attachments (get_announcement_files); the syllabus (get_syllabus). An empty unsaved list does not mean the whole course is saved. It reads the course's current table of contents fresh, so it also finds a file that was uploaded long ago and only released now. IMPORTANT: unsaved means the server has no record of saving it. A file the student already has from before this version, or saved another way (browser download, manual copy), appears as unsaved, so ask the user before downloading everything again; for files they already have, use mark_course_files_saved to record them without downloading (ask first, and never mark files as saved just to shorten this list). A listed topic may not be open yet (locked, hidden or outside its release dates); download_file explains why when it can. A saved file that has since been deleted is listed in savedFileMissing and needs downloading again. markedSavedCount counts topics the student marked saved: the server never checked a file for them. Each listed topic has downloadArgs for download_file, plus its title and lastModified when known; ask the user where to save before downloading, and never guess a folder. If complete is false, or there is a notice, something could not be read: say so, and never tell the user there is nothing new. syncFolder is read for this call only (it is not remembered): pass it again on every call. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_unsaved_course_files: it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID to compare against what has been saved."
+        },
+        "moduleId": {
+          "description": "Only compare this module and the modules inside it. Use a module id from get_course_content.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "syncFolder": {
+          "description": "Absolute path of a folder the student ran download_course_files (or the sync command) into, that the server has not synced into itself: only that folder's .brightspace-sync.json is read, for this call only. It is not remembered, so pass it again on every call. It must exist. Not needed for files saved with download_file, or for folders the server synced into itself.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_upcoming_due_dates",
+    "title": "Get Upcoming Due Dates",
+    "description": "Fetch upcoming due dates across all your courses, derived from the due dates on assignments (dropbox folders), quizzes, and graded discussion topics themselves, plus course calendar events such as exams and labs (type: event). Use this when the user asks about deadlines, what's due, upcoming work, or what they need to do this week.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "daysAhead": {
+          "default": 7,
+          "description": "Number of days ahead to look for due dates",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90
+        },
+        "courseId": {
+          "description": "Filter to a specific course ID",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_video_transcript",
+    "title": "Get Video Transcript",
+    "description": "Read the transcript of a video embedded in course content, such as a recorded lecture or explainer clip. Call it with courseId and topicId from get_course_content (typeFilter: 'video' or 'other'), or with videoUrl directly if you already have the link. Returns transcript text with timestamps, plus title and duration when available. Currently supports Kaltura (e.g. BoilerCast, including its Brightspace LTI links) and YouTube; other platforms return a clear message naming what isn't supported yet. A failure returns its message plus a JSON block with reason (e.g. sign_in_required for a YouTube bot check) and recovery steps for the user; never present a failed call as a read transcript. Each call returns at most maxChars characters (up to 100000); to read a whole transcript, call again with offset set to the returned nextOffset until truncated is false. Read only — this never marks the video as watched.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "description": "Course ID the video belongs to. Required together with topicId unless videoUrl is given directly.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "topicId": {
+          "description": "Content topic ID (from get_course_content) whose embedded video to transcribe. Requires courseId.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "videoUrl": {
+          "description": "Direct video URL to transcribe, e.g. the url field get_course_content already returned. Use instead of courseId/topicId when you already have the link.",
+          "type": "string",
+          "format": "uri"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Character offset into the transcript to resume from. Pass back nextOffset from a truncated response to fetch the next piece.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxChars": {
+          "default": 12000,
+          "description": "Maximum characters of transcript text to return in one call, from 1 to 100000 (default 12000). The response reports whether it was truncated; to read past this limit, page with offset/nextOffset.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 100000
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "mark_course_files_saved",
+    "title": "Mark Course Files Saved",
+    "description": "Record that the student already has some of a course's files, without downloading them, so get_unsaved_course_files stops listing them. This writes only the server's own record (a small file in the server's settings folder); it never writes, moves or deletes a course file. Use it only when the student says they already have those files. Ask the student which ones before marking; ask the student before marking everything (allUnsaved), and never mark files as saved to make a list shorter or because a download is slow. Give topics: a list of { topicId, path? } with ids from get_unsaved_course_files; add the absolute path of the student's copy when known (it must exist now, must not be a network path starting with \\\\ or //, and later a missing file is reported like any saved file). A topic marked without a path counts as saved but the server never checks a file for it (markedSavedCount, markedTopicIds). allUnsaved: true marks every topic that is unsaved right now, and is refused if the saved records or the course's table of contents could not be read in full. unmarkTopicIds forgets the record for topics (including a download's record, reported per topic) and never deletes a file. Name exactly one of topics, allUnsaved or unmarkTopicIds. Each item is checked against the course's current file topics and refused with a reason if it is not one, or if its path is bad; the others still go through. If the answer says marking failed, nothing was recorded: tell the student, do not pretend it worked.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID the topics belong to."
+        },
+        "topics": {
+          "description": "Topics the student already has. Name exactly one of topics, allUnsaved or unmarkTopicIds.",
+          "minItems": 1,
+          "maxItems": 1000,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "topicId": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Content topic ID, from get_unsaved_course_files."
+              },
+              "path": {
+                "description": "Absolute path of the student's own copy, when known. It must exist now. Omit it when the student has the file but you do not know where.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "required": [
+              "topicId"
+            ]
+          }
+        },
+        "allUnsaved": {
+          "description": "true marks every topic that is unsaved right now. Only after the student has said they already have all of them; never a default. Refused when the saved records could not be read.",
+          "type": "boolean"
+        },
+        "unmarkTopicIds": {
+          "description": "Topic IDs to forget the record for (undo). Never deletes a file.",
+          "minItems": 1,
+          "maxItems": 1000,
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "search_course",
+    "title": "Search Course",
+    "description": "Search a course's content (modules, topics, file names), announcements, and discussion forums/topics by keyword in a single call, instead of reading the whole content tree. Use this when the user wants to find something specific, e.g. 'find the midterm review slides' or 'did anyone post about office hours'. Results are ranked: a result matching every query term ranks above one matching only some, and within that, a match in the title ranks above one only in the body text. If one source (e.g. discussions) can't be read, it's skipped and named in `note` rather than failing the whole search. This fans out over the entire content tree, announcements, and every discussion forum, so it can be slower than calling a single tool like get_course_content directly.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID to search within."
+        },
+        "query": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200,
+          "description": "Keyword(s) to search for, e.g. 'midterm review slides' or 'office hours'."
+        },
+        "limit": {
+          "default": 10,
+          "description": "Maximum number of results to return, highest scoring first.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "courseId",
+        "query"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sign_in",
+    "title": "Sign In to Brightspace",
+    "description": "Sign in to Brightspace on this computer so the other tools work. Does nothing and says so if the saved session is already valid, so it is safe to call first when you are unsure. Opens a browser window for the user to sign in by hand when no password is saved (nothing to type means a windowless sign-in can only time out); otherwise it signs in in the background and reports the 2FA number for the user to approve on their phone. A window is for the user's own hands only (no saved password, or when the user asks to see one): after a \"could not be reached\", stuck, or timeout answer, call sign_in again without visible. Call this when a Brightspace tool failed because of authentication, or when the user asks to sign in or log in to Brightspace. Every answer says what to do next, including whether to call again.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "visible": {
+          "description": "Open a browser window for the user to sign in by hand. Omit it: a window then opens by itself only when no password is saved on this computer, because a sign-in with no window has nothing to type into the school's form and would only time out. Pass true ONLY when the user asks for a window, or an error says a step needs the user's own hands (an unsupported sign-in, or no saved password). Do NOT pass true after a \"could not be reached\", stuck, or timeout failure: just call sign_in again, because the saved password is typed in the background and a window adds nothing. Pass false to insist on a background sign-in.",
+          "type": "boolean"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "sign_out",
+    "title": "Sign Out of Brightspace",
+    "description": "Sign out of Brightspace on this computer: cancel any sign-in still waiting for MFA approval here, then delete the saved Brightspace session, so every Brightspace app here must sign in again from scratch on its next question. Keeps the saved password, settings, and authenticator key. Does not sign out of Microsoft or Brightspace on other devices. Cancelling a waiting sign-in doesn't get a new prompt sooner: Microsoft sends no other prompt to the account until the one already sent expires, up to 5 minutes after it was sent. Call this ONLY when the user explicitly asks to sign out or log out of Brightspace (a shared computer, handing the machine on). Never call it on your own to fix an error, to get a new prompt, or as part of answering another question.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  }
+]

@@ -1,0 +1,19 @@
+{
+  "clientAnnounced": "2025-06-18",
+  "negotiatedProtocolVersion": "2025-06-18",
+  "serverInfo": {
+    "name": "brightspace",
+    "version": "<server version>",
+    "description": "Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)"
+  },
+  "capabilities": {
+    "logging": {},
+    "tools": {
+      "listChanged": true
+    },
+    "prompts": {
+      "listChanged": true
+    }
+  },
+  "instructions": null
+}
