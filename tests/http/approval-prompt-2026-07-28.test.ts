@@ -234,7 +234,10 @@ describe("sign-in approval prompt on 2026-07-28", { timeout: 30_000 }, () => {
     expect(question).toMatchObject({ method: "elicitation/create", params: { mode: "form", message: MESSAGE("57") } });
     expect(question.params.requestedSchema).toEqual(APPROVAL_SCHEMA);
     expect(first.requestState).toMatch(/^bsa1\.[A-Za-z0-9_-]{32}$/);
-    expect(first.requestState).not.toContain("57");
+    // The id is 24 random bytes and nothing else, so it carries nothing of the number.
+    // (Checking that it does not contain "57" failed about 1 run in 130: random base64url
+    // holds any two characters by chance.)
+    expect(Buffer.from(first.requestState!.slice("bsa1.".length), "base64url")).toHaveLength(24);
     // Nothing else in the answer: no tool text rode along with the question.
     expect(Object.keys(first).sort()).toEqual(["_meta", "inputRequests", "requestState", "resultType"]);
   });
