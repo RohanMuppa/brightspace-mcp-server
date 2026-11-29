@@ -103,7 +103,12 @@ export function toolCallAnswer(
  * SDK version: bump `@modelcontextprotocol/server` only with tests/contract/
  * green (docs/internals/releasing.md).
  */
+const wired = new WeakSet<McpServer>();
+
 export function keepLegacyWire(server: McpServer): void {
+  // Wrapping twice would stack the wrappers and prefix errors twice.
+  if (wired.has(server)) return;
+  wired.add(server);
   const toolSchemas = new Map<string, unknown>();
   const promptSchemas = new Map<string, unknown>();
 
