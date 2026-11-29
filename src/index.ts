@@ -124,6 +124,9 @@ if (subcommand === 'setup') {
       // process's log and to none of them; see createRuntime. Each call's MFA
       // challenge still reaches the client that made the call.
       const runtime = createRuntime(config, PKG_VERSION);
+      // The skills are read once here and served to 2026-07-28 clients.
+      const { loadBundledSkills } = await import("./skills.js");
+      runtime.skills = await loadBundledSkills();
 
       // Check for updates now, then every few hours. A server can stay alive
       // for days, so a boot-only check would never see a release. The

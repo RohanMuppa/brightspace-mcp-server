@@ -12,6 +12,10 @@ Every tool name in [docs/reference/tools.md](docs/reference/tools.md) is stable,
 
 The server speaks MCP 2026-07-28 as well as 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 and 2024-10-07. A client that opens with `initialize` is served exactly as before: the same five revisions, tool listing, answers and error texts. A client on 2026-07-28 gets the same tools, with the same names, titles, descriptions, schemas and answer content. What that revision itself changes is not this server's: no `execution` field on a listed tool, a `_meta` on each result, and no `subscriptions/listen` (answered "method not found": the tool list never changes while the server runs).
 
+## Skills
+
+The skill names `sign-in-help` and `download-course` are stable: they are not renamed or removed, and a new skill is additive. The text inside a skill may change in any release, because it follows the tools and sign-in messages it describes. Skills are served only to clients on 2026-07-28.
+
 ## Sign-in prompt
 
 A client that declared the MCP `elicitation` capability (form mode) may be shown a prompt for a sign-in approval. The prompt has no fields and never asks for a credential. A client that declines, errors, or did not declare it gets the number in the tool answer, as before. The answer text and the number are never removed in favour of the prompt. A client on 2026-07-28 is asked through that revision's "input required" answer instead of a question sent mid-call: the same text, the same empty form, and the same fallback to the number.

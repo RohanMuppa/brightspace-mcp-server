@@ -48,6 +48,7 @@ Named here are the files you are most likely to need. Every folder is listed; no
 | `src/runtime-relay.ts` | Default stdio command: relays each message to the shared runtime, starting one (detached `runtime <dir>`) when none answers |
 | `src/shared-runtime.ts` | `runtime`: the one shared runtime per settings and version (owner lock, 0600 state file with port and random token, idle stop) |
 | `src/server.ts` | The shared runtime's session, sign-in and API client, and the McpServer factory that registers every tool and prompt |
+| `src/skills.ts` | Reads the bundled `skills/` folder into one catalog, once per runtime |
 | `src/http-server.ts` | `http`: stateless Streamable HTTP on 127.0.0.1 with Host/Origin, bearer token and body checks |
 | `src/setup.ts` | `setup`: the interactive wizard and `--sign-in`; routes `--prepare` |
 | `src/auth-cli.ts` | `auth`: manual sign-in; `auth --logout` ends the saved session; `--automatic` is the background child |
@@ -210,6 +211,19 @@ The server uses the v2 TypeScript SDK: `@modelcontextprotocol/server` for `McpSe
   - A stdio client sends none, so the relay writes them from the body (`modernHeaders()`), with the `=?base64?...?=` form for a name that is not plain ASCII. No tool declares an `Mcp-Param-*` argument.
   - It sends the elicitation header from that request's own `_meta`, never from an earlier `initialize`.
   - **Why:** without the headers the runtime answers every 2026-07-28 request from a stdio client with a header-mismatch error (-32020), which is what the first version of this change did.
+
+## Skills
+
+The `skills/` folder at the repository root holds the skills the server serves (SEP-2640, see [Skills](../reference/tools.md#skills) for what they are). It is in `files` in `package.json`, so it ships in the npm package, next to `build/`. Each skill is a folder with a `SKILL.md`, plain Markdown only: no scripts, no binaries.
+
+- **Loaded once per runtime.** `src/index.ts` calls `loadBundledSkills()` (`src/skills.ts`, built on the SDK's `loadSkills`) after `createRuntime` and stores the catalog in `runtime.skills`. The catalog holds names, descriptions, sizes and digests; each file is read from disk when a client asks, and checked against its digest. A folder that is missing or invalid is logged and the server runs with no skills. Only the HTTP and shared-runtime processes load it; the stdio relay never does.
+- **Attached per request, on 2026-07-28 only.** `createMcpServer` builds a new `McpServer` for every request, and calls `runtime.skills.attach(server)` only when `options.era === "modern"`.
+  - The SDK's `attach` registers the `skill://` resource template and the `skills/list` and `skills/get` handlers.
+  - It also adds `resources` and `extensions["io.modelcontextprotocol/skills"]` to the server's capabilities.
+  - A server built for the older era never gets that. So an `initialize` answer is what `tests/contract/__snapshots__/initialize-*.json` hold, and `skills/list` and the skill resources are not found there.
+- **Why:** an installed older client must not see a new capability, and 2026-07-28 is the revision that clients load skills on (#498, phase 2 step 5).
+- **Through the stdio relay,** `skills/list`, `skills/get` and `resources/read` are ordinary requests the relay forwards with the headers it already adds (`Mcp-Method`, and `Mcp-Name` for `resources/read`).
+- **Drift:** `tests/docs/skills.test.ts` checks that every tool, argument and sign-in kind a skill mentions exists. Change a tool or an `AuthFailureKind` and a skill that names it must change in the same PR. `tests/skills/skills-served.test.ts` covers serving.
 
 ## The MCP surface snapshot
 

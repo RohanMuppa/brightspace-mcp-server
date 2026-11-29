@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.7.0 (2026-11-29)
+
+- feat: the server now offers two skills to AI apps that support them (Claude Code 2.1.331 or newer, on MCP 2026-07-28): `sign-in-help` for approving sign-in on your phone and fixing sign-in problems, and `download-course` for saving a whole course without mistaking what could not be read for nothing. Apps on older versions see exactly what they saw before (#498).
+
 ## 5.6.0 (2026-11-28)
 
 - feat: the server now also speaks MCP 2026-07-28, so an AI app that supports that newer version connects to it and gets the same tools and answers. Apps on older versions are served exactly as before. On the new version, the in-chat sign-in approval box works through that version's "input required" answer instead of a question sent mid-call, with the same text and the same fallback to the number in the answer (#498).
