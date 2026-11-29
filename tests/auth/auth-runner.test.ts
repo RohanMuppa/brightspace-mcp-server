@@ -760,6 +760,47 @@ describe("AuthRunner", () => {
       expect(childTreeStopped()).toBe(true);
     });
 
+    describe("while its approval prompt is parked with a 2026-07-28 client", () => {
+      it("is not stopped at 45 seconds, and a retry that joins it sees the sign-in finish", async () => {
+        const runner = new AuthRunner();
+        const failure = runner.run().catch((error: AuthProcessError) => error);
+        child.stdout.write("MFA_NUMBER:47\n");
+        const first = (await failure) as AuthProcessError;
+        expect(first).toMatchObject({ kind: "mfaPending", numberMatch: "47" });
+        // The call stopped to ask the client, which parks the wait until its 55 s deadline.
+        runner.holdApproval(Date.now() + 55_000);
+
+        await vi.advanceTimersByTimeAsync(50_000);
+        expect(childTreeStopped()).toBe(false);
+
+        // The user accepted at 50 s: the retry joins, and the user approves.
+        const joined = runner.joinApproval(first, { deadline: Date.now() + 5_000 });
+        child.emit("close", 0);
+        await expect(joined).resolves.toBe(true);
+        expect(spawn).toHaveBeenCalledTimes(1);
+      });
+
+      it("is stopped once the hold has run out", async () => {
+        const runner = new AuthRunner();
+        await answerEarly(runner);
+        runner.holdApproval(Date.now() + 55_000);
+        await vi.advanceTimersByTimeAsync(54_000);
+        expect(childTreeStopped()).toBe(false);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(childTreeStopped()).toBe(true);
+      });
+
+      it("goes back to the normal clock when the hold is released, as for a declined retry", async () => {
+        const runner = new AuthRunner();
+        await answerEarly(runner);
+        const release = runner.holdApproval(Date.now() + 55_000);
+        await vi.advanceTimersByTimeAsync(30_000);
+        release();
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(childTreeStopped()).toBe(true);
+      });
+    });
+
     it("keeps running just before 45 seconds without a caller", async () => {
       const runner = new AuthRunner();
       await answerEarly(runner);

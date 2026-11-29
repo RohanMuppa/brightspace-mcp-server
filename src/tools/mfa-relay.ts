@@ -5,9 +5,20 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { McpServer } from "@modelcontextprotocol/server";
-import type { ClientCapabilities } from "@modelcontextprotocol/server";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  PROTOCOL_VERSION_META_KEY,
+  inputRequired,
+  inputResponse,
+  type ClientCapabilities,
+  type McpServer,
+} from "@modelcontextprotocol/server";
+import type { AuthProcessError } from "../auth/auth-runner.js";
+import { callKey, type ApprovalRounds } from "./approval-rounds.js";
 import { APPROVAL_SCHEMA, approvalMessage, supportsFormElicitation, type ApprovalPrompt } from "./mfa-prompt.js";
+
+/** The key of the one question a round of "input required" asks. */
+export const APPROVAL_INPUT_KEY = "approval";
 
 /** Tells the user, mid-call, which MFA challenge to complete. */
 export type MfaAnnouncer = (numberMatch: string | undefined) => void;
@@ -31,6 +42,16 @@ export interface RelayMfaOptions {
    * capabilities from the relay's header instead.
    */
   clientCapabilities?: ClientCapabilities;
+  /**
+   * Where a 2026-07-28 call parks the sign-in approval it stopped to ask
+   * about (see ApprovalRounds). Without it, such a call gets no prompt.
+   */
+  approvalRounds?: ApprovalRounds;
+  /**
+   * Keeps the running sign-in alive until a deadline while a parked prompt
+   * waits for its client (AuthRunner.holdApproval). Returns the release.
+   */
+  holdApproval?: (deadline: number) => () => void;
 }
 
 /**
@@ -66,7 +87,7 @@ function challengeNotice(numberMatch: string | undefined): string {
 export function relayMfaChallenges(server: McpServer, options: RelayMfaOptions = {}): void {
   const register = server.registerTool.bind(server);
   server.registerTool = ((name: string, config: unknown, callback: (...args: any[]) => unknown) =>
-    register(name, config as never, ((...args: any[]) => {
+    register(name, config as never, (async (...args: any[]) => {
       // The request context (SDK v2's `ctx`) is always the handler's last argument.
       const ctx = args[args.length - 1];
       const progressToken = ctx?.mcpReq?._meta?.progressToken;
@@ -80,9 +101,88 @@ export function relayMfaChallenges(server: McpServer, options: RelayMfaOptions =
               params: { progressToken, progress, message: challengeNotice(numberMatch) },
             }).catch(() => {});
           };
-      const prompt = approvalPromptFor(server, options, ctx, Date.now());
-      return prompts.run(prompt, () => announcers.run(announce, () => callback(...args)));
+      const modern = ctx?.mcpReq?.envelope?.[PROTOCOL_VERSION_META_KEY] !== undefined;
+      const parking: Parking = {};
+      const prompt = modern
+        // Handlers are (args, ctx) for a tool with an input schema, and (ctx) for one without.
+        ? roundTripPromptFor(options, ctx, callKey(name, args.length > 1 ? args[0] : {}), parking, Date.now())
+        : approvalPromptFor(server, options, ctx, Date.now());
+      let outcome: { value: unknown } | { error: unknown };
+      try {
+        outcome = { value: await prompts.run(prompt, () => announcers.run(announce, () => callback(...args))) };
+      } catch (error) {
+        outcome = { error };
+      }
+      // The call stopped to ask the client (2026-07-28). Whatever the tool made
+      // of the sign-in error on its way out, the answer is the question.
+      if (parking.requestState !== undefined) {
+        return inputRequired({
+          inputRequests: {
+            [APPROVAL_INPUT_KEY]: inputRequired.elicit({
+              message: approvalMessage(parking.first?.numberMatch),
+              requestedSchema: APPROVAL_SCHEMA,
+            }),
+          },
+          requestState: parking.requestState,
+        });
+      }
+      if ("error" in outcome) throw outcome.error;
+      return outcome.value;
     }) as never)) as typeof server.registerTool;
+}
+
+/** What a 2026-07-28 call recorded when its sign-in stopped to ask the client. */
+interface Parking {
+  first?: AuthProcessError;
+  requestState?: string;
+}
+
+/**
+ * The approval prompt for a 2026-07-28 call: "input required" instead of a
+ * question sent mid-call, which that revision does not have. Undefined when
+ * the client did not declare form-mode elicitation on this request (read from
+ * the request's own `_meta`, never from the relay's header or an initialize
+ * this server never saw), or when there is nowhere to park the wait.
+ *
+ * On a retry, `resume` carries the parked wait back: found by the id the
+ * client echoed as `requestState`, only for the tool that parked it, and used
+ * once. An unknown or expired id gives a plain first call.
+ */
+function roundTripPromptFor(
+  options: RelayMfaOptions,
+  ctx: any,
+  call: string,
+  parking: Parking,
+  startedAt: number,
+): ApprovalPrompt | undefined {
+  const rounds = options.approvalRounds;
+  const capabilities: ClientCapabilities | undefined = ctx.mcpReq.envelope?.[CLIENT_CAPABILITIES_META_KEY];
+  if (!rounds || !supportsFormElicitation(capabilities)) return undefined;
+  const taken = rounds.take(ctx.mcpReq.requestState(), call);
+  const answer = inputResponse(ctx.mcpReq.inputResponses, APPROVAL_INPUT_KEY);
+  const resume = taken
+    ? {
+        first: taken.first,
+        deadline: taken.deadline,
+        accepted: answer.kind === "elicit" && answer.action === "accept",
+        signal: ctx.mcpReq.signal as AbortSignal,
+      }
+    : undefined;
+  return {
+    startedAt,
+    ask: async () => false,
+    roundTrip: {
+      resume,
+      park: (first, deadline) => {
+        // One question per call, whichever of its parallel reads asked first.
+        if (parking.requestState === undefined) {
+          parking.first = first;
+          parking.requestState = rounds.park({ call, first, deadline, release: options.holdApproval?.(deadline) });
+        }
+        return first;
+      },
+    },
+  };
 }
 
 /**

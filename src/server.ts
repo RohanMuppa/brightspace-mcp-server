@@ -126,11 +126,20 @@ export function createRuntime(config: AppConfig, version: string): ServerRuntime
 }
 
 /**
- * The protocol revisions this server speaks, newest first. Listed here, not
- * left to the SDK's default, so a newer SDK cannot switch 2026-07-28 on by
- * itself: turning it on is a deliberate change (#498, phase 2 step 3).
+ * The protocol revisions this server speaks before 2026-07-28, newest first:
+ * what every client that opens with `initialize` is offered, exactly as before
+ * 2026-07-28 was served. Pinned by tests/http/protocol-versions.test.ts.
  */
-export const SERVED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
+export const LEGACY_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
+
+/**
+ * Every protocol revision this server speaks, newest first. Listed here, not
+ * left to the SDK's default, so a newer SDK cannot switch a revision on by
+ * itself. 2026-07-28 is served to the clients that send its per-request
+ * `_meta` envelope or `server/discover` (see src/http-server.ts); the others
+ * negotiate through `initialize`, as they always did (#498, phase 2 step 3).
+ */
+export const SERVED_PROTOCOL_VERSIONS = ["2026-07-28", ...LEGACY_PROTOCOL_VERSIONS];
 
 /**
  * An MCP server with every tool and prompt registered against the shared
@@ -142,13 +151,21 @@ export const SERVED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26
  * saw its client connect, so the HTTP server passes in what the client's relay
  * reported (see CLIENT_ELICITATION_HEADER).
  */
-export function createMcpServer(runtime: ServerRuntime, options: RelayMfaOptions = {}): McpServer {
+export function createMcpServer(
+  runtime: ServerRuntime,
+  options: RelayMfaOptions & { era?: "legacy" | "modern" } = {},
+): McpServer {
   const { config, version, tokenManager, apiClient, authRunner } = runtime;
   const server = new McpServer({
     name: "brightspace",
     version,
     description: "Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)",
-  }, { capabilities: { logging: {} }, supportedProtocolVersions: SERVED_PROTOCOL_VERSIONS });
+  }, {
+    capabilities: { logging: {} },
+    // A request from an older client is served exactly as it always was: the
+    // server built for it never lists 2026-07-28.
+    supportedProtocolVersions: options.era === "modern" ? SERVED_PROTOCOL_VERSIONS : LEGACY_PROTOCOL_VERSIONS,
+  });
 
   // Keep the listing and the error answers as clients saw them on SDK v1
   // (see legacy-wire.ts). Must run before the first registration. A call with
@@ -158,7 +175,12 @@ export function createMcpServer(runtime: ServerRuntime, options: RelayMfaOptions
   // Register MCP tools. Each one, when its client sends a progress token,
   // shows an MFA challenge mid-call and waits for the approval instead of
   // asking to be called again (see relayMfaChallenges).
-  relayMfaChallenges(server, options);
+  relayMfaChallenges(server, {
+    ...options,
+    holdApproval: options.holdApproval ?? (typeof authRunner?.holdApproval === "function"
+      ? (deadline) => authRunner.holdApproval(deadline)
+      : undefined),
+  });
   trackToolActivity(server);
   registerGetMyCourses(server, apiClient, config);
   registerGetUpcomingDueDates(server, apiClient, config);

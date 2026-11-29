@@ -120,8 +120,10 @@ const WAVE_MS = 5000;
  * means it already is. A caller still waiting keeps it alive outright;
  * otherwise the clock runs from the latest moment anyone attended to it.
  */
-function abandonDelayMs(waiting: number, attendedAt: number, now: number): number {
-  return waiting > 0 ? ABANDON_MS : attendedAt + ABANDON_MS - now;
+function abandonDelayMs(waiting: number, attendedAt: number, now: number, holdUntil = 0): number {
+  const normal = waiting > 0 ? ABANDON_MS : attendedAt + ABANDON_MS - now;
+  // A parked approval prompt (see AuthRunner.holdApproval) counts as attending until its deadline.
+  return Math.max(normal, holdUntil - now);
 }
 
 /** How long to poll after a challenge seen elapsedMs into the call. */
@@ -474,6 +476,8 @@ export class AuthRunner {
   private waiting = 0;
   /** When the last caller left run(). */
   private lastAttendedAt = 0;
+  /** Deadlines (epoch ms) of approval prompts parked with the client (see holdApproval). */
+  private readonly holds = new Set<{ until: number }>();
   /**
    * The current parallel batch and the challenges already handed to one of
    * its calls (issue #212). The sign-in itself is shared through inFlight and
@@ -603,6 +607,28 @@ export class AuthRunner {
       this.waiting -= 1;
       this.lastAttendedAt = Date.now();
     }
+  }
+
+  /**
+   * Keep the running sign-in alive until `deadline` (epoch ms) for a caller
+   * that is not waiting on it: a call on protocol 2026-07-28 that stopped to
+   * ask its client to show the approval prompt (see ApprovalRounds). Between
+   * that answer and the client's retry nobody is waiting, so without this the
+   * abandon watcher (ABANDON_MS) would stop the sign-in under a user who is
+   * still approving. Returns the release to call when the hold is no longer
+   * needed (the retry took over, or the parked wait expired or was dropped);
+   * after that the normal clock applies.
+   */
+  holdApproval(deadline: number): () => void {
+    const hold = { until: deadline };
+    this.holds.add(hold);
+    return () => { this.holds.delete(hold); };
+  }
+
+  private holdUntil(): number {
+    let latest = 0;
+    for (const { until } of this.holds) latest = Math.max(latest, until);
+    return latest;
   }
 
   /**
@@ -1112,7 +1138,7 @@ export class AuthRunner {
       const watchAttention = () => {
         if (childFinished) return;
         const relayedAt = this.sessionDir ? challengeRelayedAt(authLockPath(this.sessionDir)) ?? 0 : 0;
-        const delayMs = abandonDelayMs(this.waiting, Math.max(this.lastAttendedAt, relayedAt), Date.now());
+        const delayMs = abandonDelayMs(this.waiting, Math.max(this.lastAttendedAt, relayedAt), Date.now(), this.holdUntil());
         if (delayMs > 0) {
           abandonTimer = setTimeout(watchAttention, delayMs);
           abandonTimer.unref?.();

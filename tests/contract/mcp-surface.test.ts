@@ -1,13 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import type { JSONRPCMessage } from "@modelcontextprotocol/client";
-import { createMcpServer, type ServerRuntime } from "../../src/server.js";
-import { AuthProcessError } from "../../src/auth/auth-runner.js";
-import type { AppConfig } from "../../src/types/index.js";
+import { createMcpServer } from "../../src/server.js";
+import { NOW, SNAPSHOTS, answer, render, runtime, sessionDir, settle, sortedByName } from "./fixtures.js";
 
 /**
  * Freezes what an MCP client sees from this server: the initialize answer,
@@ -38,115 +36,6 @@ import type { AppConfig } from "../../src/types/index.js";
  * rewrite), so a removed, renamed or retyped field still changes the snapshot.
  */
 
-const NOW = new Date("2026-11-28T12:00:00.000Z");
-const SNAPSHOTS = join(__dirname, "__snapshots__");
-
-/** Snapshot text: key order is the server's own, newline is always \n (see .gitattributes). */
-const render = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
-
-const sortedByName = <T extends { name: string }>(items: T[]) =>
-  [...items].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-
-const sessionDir = mkdtempSync(join(tmpdir(), "mcp-surface-"));
-
-const config: AppConfig = {
-  baseUrl: "https://school.example",
-  sessionDir,
-  tokenTtl: 3600,
-  headless: true,
-  username: "student42",
-  password: "hunter2-secret",
-  courseFilter: { activeOnly: true },
-};
-
-const enrollment = (id: number, name: string, code: string) => ({
-  OrgUnit: { Id: id, Name: name, Code: code },
-  Access: {
-    ClasslistRoleName: "Student",
-    IsActive: true,
-    CanAccess: true,
-    StartDate: "2026-08-24T04:00:00.000Z",
-    EndDate: "2027-01-01T04:59:00.000Z",
-    LastAccessed: null,
-  },
-});
-
-/** The Brightspace API, answering from fixed data. Unknown routes are an empty list. */
-const fakeApi = {
-  lp: (path: string) => `/lp${path}`,
-  le: (courseId: number, path: string) => `/le/${courseId}${path}`,
-  leGlobal: (path: string) => `/le${path}`,
-  stats: () => ({
-    statusClasses: { "2xx": 0, "401": 0, "403": 0, "404": 0, "429": 0, "5xx": 0, other: 0 },
-    networkErrors: 0,
-    cacheHits: 0,
-    cacheMisses: 0,
-    coalescedJoins: 0,
-    tokenRefreshes: 0,
-  }),
-  get: async (path: string) => {
-    if (path.startsWith("/lp/enrollments/myenrollments/")) {
-      return {
-        Items: [enrollment(1001, "Calculus II", "MA162"), enrollment(1002, "Organic Chemistry", "CH261")],
-        PagingInfo: { HasMoreItems: false, Bookmark: null },
-      };
-    }
-    if (path === "/le/1001/dropbox/folders/") {
-      return [
-        { Id: 11, Name: "Problem Set 9", DueDate: "2026-12-01T05:00:00.000Z", IsHidden: false, GroupTypeId: null },
-      ];
-    }
-    if (path === "/le/1001/quizzes/") {
-      return {
-        Objects: [
-          { QuizId: 21, Name: "Quiz 7", StartDate: null, EndDate: "2026-12-02T05:00:00.000Z", DueDate: null, IsActive: true },
-        ],
-        Next: null,
-      };
-    }
-    if (path === "/le/1002/discussions/forums/") {
-      return [{ ForumId: 31, Name: "Lab Forum", IsHidden: false }];
-    }
-    if (path === "/le/1002/discussions/forums/31/topics/") {
-      return [{ TopicId: 41, Name: "Week 13 Reflection", DueDate: "2026-12-03T05:00:00.000Z", IsHidden: false }];
-    }
-    if (path.startsWith("/le/1002/calendar/events/myEvents/")) {
-      return {
-        Objects: [
-          {
-            CalendarEventId: 51,
-            Title: "Final Exam",
-            Description: null,
-            StartDateTime: "2026-12-10T15:00:00.000Z",
-            EndDateTime: "2026-12-10T17:00:00.000Z",
-            LocationName: "Room 101",
-            AssociatedEntity: null,
-          },
-        ],
-        Next: null,
-      };
-    }
-    return { Objects: [], Items: [], Next: null };
-  },
-};
-
-/** Sign-in runner that always ends in a failure answer, so sign_in never needs a browser. */
-const fakeRunner = {
-  run: async () => {
-    throw new AuthProcessError("failed", "The school's sign-in page did not respond.");
-  },
-  busy: () => false,
-  requestVisibleBrowser: () => undefined,
-};
-
-const runtime = {
-  config,
-  version: "0.0.0-contract",
-  // No saved session, so sign_in has to try.
-  tokenManager: { getToken: async () => null, isValid: () => false },
-  apiClient: fakeApi,
-  authRunner: fakeRunner,
-} as unknown as ServerRuntime;
 
 const toClose: Array<() => Promise<void>> = [];
 
@@ -194,32 +83,6 @@ async function connectRaw(protocolVersion: string) {
   });
   await clientTransport.send({ jsonrpc: "2.0", method: "notifications/initialized" });
   return { initialized, request };
-}
-
-/** Text content blocks of a tool answer, parsed where they are JSON. */
-function answer(result: { content?: unknown; isError?: boolean; [key: string]: unknown }) {
-  const { content, ...rest } = result;
-  return {
-    ...rest,
-    content: (content as Array<{ type: string; text?: string }>).map((block) => {
-      if (block.type !== "text" || block.text === undefined) return block;
-      try {
-        return { ...block, text: JSON.parse(block.text) as unknown };
-      } catch {
-        return block;
-      }
-    }),
-  };
-}
-
-/** A call that may come back as an error answer or as a protocol error; both are frozen. */
-async function settle(call: () => Promise<any>) {
-  try {
-    return { answer: answer(await call()) };
-  } catch (error) {
-    const { code, message } = error as { code?: number; message?: string };
-    return { protocolError: { code, message } };
-  }
 }
 
 beforeAll(() => {

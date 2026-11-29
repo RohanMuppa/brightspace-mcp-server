@@ -1,0 +1,164 @@
+{
+  "get_my_courses": {
+    "answer": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "brightspace",
+          "version": "<server version>",
+          "description": "Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)"
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": [
+            {
+              "id": 1001,
+              "name": "Calculus II",
+              "code": "MA162",
+              "role": "Student",
+              "isActive": true,
+              "canAccess": true,
+              "startDate": "2026-08-24T04:00:00.000Z",
+              "endDate": "2027-01-01T04:59:00.000Z",
+              "lastAccessed": null
+            },
+            {
+              "id": 1002,
+              "name": "Organic Chemistry",
+              "code": "CH261",
+              "role": "Student",
+              "isActive": true,
+              "canAccess": true,
+              "startDate": "2026-08-24T04:00:00.000Z",
+              "endDate": "2027-01-01T04:59:00.000Z",
+              "lastAccessed": null
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "get_upcoming_due_dates": {
+    "answer": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "brightspace",
+          "version": "<server version>",
+          "description": "Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)"
+        }
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": [
+            {
+              "type": "assignment",
+              "id": 11,
+              "title": "Problem Set 9",
+              "courseId": 1001,
+              "courseName": "Calculus II",
+              "dueDate": "2026-12-01T05:00:00.000Z",
+              "dueIn": "in 3 days",
+              "startDate": null,
+              "endDate": null,
+              "url": "https://school.example/d2l/lms/dropbox/user/folder_submit_files.d2l?db=11&grpid=0&ou=1001",
+              "urlKind": "assignment"
+            },
+            {
+              "type": "quiz",
+              "id": 21,
+              "title": "Quiz 7",
+              "courseId": 1001,
+              "courseName": "Calculus II",
+              "dueDate": "2026-12-02T05:00:00.000Z",
+              "dueIn": "in 4 days",
+              "startDate": null,
+              "endDate": "2026-12-02T05:00:00.000Z",
+              "url": "https://school.example/d2l/lms/quizzing/user/quiz_summary.d2l?qi=21&ou=1001"
+            },
+            {
+              "type": "discussion",
+              "id": 41,
+              "title": "Week 13 Reflection",
+              "courseId": 1002,
+              "courseName": "Organic Chemistry",
+              "dueDate": "2026-12-03T05:00:00.000Z",
+              "dueIn": "in 5 days",
+              "startDate": null,
+              "endDate": null,
+              "url": "https://school.example/d2l/le/1002/discussions/topics/41/View"
+            },
+            {
+              "type": "event",
+              "id": 51,
+              "title": "Final Exam",
+              "courseId": 1002,
+              "courseName": "Organic Chemistry",
+              "dueDate": "2026-12-10T15:00:00.000Z",
+              "dueIn": "in 2 weeks",
+              "startDate": null,
+              "endDate": "2026-12-10T17:00:00.000Z",
+              "location": "Room 101",
+              "url": "https://school.example/d2l/le/calendar/1002"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "validation_error_bad_argument_type": {
+    "answer": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "brightspace",
+          "version": "<server version>",
+          "description": "Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)"
+        }
+      },
+      "isError": true,
+      "content": [
+        {
+          "type": "text",
+          "text": "MCP error -32602: Input validation error: Invalid arguments for tool get_upcoming_due_dates: Invalid input: expected number, received NaN at daysAhead"
+        }
+      ]
+    }
+  },
+  "unknown_tool": {
+    "answer": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "brightspace",
+          "version": "<server version>",
+          "description": "Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)"
+        }
+      },
+      "isError": true,
+      "content": [
+        {
+          "type": "text",
+          "text": "MCP error -32602: Tool no_such_tool not found"
+        }
+      ]
+    }
+  },
+  "sign_in_when_not_signed_in": {
+    "answer": {
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "brightspace",
+          "version": "<server version>",
+          "description": "Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)"
+        }
+      },
+      "isError": true,
+      "content": [
+        {
+          "type": "text",
+          "text": "The sign-in did not complete. Run `npx -y brightspace-mcp-server@latest auth` in a terminal (from your home folder) to see why, or `brightspace-setup` if your saved school or username is wrong."
+        }
+      ]
+    }
+  }
+}

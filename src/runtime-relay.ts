@@ -118,6 +118,10 @@ export async function relaySharedRuntime(
       if (target !== undefined) inProgress.get(target)?.abort();
     }
     if ("method" in message && message.method === "initialize") elicitation = declaredElicitation(message.params);
+    // A 2026-07-28 request says what its client can do in its own `_meta`, with
+    // or without an initialize before it, so that is what it is forwarded with.
+    const envelope = requestEnvelope(message);
+    const forwardedElicitation = envelope ? declaredElicitation(envelope[CLIENT_CAPABILITIES_KEY]) : elicitation;
     const cancelled = new AbortController();
     if (id !== undefined) inProgress.set(id, cancelled);
     const signal = AbortSignal.any([disconnected.signal, cancelled.signal]);
@@ -131,7 +135,7 @@ export async function relaySharedRuntime(
       for (let attempt = 1; ; attempt += 1) {
         const address = await locate(failed);
         try {
-          await post(address, message, signal, reply, elicitation);
+          await post(address, message, signal, reply, forwardedElicitation, envelope ? modernHeaders(message, envelope) : {});
           if (id !== undefined && !answered) throw new Error("the runtime ended the call without answering it");
           return;
         } catch (error) {
@@ -163,11 +167,63 @@ export async function relaySharedRuntime(
  * sent as `{"form":{}}`. Undefined when the client declared none.
  */
 function declaredElicitation(params: unknown): string | undefined {
-  const declared = (params as { capabilities?: { elicitation?: unknown } } | undefined)?.capabilities?.elicitation;
+  // An initialize's params carry `capabilities`; a modern request's envelope key is the capabilities.
+  const capabilities = (params as { capabilities?: unknown } | undefined)?.capabilities ?? params;
+  const declared = (capabilities as { elicitation?: unknown } | undefined)?.elicitation;
   if (declared === null || typeof declared !== "object" || Array.isArray(declared)) return undefined;
   const modes = declared as { form?: unknown; url?: unknown };
   const form = modes.form !== undefined || modes.url === undefined;
   return JSON.stringify({ ...(form ? { form: {} } : {}), ...(modes.url !== undefined ? { url: {} } : {}) });
+}
+
+/**
+ * The reserved `_meta` keys of a 2026-07-28 request (its per-request
+ * envelope), or undefined for any other message. Only looked at, never changed:
+ * a modern request is forwarded as the client sent it. The relay keeps no
+ * SDK code, so the keys are spelled out here; tests/http/protocol-versions.test.ts
+ * checks them against the SDK's own constants.
+ */
+export const CLIENT_CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities";
+export const PROTOCOL_VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
+function requestEnvelope(message: JSONRPCMessage): Record<string, unknown> | undefined {
+  if (!("method" in message)) return undefined;
+  const meta = (message.params as { _meta?: unknown } | undefined)?._meta;
+  if (meta === null || typeof meta !== "object" || Array.isArray(meta)) return undefined;
+  const keys = meta as Record<string, unknown>;
+  return keys[PROTOCOL_VERSION_KEY] !== undefined || keys[CLIENT_CAPABILITIES_KEY] !== undefined ? keys : undefined;
+}
+
+/**
+ * The headers the HTTP binding of 2026-07-28 puts on every request POST,
+ * which a stdio client does not send because stdio has no headers: the
+ * revision, the method, and for the three methods that name something
+ * (`tools/call` and `prompts/get` by `name`, `resources/read` by `uri`) its
+ * name. The runtime refuses a request whose headers and body disagree, so
+ * these are read from the body and never invented. A notification needs none.
+ * No tool here marks an argument for an `Mcp-Param-*` header.
+ */
+function modernHeaders(message: JSONRPCMessage, envelope: Record<string, unknown>): Record<string, string> {
+  if (!("method" in message) || !("id" in message)) return {};
+  const headers: Record<string, string> = {};
+  // A value that cannot be a header is left off, and the runtime answers the
+  // mismatch: fetch would throw on it, and nothing here may take that for a
+  // runtime that is down.
+  if (PLAIN_HEADER.test(message.method)) headers["mcp-method"] = message.method;
+  const version = envelope[PROTOCOL_VERSION_KEY];
+  if (typeof version === "string" && PLAIN_HEADER.test(version)) headers["mcp-protocol-version"] = version;
+  const params = message.params as Record<string, unknown> | undefined;
+  const field = message.method === "tools/call" || message.method === "prompts/get" ? "name" : message.method === "resources/read" ? "uri" : undefined;
+  const name = field ? params?.[field] : undefined;
+  if (typeof name === "string") headers["mcp-name"] = headerValue(name);
+  return headers;
+}
+
+const PLAIN_HEADER = /^[\x21-\x7e]+$/;
+
+/** A value that is not plain printable ASCII travels as `=?base64?...?=`, as the binding says. */
+function headerValue(value: string): string {
+  const plain = /^[\x21-\x7e]([\x20-\x7e]*[\x21-\x7e])?$/.test(value) && !(value.startsWith("=?base64?") && value.endsWith("?="));
+  return plain ? value : `=?base64?${Buffer.from(value, "utf-8").toString("base64")}?=`;
 }
 
 function failure(id: RequestId, error: unknown): JSONRPCMessage {
@@ -191,6 +247,7 @@ async function post(
   signal: AbortSignal,
   reply: (message: JSONRPCMessage) => void,
   elicitation?: string,
+  extraHeaders: Record<string, string> = {},
 ): Promise<void> {
   let response: Response;
   try {
@@ -201,12 +258,16 @@ async function post(
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
         ...(elicitation ? { [CLIENT_ELICITATION_HEADER]: elicitation } : {}),
+        ...extraHeaders,
       },
       body: JSON.stringify(message),
       signal,
     });
   } catch (error) {
     if (signal.aborted) throw error;
+    // A request fetch refused to build (a bad header value) is a TypeError with
+    // no network cause. It says nothing about the runtime, which must not be respawned for it.
+    if (error instanceof TypeError && error.cause === undefined && error.message !== "fetch failed") throw error;
     throw new Unreachable(error instanceof Error ? String((error.cause as Error | undefined)?.message ?? error.message) : String(error));
   }
   if (response.status === 503 || response.status === 401) {

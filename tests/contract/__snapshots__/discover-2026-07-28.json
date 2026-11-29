@@ -1,0 +1,15 @@
+{
+  "supportedVersions": [
+    "2026-07-28"
+  ],
+  "capabilities": {
+    "logging": {},
+    "prompts": {
+      "listChanged": true
+    },
+    "tools": {
+      "listChanged": true
+    }
+  },
+  "instructions": null
+}
