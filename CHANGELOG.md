@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.6.0 (2026-11-28)
+
+- feat: the server now also speaks MCP 2026-07-28, so an AI app that supports that newer version connects to it and gets the same tools and answers. Apps on older versions are served exactly as before. On the new version, the in-chat sign-in approval box works through that version's "input required" answer instead of a question sent mid-call, with the same text and the same fallback to the number in the answer (#498).
+
 ## 5.5.0 (2026-11-28)
 
 - chore: updated the MCP library the server is built on. Nothing should look different: the same tools, answers and error messages, and it still speaks the same protocol versions to your AI app (#498).

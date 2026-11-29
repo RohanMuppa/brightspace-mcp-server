@@ -75,7 +75,7 @@ To confirm a release:
 
 - **Bump them deliberately,** in a PR of their own, with `tests/contract/` as the gate. Never let a range pick a new version.
 - **Why:** `src/tools/legacy-wire.ts` depends on the SDK's exact error texts and on `_requestHandlers`, and the package ships no lockfile, so a range would take a new version on the next install. A bump must leave every snapshot in `tests/contract/__snapshots__/` unchanged.
-- **Also check** that `tests/http/older-protocols-only.test.ts` still passes: a newer SDK must not start serving protocol 2026-07-28 by itself.
+- **Also check** that `tests/http/protocol-versions.test.ts` still passes: the served revisions are listed in `src/server.ts`, so a newer SDK cannot add one by itself, and an older client must still be offered exactly the five older ones.
 
 ## A release that is stuck
 

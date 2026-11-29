@@ -118,6 +118,7 @@ What each tool takes and returns is in [docs/reference/tools.md](../reference/to
 | `src/tools/tool-helpers.ts` | Shared helpers, and the text a tool answers with when sign-in is pending or failed |
 | `src/tools/mfa-relay.ts` | Sends an MFA challenge to the client as a progress notification while the call is still running |
 | `src/tools/mfa-prompt.ts` | When the client can show an elicitation, asks it in the chat to approve the sign-in, instead of sending the user away with "call again" |
+| `src/tools/approval-rounds.ts` | Where a 2026-07-28 call parks the sign-in approval it stopped to ask the client about, until the client's retry (bounded, expiring, one use) |
 | `src/utils/server-request-router.ts` | Hands a client's answer to a question the shared HTTP server asked it back to the call that asked |
 | `src/tools/resolve-courses.ts` | Which courses a call covers, and their names |
 | `src/tools/download-file.ts` | Binary download and file-type detection; `openContentTopic` is the topic download the course sync reuses |
@@ -179,11 +180,19 @@ Read [downloads.md](downloads.md) before changing anything here.
 
 The server uses the v2 TypeScript SDK: `@modelcontextprotocol/server` for `McpServer`, and `@modelcontextprotocol/node` for the HTTP transport. `@modelcontextprotocol/client` is a dev dependency, for tests only. It replaced `@modelcontextprotocol/sdk` (v1) in 5.5.0.
 
-- **Only the protocol revisions up to 2025-11-25 are served.** The v2 SDK serves 2026-07-28 only through `createMcpHandler` and `serveStdio`, and this server uses neither.
-  - `McpServer.connect()` and `NodeStreamableHTTPServerTransport` negotiate the older revisions. An `initialize` that names 2026-07-28 is answered with 2025-11-25, and a request that carries it is refused with a 400. `tests/http/older-protocols-only.test.ts` pins both.
-  - Turning 2026-07-28 on is a separate change (#498, phase 2 step 3). It means switching `src/http-server.ts` to `createMcpHandler`.
-  - It also means replacing the elicitation in `src/tools/mfa-relay.ts`, because a question sent to the client mid-call (the push-style request) is not available on a 2026-07-28 request.
-  - **Why:** an app that is already installed must not see a new protocol, new tool listing or new error text because the SDK underneath changed (#498).
+- **Two eras are served, by what the request itself claims.** `SERVED_PROTOCOL_VERSIONS` in `src/server.ts` lists 2026-07-28 and the five older revisions; `LEGACY_PROTOCOL_VERSIONS` is the five older ones. `tests/http/protocol-versions.test.ts` pins both lists.
+  - **Older clients are served exactly as before.** A request that opens with `initialize`, or carries no 2026-07-28 claim, goes through `NodeStreamableHTTPServerTransport` and a server built with `LEGACY_PROTOCOL_VERSIONS`, which never lists 2026-07-28. An `initialize` that asks for 2026-07-28 is answered 2025-11-25. `tests/contract/` (every snapshot from before 5.6.0) must pass unchanged.
+  - **A 2026-07-28 client is served by `createMcpHandler`.** Such a client sends no `initialize`: it probes with `server/discover`.
+    - Every request carries `_meta` keys (`io.modelcontextprotocol/protocolVersion`, `clientInfo`, `clientCapabilities`) and the `MCP-Protocol-Version` and `Mcp-Method` headers.
+    - `src/http-server.ts` hands a request to `toNodeHandler(createMcpHandler(factory, { legacy: "reject" }))` only when two things hold. `claimsModern()` finds one of those keys on a well-formed JSON-RPC request that is not `initialize`. And the SDK's `isLegacyRequest` agrees.
+    - `legacy: "reject"` means the handler can never serve an older request by accident.
+  - **A header alone is not a claim.** An `initialize`, or a request with only a newer `MCP-Protocol-Version` header, gets the answer it always got (-32000 "Unsupported protocol version" for a request, a normal 2025-11-25 answer for `initialize`). `tests/contract/mcp-errors-headers.test.ts` pins them, from the 5.5.0 code. **Why:** the modern handler words these as -32020 header mismatches, and an older client must not see new error words.
+  - **Why the claim is read first:** `isLegacyRequest` classifies a body that is valid JSON but not JSON-RPC as modern, which would give an older client the new revision's error words. A malformed body, a batch and every older client's request therefore never leave the old path (`tests/contract/mcp-errors.test.ts` pins their answers).
+  - **Every guard runs before the SDK sees a request:** Host, Origin, bearer token, POST only, content type, the 1 MiB cap (413) and the JSON parse are in `handle()` ahead of both paths, so a 2026-07-28 request gets the same 401, 403, 405, 413 and 415 as any other. The SDK is handed the parsed body.
+  - **`subscriptions/listen` is refused with "method not found"** before the SDK sees it. It opens a stream with no end, this server never has a change to announce, and an open stream would hold a closing server open. The discover answer still carries `listChanged` (the SDK sets it when a tool is registered).
+  - **The tool listing and answers are the older ones** (`keepLegacyWire` runs on both eras). A 2026-07-28 listing differs only in leaving off `execution` (the revision has no such field), and a result carries `_meta` with the server's identity. `tests/contract/mcp-surface-2026-07-28.test.ts` compares the listing with `tools-list.json`, and each answer with `tools-call.json`.
+  - **The sign-in prompt is different on this era:** a question sent to the client mid-call is not available, so the tool answers "input required" and the client retries. See [Sign-in](sign-in.md#approval-prompt-on-2026-07-28-input-required).
+  - **Why:** an app that is already installed must not see a new protocol, new tool listing or new error text because the SDK underneath changed, and an app on the new revision must get the same tools (#498, phase 2 step 3).
 - **The handler's second argument is `ctx`, not `extra`.** The v1 names map as: `extra._meta.progressToken` is `ctx.mcpReq._meta.progressToken`, `extra.signal` is `ctx.mcpReq.signal`, `extra.sendNotification(n)` is `ctx.mcpReq.notify(n)`, `extra.requestId` is `ctx.mcpReq.id`. Tool handlers here are typed `any`, so the compiler does not catch a stale name: `tests/sync/download-course-files-tool.test.ts` and `tests/tools/mfa-relay.test.ts` do.
 - **`src/tools/legacy-wire.ts` holds the v1 wire differences back.**
   - v2 lists tool schemas as JSON Schema 2020-12 (v1: draft-07), and leaves `execution` off a listed tool (v1: `{ taskSupport: "forbidden" }`).
@@ -192,10 +201,15 @@ The server uses the v2 TypeScript SDK: `@modelcontextprotocol/server` for `McpSe
   - v2 answers a request whose own shape is invalid as -32602 "Invalid <method> request" (v1: -32603 with the validator's JSON). `tests/contract/mcp-surface.test.ts` and `tests/contract/mcp-errors.test.ts` fail when any of them changes. The error snapshots were generated on the v1 code, never on v2.
   - **Why:** STABILITY.md keeps what an installed client gets. Drop it only as an announced change to the listing.
 - **A call with no `arguments` needs nothing.** v2 reads it as `{}`, where v1 before 1.32 rejected it (the old `acceptOmittedArguments`). `tests/tools/omitted-arguments.test.ts` pins that.
-- **The HTTP server still builds one `McpServer` and one transport per POST,** and the elicitation routing in `src/utils/server-request-router.ts` wraps that transport as before.
+- **The HTTP server builds one `McpServer` per POST on both paths.** The older path also builds one transport and wraps it with the elicitation routing in `src/utils/server-request-router.ts` as before; the 2026-07-28 path uses the SDK's per-request transport, and needs no router because it sends no question mid-call.
 - **`@modelcontextprotocol/node` brings `hono` and `@hono/node-server` into the HTTP request path.** `NodeStreamableHTTPServerTransport` uses them to turn a Node request into a web request. Both are production dependencies of that package.
 - **The SDK versions are pinned exactly** (`docs/internals/releasing.md`), and `src/server.ts` passes `supportedProtocolVersions` itself, so a newer SDK cannot enable 2026-07-28 by default.
-- **`src/runtime-relay.ts` imports the SDK for types only.** The relay runs once per chat window and must not load it.
+- **`src/runtime-relay.ts` imports the SDK for types only.** The relay runs once per chat window and must not load it. It repeats the two `_meta` key names it reads, and `tests/http/protocol-versions.test.ts` checks them against the SDK's constants.
+- **The relay passes a 2026-07-28 request through untouched, and adds only what stdio has no place for.**
+  - HTTP requires the `MCP-Protocol-Version` and `Mcp-Method` headers on every request, and refuses a request whose headers and body disagree. `tools/call`, `prompts/get` and `resources/read` also need `Mcp-Name` (the tool, prompt or resource).
+  - A stdio client sends none, so the relay writes them from the body (`modernHeaders()`), with the `=?base64?...?=` form for a name that is not plain ASCII. No tool declares an `Mcp-Param-*` argument.
+  - It sends the elicitation header from that request's own `_meta`, never from an earlier `initialize`.
+  - **Why:** without the headers the runtime answers every 2026-07-28 request from a stdio client with a header-mismatch error (-32020), which is what the first version of this change did.
 
 ## The MCP surface snapshot
 
@@ -207,6 +221,7 @@ The server uses the v2 TypeScript SDK: `@modelcontextprotocol/server` for `McpSe
   - Every prompt with its `prompts/get` text.
   - A handful of `tools/call` answers: a validation error, an unknown tool, a call with no `arguments`, and `sign_in` while signed out.
   - The errors from `tests/contract/mcp-errors.test.ts`: an unknown prompt, a bad or missing prompt argument, a request with an invalid shape, an unknown method, `resources/*`, a bad `logging/setLevel`, a disabled tool, and invalid JSON-RPC over HTTP. They are v1's real output.
+- **A second pair of snapshots freezes the 2026-07-28 era.** `tests/contract/mcp-surface-2026-07-28.test.ts` connects a pinned 2026-07-28 client to the real HTTP server and writes `discover-2026-07-28.json` and `tools-call-2026-07-28.json`. It never writes or updates the older snapshots: it reads `tools-list.json`, `prompts.json` and `tools-call.json` and requires the same tools, prompts and answer content.
 - **A diff means the public surface changed.** Updating it with `npx vitest run -u tests/contract` is a deliberate API change that [STABILITY.md](../../STABILITY.md) governs: additions are fine, a removal or rename is not.
 - **Adding a tool or a prompt changes the snapshot.** Update it in the same PR.
 - **Only values that differ per machine are rewritten** (version, Node and OS, paths, time zone). Each is listed at the top of the test file.

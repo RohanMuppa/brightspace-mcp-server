@@ -18,6 +18,27 @@ export interface ApprovalPrompt {
    * callers treat the same).
    */
   ask(numberMatch: string | undefined, signal: AbortSignal): Promise<boolean>;
+  /**
+   * Set instead of relying on `ask` when the client is on protocol revision
+   * 2026-07-28, which has no question sent mid-call: the call stops and
+   * answers "input required", and the client's retry carries the answer.
+   */
+  roundTrip?: ApprovalRoundTrip;
+}
+
+/** The two halves of the "input required" way to show the approval prompt. */
+export interface ApprovalRoundTrip {
+  /**
+   * Set when this call is the retry of one that asked: the wait it parked, and
+   * whether the user accepted. The original call's deadline still applies.
+   */
+  resume?: { first: AuthProcessError; deadline: number; accepted: boolean; signal: AbortSignal };
+  /**
+   * Stop this call to ask the client. Records `first` and `deadline`, and
+   * returns the error to throw (the tool's wrapper then answers "input
+   * required" whatever the tool does with it).
+   */
+  park(first: AuthProcessError, deadline: number): Error;
 }
 
 /**
@@ -123,6 +144,8 @@ export async function signInWithApprovalPrompt(
   prompt: ApprovalPrompt | undefined,
   join: JoinSignIn | undefined,
 ): Promise<boolean> {
+  const trip = prompt?.roundTrip;
+  if (trip?.resume && join) return resumeApproval(trip.resume, run, join);
   try {
     return await run();
   } catch (error) {
@@ -131,7 +154,36 @@ export async function signInWithApprovalPrompt(
     if (!prompt || !join || !(error instanceof AuthProcessError) || error.kind !== "mfaPending" || error.duplicate) throw error;
     const deadline = prompt.startedAt + PROMPT_BUDGET_MS;
     if (deadline - Date.now() < MIN_PROMPT_MS) throw error;
+    // 2026-07-28: nothing can be sent mid-call, so stop here and let the
+    // client ask. The sign-in carries on in the background.
+    if (trip) throw trip.park(error, deadline);
     return awaitApproval(error, prompt, join, deadline);
+  }
+}
+
+/**
+ * The retry of a call that stopped to ask (see ApprovalRoundTrip). The user
+ * declined or cancelled: answer with the number, as without a prompt. The user
+ * accepted: keep waiting on the same sign-in until the original deadline. When
+ * there is nothing left to wait on before then (the sign-in ended, or was
+ * given up on while the client was asking), fall back to `run`, which either
+ * finds the session signed in or answers as an ordinary call would.
+ */
+async function resumeApproval(
+  resume: NonNullable<ApprovalRoundTrip["resume"]>,
+  run: () => Promise<boolean>,
+  join: JoinSignIn,
+): Promise<boolean> {
+  const { first, deadline, accepted, signal } = resume;
+  if (!accepted) {
+    log("INFO", "The sign-in approval prompt was not accepted; answering with the number in the chat");
+    throw first;
+  }
+  try {
+    return await joined(join, first, deadline, signal);
+  } catch (error) {
+    if (error !== first || signal.aborted || Date.now() >= deadline) throw error;
+    return run();
   }
 }
 

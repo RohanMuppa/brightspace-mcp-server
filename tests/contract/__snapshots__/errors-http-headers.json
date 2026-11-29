@@ -1,0 +1,58 @@
+{
+  "initialize_header_2026_07_28": {
+    "status": 200,
+    "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"prompts\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"brightspace\",\"version\":\"0.0.0-contract\",\"description\":\"Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+  },
+  "initialize_header_9999": {
+    "status": 200,
+    "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"prompts\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"brightspace\",\"version\":\"0.0.0-contract\",\"description\":\"Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+  },
+  "initialize_header_2026_07_28_with_method": {
+    "status": 200,
+    "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"prompts\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"brightspace\",\"version\":\"0.0.0-contract\",\"description\":\"Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+  },
+  "tools_list_header_2026_07_28": {
+    "status": 400,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32000,
+        "message": "Bad Request: Unsupported protocol version: 2026-07-28 (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)"
+      },
+      "id": null
+    }
+  },
+  "tools_list_header_2026_07_28_with_method": {
+    "status": 400,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32000,
+        "message": "Bad Request: Unsupported protocol version: 2026-07-28 (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)"
+      },
+      "id": null
+    }
+  },
+  "tools_list_header_9999": {
+    "status": 400,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32000,
+        "message": "Bad Request: Unsupported protocol version: 9999-99-99 (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)"
+      },
+      "id": null
+    }
+  },
+  "tools_list_header_not_a_date": {
+    "status": 400,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32000,
+        "message": "Bad Request: Unsupported protocol version: latest (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)"
+      },
+      "id": null
+    }
+  }
+}

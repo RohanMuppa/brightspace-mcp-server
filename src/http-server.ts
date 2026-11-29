@@ -7,13 +7,23 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  PROTOCOL_VERSION_META_KEY,
+  createMcpHandler,
+  isLegacyRequest,
+} from "@modelcontextprotocol/server";
+import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from "@modelcontextprotocol/node";
 import { createMcpServer, type ServerRuntime } from "./server.js";
+import { ApprovalRounds } from "./tools/approval-rounds.js";
 import { CLIENT_ELICITATION_HEADER } from "./shared-runtime.js";
 import { parseElicitationHeader } from "./tools/mfa-prompt.js";
 import { ServerRequestRouter } from "./utils/server-request-router.js";
 import { readEnvSecret } from "./utils/config.js";
 import { log } from "./utils/logger.js";
+
+const ENVELOPE_KEYS: string[] = [PROTOCOL_VERSION_META_KEY, CLIENT_INFO_META_KEY, CLIENT_CAPABILITIES_META_KEY];
 
 /** The only address the shared server listens on. Never a LAN interface. */
 export const HTTP_HOST = "127.0.0.1";
@@ -85,6 +95,60 @@ function sendError(res: ServerResponse, status: number, message: string, headers
   res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: status === 400 ? -32700 : -32000, message }, id: null }));
 }
 
+/**
+ * Whether a request claims to be 2026-07-28: a well-formed JSON-RPC request,
+ * other than `initialize` (the older handshake, whatever it carries), with one
+ * of the envelope's reserved `_meta` keys. Only the envelope claims it. A
+ * header alone does not: an older client, or a confused one, that names a
+ * newer revision in MCP-Protocol-Version gets the answer it always got, which
+ * `tests/contract/mcp-errors-headers.test.ts` pins. A malformed body and a
+ * batch are not claims either, so nothing an older client can send leaves the
+ * path it has always taken.
+ */
+function claimsModern(body: unknown): boolean {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return false;
+  const message = body as { jsonrpc?: unknown; method?: unknown; params?: unknown };
+  if (message.jsonrpc !== "2.0" || typeof message.method !== "string" || message.method === "initialize") return false;
+  const meta = (message.params as { _meta?: unknown } | null | undefined)?._meta;
+  if (meta === null || typeof meta !== "object" || Array.isArray(meta)) return false;
+  return Object.keys(meta).some((key) => ENVELOPE_KEYS.includes(key));
+}
+
+/**
+ * `subscriptions/listen` opens a stream that stays open for as long as the
+ * client likes. This server never has a change to announce (its tools and
+ * prompts are fixed), and an open stream would hold a closing server open, so
+ * it is answered "method not found" before the SDK sees it.
+ */
+function isSubscriptionsListen(body: unknown): body is { id?: unknown } {
+  return body !== null && typeof body === "object" && !Array.isArray(body)
+    && (body as { method?: unknown }).method === "subscriptions/listen";
+}
+
+function sendMethodNotFound(res: ServerResponse, body: { id?: unknown }): void {
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({
+    jsonrpc: "2.0",
+    id: typeof body.id === "string" || typeof body.id === "number" ? body.id : null,
+    error: { code: -32601, message: "Method not found: subscriptions/listen" },
+  }));
+}
+
+/**
+ * What the SDK reports about a 2026-07-28 request. A request it rejected
+ * (bad headers, a missing envelope, an unsupported revision) is the client's
+ * doing: a warning with the reason, no stack and never the request, whose
+ * body can hold `requestState` and `inputResponses`. Anything else is a fault
+ * of this server and is logged in full.
+ */
+function logModernError(error: Error): void {
+  if (/^Rejected inbound request \(/.test(error.message)) {
+    log("WARN", `Shared HTTP server refused a 2026-07-28 request: ${error.message.slice(0, 300)}`);
+    return;
+  }
+  log("ERROR", "Shared HTTP server: a 2026-07-28 request failed", error);
+}
+
 class BodyTooLarge extends Error {}
 
 /** The request body, refusing anything over MAX_BODY_BYTES as it arrives. */
@@ -141,6 +205,20 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
   let active = 0;
   /** Gets a client's answer to a question the server asked it back to the call that asked. */
   const router = new ServerRequestRouter();
+  /** The sign-in approvals that 2026-07-28 calls stopped on to ask their client. */
+  const approvalRounds = new ApprovalRounds();
+  /**
+   * Serves the clients that speak 2026-07-28 (see isModern). Strict: it answers
+   * nothing else, so a request it is given can never be served as an older one.
+   */
+  const modern = toNodeHandler(
+    createMcpHandler(() => createMcpServer(runtime, { era: "modern", approvalRounds }), {
+      legacy: "reject",
+      maxRequestBodySize: MAX_BODY_BYTES,
+      onerror: logModernError,
+    }),
+    { maxRequestBodySize: MAX_BODY_BYTES, onerror: (error) => log("ERROR", "Shared HTTP server failed to handle a request", error) },
+  );
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!allowedHosts.has(req.headers.host ?? "")) return sendError(res, 403, "Forbidden: unexpected Host header");
@@ -179,6 +257,18 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
     // same 202 and never a server of its own to be misread as a request.
     if (router.deliver(body) || ServerRequestRouter.isRoutedAnswer(body)) {
       res.writeHead(202).end();
+      return;
+    }
+
+    // A request that claims 2026-07-28 (its envelope in `_meta`) is answered by the SDK's own
+    // per-request handler. Everything else, initialize and every malformed
+    // body included, goes the way it always went, below. The claim is read
+    // here so nothing an older client can send reaches the modern handler's
+    // wording; the SDK then makes the decision (isLegacyRequest), so the two
+    // never disagree about a request that does claim it.
+    if (claimsModern(body) && !(await isLegacyRequest(await toWebRequest(req, body), body))) {
+      if (isSubscriptionsListen(body)) return sendMethodNotFound(res, body);
+      await modern(req, res, body);
       return;
     }
 

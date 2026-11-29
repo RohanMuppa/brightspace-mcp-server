@@ -98,7 +98,7 @@ npx -y brightspace-mcp-server@latest auth
 - The prompt is form mode with a schema of no fields. **Why:** MCP forbids sensitive data in form mode, and this server never asks for a password, a passcode or an authenticator key in the chat. `tests/tools/mfa-prompt.test.ts` pins both the schema and the text.
 - Only the client whose call hit the sign-in is asked: the question goes out on that call's own request. The router below is runtime-wide, but a question's id is an unguessable random UUID that appears only on the asking call's stream. A second chat whose call hits the same pending sign-in is told the same number in its own answer (and prompted on its own call), as before (#201).
 - **Through the relay:** the shared runtime builds a new server for every POST, which never sees the client's `initialize`, and the client's answer arrives as a POST of its own. Two things make that work:
-  - The relay (`src/runtime-relay.ts`) reads `capabilities.elicitation` from the client's `initialize` and sends it on every request in the `x-brightspace-client-elicitation` header (`CLIENT_ELICITATION_HEADER`, `src/shared-runtime.ts`). Without it the runtime cannot tell what the client can show.
+  - The relay (`src/runtime-relay.ts`) reads `capabilities.elicitation` from the client's `initialize` and sends it on every request in the `x-brightspace-client-elicitation` header (for a 2026-07-28 request, from that request's own `_meta` instead: see the next section) (`CLIENT_ELICITATION_HEADER`, `src/shared-runtime.ts`). Without it the runtime cannot tell what the client can show.
   - `ServerRequestRouter` (`src/utils/server-request-router.ts`) renumbers each question the server asks to a random id and hands the answer back to the call that asked.
     - **Why:** every per-request server numbers its questions from 0, so two chats prompting at once would otherwise both wait for "0".
     - An answer carrying such an id (`bs-` and a UUID) always gets a 202 from `src/http-server.ts` and never a server of its own, whether or not anything still waits for it.
@@ -108,6 +108,33 @@ npx -y brightspace-mcp-server@latest auth
   - URL mode. There is no page the user has to open to finish a sign-in: a window opens on the user's own screen, which is not a URL. If the sign-in ever serves one, add it with the same fallback rules.
   - Prompting while a window is open: the window shows the number.
 - Not verified live: a prompt in Claude Code or another real client. The tests use the SDK's client and a fake sign-in.
+
+### Approval prompt on 2026-07-28 (input required)
+
+A client on protocol revision 2026-07-28 gets the same question, the same text and the same empty schema, but asked a different way. That revision has no question sent to the client mid-call (the SDK's `elicitInput` and `ctx.mcpReq.send` throw on such a request). The tool answers "input required" and the client calls it again with the user's answer. Older clients keep the path above, unchanged.
+
+- **Why:** the prompt would otherwise be silently lost for every client on the new revision, which falls back to the number in the text. Phase 1 had to gain this path before the revision could be served (#498, phase 2 step 3).
+- Code: the round trip is in `signInWithApprovalPrompt` (`src/tools/mfa-prompt.ts`, `roundTrip`), the question and the retry are in `relayMfaChallenges` (`src/tools/mfa-relay.ts`, `roundTripPromptFor`), and the parked state is `ApprovalRounds` (`src/tools/approval-rounds.ts`).
+- **Who is asked:** a request whose own `_meta` (`io.modelcontextprotocol/clientCapabilities`) declares form-mode elicitation. Not the relay's header, and not an `initialize` this server never saw. A client that declared none, or only URL mode, gets the number in the answer, as before.
+- **The first call:** the sign-in runs as always and stops on `mfaPending`. With at least `MIN_PROMPT_MS` of the budget left, the call does not wait. It parks the error that carries the number and the deadline (`startedAt + PROMPT_BUDGET_MS`) in `ApprovalRounds`, and the tool wrapper answers `inputRequired` with one question, `approval`, whatever the tool did with the error on its way out. The sign-in keeps running in the background.
+  - **Why the wrapper decides the answer:** the sign-in error passes through the API client and the tool's own error handling, which turn it into text. A flag set where the call stopped survives that. Throwing an `inputRequired` result from the sign-in would not.
+  - A call that makes several reads in parallel parks once, for whichever read asked first. The others get the short "already told" answer, as before.
+- **The state id:** `requestState` is `bsa1.` and 192 random bits. It is a key into the runtime's memory, not the state. The state never leaves the runtime, so there is nothing to forge, and a client that edits it only gets "unknown".
+  - It is used once (`take` removes it), only by a call with the same tool name and arguments as the one that parked it (`callKey`), and not after the deadline. At most 32 are held. Past that the oldest is dropped, its retry starts over, and a WARN is logged with no id and no number.
+  - **Why the arguments too:** the server cannot tell two chats apart (they share one token), so a retry that presents another chat's id with its own arguments must not take over that chat's wait.
+  - It holds the sign-in error (the approval number and plain words). It never holds a credential.
+  - **Why in the runtime:** the runtime builds a new server for every request, and the retry can reach it by any connection.
+- **The retry** carries `inputResponses.approval` and the `requestState`:
+  - Accepted: the call joins the sign-in already running (`joinApproval`, as in phase 1) with the original deadline, not a new 55 seconds. It never starts another sign-in. Whether the user approved before or after accepting makes no difference: if the sign-in finished, the call finds a valid session and never reaches the prompt. If nothing is left to join before the deadline, it makes one ordinary attempt (`run()`), which finds the session signed in or answers with a number as any call does.
+  - Declined, cancelled or no answer: the call answers with the number, as with no prompt. It waits on nothing.
+  - An unknown, replayed, other-tool or expired id is not an error: the call starts over as a first call, with a new number and a new 55 seconds. **Why:** the user's accept answered a question that no longer exists. Asking again is safe and refusing would strand them.
+  - At the deadline the call answers with the number, as phase 1 does.
+- **Between rounds the sign-in is held, not abandoned.** Nobody is waiting on it while the client asks, so parking also calls `AuthRunner.holdApproval(deadline)`, which counts as attending until the original deadline (`abandonDelayMs`).
+  - **Why:** without it the abandon watcher (`ABANDON_MS`, 45 seconds from the last caller) killed the sign-in under a user who approved after 45 seconds, who then got a new number.
+  - The hold ends when the entry is taken (the retry's `joinApproval` then counts as a caller), expires, or is dropped for room. A declined retry falls back to the normal clock.
+  - It protects this process's own sign-in. A sign-in relayed from another process keeps that process's own clock.
+- **Through the relay and straight to `http`:** the capabilities come from `_meta`, so a client pointed at the URL with no relay gets the prompt too. The relay adds the HTTP headers that revision needs, and its elicitation header is derived from that request's `_meta`.
+- Not verified live: a real client on 2026-07-28 with a real Microsoft approval. The tests use the SDK's 2026-07-28 client, which fulfils `input_required` itself, and raw requests for the retry cases.
 
 **Still starting**
 
