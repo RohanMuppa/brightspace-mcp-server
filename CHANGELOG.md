@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.8.0 (2026-11-29)
+
+- feat: four more skills for AI apps that support them (Claude Code 2.1.331 or newer, on MCP 2026-07-28): `weekly-briefing`, `grade-check`, `study-plan` and `course-summary`. They do what the four prompts do, and say what could not be read instead of reporting it as none. **Deprecated:** the prompts `weekly_briefing`, `grade_audit`, `study_planner` and `course_summary` still work exactly as before and stay at least until 6.0.0 (#498, #232).
+
 ## 5.7.0 (2026-11-29)
 
 - feat: the server now offers two skills to AI apps that support them (Claude Code 2.1.331 or newer, on MCP 2026-07-28): `sign-in-help` for approving sign-in on your phone and fixing sign-in problems, and `download-course` for saving a whole course without mistaking what could not be read for nothing. Apps on older versions see exactly what they saw before (#498).

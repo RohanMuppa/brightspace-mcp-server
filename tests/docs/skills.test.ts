@@ -70,8 +70,8 @@ function identifiers(markdown: string): string[] {
 }
 
 describe("bundled skills", () => {
-  it("finds the two skills it expects", () => {
-    expect(skillFolders).toEqual(["download-course", "sign-in-help"]);
+  it("finds the six skills it expects", () => {
+    expect(skillFolders).toEqual(["course-summary", "download-course", "grade-check", "sign-in-help", "study-plan", "weekly-briefing"]);
   });
 
   it("ship in the npm package", () => {

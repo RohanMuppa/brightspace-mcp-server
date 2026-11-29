@@ -14,7 +14,11 @@ The server speaks MCP 2026-07-28 as well as 2025-11-25, 2025-06-18, 2025-03-26, 
 
 ## Skills
 
-The skill names `sign-in-help` and `download-course` are stable: they are not renamed or removed, and a new skill is additive. The text inside a skill may change in any release, because it follows the tools and sign-in messages it describes. Skills are served only to clients on 2026-07-28.
+The skill names `sign-in-help`, `download-course`, `weekly-briefing`, `grade-check`, `study-plan` and `course-summary` are stable: they are not renamed or removed, and a new skill is additive. The text inside a skill may change in any release, because it follows the tools and sign-in messages it describes. Skills are served only to clients on 2026-07-28.
+
+## Prompts
+
+The four MCP prompts (`weekly_briefing`, `grade_audit`, `study_planner`, `course_summary`) are deprecated in favour of the skills `weekly-briefing`, `grade-check`, `study-plan` and `course-summary`. They are not removed or changed: `prompts/list` and `prompts/get` answer exactly as before, and they stay at least until 6.0.0. A prompt will be removed no earlier than 6.0.0, and the release that removes it says so in [CHANGELOG.md](CHANGELOG.md).
 
 ## Sign-in prompt
 

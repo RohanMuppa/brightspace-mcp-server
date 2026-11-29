@@ -134,7 +134,7 @@ Apps with a prompt picker (like Claude Desktop) also offer four one-click prompt
 
 ## Skills
 
-In Claude Code 2.1.331 or newer, on a 2026-07-28 connection, the server also offers two skills your assistant can load by itself: `sign-in-help` and `download-course`. They teach it what to do when sign-in needs your phone and how to save a whole course honestly. Details: [docs/reference/tools.md](docs/reference/tools.md#skills).
+In Claude Code 2.1.331 or newer, on a 2026-07-28 connection, the server also offers six skills your assistant can load by itself: `sign-in-help`, `download-course`, `weekly-briefing`, `grade-check`, `study-plan` and `course-summary`. They replace the four prompts, which still work and stay until at least 6.0.0. Details: [docs/reference/tools.md](docs/reference/tools.md#skills).
 
 ## When it asks you to sign in
 
