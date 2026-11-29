@@ -32,7 +32,9 @@ describe("ApprovalRounds", () => {
     expect(ids.size).toBe(50);
     for (const id of ids) {
       expect(id).toMatch(/^bsa1\.[A-Za-z0-9_-]{32}$/);
-      expect(id).not.toContain("123");
+      // 24 random bytes and nothing else, so nothing of the number. (A "not.toContain(\"123\")"
+      // check failed now and then: random base64url holds any three characters by chance.)
+      expect(Buffer.from(id.slice("bsa1.".length), "base64url")).toHaveLength(24);
     }
   });
 

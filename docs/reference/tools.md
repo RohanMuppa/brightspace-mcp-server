@@ -54,8 +54,8 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Arguments: `courseId` (optional). Omit it for grades in all enrolled courses.
 - Single course: a 403 keeps the plain error-result shape. The error text names the course's gradebook URL, so the student can open grades directly.
 - All courses: the `courses` array is unchanged. Three more arrays can appear:
-  - `restrictedCourses: [{ courseId, courseName, gradeUrl }]` lists courses where the grade API answers 403. This is an institutional access policy, not a missing enrollment. These courses are no longer silently dropped.
-  - `failedCourses: [{ courseId, courseName, gradeUrl }]` lists any other per-course failure (404, 5xx, network error). It comes with a `notice`. Both arrays are present only when something failed. A course is never missing without a trace (#245).
+  - `restrictedCourses` (`[{ courseId, courseName, gradeUrl }]`) lists courses where the grade API answers 403. This is an institutional access policy, not a missing enrollment. These courses are no longer silently dropped.
+  - `failedCourses` (`[{ courseId, courseName, gradeUrl }]`) lists any other per-course failure (404, 5xx, network error). It comes with a `notice`. Both arrays are present only when something failed. A course is never missing without a trace (#245).
   - `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their grades were not read. It comes with a `notice` that names the settings and tells the agent to call again with that `courseId`, which bypasses the settings.
   - `hiddenCourseIds` is present only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`. **Why:** the agent never sees the settings, so a hidden course read as one with no grades (#486).
 - `gradeUrl` is the course gradebook deep link from `gradebookUrl()` in `src/utils/deep-links.ts`.
@@ -108,7 +108,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Arguments: `courseId` (optional). Omit it for all enrolled courses.
 - Due dates carry `dueIn` ([Shared behaviour](#duein)) and `url` and `urlKind` ([Links into Brightspace](#links-into-brightspace)).
 - Gradebook-only items: `gradeOnly` rows are gradebook columns that match no assignment or quiz, such as a proctored exam.
-- `assignmentListUnavailable: { status }` and `assignmentListNote` are added to a course when its dropbox folder list (`/dropbox/folders/`) failed with anything but a 404. `status` is the HTTP status, or `null` for a network failure. The course's assignments are then missing, not absent; quizzes and gradebook rows still appear. A 404 counts as a course without the Assignments tool, the same rule as the quiz list. **Why:** a failed list used to read as "no assignments due" (#447).
+- `assignmentListUnavailable` (`{ status }`) and `assignmentListNote` are added to a course when its dropbox folder list (`/dropbox/folders/`) failed with anything but a 404. `status` is the HTTP status, or `null` for a network failure. The course's assignments are then missing, not absent; quizzes and gradebook rows still appear. A 404 counts as a course without the Assignments tool, the same rule as the quiz list. **Why:** a failed list used to read as "no assignments due" (#447).
 - Without `courseId`, a course whose inventory could not be read at all is left out of `courses` and named in `unreadCourses: [{ courseId, courseName, status }]`, with a sentence in `notice`. Both are omitted when every course answered. A course whose sign-in is still pending is reported through `authPending` instead ([Background sign-in](#background-sign-in)). **Why:** such a course used to vanish with no trace (#447).
 - Without `courseId`, `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their assignments were not read. It comes with a `notice` that names the settings and tells the agent to call again with that `courseId`, which bypasses the settings.
 - `hiddenCourseIds` is present only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`. **Why:** the agent never sees the settings, so a hidden course read as one with nothing due (#488).
@@ -798,6 +798,8 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 
 ## Prompts
 
+**Deprecated.** The four prompts are replaced by the skills `weekly-briefing`, `grade-check`, `study-plan` and `course-summary` ([Skills](#skills)). They still work and are unchanged. They stay at least until 6.0.0. See [STABILITY.md](../../STABILITY.md#prompts).
+
 The server registers these prompts in `src/prompts/index.ts`. Each prompt has its own file in `src/prompts/`, with the same shape as the files in `src/tools/`.
 
 Clients that show server prompts in a picker (for example Claude Desktop) show these as one-click starting points. Each prompt renders one user message. The message names the tools above by their real names.
@@ -816,15 +818,19 @@ Registration and files:
 
 ## Skills
 
-The server serves two skills over MCP, using the Skills extension (SEP-2640, extension id `io.modelcontextprotocol/skills`). A skill is a Markdown file that tells an assistant when and how to do something. They are loaded by name, not called like a tool.
+The server serves six skills over MCP, using the Skills extension (SEP-2640, extension id `io.modelcontextprotocol/skills`). A skill is a Markdown file that tells an assistant when and how to do something. They are loaded by name, not called like a tool.
 
 | Skill | What it teaches |
 |-------|-----------------|
 | `sign-in-help` | What to tell the student and what to call next when sign-in needs the phone, shows an approval number, has a stale session, or fails (each sign-in message and its fix) |
 | `download-course` | Saving a whole course with `download_course_files`: choose a folder, preview, the whole-course options, and how to report what could not be read |
+| `weekly-briefing` | A 7-day rollup across all courses: due dates, calendar events, new announcements and grade changes, with what could not be read named |
+| `grade-check` | Reading grades with assignments and rubric feedback, flagging missing or ungraded items, what-if estimates, and never treating an unread course as having no grades |
+| `study-plan` | A study plan for the next N days from due dates and calendar events |
+| `course-summary` | A one-course rollup of syllabus, content outline, assignments and grades |
 
 - **Who sees them:** only a client on protocol 2026-07-28 that supports the extension. Claude Code 2.1.331 or newer loads them. A client that opens with `initialize` (any older revision) is not offered them, and sees the same capabilities as before.
 - **How a client reads them:** `skills/list` and `skills/get` return each skill's name, description and file digests. `resources/read` returns a file at `skill://<name>/SKILL.md`. The server declares `resources` for this.
 - **Where they live:** the `skills/` folder in the repository, shipped in the npm package. Each skill is a folder holding a `SKILL.md` (and optionally more `.md` files). Never a script or a binary.
-- **Stable:** the skill names. The text inside may change in any release. See [STABILITY.md](../../STABILITY.md#skills).
+- **Stable:** the skill names (all six). The text inside may change in any release. See [STABILITY.md](../../STABILITY.md#skills).
 - **Kept true by CI:** `tests/docs/skills.test.ts` fails when a skill names a tool, argument or sign-in kind that no longer exists. How they are loaded: [architecture.md](../internals/architecture.md#skills).

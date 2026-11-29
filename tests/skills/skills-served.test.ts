@@ -19,7 +19,7 @@ import { SNAPSHOTS, runtime as baseRuntime } from "../contract/fixtures.js";
  */
 
 const TOKEN = "s".repeat(40);
-const NAMES = ["download-course", "sign-in-help"];
+const NAMES = ["course-summary", "download-course", "grade-check", "sign-in-help", "study-plan", "weekly-briefing"];
 const clients: Client[] = [];
 let running: RunningHttpServer | undefined;
 let skillsRuntime: ServerRuntime;
@@ -60,7 +60,7 @@ describe("skills over 2026-07-28", () => {
     expect(new SkillsClient(client).supported).toBe(true);
   });
 
-  it("lists both skills with a name, a description and digests", async () => {
+  it("lists all six skills with a name, a description and digests", async () => {
     const client = await connect("modern");
     const { skills } = await new SkillsClient(client).list();
     expect(skills.map((skill) => skill.frontmatter.name).sort()).toEqual(NAMES);
