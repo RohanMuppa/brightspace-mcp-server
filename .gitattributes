@@ -1,2 +1,5 @@
 # The MCP surface snapshots are compared byte for byte, so they keep \n on every OS.
 tests/contract/__snapshots__/* text eol=lf
+# Skill files are served with a sha256 digest and parsed for frontmatter, so they are
+# byte-identical on every OS (a Windows checkout would otherwise get \r\n).
+skills/** text eol=lf
