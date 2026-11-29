@@ -8,6 +8,10 @@ The rule across all of it: **additive only**. New tools, new optional parameters
 
 Every tool name in [docs/reference/tools.md](docs/reference/tools.md) is stable, as is every field its response carries today (defined in `src/tools/` and `src/tools/schemas.ts`). A field can be added. It is never removed, renamed, or repurposed to mean something else.
 
+## Sign-in prompt
+
+A client that declared the MCP `elicitation` capability (form mode) may be shown a prompt for a sign-in approval. The prompt has no fields and never asks for a credential. A client that declines, errors, or did not declare it gets the number in the tool answer, as before. The answer text and the number are never removed in favour of the prompt.
+
 ## Runtime
 
 Node.js 22 or newer (`engines` in `package.json`). 5.0.0 dropped Node 20, because file-type 22 requires Node 22. CI tests Node 22 and 24 on macOS, Ubuntu and Windows.

@@ -12,6 +12,8 @@ import { log } from "../utils/logger.js";
 import { createSSOFlow } from "../auth/sso-flow.js";
 import { SignInSchema } from "./schemas.js";
 import { authPendingNotice, sanitizeError, textResponse as text } from "./tool-helpers.js";
+import { currentApprovalPrompt } from "./mfa-relay.js";
+import { signInWithApprovalPrompt } from "./mfa-prompt.js";
 import { AUTH_COMMAND, SETUP_COMMAND } from "../utils/commands.js";
 
 const ALREADY =
@@ -77,7 +79,7 @@ export function registerSignIn(
   server: McpServer,
   config: AppConfig,
   tokenManager: Pick<TokenManager, "getToken" | "isValid">,
-  authRunner?: Pick<AuthRunner, "run" | "busy" | "requestVisibleBrowser">
+  authRunner?: Pick<AuthRunner, "run" | "busy" | "requestVisibleBrowser"> & Partial<Pick<AuthRunner, "joinApproval">>
 ): void {
   server.registerTool(
     "sign_in",
@@ -116,7 +118,13 @@ export function registerSignIn(
       if (!wantWindow && !canSignInHeadless) return text(NEEDS_PASSWORD_FOR_HEADLESS, true);
 
       try {
-        await authRunner.run();
+        // A window shows the number itself, and the user is already typing in
+        // it, so the in-chat prompt is only for a sign-in with no window.
+        await signInWithApprovalPrompt(
+          () => authRunner.run(),
+          windowOpened ? undefined : currentApprovalPrompt(),
+          authRunner.joinApproval && ((first, options) => authRunner.joinApproval!(first, options)),
+        );
         return text(SUCCESS);
       } catch (error) {
         if (error instanceof AuthProcessError) {

@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, execFileSync } from "node:child_process";
-import { AuthRunner } from "../../src/auth/auth-runner.js";
+import { AuthProcessError, AuthRunner } from "../../src/auth/auth-runner.js";
 import { devActivity } from "../../src/utils/dev-activity.js";
 
 vi.mock("node:child_process", () => ({ spawn: vi.fn(), execFileSync: vi.fn() }));
@@ -911,6 +911,103 @@ describe("AuthRunner", () => {
       child.emit("close", 0);
 
       expect(await retry).toBe(true);
+    });
+  });
+
+  // The in-chat approval prompt keeps a call open on the sign-in it just got
+  // the number from. That wait starts the instant after the answer, which is
+  // exactly when run() would treat it as a queued sibling and answer again.
+  describe("joinApproval: waiting on the running sign-in for a caller just told its number", () => {
+    async function firstTold(runner: AuthRunner) {
+      let told: unknown;
+      const first = runner.run().catch((error: unknown) => { told = error; });
+      child.stdout.write("MFA_NUMBER:47\n");
+      await vi.advanceTimersByTimeAsync(0);
+      await first;
+      return told as AuthProcessError;
+    }
+    const inSeconds = (seconds: number) => Date.now() + seconds * 1000;
+
+    it("does not answer at once the way run() does, and finishes when the sign-in does", async () => {
+      const runner = new AuthRunner();
+      const first = await firstTold(runner);
+      const join = track(runner.joinApproval(first, { deadline: inSeconds(50) }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(join.settled).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(join.settled).toBe(false);
+      child.emit("close", 0);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(join.value).toBe(true);
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers with the latest number at its deadline, and starts no sign-in", async () => {
+      const runner = new AuthRunner();
+      const first = await firstTold(runner);
+      const join = track(runner.joinApproval(first, { deadline: inSeconds(5) }));
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(join.settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(join.error).toMatchObject({ kind: "mfaPending", numberMatch: "47" });
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers at once when the number changed, as a retry would", async () => {
+      const runner = new AuthRunner();
+      const first = await firstTold(runner);
+      const join = track(runner.joinApproval(first, { deadline: inSeconds(50) }));
+      await vi.advanceTimersByTimeAsync(0);
+      child.stdout.write("MFA_NUMBER:52\n");
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(join.error).toMatchObject({ kind: "mfaPending", numberMatch: "52" });
+    });
+
+    it("throws the number it was given when no sign-in is running to wait on", async () => {
+      const runner = new AuthRunner();
+      const first = new AuthProcessError("mfaPending", "enter 47", "47");
+      await expect(runner.joinApproval(first, { deadline: inSeconds(50) })).rejects.toBe(first);
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it("stops waiting when aborted, and then no longer keeps the sign-in alive", async () => {
+      const runner = new AuthRunner();
+      const first = await firstTold(runner);
+      const controller = new AbortController();
+      const join = track(runner.joinApproval(first, { deadline: inSeconds(300), signal: controller.signal }));
+      // Held up by the joined wait, well past the point an unattended sign-in is stopped.
+      await vi.advanceTimersByTimeAsync(100000);
+      expect(kill).not.toHaveBeenCalled();
+
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(join.error).toMatchObject({ kind: "mfaPending", numberMatch: "47" });
+
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(kill).toHaveBeenCalled();
+    });
+
+    it("leaves what callers were told alone: the next call is still a sibling or a waiting retry", async () => {
+      const runner = new AuthRunner();
+      const first = await firstTold(runner);
+      const controller = new AbortController();
+      const join = track(runner.joinApproval(first, { deadline: inSeconds(50), signal: controller.signal }));
+      await vi.advanceTimersByTimeAsync(10000);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(join.settled).toBe(true);
+
+      // Long past the sibling grace: an ordinary retry waits on the sign-in.
+      const retry = track(runner.run());
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(retry.settled).toBe(false);
+      child.emit("close", 0);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(retry.value).toBe(true);
     });
   });
 

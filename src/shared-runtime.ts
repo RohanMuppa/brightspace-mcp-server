@@ -24,6 +24,15 @@ const PROBE_TIMEOUT_MS = 2_000;
 const STATE_FILE = "state.json";
 const OWNER_LOCK = "owner.lock";
 
+/**
+ * The header a relay adds to every request it forwards, carrying the
+ * `elicitation` capability its client declared when it connected. The runtime
+ * builds a new server for each request, and that server never sees the
+ * client's initialize, so this header is the only way it learns what the
+ * client can show (see src/tools/mfa-prompt.ts).
+ */
+export const CLIENT_ELICITATION_HEADER = "x-brightspace-client-elicitation";
+
 /** Where a running shared runtime listens, published in its state file. */
 export interface RuntimeAddress {
   pid: number;

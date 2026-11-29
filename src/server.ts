@@ -47,6 +47,9 @@ import {
   acceptOmittedArguments,
   relayMfaChallenges,
   currentMfaAnnouncer,
+  currentApprovalPrompt,
+  signInWithApprovalPrompt,
+  type RelayMfaOptions,
 } from "./tools/index.js";
 import {
   registerWeeklyBriefingPrompt,
@@ -109,7 +112,13 @@ export function createRuntime(config: AppConfig, version: string): ServerRuntime
   const apiClient = new D2LApiClient({
     baseUrl: config.baseUrl,
     tokenManager,
-    onAuthExpired: authRunner ? () => authRunner.run(currentMfaAnnouncer()) : undefined,
+    onAuthExpired: authRunner
+      ? () => signInWithApprovalPrompt(
+          () => authRunner.run(currentMfaAnnouncer()),
+          currentApprovalPrompt(),
+          (first, options) => authRunner.joinApproval(first, options),
+        )
+      : undefined,
     authExpiredMessage: envCredentialRejectedMessage(config.envAccessToken, config.envSessionCookie),
   });
 
@@ -121,8 +130,12 @@ export function createRuntime(config: AppConfig, version: string): ServerRuntime
  * runtime. stdio builds one; the HTTP server builds one per request, which is
  * cheap (registration only) and is what the SDK's stateless transport
  * requires. All state worth keeping lives in the runtime, not here.
+ *
+ * `options.clientCapabilities` is for that per-request case: this server never
+ * saw its client connect, so the HTTP server passes in what the client's relay
+ * reported (see CLIENT_ELICITATION_HEADER).
  */
-export function createMcpServer(runtime: ServerRuntime): McpServer {
+export function createMcpServer(runtime: ServerRuntime, options: RelayMfaOptions = {}): McpServer {
   const { config, version, tokenManager, apiClient, authRunner } = runtime;
   const server = new McpServer({
     name: "brightspace",
@@ -137,7 +150,7 @@ export function createMcpServer(runtime: ServerRuntime): McpServer {
   // Register MCP tools. Each one, when its client sends a progress token,
   // shows an MFA challenge mid-call and waits for the approval instead of
   // asking to be called again (see relayMfaChallenges).
-  relayMfaChallenges(server);
+  relayMfaChallenges(server, options);
   trackToolActivity(server);
   registerGetMyCourses(server, apiClient, config);
   registerGetUpcomingDueDates(server, apiClient, config);

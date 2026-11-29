@@ -9,6 +9,9 @@ import type { AddressInfo } from "node:net";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpServer, type ServerRuntime } from "./server.js";
+import { CLIENT_ELICITATION_HEADER } from "./shared-runtime.js";
+import { parseElicitationHeader } from "./tools/mfa-prompt.js";
+import { ServerRequestRouter } from "./utils/server-request-router.js";
 import { readEnvSecret } from "./utils/config.js";
 import { log } from "./utils/logger.js";
 
@@ -136,6 +139,8 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
   let allowedOrigins = new Set<string>();
   let closing = false;
   let active = 0;
+  /** Gets a client's answer to a question the server asked it back to the call that asked. */
+  const router = new ServerRequestRouter();
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!allowedHosts.has(req.headers.host ?? "")) return sendError(res, 403, "Forbidden: unexpected Host header");
@@ -167,9 +172,21 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
       return sendError(res, 400, "Parse error: the body is not valid JSON");
     }
 
-    const server = createMcpServer(runtime);
+    // The client's answer to a question the server asked mid-call (the
+    // sign-in approval prompt) arrives as a POST of its own, to a runtime that
+    // builds a new server per request. Hand it to the call that asked.
+    // An answer to a question that was withdrawn or already answered gets the
+    // same 202 and never a server of its own to be misread as a request.
+    if (router.deliver(body) || ServerRequestRouter.isRoutedAnswer(body)) {
+      res.writeHead(202).end();
+      return;
+    }
+
+    const server = createMcpServer(runtime, { clientCapabilities: parseElicitationHeader(req.headers[CLIENT_ELICITATION_HEADER]) });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const detach = router.attach(transport);
     res.once("close", () => {
+      detach();
       void transport.close().catch(() => {});
       void server.close().catch(() => {});
     });
