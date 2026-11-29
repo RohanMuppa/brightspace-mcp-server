@@ -43,5 +43,5 @@ export { registerDownloadDropboxSubmissionFile } from "./download-dropbox-submis
 export { toolResponse, errorResponse, sanitizeError } from "./tool-helpers.js";
 export { relayMfaChallenges, currentMfaAnnouncer, currentApprovalPrompt, type RelayMfaOptions } from "./mfa-relay.js";
 export { signInWithApprovalPrompt } from "./mfa-prompt.js";
-export { acceptOmittedArguments } from "./omitted-arguments.js";
+export { keepLegacyWire } from "./legacy-wire.js";
 export * from "./schemas.js";

@@ -126,7 +126,7 @@ What each tool takes and returns is in [docs/reference/tools.md](../reference/to
 | `src/tools/attachment-reader.ts` | Reads an attached file as text, for assignments and announcements |
 | `src/tools/content-availability.ts` | Shared release-window logic (hidden, locked, not yet open, ended) |
 | `src/tools/topic-availability.ts` | Explains a `download_file` failure using topic and table-of-contents availability data |
-| `src/tools/omitted-arguments.ts` | Lets a client leave `arguments` off a call |
+| `src/tools/legacy-wire.ts` | Keeps `tools/list` and the error answers for an unknown tool or a bad argument as clients saw them on SDK v1 (see "The MCP SDK") |
 | `src/prompts/index.ts` | Prompt registry; one file per prompt beside it |
 
 ### `src/sync/`: whole-course download
@@ -175,6 +175,28 @@ Read [downloads.md](downloads.md) before changing anything here.
 
 `src/types/` holds shared TypeScript types.
 
+## The MCP SDK
+
+The server uses the v2 TypeScript SDK: `@modelcontextprotocol/server` for `McpServer`, and `@modelcontextprotocol/node` for the HTTP transport. `@modelcontextprotocol/client` is a dev dependency, for tests only. It replaced `@modelcontextprotocol/sdk` (v1) in 5.5.0.
+
+- **Only the protocol revisions up to 2025-11-25 are served.** The v2 SDK serves 2026-07-28 only through `createMcpHandler` and `serveStdio`, and this server uses neither.
+  - `McpServer.connect()` and `NodeStreamableHTTPServerTransport` negotiate the older revisions. An `initialize` that names 2026-07-28 is answered with 2025-11-25, and a request that carries it is refused with a 400. `tests/http/older-protocols-only.test.ts` pins both.
+  - Turning 2026-07-28 on is a separate change (#498, phase 2 step 3). It means switching `src/http-server.ts` to `createMcpHandler`.
+  - It also means replacing the elicitation in `src/tools/mfa-relay.ts`, because a question sent to the client mid-call (the push-style request) is not available on a 2026-07-28 request.
+  - **Why:** an app that is already installed must not see a new protocol, new tool listing or new error text because the SDK underneath changed (#498).
+- **The handler's second argument is `ctx`, not `extra`.** The v1 names map as: `extra._meta.progressToken` is `ctx.mcpReq._meta.progressToken`, `extra.signal` is `ctx.mcpReq.signal`, `extra.sendNotification(n)` is `ctx.mcpReq.notify(n)`, `extra.requestId` is `ctx.mcpReq.id`. Tool handlers here are typed `any`, so the compiler does not catch a stale name: `tests/sync/download-course-files-tool.test.ts` and `tests/tools/mfa-relay.test.ts` do.
+- **`src/tools/legacy-wire.ts` holds the v1 wire differences back.**
+  - v2 lists tool schemas as JSON Schema 2020-12 (v1: draft-07), and leaves `execution` off a listed tool (v1: `{ taskSupport: "forbidden" }`).
+  - v2 answers an unknown or disabled tool as a protocol error, and a bad argument in other words (v1: an error result reading `MCP error -32602: ...`).
+  - v2 drops the `MCP error <code>: ` prefix from errors a handler throws, such as an unknown prompt, and words a bad prompt argument differently (v1 kept both).
+  - v2 answers a request whose own shape is invalid as -32602 "Invalid <method> request" (v1: -32603 with the validator's JSON). `tests/contract/mcp-surface.test.ts` and `tests/contract/mcp-errors.test.ts` fail when any of them changes. The error snapshots were generated on the v1 code, never on v2.
+  - **Why:** STABILITY.md keeps what an installed client gets. Drop it only as an announced change to the listing.
+- **A call with no `arguments` needs nothing.** v2 reads it as `{}`, where v1 before 1.32 rejected it (the old `acceptOmittedArguments`). `tests/tools/omitted-arguments.test.ts` pins that.
+- **The HTTP server still builds one `McpServer` and one transport per POST,** and the elicitation routing in `src/utils/server-request-router.ts` wraps that transport as before.
+- **`@modelcontextprotocol/node` brings `hono` and `@hono/node-server` into the HTTP request path.** `NodeStreamableHTTPServerTransport` uses them to turn a Node request into a web request. Both are production dependencies of that package.
+- **The SDK versions are pinned exactly** (`docs/internals/releasing.md`), and `src/server.ts` passes `supportedProtocolVersions` itself, so a newer SDK cannot enable 2026-07-28 by default.
+- **`src/runtime-relay.ts` imports the SDK for types only.** The relay runs once per chat window and must not load it.
+
 ## The MCP surface snapshot
 
 `tests/contract/mcp-surface.test.ts` connects a real SDK client to `createMcpServer` and commits what it sees under `tests/contract/__snapshots__/`. It protects what an already installed client gets from this server, so a change to the MCP SDK or to a tool cannot alter it unnoticed.
@@ -184,6 +206,7 @@ Read [downloads.md](downloads.md) before changing anything here.
   - Every tool's name, title, description, schemas and annotations.
   - Every prompt with its `prompts/get` text.
   - A handful of `tools/call` answers: a validation error, an unknown tool, a call with no `arguments`, and `sign_in` while signed out.
+  - The errors from `tests/contract/mcp-errors.test.ts`: an unknown prompt, a bad or missing prompt argument, a request with an invalid shape, an unknown method, `resources/*`, a bad `logging/setLevel`, a disabled tool, and invalid JSON-RPC over HTTP. They are v1's real output.
 - **A diff means the public surface changed.** Updating it with `npx vitest run -u tests/contract` is a deliberate API change that [STABILITY.md](../../STABILITY.md) governs: additions are fine, a removal or rename is not.
 - **Adding a tool or a prompt changes the snapshot.** Update it in the same PR.
 - **Only values that differ per machine are rewritten** (version, Node and OS, paths, time zone). Each is listed at the top of the test file.

@@ -4,7 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 /**
@@ -20,14 +20,14 @@ export function registerGradeAuditPrompt(server: McpServer): void {
       title: "Grade Audit",
       description:
         "Analyze grades for one course or all of them, flagging missing, ungraded, or low-scoring items.",
-      argsSchema: {
+      argsSchema: z.object({
         courseId: z.coerce
           .number()
           .int()
           .positive()
           .optional()
           .describe("Course ID to audit. If omitted, audits every enrolled course."),
-      },
+      }),
     },
     async (args) => {
       const scope =

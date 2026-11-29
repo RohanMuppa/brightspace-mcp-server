@@ -4,7 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 /**
@@ -21,7 +21,7 @@ export function registerStudyPlannerPrompt(server: McpServer): void {
       title: "Study Planner",
       description:
         "Plan study time from upcoming due dates and calendar events over the next N days (default 7).",
-      argsSchema: {
+      argsSchema: z.object({
         // .optional() (not just .default()) keeps this argument out of the
         // "required" list in prompts/list — a bare .default() still shows up
         // as required there even though a missing value falls back fine.
@@ -32,7 +32,7 @@ export function registerStudyPlannerPrompt(server: McpServer): void {
           .max(90)
           .optional()
           .describe("Number of days ahead to plan for. Defaults to 7."),
-      },
+      }),
     },
     async (args) => {
       // args is undefined when the SDK's no-args path reaches this callback

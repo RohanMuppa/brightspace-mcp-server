@@ -638,7 +638,7 @@ export class PurdueSSOFlow {
         }
         if (number && number !== announced && manualRequired) {
           announced = number;
-          log("WARN", `Number match: ${number}. Enter it in Microsoft Authenticator.`);
+          log("DEBUG", `Number match: ${number}. Enter it in Microsoft Authenticator.`);
           if (!announcedToCaller || number !== lastAnnouncedNumber) {
             announcedToCaller = true;
             lastAnnouncedNumber = number;

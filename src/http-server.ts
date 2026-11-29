@@ -7,7 +7,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { createMcpServer, type ServerRuntime } from "./server.js";
 import { CLIENT_ELICITATION_HEADER } from "./shared-runtime.js";
 import { parseElicitationHeader } from "./tools/mfa-prompt.js";
@@ -183,7 +183,7 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
     }
 
     const server = createMcpServer(runtime, { clientCapabilities: parseElicitationHeader(req.headers[CLIENT_ELICITATION_HEADER]) });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     const detach = router.attach(transport);
     res.once("close", () => {
       detach();

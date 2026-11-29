@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { Progress } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Progress } from "@modelcontextprotocol/client";
 import { currentMfaAnnouncer, relayMfaChallenges } from "../../src/tools/mfa-relay.js";
 
 /**
@@ -41,7 +41,7 @@ describe("relayMfaChallenges", () => {
   it("sends the number to enter as a progress notification on the same tool call", async () => {
     await connect("47");
     const notices: Progress[] = [];
-    await client.callTool({ name: "challenged", arguments: {} }, undefined, { onprogress: (p) => notices.push(p) });
+    await client.callTool({ name: "challenged", arguments: {} }, { onprogress: (p) => notices.push(p) });
 
     expect(notices.map((p) => p.message)).toEqual([
       "Open Microsoft Authenticator and enter 47 within 5 minutes. Waiting for the sign-in to finish…",
@@ -51,7 +51,7 @@ describe("relayMfaChallenges", () => {
   it("tells the user to approve on their phone when the challenge has no number", async () => {
     await connect(undefined);
     const notices: Progress[] = [];
-    await client.callTool({ name: "challenged", arguments: {} }, undefined, { onprogress: (p) => notices.push(p) });
+    await client.callTool({ name: "challenged", arguments: {} }, { onprogress: (p) => notices.push(p) });
 
     expect(notices[0]?.message).toBe(
       "Approve the sign-in request on your phone (Microsoft Authenticator or Duo). Waiting for the sign-in to finish…",

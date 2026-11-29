@@ -1,0 +1,13 @@
+{
+  "tools_call_disabled_tool": {
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "MCP error -32602: Tool get_server_info disabled"
+        }
+      ],
+      "isError": true
+    }
+  }
+}

@@ -5,9 +5,8 @@ vi.mock("../../src/server.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/server.js")>();
   return { ...actual, createMcpServer: vi.fn(actual.createMcpServer) };
 });
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createMcpServer } from "../../src/server.js";
 import { D2LApiClient } from "../../src/api/client.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
@@ -95,7 +94,7 @@ describe("sign-in approval prompt over the shared HTTP server", { timeout: 30_00
     const client = new Client({ name: "chat", version: "1" }, { capabilities: declare ? { elicitation: declare } : {} });
     const asked: string[] = [];
     if (answer) {
-      client.setRequestHandler(ElicitRequestSchema, async (request) => {
+      client.setRequestHandler("elicitation/create", async (request) => {
         asked.push(request.params.message);
         return { action: await answer(request.params.message) };
       });

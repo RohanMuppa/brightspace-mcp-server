@@ -6,7 +6,7 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
 import { MarkCourseFilesSavedSchema } from "./schemas.js";
 import { errorResponse, sanitizeError, toolResponse } from "./tool-helpers.js";

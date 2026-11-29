@@ -75,7 +75,7 @@ describe("download_course_files", () => {
   it("sends a progress notification per file when the client gave a progress token", async () => {
     const { call } = await register(toc, { 10: { body: pdf("a") } });
     const sendNotification = vi.fn(async () => {});
-    await call({ courseId: 42, downloadPath: dir }, { _meta: { progressToken: "t1" }, sendNotification });
+    await call({ courseId: 42, downloadPath: dir }, { mcpReq: { _meta: { progressToken: "t1" }, notify: sendNotification } });
     expect(sendNotification).toHaveBeenCalledWith({
       method: "notifications/progress",
       params: { progressToken: "t1", progress: 1, total: 1, message: 'downloaded "Week 1/A.pdf"' },
@@ -85,7 +85,7 @@ describe("download_course_files", () => {
   it("sends no notification without a progress token", async () => {
     const { call } = await register(toc, { 10: { body: pdf("a") } });
     const sendNotification = vi.fn(async () => {});
-    await call({ courseId: 42, downloadPath: dir }, { sendNotification });
+    await call({ courseId: 42, downloadPath: dir }, { mcpReq: { notify: sendNotification } });
     expect(sendNotification).not.toHaveBeenCalled();
   });
 
@@ -94,7 +94,7 @@ describe("download_course_files", () => {
     const { call } = await register(many, Object.fromEntries(Array.from({ length: 5 }, (_, i) => [10 + i, { body: pdf(`f${i}`) }])));
     const controller = new AbortController();
     const sendNotification = vi.fn(async (n: any) => { if (n.params.progress === 2) controller.abort(); });
-    const response = await call({ courseId: 42, downloadPath: dir }, { _meta: { progressToken: 1 }, sendNotification, signal: controller.signal });
+    const response = await call({ courseId: 42, downloadPath: dir }, { mcpReq: { _meta: { progressToken: 1 }, notify: sendNotification, signal: controller.signal } });
     expect(response.content[0].text).toMatch(/2 downloaded.*3 not attempted/);
     expect(response.content[0].text).toMatch(/Cancelled.*call it again/);
   });

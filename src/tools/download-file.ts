@@ -5,8 +5,8 @@
  */
 
 import { flattenDropboxSubmissions, submissionFileUrl } from "../utils/dropbox-submissions.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
 import { DownloadFileSchema } from "./schemas.js";
 import { toolResponse, sanitizeError, errorResponse, withUpdateNotice, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";

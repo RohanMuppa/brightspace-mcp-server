@@ -1,0 +1,72 @@
+{
+  "no_method": {
+    "status": 400,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32700,
+        "message": "Parse error: Invalid JSON-RPC message"
+      },
+      "id": null
+    }
+  },
+  "wrong_version": {
+    "status": 400,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32700,
+        "message": "Parse error: Invalid JSON-RPC message"
+      },
+      "id": null
+    }
+  },
+  "method_not_a_string": {
+    "status": 400,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32700,
+        "message": "Parse error: Invalid JSON-RPC message"
+      },
+      "id": null
+    }
+  },
+  "empty_array": {
+    "status": 202,
+    "body": ""
+  },
+  "a_string": {
+    "status": 400,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32700,
+        "message": "Parse error: Invalid JSON-RPC message"
+      },
+      "id": null
+    }
+  },
+  "a_number": {
+    "status": 400,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32700,
+        "message": "Parse error: Invalid JSON-RPC message"
+      },
+      "id": null
+    }
+  },
+  "null_body": {
+    "status": 400,
+    "body": {
+      "jsonrpc": "2.0",
+      "error": {
+        "code": -32700,
+        "message": "Parse error: Invalid JSON-RPC message"
+      },
+      "id": null
+    }
+  }
+}
