@@ -79,6 +79,36 @@ npx -y brightspace-mcp-server@latest auth
 - An approval in that window completes the original request.
 - Past that window, the call returns the same number-to-enter error.
 
+**Approval prompt (elicitation)**
+
+- When the client declared it can show an elicitation, a sign-in that stops on an approval number opens a prompt in the chat: "Open Microsoft Authenticator and enter 57, then accept this prompt to continue." The call then waits for the approval and answers normally.
+- Code: `signInWithApprovalPrompt` in `src/tools/mfa-prompt.ts`. The prompt itself is built in `src/tools/mfa-relay.ts` (`currentApprovalPrompt`). It is used by the API client's re-auth hook (`src/server.ts`) and by `sign_in` when no window was opened.
+- **Why:** an assistant that had to relay the number and call again left the number in a place the user might not read in time (#498, phase 1 of the MCP elicitation work). Skills and Tasks are not part of this.
+- How it works:
+  - The first `run()` answers with `mfaPending` exactly as before. Only then does the prompt open, and the call joins the sign-in already running with `AuthRunner.joinApproval`.
+  - **Why `joinApproval` and not a second `run()`:** a `run()` made right after an answer is treated as a queued sibling (`SIBLING_GRACE_MS`, `WAVE_MS`) and is answered at once with the same number, which would withdraw the prompt as it opens. `joinApproval` skips those checks, never starts a sign-in (with none running it throws the number it was given), and waits on the background child, or on the other process's lock when the sign-in is relayed.
+  - It waits until the sign-in finishes, the deadline passes, or its `AbortSignal` aborts. A changed number answers at once, as for a retry. While it waits it counts as a caller, so the sign-in is not abandoned under a user who is approving (`ABANDON_MS`). It does not touch what callers were told (`challengeTold`).
+  - The wait finishing first (the user approved on the phone) withdraws the prompt and the call succeeds. Accepting the prompt keeps the call waiting.
+  - Declining or cancelling the prompt, a client error (including a JSON-RPC error answer), no answer, or the deadline answers with the first run's `mfaPending` error. The text and the number in the answer are unchanged. The wait is aborted at that moment, so it holds no caller count and keeps nothing alive.
+  - **One deadline for the whole call:** `PROMPT_BUDGET_MS` (55 seconds, the same as `CALL_BUDGET_MS`) counts from when the tool call began, not from the prompt, and the joined wait is given that deadline. A call that spent 30 seconds reaching the number holds for at most 25 more.
+  - With less than `MIN_PROMPT_MS` (10 seconds) left, no prompt opens and the call answers with the number.
+  - **Why:** clients commonly time a tool call out at 60 seconds.
+  - A `duplicate` answer (a sibling in a parallel batch) never prompts. The call that carries the number does.
+  - The prompt is cancelled when the tool call is cancelled.
+- The prompt is form mode with a schema of no fields. **Why:** MCP forbids sensitive data in form mode, and this server never asks for a password, a passcode or an authenticator key in the chat. `tests/tools/mfa-prompt.test.ts` pins both the schema and the text.
+- Only the client whose call hit the sign-in is asked: the question goes out on that call's own request. The router below is runtime-wide, but a question's id is an unguessable random UUID that appears only on the asking call's stream. A second chat whose call hits the same pending sign-in is told the same number in its own answer (and prompted on its own call), as before (#201).
+- **Through the relay:** the shared runtime builds a new server for every POST, which never sees the client's `initialize`, and the client's answer arrives as a POST of its own. Two things make that work:
+  - The relay (`src/runtime-relay.ts`) reads `capabilities.elicitation` from the client's `initialize` and sends it on every request in the `x-brightspace-client-elicitation` header (`CLIENT_ELICITATION_HEADER`, `src/shared-runtime.ts`). Without it the runtime cannot tell what the client can show.
+  - `ServerRequestRouter` (`src/utils/server-request-router.ts`) renumbers each question the server asks to a random id and hands the answer back to the call that asked.
+    - **Why:** every per-request server numbers its questions from 0, so two chats prompting at once would otherwise both wait for "0".
+    - An answer carrying such an id (`bs-` and a UUID) always gets a 202 from `src/http-server.ts` and never a server of its own, whether or not anything still waits for it.
+    - A withdrawn question is forgotten at once.
+- A client that connects to `http` directly, with no relay, sends no header and gets today's behaviour, unless it adds the header itself.
+- Not used, and why:
+  - URL mode. There is no page the user has to open to finish a sign-in: a window opens on the user's own screen, which is not a URL. If the sign-in ever serves one, add it with the same fallback rules.
+  - Prompting while a window is open: the window shows the number.
+- Not verified live: a prompt in Claude Code or another real client. The tests use the SDK's client and a fake sign-in.
+
 **Still starting**
 
 - No call waits more than 55 seconds, even before a challenge appears.

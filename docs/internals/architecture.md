@@ -117,6 +117,8 @@ What each tool takes and returns is in [docs/reference/tools.md](../reference/to
 | `src/tools/get-*.ts`, `src/tools/search-course.ts`, `src/tools/sign-in.ts`, `src/tools/sign-out.ts` | One file per tool |
 | `src/tools/tool-helpers.ts` | Shared helpers, and the text a tool answers with when sign-in is pending or failed |
 | `src/tools/mfa-relay.ts` | Sends an MFA challenge to the client as a progress notification while the call is still running |
+| `src/tools/mfa-prompt.ts` | When the client can show an elicitation, asks it in the chat to approve the sign-in, instead of sending the user away with "call again" |
+| `src/utils/server-request-router.ts` | Hands a client's answer to a question the shared HTTP server asked it back to the call that asked |
 | `src/tools/resolve-courses.ts` | Which courses a call covers, and their names |
 | `src/tools/download-file.ts` | Binary download and file-type detection; `openContentTopic` is the topic download the course sync reuses |
 | `src/tools/download-course-files.ts` | The `download_course_files` tool, a thin wrapper over `src/sync/course-sync.ts` |

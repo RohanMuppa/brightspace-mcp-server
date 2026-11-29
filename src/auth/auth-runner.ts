@@ -606,6 +606,44 @@ export class AuthRunner {
   }
 
   /**
+   * Keep waiting, for a caller that was just answered with `first` (an
+   * mfaPending), on the sign-in that is already running: the one the user is
+   * approving right now. Used by the in-chat approval prompt (see
+   * signInWithApprovalPrompt), which holds the call open instead of sending
+   * the user away with "call again".
+   *
+   * Unlike run(), this is not a retry. It skips the sibling and wave checks,
+   * which would answer a call made this soon after `first` with the same
+   * number at once (SIBLING_GRACE_MS), and it never starts a sign-in: with
+   * nothing running to wait on it throws `first`. It waits until the sign-in
+   * finishes (true), `deadline` (epoch ms) passes, or `signal` aborts. In the
+   * last two cases, and when the number changes, it throws the latest
+   * mfaPending, as a retry would.
+   *
+   * While it waits it counts as a caller, so the sign-in is not abandoned
+   * under a user who is approving (ABANDON_MS); the moment it stops, it does
+   * not. It does not touch the record of what callers were told.
+   */
+  async joinApproval(first: AuthProcessError, options: { deadline: number; signal?: AbortSignal }): Promise<boolean> {
+    const { deadline, signal } = options;
+    const windowMs = deadline - Date.now();
+    if (first.kind !== "mfaPending" || windowMs <= 0 || signal?.aborted) throw first;
+    this.waiting += 1;
+    try {
+      if (first.relayed) {
+        if (!this.sessionDir) throw first;
+        return await this.awaitRelayedOwner(first, windowMs, signal);
+      }
+      const childDone = this.childDone;
+      if (!childDone || this.relayProbe) throw first;
+      return await this.awaitBackgroundChild(childDone, windowMs, relayKey(first.kind, first.numberMatch), signal);
+    } finally {
+      this.waiting -= 1;
+      this.lastAttendedAt = Date.now();
+    }
+  }
+
+  /**
    * The answer for a call queued right behind one that was just answered
    * with this process's pending challenge
    * (see SIBLING_GRACE_MS), or null when this call should run normally.
@@ -744,7 +782,7 @@ export class AuthRunner {
    * a login that just succeeded. When the window ends with the lock still
    * held, the caller gets the latest challenge the owner showed.
    */
-  private async awaitRelayedOwner(error: AuthProcessError, windowMs: number): Promise<boolean> {
+  private async awaitRelayedOwner(error: AuthProcessError, windowMs: number, signal?: AbortSignal): Promise<boolean> {
     const lockPath = authLockPath(this.sessionDir as string);
     const deadline = Date.now() + windowMs;
     type Seen = { phase: "starting" } | { phase: "automatic" } | { phase: "approval"; numberMatch?: string };
@@ -775,10 +813,16 @@ export class AuthRunner {
         latest = next;
       }
       const remaining = deadline - Date.now();
-      if (remaining <= 0) break;
+      if (remaining <= 0 || signal?.aborted) break;
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, Math.min(RELAY_POLL_MS, remaining));
+        const timer = setTimeout(done, Math.min(RELAY_POLL_MS, remaining));
         timer.unref?.();
+        function done() {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", done);
+          resolve();
+        }
+        signal?.addEventListener("abort", done, { once: true });
       });
     }
     if (latest.phase === "starting") throw new AuthProcessError("inProgress", STILL_SIGNING_IN, undefined, false, true);
@@ -861,9 +905,10 @@ export class AuthRunner {
    * arrives during the wait (issue #229): the user is looking at a number
    * that no longer works.
    */
-  private awaitBackgroundChild(childDone: Promise<boolean>, graceMs: number, toldKey: string | null): Promise<boolean> {
+  private awaitBackgroundChild(childDone: Promise<boolean>, graceMs: number, toldKey: string | null, signal?: AbortSignal): Promise<boolean> {
     const challenge = this.pendingChallenge;
-    return new Promise<boolean>((resolve, reject) => {
+    let abortListener: (() => void) | undefined;
+    const wait = new Promise<boolean>((resolve, reject) => {
       let settled = false;
       const watchNumber = () => {
         const pending = this.pendingChallenge;
@@ -890,6 +935,18 @@ export class AuthRunner {
         reject(new AuthProcessError(...mfaPendingFailure(numberMatch), numberMatch));
       }, graceMs);
       graceTimer.unref?.();
+      // The caller stopped waiting (see joinApproval): leave without a
+      // verdict on the sign-in, which carries on for whoever else is waiting.
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(graceTimer);
+        this.challengeWatchers.delete(watchNumber);
+        const numberMatch = this.pendingChallenge?.numberMatch ?? challenge?.numberMatch;
+        reject(new AuthProcessError(...mfaPendingFailure(numberMatch), numberMatch));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      abortListener = onAbort;
       this.challengeWatchers.add(watchNumber);
       watchNumber();
       childDone.then(
@@ -909,6 +966,7 @@ export class AuthRunner {
         },
       );
     });
+    return wait.finally(() => { if (abortListener) signal?.removeEventListener("abort", abortListener); });
   }
 
   /**

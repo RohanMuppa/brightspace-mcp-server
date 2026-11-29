@@ -34,7 +34,7 @@ You run **one** copy and point every chat at it by URL. It uses the same saved p
 Things that change:
 
 - **Settings go to the server, not to Codex.** A URL entry has no process to pass an `env` table to, so set `D2L_*` values in the terminal that runs `http`, in a `.env` file in the directory you start it from, or through `setup`.
-- **Sign-in messages appear in the server's terminal.** The number to approve still comes back in the chat's answer.
+- **Sign-in messages appear in the server's terminal.** The number to approve still comes back in the chat's answer. The in-chat approval box (see [Signing in](sign-in.md#when-mfa-is-asked)) needs the relay, which the automatic server has and a client pointed at the URL does not, so a URL client always gets the number in the answer.
 - **Stopping:** press Ctrl+C. Questions already running finish first; press Ctrl+C again to stop at once.
 - **Updating:** restart the server, not Codex. Stop it, then start the same `http` command again with the same `D2L_HTTP_TOKEN`, port and settings. From a source checkout, run `npm run update` first.
 

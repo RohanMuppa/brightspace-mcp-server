@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.4.0 (2026-11-28)
+
+- feat: in AI apps that can show a question mid-answer (MCP elicitation), a sign-in that needs your Microsoft Authenticator approval now shows the number in the chat and waits, so you approve it and the answer arrives without a second question. If you decline, or the app can't show it, you get the number in the answer as before (#498).
+
 ## 5.3.9 (2026-11-28)
 
 - fix: `get_available_groups` for all courses now says when your course settings (`D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES`, `D2L_EXCLUDE_COURSES`) hid some of your courses, and which ones, in a new `hiddenCourseIds` field and the note, so your AI no longer reports a hidden course as having no open group sign-ups (#499).

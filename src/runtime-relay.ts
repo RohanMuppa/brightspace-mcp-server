@@ -13,7 +13,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 // Types only: the SDK's runtime schemas cost every chat's relay about 16 MB,
 // and the runtime validates every message itself.
 import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/sdk/types.js";
-import { readRuntimeAddress, type RuntimeAddress } from "./shared-runtime.js";
+import { CLIENT_ELICITATION_HEADER, readRuntimeAddress, type RuntimeAddress } from "./shared-runtime.js";
 import { log } from "./utils/logger.js";
 import { startupPhase } from "./utils/startup-phase.js";
 
@@ -72,6 +72,12 @@ export async function relaySharedRuntime(
   const inProgress = new Map<RequestId, AbortController>();
   let current: RuntimeAddress | undefined;
   let locating: Promise<RuntimeAddress> | undefined;
+  /**
+   * What this client said it can show, from its initialize. The runtime builds
+   * a new server for every request and none of them sees the initialize, so
+   * the relay repeats it on each request it forwards.
+   */
+  let elicitation: string | undefined;
 
   /** The address to use, after `failed` (if given) did not answer. */
   const locate = (failed?: RuntimeAddress): Promise<RuntimeAddress> => {
@@ -111,6 +117,7 @@ export async function relaySharedRuntime(
       const target = (message.params as { requestId?: RequestId } | undefined)?.requestId;
       if (target !== undefined) inProgress.get(target)?.abort();
     }
+    if ("method" in message && message.method === "initialize") elicitation = declaredElicitation(message.params);
     const cancelled = new AbortController();
     if (id !== undefined) inProgress.set(id, cancelled);
     const signal = AbortSignal.any([disconnected.signal, cancelled.signal]);
@@ -124,7 +131,7 @@ export async function relaySharedRuntime(
       for (let attempt = 1; ; attempt += 1) {
         const address = await locate(failed);
         try {
-          await post(address, message, signal, reply);
+          await post(address, message, signal, reply, elicitation);
           if (id !== undefined && !answered) throw new Error("the runtime ended the call without answering it");
           return;
         } catch (error) {
@@ -149,6 +156,20 @@ export async function relaySharedRuntime(
   await transport.start();
 }
 
+/**
+ * The `elicitation` capability from an initialize request's params, as the
+ * header value: which of `form` and `url` the client declared, as JSON.
+ * An empty `elicitation` object declares form mode (MCP's rule), so it is
+ * sent as `{"form":{}}`. Undefined when the client declared none.
+ */
+function declaredElicitation(params: unknown): string | undefined {
+  const declared = (params as { capabilities?: { elicitation?: unknown } } | undefined)?.capabilities?.elicitation;
+  if (declared === null || typeof declared !== "object" || Array.isArray(declared)) return undefined;
+  const modes = declared as { form?: unknown; url?: unknown };
+  const form = modes.form !== undefined || modes.url === undefined;
+  return JSON.stringify({ ...(form ? { form: {} } : {}), ...(modes.url !== undefined ? { url: {} } : {}) });
+}
+
 function failure(id: RequestId, error: unknown): JSONRPCMessage {
   const reason = error instanceof Error ? error.message : String(error);
   return {
@@ -169,6 +190,7 @@ async function post(
   message: JSONRPCMessage,
   signal: AbortSignal,
   reply: (message: JSONRPCMessage) => void,
+  elicitation?: string,
 ): Promise<void> {
   let response: Response;
   try {
@@ -178,6 +200,7 @@ async function post(
         Authorization: `Bearer ${address.token}`,
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
+        ...(elicitation ? { [CLIENT_ELICITATION_HEADER]: elicitation } : {}),
       },
       body: JSON.stringify(message),
       signal,

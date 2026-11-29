@@ -1,0 +1,175 @@
+/**
+ * Brightspace MCP Server
+ * Copyright (c) 2026 Rohan Muppa. All rights reserved.
+ * Licensed under MIT — see LICENSE file for details.
+ */
+
+import type { ClientCapabilities } from "@modelcontextprotocol/sdk/types.js";
+import { AuthProcessError } from "../auth/auth-runner.js";
+import { log } from "../utils/logger.js";
+
+/** A way to ask the user, in the chat, to approve a sign-in on their phone. */
+export interface ApprovalPrompt {
+  /** When the tool call that may need it began (epoch ms): the budget counts from here. */
+  startedAt: number;
+  /**
+   * Resolves true only when the user accepted the prompt. A prompt that is
+   * declined, cancelled, aborted or fails resolves false (or rejects, which
+   * callers treat the same).
+   */
+  ask(numberMatch: string | undefined, signal: AbortSignal): Promise<boolean>;
+}
+
+/**
+ * Keeps waiting on the sign-in that is already running, never starting one
+ * (AuthRunner.joinApproval). Resolves true when it finishes; rejects when the
+ * deadline passes, the signal aborts, or it fails.
+ */
+export type JoinSignIn = (first: AuthProcessError, options: { deadline: number; signal: AbortSignal }) => Promise<boolean>;
+
+/**
+ * The longest one tool call is held open, counted from when the call began,
+ * prompt or not. Equal to AuthRunner's CALL_BUDGET_MS: clients commonly time
+ * a tool call out at 60 seconds, and a call that prompts is never held longer
+ * than one that does not.
+ */
+export const PROMPT_BUDGET_MS = 55_000;
+
+/**
+ * Below this much of the budget left, the prompt is not worth opening: the
+ * user could not read it, approve and accept in time. The call is answered
+ * with the number, as without a prompt.
+ */
+export const MIN_PROMPT_MS = 10_000;
+
+/** The prompt text. The number is 1-3 digits, parsed by AuthRunner from a strict marker. */
+export function approvalMessage(numberMatch: string | undefined): string {
+  const step = numberMatch
+    ? `Open Microsoft Authenticator and enter ${numberMatch}`
+    : "Approve the sign-in request on your phone (Microsoft Authenticator or Duo)";
+  return `${step}, then accept this prompt to continue.`;
+}
+
+/**
+ * The schema of the prompt: no fields at all. MCP forbids collecting
+ * sensitive data in form mode, and this server never asks for a password,
+ * authenticator key or code this way (tests/tools/mfa-prompt.test.ts pins it).
+ */
+export const APPROVAL_SCHEMA = { type: "object" as const, properties: {} };
+
+/**
+ * Whether a client can show a form-mode elicitation. An empty `elicitation`
+ * object means form mode (a client that supports only URL mode says
+ * `{ url: {} }`).
+ */
+export function supportsFormElicitation(capabilities: ClientCapabilities | undefined): boolean {
+  const elicitation = capabilities?.elicitation;
+  if (!elicitation || typeof elicitation !== "object") return false;
+  return elicitation.form !== undefined || elicitation.url === undefined;
+}
+
+/**
+ * The `elicitation` capability from a relay's header, cut down to the two
+ * keys that matter, or undefined for anything else. The header comes from a
+ * local process holding the bearer token, but is still parsed defensively.
+ */
+export function parseElicitationHeader(value: string | string[] | undefined): ClientCapabilities | undefined {
+  if (typeof value !== "string" || value.length > 200) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    const declared = parsed as Record<string, unknown>;
+    const elicitation: NonNullable<ClientCapabilities["elicitation"]> = {};
+    if (declared.form !== undefined) elicitation.form = {};
+    if (declared.url !== undefined) elicitation.url = {};
+    return { elicitation };
+  } catch {
+    return undefined;
+  }
+}
+
+type Outcome =
+  | { from: "retry"; error?: unknown }
+  | { from: "prompt"; accepted: boolean }
+  | { from: "budget" };
+
+/**
+ * Run a sign-in, and when it stops on an approval number and the calling
+ * client can show a prompt, show it instead of sending the user away with
+ * "call again".
+ *
+ * `run` is the sign-in (AuthRunner.run). The first run answers within
+ * seconds of the challenge appearing, as it always has. Only then does the
+ * prompt open, and `join` (AuthRunner.joinApproval) waits on that same
+ * background sign-in. It never starts a new one, and it skips the sibling
+ * answer a second `run()` would get inside SIBLING_GRACE_MS. The call then
+ * ends one of four ways:
+ *
+ * - The sign-in finishes (the user approved, whether or not they touched
+ *   the prompt): the prompt is withdrawn and the call succeeds.
+ * - The user accepts the prompt: the call keeps waiting on the join.
+ * - The user declines or cancels, the prompt fails, or the client never
+ *   answers it: the call is answered with the first run's error, the one
+ *   that carries the number, exactly as it would be with no prompt.
+ * - The deadline passes: same as above.
+ *
+ * There is one deadline, PROMPT_BUDGET_MS from the start of the tool call,
+ * shared by the prompt and the join, so a call is never held longer than
+ * one that does not prompt. With less than MIN_PROMPT_MS left no prompt
+ * opens. Returning aborts the join, and nothing here rejects unhandled.
+ */
+export async function signInWithApprovalPrompt(
+  run: () => Promise<boolean>,
+  prompt: ApprovalPrompt | undefined,
+  join: JoinSignIn | undefined,
+): Promise<boolean> {
+  try {
+    return await run();
+  } catch (error) {
+    // `duplicate` answers are the short "already told" ones to calls in the
+    // same batch: the call that carries the number is prompting already.
+    if (!prompt || !join || !(error instanceof AuthProcessError) || error.kind !== "mfaPending" || error.duplicate) throw error;
+    const deadline = prompt.startedAt + PROMPT_BUDGET_MS;
+    if (deadline - Date.now() < MIN_PROMPT_MS) throw error;
+    return awaitApproval(error, prompt, join, deadline);
+  }
+}
+
+async function awaitApproval(first: AuthProcessError, prompt: ApprovalPrompt, join: JoinSignIn, deadline: number): Promise<boolean> {
+  const withdrawn = new AbortController();
+  let budgetTimer: ReturnType<typeof setTimeout> | undefined;
+  const budget = new Promise<Outcome>((resolve) => {
+    budgetTimer = setTimeout(() => resolve({ from: "budget" }), Math.max(0, deadline - Date.now()));
+  });
+  const retry: Promise<Outcome> = joined(join, first, deadline, withdrawn.signal).then(
+    (): Outcome => ({ from: "retry" }),
+    (error: unknown): Outcome => ({ from: "retry", error: error ?? new Error("sign-in failed") }),
+  );
+  let asked: Promise<Outcome>;
+  try {
+    asked = prompt.ask(first.numberMatch, withdrawn.signal).then(
+      (accepted): Outcome => ({ from: "prompt", accepted }),
+      (): Outcome => ({ from: "prompt", accepted: false }),
+    );
+  } catch {
+    asked = Promise.resolve<Outcome>({ from: "prompt", accepted: false });
+  }
+  try {
+    let outcome = await Promise.race([retry, asked, budget]);
+    if (outcome.from === "prompt" && outcome.accepted) outcome = await Promise.race([retry, budget]);
+    if (outcome.from === "retry") {
+      if (outcome.error !== undefined) throw outcome.error;
+      return true;
+    }
+    log("INFO", "The sign-in approval prompt was not accepted; answering with the number in the chat");
+    throw first;
+  } finally {
+    clearTimeout(budgetTimer);
+    withdrawn.abort();
+  }
+}
+
+/** `join`, with a synchronous throw turned into a rejection. */
+async function joined(join: JoinSignIn, first: AuthProcessError, deadline: number, signal: AbortSignal): Promise<boolean> {
+  return join(first, { deadline, signal });
+}
