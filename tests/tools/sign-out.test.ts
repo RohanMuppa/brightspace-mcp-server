@@ -2,14 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { acquireProcessLock } from "../../src/auth/auth-lock.js";
 import { authLockPath } from "../../src/auth/mfa-challenge.js";
 import { clearSavedSession, RemoveError } from "../../src/auth/logout.js";
 import { registerSignOut } from "../../src/tools/sign-out.js";
-import { acceptOmittedArguments } from "../../src/tools/omitted-arguments.js";
 import type { AppConfig } from "../../src/types/index.js";
 
 /**
@@ -56,7 +55,6 @@ type StopElsewhere = Parameters<typeof registerSignOut>[6];
 
 async function connect(appConfig: AppConfig, clear?: Clear, authRunner?: Runner, stopElsewhere?: StopElsewhere) {
   const server = new McpServer({ name: "sign-out-test", version: "1" });
-  acceptOmittedArguments(server); // as src/index.ts does: this test calls sign_out without an arguments field
   registerSignOut(server, appConfig, { clearCache } as any, { forgetSession }, authRunner, clear, stopElsewhere);
   const client = new Client({ name: "sign-out-test", version: "1" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

@@ -5,8 +5,8 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { createRuntime, type ServerRuntime } from "../../src/server.js";
 import { D2LApiClient } from "../../src/api/client.js";
 import { currentMfaAnnouncer } from "../../src/tools/mfa-relay.js";
@@ -293,8 +293,8 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
     const [asking, other] = await Promise.all([chat(), chat()]);
     const seen: Record<string, string[]> = { asking: [], other: [] };
     const calls = Promise.all([
-      asking.callTool({ name: "get_my_courses", arguments: {} }, undefined, { onprogress: (p) => seen.asking.push(p.message ?? "") }),
-      other.callTool({ name: "get_server_info", arguments: {} }, undefined, { onprogress: (p) => seen.other.push(p.message ?? "") }),
+      asking.callTool({ name: "get_my_courses", arguments: {} }, { onprogress: (p) => seen.asking.push(p.message ?? "") }),
+      other.callTool({ name: "get_server_info", arguments: {} }, { onprogress: (p) => seen.other.push(p.message ?? "") }),
     ]);
     try {
       // The call is still open, waiting on the approval, when the notice arrives.

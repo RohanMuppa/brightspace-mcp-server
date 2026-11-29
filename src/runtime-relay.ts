@@ -9,10 +9,10 @@ import { createInterface } from "node:readline";
 import { closeSync, mkdirSync, openSync, readFileSync, statSync, truncateSync } from "node:fs";
 import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { Transport } from "@modelcontextprotocol/server";
 // Types only: the SDK's runtime schemas cost every chat's relay about 16 MB,
 // and the runtime validates every message itself.
-import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/server";
 import { CLIENT_ELICITATION_HEADER, readRuntimeAddress, type RuntimeAddress } from "./shared-runtime.js";
 import { log } from "./utils/logger.js";
 import { startupPhase } from "./utils/startup-phase.js";

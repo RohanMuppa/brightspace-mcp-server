@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
+
 import { D2LApiClient } from "../../src/api/client.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
 import { runtimeDirectory, serveSharedRuntime, type SharedRuntime } from "../../src/shared-runtime.js";
@@ -95,7 +95,7 @@ describe("sign-in approval prompt through the relay", { timeout: 30_000 }, () =>
     const client = new Client({ name: "chat", version: "1" }, { capabilities });
     const asked: string[] = [];
     if (action) {
-      client.setRequestHandler(ElicitRequestSchema, async (request) => {
+      client.setRequestHandler("elicitation/create", async (request) => {
         asked.push(request.params.message);
         // "error": the client answers the question with a JSON-RPC error.
         if (action === "error") throw new Error("no dialog available");

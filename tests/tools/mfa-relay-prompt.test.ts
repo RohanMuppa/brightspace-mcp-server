@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
+
 import { currentApprovalPrompt, relayMfaChallenges, type RelayMfaOptions } from "../../src/tools/mfa-relay.js";
 
 type Action = "accept" | "decline" | "cancel";
@@ -36,7 +36,7 @@ describe("the approval prompt on a tool call", () => {
     client = new Client({ name: "test-client", version: "0.0.0" }, { capabilities: declare ? { elicitation: declare } : {} });
     const asked: Ask[] = [];
     if (declare) {
-      client.setRequestHandler(ElicitRequestSchema, async (request) => {
+      client.setRequestHandler("elicitation/create", async (request) => {
         asked.push(request.params as Ask);
         return answer(request.params as Ask);
       });

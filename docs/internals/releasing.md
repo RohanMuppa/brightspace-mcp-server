@@ -69,6 +69,14 @@ To confirm a release:
 
 **Why:** two PRs merged back to back on 2026-11-09 (#413 and #422) ran their publish jobs at the same time. The run for the older commit finished last and left npm's `latest` one version behind what had been published. Serialized publishing and the newer-only rule came from that (#425).
 
+## The MCP SDK is pinned
+
+`@modelcontextprotocol/server` and `@modelcontextprotocol/node` are pinned to exact versions in `package.json`, with no `^`.
+
+- **Bump them deliberately,** in a PR of their own, with `tests/contract/` as the gate. Never let a range pick a new version.
+- **Why:** `src/tools/legacy-wire.ts` depends on the SDK's exact error texts and on `_requestHandlers`, and the package ships no lockfile, so a range would take a new version on the next install. A bump must leave every snapshot in `tests/contract/__snapshots__/` unchanged.
+- **Also check** that `tests/http/older-protocols-only.test.ts` still passes: a newer SDK must not start serving protocol 2026-07-28 by itself.
+
 ## A release that is stuck
 
 A stuck release is a failed `publish` job, with `npm view brightspace-mcp-server dist-tags` showing `latest` on the previous version and `staged` on the new one. Users are unaffected: they still get the previous version. There is no GitHub release and no MCP Registry entry for the new version yet. The job's error says which of these happened and prints the command to promote by hand.

@@ -15,7 +15,7 @@
 // rubric attached to a folder, with no per-student outcome — matching the
 // shape get_dropbox_folders already surfaces rubric names from.
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetRubricsForObjectSchema } from "./schemas.js";
 import { toolResponse, toolResponseWithNotice, sanitizeError, errorResponse } from "./tool-helpers.js";

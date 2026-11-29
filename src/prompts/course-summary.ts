@@ -4,7 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 /**
@@ -21,13 +21,13 @@ export function registerCourseSummaryPrompt(server: McpServer): void {
       title: "Course Summary",
       description:
         "A one-course rollup: syllabus, content outline, assignments, and current grades.",
-      argsSchema: {
+      argsSchema: z.object({
         courseId: z.coerce
           .number()
           .int()
           .positive()
           .describe("Course ID to summarize."),
-      },
+      }),
     },
     async (args) => ({
       messages: [

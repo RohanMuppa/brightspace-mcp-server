@@ -5,7 +5,7 @@
  */
 
 import { localTimezone } from "../utils/timezone.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import type { AppConfig } from "../types/index.js";
 import type { D2LApiClient } from "../api/client.js";
 import { readMicrosoftSession } from "../auth/microsoft-session.js";

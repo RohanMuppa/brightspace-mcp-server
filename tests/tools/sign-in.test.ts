@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { registerSignIn } from "../../src/tools/sign-in.js";
 import { AuthProcessError, type AuthFailureKind } from "../../src/auth/auth-runner.js";
 import { authPendingNotice } from "../../src/tools/tool-helpers.js";
-import { acceptOmittedArguments } from "../../src/tools/omitted-arguments.js";
 import type { AppConfig } from "../../src/types/index.js";
 
 /**
@@ -44,7 +43,6 @@ const runner = () => ({ run, busy, requestVisibleBrowser }) as any;
 
 async function connect(appConfig: AppConfig, authRunner: any = runner()) {
   const server = new McpServer({ name: "sign-in-test", version: "1" });
-  acceptOmittedArguments(server);
   registerSignIn(server, appConfig, { getToken, isValid } as any, authRunner);
   const client = new Client({ name: "sign-in-test", version: "1" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -267,7 +265,6 @@ describe("sign_in when this server cannot sign in", () => {
     // Registered with no runner at all, as server.ts does when the server
     // authenticates from a pasted credential.
     const server = new McpServer({ name: "sign-in-test", version: "1" });
-    acceptOmittedArguments(server);
     registerSignIn(server, config(), { getToken, isValid } as any);
     const client = new Client({ name: "sign-in-test", version: "1" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

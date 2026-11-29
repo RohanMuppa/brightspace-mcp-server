@@ -9,7 +9,7 @@
 // conventions and courseId naming.
 
 import { flattenDropboxSubmissions } from "../utils/dropbox-submissions.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
 import { GetDropboxUserSubmissionsSchema } from "./schemas.js";
 import { toolResponse, sanitizeError, errorResponse, throwIfCredentialRejected } from "./tool-helpers.js";

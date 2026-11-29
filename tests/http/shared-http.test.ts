@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "node:http";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { createMcpServer, createRuntime, type ServerRuntime } from "../../src/server.js";
 import { MAX_BODY_BYTES, resolveHttpPort, resolveHttpToken, startHttpServer, type RunningHttpServer } from "../../src/http-server.js";
 import { D2LApiClient } from "../../src/api/client.js";
@@ -178,9 +178,9 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
 
     const seen: Record<string, string[]> = { first: [], second: [], quiet: [] };
     const [one, two, three] = await Promise.all([
-      first.callTool({ name: "get_my_courses", arguments: {} }, undefined, { onprogress: (p) => seen.first.push(p.message ?? "") }),
-      second.callTool({ name: "get_my_courses", arguments: { activeOnly: false } }, undefined, { onprogress: (p) => seen.second.push(p.message ?? "") }),
-      quiet.callTool({ name: "get_server_info", arguments: {} }, undefined, { onprogress: (p) => seen.quiet.push(p.message ?? "") }),
+      first.callTool({ name: "get_my_courses", arguments: {} }, { onprogress: (p) => seen.first.push(p.message ?? "") }),
+      second.callTool({ name: "get_my_courses", arguments: { activeOnly: false } }, { onprogress: (p) => seen.second.push(p.message ?? "") }),
+      quiet.callTool({ name: "get_server_info", arguments: {} }, { onprogress: (p) => seen.quiet.push(p.message ?? "") }),
     ]);
 
     expect(one.isError).toBe(true);

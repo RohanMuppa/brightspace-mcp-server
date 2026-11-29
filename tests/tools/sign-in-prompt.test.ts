@@ -1,12 +1,11 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
+
 import { registerSignIn } from "../../src/tools/sign-in.js";
 import { relayMfaChallenges } from "../../src/tools/mfa-relay.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
-import { acceptOmittedArguments } from "../../src/tools/omitted-arguments.js";
 import type { AppConfig } from "../../src/types/index.js";
 
 /**
@@ -36,7 +35,6 @@ describe("sign_in with an approval prompt", () => {
     // Declining does not approve anything: the sign-in is still waiting on the phone.
     const joinApproval = vi.fn(() => (options.phoneApproved === false ? new Promise<boolean>(() => {}) : Promise.resolve(true)));
     const server = new McpServer({ name: "t", version: "1" });
-    acceptOmittedArguments(server);
     relayMfaChallenges(server);
     registerSignIn(
       server,
@@ -47,7 +45,7 @@ describe("sign_in with an approval prompt", () => {
     client = new Client({ name: "t", version: "1" }, { capabilities: options.capabilities });
     const asked: string[] = [];
     if (options.capabilities.elicitation) {
-      client.setRequestHandler(ElicitRequestSchema, async (request) => {
+      client.setRequestHandler("elicitation/create", async (request) => {
         asked.push(request.params.message);
         return { action: options.action };
       });

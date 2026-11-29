@@ -5,8 +5,8 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ElicitResultSchema, type ClientCapabilities } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import type { ClientCapabilities } from "@modelcontextprotocol/server";
 import { APPROVAL_SCHEMA, approvalMessage, supportsFormElicitation, type ApprovalPrompt } from "./mfa-prompt.js";
 
 /** Tells the user, mid-call, which MFA challenge to complete. */
@@ -67,20 +67,20 @@ export function relayMfaChallenges(server: McpServer, options: RelayMfaOptions =
   const register = server.registerTool.bind(server);
   server.registerTool = ((name: string, config: unknown, callback: (...args: any[]) => unknown) =>
     register(name, config as never, ((...args: any[]) => {
-      // The request context is always the handler's last argument.
-      const extra = args[args.length - 1];
-      const progressToken = extra?._meta?.progressToken;
+      // The request context (SDK v2's `ctx`) is always the handler's last argument.
+      const ctx = args[args.length - 1];
+      const progressToken = ctx?.mcpReq?._meta?.progressToken;
       let progress = 0;
       const announce: MfaAnnouncer | undefined = progressToken === undefined
         ? undefined
         : (numberMatch) => {
             progress += 1;
-            void extra.sendNotification({
+            void ctx.mcpReq.notify({
               method: "notifications/progress",
               params: { progressToken, progress, message: challengeNotice(numberMatch) },
             }).catch(() => {});
           };
-      const prompt = approvalPromptFor(server, options, extra, Date.now());
+      const prompt = approvalPromptFor(server, options, ctx, Date.now());
       return prompts.run(prompt, () => announcers.run(announce, () => callback(...args)));
     }) as never)) as typeof server.registerTool;
 }
@@ -93,19 +93,20 @@ export function relayMfaChallenges(server: McpServer, options: RelayMfaOptions =
  * made the call and no other, and it is withdrawn when the call is cancelled.
  * The SDK's elicitInput is not used: it checks capabilities this server may
  * not have (see RelayMfaOptions), and the capability test is made here.
+ * `ctx.mcpReq.send` skips that check and is tied to this call's request, so
+ * the question goes out on this call's own stream.
  */
-function approvalPromptFor(server: McpServer, options: RelayMfaOptions, extra: any, startedAt: number): ApprovalPrompt | undefined {
+function approvalPromptFor(server: McpServer, options: RelayMfaOptions, ctx: any, startedAt: number): ApprovalPrompt | undefined {
   const capabilities = options.clientCapabilities ?? server.server.getClientCapabilities();
   if (!supportsFormElicitation(capabilities)) return undefined;
   const ask: ApprovalPrompt["ask"] = async (numberMatch, withdrawn) => {
-    const signal: AbortSignal = extra?.signal ? AbortSignal.any([withdrawn, extra.signal]) : withdrawn;
-    const answer = await server.server.request(
+    const signal: AbortSignal = ctx?.mcpReq?.signal ? AbortSignal.any([withdrawn, ctx.mcpReq.signal]) : withdrawn;
+    const answer = await ctx.mcpReq.send(
       {
         method: "elicitation/create",
         params: { mode: "form", message: approvalMessage(numberMatch), requestedSchema: APPROVAL_SCHEMA },
       },
-      ElicitResultSchema,
-      { signal, relatedRequestId: extra?.requestId },
+      { signal },
     );
     return answer.action === "accept";
   };

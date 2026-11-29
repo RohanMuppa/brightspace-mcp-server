@@ -4,7 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
 import { DownloadCourseFilesSchema } from "./schemas.js";
 import { errorResponse, sanitizeError, withUpdateNotice, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";
@@ -33,7 +33,7 @@ export function registerDownloadCourseFiles(server: McpServer, apiClient: D2LApi
         "This tool saves in a folder layout that mirrors the modules; if the student keeps their own layout (they saved with download_file and customFilename), do not use it to pull what is new. " + FIND_NEW_FILES_GUIDANCE,
       inputSchema: DownloadCourseFilesSchema,
     },
-    async (args: any, extra?: any) => {
+    async (args: any, ctx?: any) => {
       try {
         log("DEBUG", "download_course_files tool called", { args });
         const { courseId, downloadPath, existing, moduleId, dryRun, maxFiles, maxMinutes, maxTotalMB, everything, ...include } = DownloadCourseFilesSchema.parse(args);
@@ -62,7 +62,7 @@ export function registerDownloadCourseFiles(server: McpServer, apiClient: D2LApi
         try {
           // A client that sent a progress token sees each file as it is handled, and a
           // client that cancels the call (or a deadline) ends the run cleanly.
-          const progressToken = extra?._meta?.progressToken;
+          const progressToken = ctx?.mcpReq?._meta?.progressToken;
           result = await syncCourse(apiClient, {
             courseId,
             destination: downloadPath,
@@ -75,11 +75,11 @@ export function registerDownloadCourseFiles(server: McpServer, apiClient: D2LApi
             maxFiles,
             maxTotalBytes: maxTotalMB * 1024 * 1024,
             deadlineMs: maxMinutes * 60_000,
-            signal: extra?.signal,
-            onProgress: progressToken === undefined || typeof extra?.sendNotification !== "function"
+            signal: ctx?.mcpReq?.signal,
+            onProgress: progressToken === undefined || typeof ctx?.mcpReq?.notify !== "function"
               ? undefined
               : (event) => {
-                  void extra.sendNotification({
+                  void ctx.mcpReq.notify({
                     method: "notifications/progress",
                     params: {
                       progressToken,

@@ -3,6 +3,7 @@ import { PurdueSSOFlow } from "../../src/auth/purdue-sso.js";
 import { MfaApprovalError, UnsupportedAuthenticationError } from "../../src/auth/sso-flow.js";
 import { AUTH_COMMAND } from "../../src/utils/commands.js";
 import { BrowserAuthError } from "../../src/utils/errors.js";
+import { setLogLevel } from "../../src/utils/logger.js";
 
 const BASE_URL = "https://purdue.brightspace.com";
 const SIGN_SELECTOR = "#idRichContext_DisplaySign";
@@ -58,11 +59,13 @@ const APPROVAL_SIGN_SELECTOR = "#idRemoteNGC_DisplaySign";
 const PASSWORD_SWITCH = "#idA_PWD_SwitchToPassword";
 const PUSH_TILE = '[data-value="PhoneAppNotification"]';
 
+/** Captures WARN and DEBUG log lines. DEBUG is on so the number-match line, which is DEBUG, can be seen. */
 function captureWarnings() {
   const lines: string[] = [];
+  setLogLevel("DEBUG");
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
     const first = typeof args[0] === "string" ? args[0] : "";
-    if (first.includes("[WARN]")) lines.push(first);
+    if (first.includes("[WARN]") || first.includes("[DEBUG]")) lines.push(first);
   });
   return lines;
 }
@@ -157,6 +160,7 @@ describe("Purdue MFA loop ported from Brightspace Bar", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    setLogLevel("INFO");
   });
 
   const handleMFA = (
@@ -179,6 +183,8 @@ describe("Purdue MFA loop ported from Brightspace Bar", () => {
     expect(numbers).toHaveLength(2);
     expect(numbers[0]).toContain("Number match: 42.");
     expect(numbers[1]).toContain("Number match: 73.");
+    // The number reaches the caller through onMfaChallenge; the log carries it at DEBUG only.
+    for (const line of numbers) expect(line).toContain("[DEBUG]");
   });
 
   it("reports onMfaChallenge for the first number, then again when Entra swaps in a different one", async () => {
@@ -582,6 +588,7 @@ describe("Purdue MFA loop with passwordless sign-in", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    setLogLevel("INFO");
   });
 
   const passwordlessFlow = (onMfaChallenge?: (number: string | null) => void) => new PurdueSSOFlow({

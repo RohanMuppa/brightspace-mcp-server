@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { AUTH_PHASES, type AuthPhase } from "../auth/auth-phases.js";
 import { ERROR_KINDS, errorKind, resultErrorKind, type ErrorKind } from "./error-kind.js";
 

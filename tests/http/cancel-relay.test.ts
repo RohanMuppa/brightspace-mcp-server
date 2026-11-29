@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { createRuntime, type ServerRuntime } from "../../src/server.js";
 import { runtimeDirectory, serveSharedRuntime, type SharedRuntime } from "../../src/shared-runtime.js";
 import { relaySharedRuntime } from "../../src/runtime-relay.js";
@@ -86,7 +86,7 @@ describe("cancelling a download_course_files call over the relay", { timeout: 30
   }
 
   const call = (client: Client, signal?: AbortSignal) =>
-    client.callTool({ name: "download_course_files", arguments: { courseId: 42, downloadPath: dest } }, undefined, { signal });
+    client.callTool({ name: "download_course_files", arguments: { courseId: 42, downloadPath: dest } }, { signal });
 
   it("stops the sync promptly, leaves no partial file or lock, and a follow-up call into the same folder works", async () => {
     const client = await chat();

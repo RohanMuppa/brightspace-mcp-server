@@ -4,7 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import type { AppConfig } from "../types/index.js";
 import type { TokenManager } from "../auth/token-manager.js";
 import { AuthProcessError, type AuthFailureKind, type AuthRunner } from "../auth/auth-runner.js";

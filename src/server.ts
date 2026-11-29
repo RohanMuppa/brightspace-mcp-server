@@ -4,7 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { TokenManager, AuthRunner } from "./auth/index.js";
 import { D2LApiClient } from "./api/index.js";
 import { trackToolActivity } from "./utils/dev-activity.js";
@@ -44,7 +44,7 @@ import {
   registerGetDropboxFeedback,
   registerGetRubricsForObject,
   registerDownloadDropboxSubmissionFile,
-  acceptOmittedArguments,
+  keepLegacyWire,
   relayMfaChallenges,
   currentMfaAnnouncer,
   currentApprovalPrompt,
@@ -126,6 +126,13 @@ export function createRuntime(config: AppConfig, version: string): ServerRuntime
 }
 
 /**
+ * The protocol revisions this server speaks, newest first. Listed here, not
+ * left to the SDK's default, so a newer SDK cannot switch 2026-07-28 on by
+ * itself: turning it on is a deliberate change (#498, phase 2 step 3).
+ */
+export const SERVED_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
+
+/**
  * An MCP server with every tool and prompt registered against the shared
  * runtime. stdio builds one; the HTTP server builds one per request, which is
  * cheap (registration only) and is what the SDK's stateless transport
@@ -141,11 +148,12 @@ export function createMcpServer(runtime: ServerRuntime, options: RelayMfaOptions
     name: "brightspace",
     version,
     description: "Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)",
-  }, { capabilities: { logging: {} } });
+  }, { capabilities: { logging: {} }, supportedProtocolVersions: SERVED_PROTOCOL_VERSIONS });
 
-  // A client may leave `arguments` off a call to a tool that takes none;
-  // SDK 1.26-1.31 reject that. Must run before the first registration.
-  acceptOmittedArguments(server);
+  // Keep the listing and the error answers as clients saw them on SDK v1
+  // (see legacy-wire.ts). Must run before the first registration. A call with
+  // `arguments` left off needs nothing here: SDK v2 reads it as `{}`.
+  keepLegacyWire(server);
 
   // Register MCP tools. Each one, when its client sends a progress token,
   // shows an MFA challenge mid-call and waits for the approval instead of

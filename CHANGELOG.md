@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.5.0 (2026-11-28)
+
+- chore: updated the MCP library the server is built on. Nothing should look different: the same tools, answers and error messages, and it still speaks the same protocol versions to your AI app (#498).
+
 ## 5.4.0 (2026-11-28)
 
 - feat: in AI apps that can show a question mid-answer (MCP elicitation), a sign-in that needs your Microsoft Authenticator approval now shows the number in the chat and waits, so you approve it and the answer arrives without a second question. If you decline, or the app can't show it, you get the number in the answer as before (#498).
