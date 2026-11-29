@@ -16,6 +16,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { loadSkills } from "@modelcontextprotocol/server/ext/skills/node";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SKILLS = path.join(ROOT, "skills");
@@ -72,6 +73,15 @@ function identifiers(markdown: string): string[] {
 describe("bundled skills", () => {
   it("finds the six skills it expects", () => {
     expect(skillFolders).toEqual(["course-summary", "download-course", "grade-check", "sign-in-help", "study-plan", "weekly-briefing"]);
+  });
+
+  // The SDK skips a skill it cannot parse (for example a plain description
+  // holding ": ") with only a warning, so a broken skill would just vanish.
+  it("all load through the SDK, with no warnings", async () => {
+    const warnings: string[] = [];
+    const catalog = await loadSkills(SKILLS, { onWarning: (w) => warnings.push(`${w.path}: ${w.message}`) });
+    expect(warnings).toEqual([]);
+    expect(catalog.entries.map((skill) => skill.frontmatter.name).sort()).toEqual(skillFolders);
   });
 
   it("ship in the npm package", () => {

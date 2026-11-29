@@ -24,7 +24,7 @@ export async function loadBundledSkills(root: string = BUNDLED_SKILLS_DIR): Prom
     const catalog = await loadSkills(root, {
       onWarning: (warning) => log("WARN", `Skill ${warning.path}: ${warning.message}`),
     });
-    log("DEBUG", `Skills loaded: ${catalog.entries.map((skill) => skill.name).join(", ") || "none"}`);
+    log("DEBUG", `Skills loaded: ${catalog.entries.map((skill) => skill.frontmatter.name).join(", ") || "none"}`);
     return catalog;
   } catch (error) {
     log("WARN", "Could not load the bundled skills; serving without them", error);
