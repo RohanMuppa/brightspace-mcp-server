@@ -14,6 +14,9 @@
  * - D2L_* and BRIGHTSPACE_* env vars the server reads (any string or
  *   `env.NAME` access under src/): each must appear in README.md, .env.example
  *   or docs/*.md. Names in ENV_ALLOWLIST are internal and exempt.
+ * - Variables in the tables under "Environment variables" in
+ *   docs/reference/settings.md: each must also appear in .env.example, the
+ *   file a user copies to set them.
  * - SCHOOL_PRESETS keys (imported from src/setup/presets.ts): each must appear
  *   as `--key` in README.md and in LLMs.md.
  * - MCP tools (every `registerTool("name", ...)` call under src/): each must
@@ -166,6 +169,24 @@ describe("documentation covers the user-visible surface", () => {
       if (Object.values(corpus).some((text) => containsWord(text, name))) continue;
       problems.push(`env var \`${name}\` (read in ${file}) is missing from README.md, .env.example and docs/*.md`);
     }
+    expect(problems).toEqual([]);
+  });
+
+  it("lists every variable documented in docs/reference/settings.md in .env.example", () => {
+    const settings = read("docs/reference/settings.md");
+    const start = settings.search(/^## Environment variables\s*$/m);
+    expect(start, 'no "## Environment variables" heading in docs/reference/settings.md').toBeGreaterThanOrEqual(0);
+    const rest = settings.slice(start).replace(/^## Environment variables\s*$/m, "");
+    const end = rest.search(/^## /m);
+    const section = end === -1 ? rest : rest.slice(0, end);
+    // The first cell of each table row: | `D2L_NAME` | default | what it does |
+    const documented = [...new Set([...section.matchAll(/^\| `((?:D2L|BRIGHTSPACE)_[A-Z0-9_]+)` \|/gm)].map((m) => m[1]))];
+    expect(documented.length, "no variables found in the settings tables").toBeGreaterThan(0);
+
+    const example = read(".env.example");
+    const problems = documented
+      .filter((name) => !containsWord(example, name))
+      .map((name) => `env var \`${name}\` is documented in docs/reference/settings.md but missing from .env.example`);
     expect(problems).toEqual([]);
   });
 
