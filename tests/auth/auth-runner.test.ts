@@ -979,16 +979,21 @@ describe("AuthRunner", () => {
       const first = await firstTold(runner);
       const controller = new AbortController();
       const join = track(runner.joinApproval(first, { deadline: inSeconds(300), signal: controller.signal }));
+      // Windows stops a sign-in with taskkill, everything else with process.kill.
+      const stopped = (): boolean =>
+        process.platform === "win32"
+          ? vi.mocked(execFileSync).mock.calls.some(([command]) => command === "taskkill")
+          : kill.mock.calls.length > 0;
       // Held up by the joined wait, well past the point an unattended sign-in is stopped.
       await vi.advanceTimersByTimeAsync(100000);
-      expect(kill).not.toHaveBeenCalled();
+      expect(stopped()).toBe(false);
 
       controller.abort();
       await vi.advanceTimersByTimeAsync(0);
       expect(join.error).toMatchObject({ kind: "mfaPending", numberMatch: "47" });
 
       await vi.advanceTimersByTimeAsync(60000);
-      expect(kill).toHaveBeenCalled();
+      expect(stopped()).toBe(true);
     });
 
     it("leaves what callers were told alone: the next call is still a sibling or a waiting retry", async () => {
