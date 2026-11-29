@@ -120,6 +120,7 @@ What each tool takes and returns is in [docs/reference/tools.md](../reference/to
 | `src/tools/mfa-relay.ts` | Sends an MFA challenge to the client as a progress notification while the call is still running |
 | `src/tools/mfa-prompt.ts` | When the client can show an elicitation, asks it in the chat to approve the sign-in, instead of sending the user away with "call again" |
 | `src/tools/approval-rounds.ts` | Where a 2026-07-28 call parks the sign-in approval it stopped to ask the client about, until the client's retry (bounded, expiring, one use) |
+| `src/tools/tasks.ts` | The runtime's store of background tasks, and the 2026-07-28 `tasks/get` and `tasks/cancel` handlers |
 | `src/utils/server-request-router.ts` | Hands a client's answer to a question the shared HTTP server asked it back to the call that asked |
 | `src/tools/resolve-courses.ts` | Which courses a call covers, and their names |
 | `src/tools/download-file.ts` | Binary download and file-type detection; `openContentTopic` is the topic download the course sync reuses |
@@ -207,7 +208,7 @@ The server uses the v2 TypeScript SDK: `@modelcontextprotocol/server` for `McpSe
 - **The SDK versions are pinned exactly** (`docs/internals/releasing.md`), and `src/server.ts` passes `supportedProtocolVersions` itself, so a newer SDK cannot enable 2026-07-28 by default.
 - **`src/runtime-relay.ts` imports the SDK for types only.** The relay runs once per chat window and must not load it. It repeats the two `_meta` key names it reads, and `tests/http/protocol-versions.test.ts` checks them against the SDK's constants.
 - **The relay passes a 2026-07-28 request through untouched, and adds only what stdio has no place for.**
-  - HTTP requires the `MCP-Protocol-Version` and `Mcp-Method` headers on every request, and refuses a request whose headers and body disagree. `tools/call`, `prompts/get` and `resources/read` also need `Mcp-Name` (the tool, prompt or resource).
+  - HTTP requires the `MCP-Protocol-Version` and `Mcp-Method` headers on every request, and refuses a request whose headers and body disagree. `tools/call`, `prompts/get` and `resources/read` also need `Mcp-Name` (the tool, prompt or resource), and `tasks/get`, `tasks/update` and `tasks/cancel` need it too (the `taskId`).
   - A stdio client sends none, so the relay writes them from the body (`modernHeaders()`), with the `=?base64?...?=` form for a name that is not plain ASCII. No tool declares an `Mcp-Param-*` argument.
   - It sends the elicitation header from that request's own `_meta`, never from an earlier `initialize`.
   - **Why:** without the headers the runtime answers every 2026-07-28 request from a stdio client with a header-mismatch error (-32020), which is what the first version of this change did.
@@ -224,6 +225,35 @@ The `skills/` folder at the repository root holds the skills the server serves (
 - **Why:** an installed older client must not see a new capability, and 2026-07-28 is the revision that clients load skills on (#498, phase 2 step 5).
 - **Through the stdio relay,** `skills/list`, `skills/get` and `resources/read` are ordinary requests the relay forwards with the headers it already adds (`Mcp-Method`, and `Mcp-Name` for `resources/read`).
 - **Drift:** `tests/docs/skills.test.ts` checks that every tool, argument and sign-in kind a skill mentions exists. Change a tool or an `AuthFailureKind` and a skill that names it must change in the same PR. `tests/skills/skills-served.test.ts` covers serving.
+
+## Tasks
+
+`download_course_files` answers a 2026-07-28 client that supports Tasks with a task (see [Tasks](../reference/tools.md#tasks) for the wire). The pieces:
+
+- **`TaskStore` (`src/tools/tasks.ts`) lives in the runtime, not in the per-request server.** `src/index.ts` sets `runtime.tasks`, the way it sets `runtime.skills`. The HTTP server builds a new `McpServer` for every request, so state kept on one would be gone by the next `tasks/get`.
+  - Ids are 192 random bits, the only thing `tasks/get` checks. At most 32 tasks.
+  - **A record whose work is still running is never dropped,** cancelled or not. A new task drops expired results, then the oldest whose work has ended (`done`). With every slot live, `create` returns nothing and the call runs synchronously. **Why:** dropping a cancelled but still running task would let a cancel loop pile up more live syncs than the cap.
+  - **A result is kept one hour after the task finished.** `ttlMs` is counted from creation, as the spec says: while working, the time limit plus that hour; once finished, `finishedAt + 1 hour - createdAt`.
+  - It is dropped when its hour has passed, checked lazily and by an unref'd timer, so it goes without a poll. A working task is not expired by that: it ends with its own `maxMinutes`.
+  - **Watchdog.** Each task gets a timer at its time limit plus 5 minutes. If the work has not ended, the task is aborted and marked `failed` ("stopped: did not finish within N minutes"), it stops counting as working, and its slot can be reused. The work itself is still tracked until it ends, so a shutdown waits for it.
+  - **Cancel is cooperative.** `tasks/cancel` aborts the work and answers at once, and the task reads `working` ("Stopping…") until the work has ended, then `cancelled`. **Why:** the sync holds the folder's lock until it ends, and a client that sees `cancelled` expects to start a new run.
+  - **Approval numbers.** The stored answer is the tool's text. It holds no credential, but an answer from a session that ended mid-run holds the sign-in approval number, so such a task (`markSensitive`) is dropped after the first read that sees it `completed`, or after 10 minutes.
+  - The idle timer sees `active`: tasks working plus finished tasks whose result is still kept, so the runtime stays up for at most an hour after the last task finished.
+- **The session is checked before a task is made** (`sessionReady` in `src/tools/download-course-files.ts`: one `users/whoami` read through `apiClient`, inside the request, uncached).
+  - An expired session signs in right there, by the call's own route (progress notice, elicitation, or the 5.6.0 "input required" round). Once that finishes, the read works and the task is made at that point, without running the whole download in the request.
+  - A token that looks valid but was revoked gets its 401 on that read, and goes the same way.
+  - If the read still fails (the sign-in is parked for the client's answer, or failed), the call runs on synchronously and says so as it always did.
+  - A session that ends mid-run falls back to the in-task answer below.
+- **Era gating.** `createMcpServer` passes the store on, and calls `attachTaskMethods` (the `tasks/get`, `tasks/cancel` and `tasks/update` handlers and the `extensions["io.modelcontextprotocol/tasks"]` capability), only for `era: "modern"` and only when `runtime.tasks` exists. An older client's `initialize` answer is unchanged, and `tasks/get` is not found there. The SDK itself answers -32021 to a 2026-07-28 `tasks/*` request from a client that did not declare the extension.
+- **Per request.** `requestAcceptsTasks(ctx)` reads the call's own `_meta` (protocol version key present, extension listed). It never reads a connection or the relay's elicitation header.
+- **The background run is outside the request.** `outsideRequest()` (`src/tools/mfa-relay.ts`) clears the approval prompt and the MFA announcer, which belong to the request that has already returned. A parked "input required" approval would never be taken. So a sign-in during a task ends the task with the approval number in its answer.
+  - **Why `completed` and not `failed`:** the Tasks spec reserves `failed` for a JSON-RPC error, and says a tool result with `isError: true` is `completed`. The agent reads `isError` and relays the number.
+  - **Why not `input_required`:** it needs `tasks/update` and an elicitation that Claude Code shows only in interactive terminal sessions. That is #498 phase 3 step 8, built on this.
+- **The runtime stays up for a task.** `startHttpServer` reports requests in progress plus `tasks.active` to the idle timer. `close()` calls `shutdown()`: it refuses new tasks (a call then runs synchronously, and `httpServer.close` waits for it), aborts working ones and waits up to 30 seconds for their syncs to stop cleanly, then logs and goes on.
+- **The sync lock is renewed while a task runs.** A run may last two hours, longer than the hour after which `src/sync/lock.ts` calls a lock stale, so the owner rewrites the lock's start time every 5 minutes (an unref'd interval; the file is replaced by rename). **Why not trust a live pid alone:** a pid can be reused by an unrelated process after a crash, and the age rule is what ends such a lock.
+- **The relay** adds `Mcp-Name` (the `taskId`) to `tasks/get`, `tasks/update` and `tasks/cancel`; the runtime refuses a 2026-07-28 request whose header and body disagree.
+  - The relay also passes a -32021 answer (HTTP 400) on to the client as it is, instead of turning it into "could not reach the runtime" (-32603).
+- **Tests:** `tests/tools/tasks-store.test.ts`, `tests/http/tasks-download.test.ts`, `tests/http/tasks-relay.test.ts`, `tests/sync/lock-heartbeat.test.ts`. No Chromium: the sync is a fake, and time is fake timers or a variable.
 
 ## The MCP surface snapshot
 

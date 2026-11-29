@@ -10,15 +10,54 @@ import { DownloadCourseFilesSchema } from "./schemas.js";
 import { errorResponse, sanitizeError, withUpdateNotice, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
 import { validateContentId } from "../utils/file-validator.js";
-import { SyncInputError, syncCourse } from "../sync/course-sync.js";
+import { SyncInputError, syncCourse, type SyncOptions, type SyncProgress } from "../sync/course-sync.js";
+import { outsideRequest } from "./mfa-relay.js";
+import { requestAcceptsTasks, type TaskStore } from "./tasks.js";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { summarizeSync, CONTENT_ONLY_SCOPE } from "../sync/summary.js";
 import path from "node:path";
 import fs from "node:fs/promises";
 
 /**
- * Register download_course_files tool
+ * Register download_course_files tool.
+ *
+ * `tasks` is given only to a server built for a 2026-07-28 request (see
+ * createMcpServer). Then a call from a client that declared the Tasks
+ * extension is answered at once with a task and runs in the background; every
+ * other call (an older client, a client without the extension, a dry run)
+ * runs to the end and answers with the result, as it always did.
  */
-export function registerDownloadCourseFiles(server: McpServer, apiClient: D2LApiClient): void {
+export function registerDownloadCourseFiles(
+  server: McpServer,
+  apiClient: D2LApiClient,
+  tasks?: TaskStore,
+  /**
+   * One cheap authenticated read made inside the request, true when it worked.
+   * A task is made only after it did. A session that needs signing in (or a
+   * token Brightspace has revoked, which only a real read finds out) goes
+   * through the call's own sign-in, with its approval prompt, where the client
+   * can answer it. Once that sign-in has finished, the read works and the task
+   * is made then; if it did not, the call runs on as it always did.
+   */
+  sessionReady: () => Promise<boolean> = async () => true,
+): void {
+  /** The answer a call gives for a finished sync: the same whether it ran in the request or in a task. */
+  const runSync = async (options: SyncOptions, onAuthError?: () => void): Promise<CallToolResult> => {
+    let result;
+    try {
+      result = await syncCourse(apiClient, options);
+    } catch (error) {
+      if (error instanceof SyncInputError) return errorResponse(error.message, "invalidInput");
+      throw error;
+    }
+    const response = withUpdateNotice([{ type: "text", text: summarizeSync(result) }]);
+    if (result.authError) {
+      response.isError = true;
+      onAuthError?.();
+    }
+    return response;
+  };
+
   server.registerTool(
     "download_course_files",
     {
@@ -58,49 +97,74 @@ export function registerDownloadCourseFiles(server: McpServer, apiClient: D2LApi
           throw error;
         }
 
-        let result;
-        try {
-          // A client that sent a progress token sees each file as it is handled, and a
-          // client that cancels the call (or a deadline) ends the run cleanly.
-          const progressToken = ctx?.mcpReq?._meta?.progressToken;
-          result = await syncCourse(apiClient, {
-            courseId,
-            destination: downloadPath,
-            existing,
-            moduleId,
-            includeSubmissions: everything || include.includeSubmissions,
-            includeAssignmentFiles: everything || include.includeAssignmentFiles,
-            includeAnnouncementFiles: everything || include.includeAnnouncementFiles,
-            dryRun,
-            maxFiles,
-            maxTotalBytes: maxTotalMB * 1024 * 1024,
-            deadlineMs: maxMinutes * 60_000,
-            signal: ctx?.mcpReq?.signal,
-            onProgress: progressToken === undefined || typeof ctx?.mcpReq?.notify !== "function"
-              ? undefined
-              : (event) => {
-                  void ctx.mcpReq.notify({
-                    method: "notifications/progress",
-                    params: {
-                      progressToken,
-                      progress: event.done,
-                      total: event.total,
-                      message: `${event.type} ${JSON.stringify(event.path)}`,
-                    },
-                  }).catch(() => {});
-                },
-          });
-        } catch (error) {
-          if (error instanceof SyncInputError) return errorResponse(error.message, "invalidInput");
-          throw error;
+        const syncOptions: SyncOptions = {
+          courseId,
+          destination: downloadPath,
+          existing,
+          moduleId,
+          includeSubmissions: everything || include.includeSubmissions,
+          includeAssignmentFiles: everything || include.includeAssignmentFiles,
+          includeAnnouncementFiles: everything || include.includeAnnouncementFiles,
+          dryRun,
+          maxFiles,
+          maxTotalBytes: maxTotalMB * 1024 * 1024,
+          deadlineMs: maxMinutes * 60_000,
+        };
+
+        // A whole-course pull can take minutes. A client that declared the Tasks
+        // extension on this request gets a task handle now and polls it. The work
+        // is the same call, ended by tasks/cancel instead of the request's signal
+        // (the request is over by then). A dry run only lists, so it answers
+        // directly. When the store has no room the call just runs to the end.
+        if (tasks && !dryRun && requestAcceptsTasks(ctx) && await sessionReady().catch(() => false)) {
+          const task = tasks.create((run) =>
+            // No request's prompt or announcer: nothing may be asked of, or sent
+            // to, a call that has already returned.
+            outsideRequest(async () => {
+              try {
+                return await runSync({
+                  ...syncOptions,
+                  signal: run.signal,
+                  onProgress: (event) => run.progress(progressMessage(event)),
+                // A session that ended mid-run is answered with the approval number, which is kept only until read.
+                }, () => run.markSensitive());
+              } catch (error) {
+                return sanitizeError(error);
+              }
+            }),
+            { maxRunMs: syncOptions.deadlineMs },
+          );
+          if (task) return task as unknown as CallToolResult;
         }
 
-        const response = withUpdateNotice([{ type: "text", text: summarizeSync(result) }]);
-        if (result.authError) response.isError = true;
-        return response;
+        // A client that sent a progress token sees each file as it is handled, and a
+        // client that cancels the call (or a deadline) ends the run cleanly.
+        const progressToken = ctx?.mcpReq?._meta?.progressToken;
+        return await runSync({
+          ...syncOptions,
+          signal: ctx?.mcpReq?.signal,
+          onProgress: progressToken === undefined || typeof ctx?.mcpReq?.notify !== "function"
+            ? undefined
+            : (event) => {
+                void ctx.mcpReq.notify({
+                  method: "notifications/progress",
+                  params: {
+                    progressToken,
+                    progress: event.done,
+                    total: event.total,
+                    message: `${event.type} ${JSON.stringify(event.path)}`,
+                  },
+                }).catch(() => {});
+              },
+        });
       } catch (error) {
         return sanitizeError(error);
       }
     }
   );
+}
+
+/** "14 of 37 files": how far a background run is, with no file names in it. */
+function progressMessage(event: SyncProgress): string {
+  return `${event.done} of ${event.total} file${event.total === 1 ? "" : "s"}`;
 }

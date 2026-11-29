@@ -52,6 +52,7 @@ import {
   signInWithApprovalPrompt,
   type RelayMfaOptions,
 } from "./tools/index.js";
+import { attachTaskMethods, type TaskStore } from "./tools/tasks.js";
 import {
   registerWeeklyBriefingPrompt,
   registerGradeAuditPrompt,
@@ -77,6 +78,12 @@ export interface ServerRuntime {
    * Served only to 2026-07-28 requests; absent means no skills are served.
    */
   skills?: SkillCatalog;
+  /**
+   * The background tasks of this runtime (see TaskStore). Served only to
+   * 2026-07-28 requests that declare the Tasks extension; absent means every
+   * call runs to the end before it answers.
+   */
+  tasks?: TaskStore;
 }
 
 /**
@@ -203,7 +210,19 @@ export function createMcpServer(
     apiClient,
     config.envSessionCookie ? ENV_COOKIE_REJECTED : config.envAccessToken ? COURSE_FILE_NEEDS_COOKIE : undefined,
   );
-  registerDownloadCourseFiles(server, apiClient);
+  // Tasks (the 2026-07-28 Tasks extension) exist only on a modern server, like skills.
+  const tasks = options.era === "modern" ? runtime.tasks : undefined;
+  registerDownloadCourseFiles(server, apiClient, tasks, async () => {
+    // The cheapest authenticated read there is, through the same client every tool uses, so an
+    // expired session signs in here exactly as it would in any call, and a revoked token that
+    // still looks valid gets its 401 here instead of inside a task that has already returned.
+    try {
+      await apiClient.get(apiClient.lp("/users/whoami"));
+      return true;
+    } catch {
+      return false;
+    }
+  });
   registerGetUnsavedCourseFiles(server, apiClient);
   registerMarkCourseFilesSaved(server, apiClient);
   registerGetClasslistEmails(server, apiClient);
@@ -241,6 +260,9 @@ export function createMcpServer(
   // opened with `initialize` must never see, so the legacy server is left as
   // it was. The catalog is the runtime's; only the wiring happens per request.
   if (options.era === "modern" && runtime.skills) runtime.skills.attach(server);
+
+  // Likewise tasks/get and tasks/cancel, and the extension in the capabilities.
+  if (tasks) attachTaskMethods(server, tasks);
 
   return server;
 }

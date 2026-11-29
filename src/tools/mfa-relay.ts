@@ -35,6 +35,18 @@ export function currentApprovalPrompt(): ApprovalPrompt | undefined {
   return prompts.getStore();
 }
 
+/**
+ * Run `work` as no request's: with no approval prompt and no announcer.
+ * A background task outlives the tool call that started it, so a question or
+ * a progress message sent on that call's stream would go nowhere (and a parked
+ * approval would never be taken). A sign-in that hits the phone mid-task is
+ * answered the way it is for a client that cannot be told: with the approval
+ * number in the answer (see AGENTS.md, "could not read it is never none").
+ */
+export function outsideRequest<T>(work: () => T): T {
+  return prompts.run(undefined, () => announcers.run(undefined, work));
+}
+
 export interface RelayMfaOptions {
   /**
    * What the calling client declared, when this server never saw it connect:

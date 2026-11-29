@@ -256,7 +256,8 @@ The modes are `skip`, `replace` and `keep_both`. The CLI flag is `--existing`.
 - A real run takes `.brightspace-sync.lock` in the destination root before any other work. A dry run takes no lock.
 - The lock holds `pid`, `startedAt` and a random token. Release removes the file only if the token still matches.
 - A second sync into the same folder fails with "Another sync into this folder is already running (process N)." That is `invalidInput` in the tool and exit 2 in the CLI.
-- A lock is stale when its process is gone, when it is older than 1 hour, when it cannot be read, when it has no start time, or when its start time is in the future.
+- A running sync renews `startedAt` every 5 minutes (`LOCK_HEARTBEAT_MS`, an unref'd interval, the file replaced by rename). A run may last two hours (`maxMinutes`), so without it a second sync would take over the lock of a live one after an hour. The age rule stays, because a pid can be reused by an unrelated process after a crash. The interval stops when the lock is released.
+- A lock is stale when its process is gone, when it is older than 1 hour without a renewal, when it cannot be read, when it has no start time, or when its start time is in the future.
 - Only one process may remove a stale lock. It does so through a guard file, `.brightspace-sync.lock.takeover`, which is created exclusively. A guard older than 30 seconds is treated as stale. The lock is read again before it is removed. There are up to 60 attempts.
   **Why:** "two running together would plan the same names and race each other's writes and manifest."
 
@@ -277,6 +278,10 @@ The modes are `skip`, `replace` and `keep_both`. The CLI flag is `--existing`.
 - The CLI stops cleanly on SIGINT or SIGTERM, with exit 130. A second signal exits at once.
 - The signal reaches the TOC read and every file request. It also ends a backoff wait at once, so a hung request does not hold the run.
 - Progress: when the client sends a progress token, each handled file sends a `notifications/progress`. `progress` is the files handled so far, and `total` is the files in the plan. The message is the event type and the quoted path.
+- As a task (2026-07-28 client that declared the Tasks extension, a session that passes one `whoami` read, not a dry run): the same `syncCourse` call runs in the background. See [Tasks](architecture.md#tasks).
+  - Its signal is the task's own `AbortController`, not the request's, because the request has ended by then. `tasks/cancel` and a runtime shutdown abort it.
+  - Progress becomes the task's `statusMessage` ("14 of 37 files"), with no file names.
+  - The final text is built by the same code as the synchronous answer, so the two cannot drift.
 - With `--json`, the CLI prints only the result object on stdout. Progress and the summary go to stderr.
 
 ### Retries

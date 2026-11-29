@@ -197,7 +197,8 @@ function requestEnvelope(message: JSONRPCMessage): Record<string, unknown> | und
  * The headers the HTTP binding of 2026-07-28 puts on every request POST,
  * which a stdio client does not send because stdio has no headers: the
  * revision, the method, and for the three methods that name something
- * (`tools/call` and `prompts/get` by `name`, `resources/read` by `uri`) its
+ * (`tools/call` and `prompts/get` by `name`, `resources/read` by `uri`, and the
+ * Tasks methods `tasks/get`, `tasks/update` and `tasks/cancel` by `taskId`) its
  * name. The runtime refuses a request whose headers and body disagree, so
  * these are read from the body and never invented. A notification needs none.
  * No tool here marks an argument for an `Mcp-Param-*` header.
@@ -212,11 +213,18 @@ function modernHeaders(message: JSONRPCMessage, envelope: Record<string, unknown
   const version = envelope[PROTOCOL_VERSION_KEY];
   if (typeof version === "string" && PLAIN_HEADER.test(version)) headers["mcp-protocol-version"] = version;
   const params = message.params as Record<string, unknown> | undefined;
-  const field = message.method === "tools/call" || message.method === "prompts/get" ? "name" : message.method === "resources/read" ? "uri" : undefined;
+  const field = message.method === "tools/call" || message.method === "prompts/get" ? "name"
+    : message.method === "resources/read" ? "uri"
+    // The Tasks extension names the task: the runtime refuses a tasks/get whose Mcp-Name does not mirror taskId.
+    : message.method === "tasks/get" || message.method === "tasks/update" || message.method === "tasks/cancel" ? "taskId"
+    : undefined;
   const name = field ? params?.[field] : undefined;
   if (typeof name === "string") headers["mcp-name"] = headerValue(name);
   return headers;
 }
+
+/** JSON-RPC code of "Missing Required Client Capability" (MCP 2026-07-28). */
+const MISSING_CAPABILITY_CODE = -32021;
 
 const PLAIN_HEADER = /^[\x21-\x7e]+$/;
 
@@ -282,7 +290,22 @@ async function post(
     await response.body?.cancel();
     throw new Unreachable(`HTTP ${response.status} from something other than a Brightspace runtime`);
   }
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+  if (!response.ok) {
+    const text = await response.text();
+    // A client missing a capability the request needs (-32021) is answered with HTTP 400 and
+    // a JSON-RPC error. A stdio client has no HTTP status to read, so it gets that error as is,
+    // not a "could not reach the runtime" failure it would take for a fault of the server.
+    try {
+      const body = JSON.parse(text) as { error?: { code?: unknown } };
+      if (body?.error?.code === MISSING_CAPABILITY_CODE) {
+        reply(body as unknown as JSONRPCMessage);
+        return;
+      }
+    } catch {
+      // Not JSON: reported below.
+    }
+    throw new Error(`HTTP ${response.status}: ${text}`);
+  }
   if (response.status === 202 || !response.body) return;
 
   if (!type.includes("text/event-stream")) {

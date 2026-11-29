@@ -284,12 +284,20 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
     await transport.handleRequest(req, res, body);
   };
 
+  /**
+   * What the idle timer sees: requests in progress, background tasks still working, and
+   * finished tasks whose result is still kept (at most an hour). A runtime so never idles
+   * out in the middle of a download, or before its result has been collected.
+   */
+  const reportActive = (): void => onActiveChange?.(active + (runtime.tasks?.active ?? 0));
+  const unwatchTasks = runtime.tasks?.onActivityChange(reportActive);
+
   const httpServer = createServer((req, res) => {
     active += 1;
-    onActiveChange?.(active);
+    reportActive();
     res.once("close", () => {
       active -= 1;
-      onActiveChange?.(active);
+      reportActive();
       // A keep-alive connection that just finished its last request would
       // otherwise hold a closing server open until it timed out.
       if (closing) setImmediate(() => httpServer.closeIdleConnections());
@@ -318,12 +326,20 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
         url: `http://${HTTP_HOST}:${bound}${MCP_PATH}`,
         port: bound,
         server: httpServer,
-        close: () => new Promise<void>((done) => {
+        close: async () => {
           closing = true;
           if (active > 0) log("INFO", `Waiting for ${active} request(s) in progress to finish`);
-          httpServer.close(() => done());
-          httpServer.closeIdleConnections();
-        }),
+          // A task is a call in progress that no request holds open. A download
+          // can run for two hours, so it is asked to stop (its files and manifest
+          // settle first) rather than waited for.
+          const tasksStopped = runtime.tasks?.shutdown();
+          await new Promise<void>((done) => {
+            httpServer.close(() => done());
+            httpServer.closeIdleConnections();
+          });
+          await tasksStopped;
+          unwatchTasks?.();
+        },
       });
     });
   });
