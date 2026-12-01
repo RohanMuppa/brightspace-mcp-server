@@ -115,6 +115,14 @@ const REFUSED_ROOT = "it is the root of a drive";
 const REFUSED_HOME = "it is your home directory itself";
 
 /**
+ * A filesystem root, or a Windows drive seen from WSL (/mnt/c), which is that drive's root.
+ * **Why:** /mnt/c was accepted while C:\ on Windows was refused (#436).
+ */
+function isDriveRoot(real: string): boolean {
+  return path.parse(real).root === real || (process.platform !== "win32" && /^\/mnt\/[a-z]$/i.test(real));
+}
+
+/**
  * True when any AppData folder in the path is not just the way to its own
  * Local\Temp. AppData holds applications' data and the Startup folder; only
  * Temp is allowed, and an AppData that appears again below a Temp folder (a
@@ -179,7 +187,7 @@ export async function sensitiveDestination(dir: string, options: DestinationPoli
   try {
     const real = await resolveReal(dir);
     if (DEVICE_PREFIX.test(real)) return REFUSED_DEVICE;
-    if (path.parse(real).root === real) return REFUSED_ROOT;
+    if (isDriveRoot(real)) return REFUSED_ROOT;
     const realHome = await resolveReal(policy.home ?? os.homedir());
     if (fold(real) === fold(realHome)) return REFUSED_HOME;
 
@@ -224,7 +232,7 @@ export async function downloadRootsFromEnv(value: string | undefined = process.e
       } catch {
         reason = "it could not be resolved";
       }
-      if (!reason && path.parse(real).root === real) reason = "it is the root of a drive";
+      if (!reason && isDriveRoot(real)) reason = REFUSED_ROOT;
       else if (!reason && fold(real) === fold(realHome)) reason = "it is your home folder itself";
       else if (!reason && below(realHome, real)) reason = "it contains your home folder";
     }

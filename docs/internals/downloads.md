@@ -13,7 +13,8 @@ Every write to disk goes through `sensitiveDestination` in `src/utils/sensitive-
 These refusals were added in 5.2.0. Earlier versions accepted these destinations.
 
 - Device paths, `\\?\` and `\\.\`. They skip Windows' own name handling.
-- A filesystem or drive root.
+- A filesystem or drive root. Outside Windows, `/mnt/<letter>` itself counts as a drive root, because under WSL it is a Windows drive. Folders on it, such as `/mnt/c/Users/me/Documents`, are allowed.
+  **Why:** `/mnt/c` was accepted while `C:\` on Windows was refused (#436).
 - The home directory itself. Folders inside it are allowed.
 - Any path with a component that starts with `.`, anywhere in the path. Examples: `~/.ssh`, `~/.config`, `project/.git/hooks`.
   **Why:** settings and credentials live in hidden folders. The check runs on the real path, so a link into a hidden folder is refused too.
@@ -86,7 +87,7 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
   - A connection cut that `fetch` reports only as "terminated" is also `incomplete`, when the body is short.
   - The check is skipped when there is no Content-Length. It is also skipped when Content-Encoding is anything other than `identity`. `fetch` decodes the body, but the header counts the encoded bytes.
   **Why:** a dropped connection must not publish a truncated file that a later sync would take for the whole one.
-- **Empty file:** a body of 0 bytes fails with kind `empty`, "File is empty (0 bytes)". A response with no body at all fails with kind `undetectableType` instead.
+- **Empty file:** a body of 0 bytes fails with kind `empty`, "File is empty (0 bytes)", in both modes. A response with no body at all fails with kind `undetectableType` instead.
 - **Recording:** after a content topic (`topicId`) is published, its absolute path and size go in the saved-topic ledger. The answer waits for the ledger for at most 500 ms (`RECORD_WAIT_MS`); if another process holds the lock, the answer goes out and the record lands when the lock is free. See [What is already saved](#what-is-already-saved). Other targets record nothing.
 
 ### Inline mode (`downloadPath` omitted)
@@ -118,7 +119,8 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 ### Names in single-file downloads
 
 - `validateDownloadPath` decodes the name once, then sanitises it. A bare `%` makes the decode fail, and the raw name is used. A path that leaves the folder is refused with `pathTraversal`.
-- A name from a `filename*=` Content-Disposition header is already decoded by `parseContentDispositionFilename`. It is then decoded again by `validateDownloadPath`.
+- A name from a `filename*=` Content-Disposition header is already decoded by `contentDispositionName`. `download_file` and `get_syllabus` pass `nameDecoded`, so `validateDownloadPath` sanitises it without decoding it again. A header name `a%2525b.pdf` is saved as `a%25b.pdf`.
+  **Why:** the second decode saved it as `a%b.pdf` (#436).
 
 ### File-type allowlist
 
@@ -149,8 +151,8 @@ Special cases:
   - SVG without a prolog starts with `<svg` or `<!doctype svg`.
   - Anything else is refused with `undetectableType`.
   - On disk, the file is streamed through the same checks. Only the first 64 characters are kept for the sniff.
-- **Empty bodies.** The in-memory and on-disk checks refuse a 0-byte body with `undetectableType`. The stream path reports 0 bytes as `empty` first.
-  **Why:** the UTF-8 fallback would otherwise accept an empty body as `text/plain` and write a zero-byte file.
+- **Empty bodies.** The in-memory and on-disk checks refuse a 0-byte body with `empty`. `get_syllabus` then says the attachment is empty on Brightspace.
+  **Why:** the UTF-8 fallback would otherwise accept an empty body as `text/plain` and write a zero-byte file. The in-memory check used to say `undetectableType`, so a 0-byte syllabus read as "format could not be identified" (#436).
 - **Legacy names.** A legacy Office file saved under the wrong extension gets its real extension. For example, a `.xls` requested as `Grades.xlsx` is saved as `Grades.xls`. The response then carries a note.
 
 The error kinds are a closed set in `src/utils/download-errors.ts`: `unsupportedType`, `undetectableType`, `badFilename`, `pathTraversal`, `tooLarge`, `incomplete`, `forbiddenDestination` and `empty`.

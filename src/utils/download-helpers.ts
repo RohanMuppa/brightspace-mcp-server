@@ -86,8 +86,10 @@ export async function secureDownload(options: {
   filename: string;
   data: Buffer;
   allowedTypes?: string[];
+  /** `filename` is already decoded (a Content-Disposition filename*= name), so it is sanitized but not decoded again. */
+  nameDecoded?: boolean;
 }): Promise<{ path: string; size: number; mime: string }> {
-  const { targetDir, filename, data, allowedTypes } = options;
+  const { targetDir, filename, data, allowedTypes, nameDecoded } = options;
 
   log("DEBUG", `secureDownload: starting download of ${filename} to ${targetDir}`);
   await assertAllowedDestination(targetDir);
@@ -120,7 +122,7 @@ export async function secureDownload(options: {
   // "../../name.pdf" resolved cleanly through validation and was then written
   // two directories above targetDir. Everything past this point — type
   // detection included — uses the name the file actually gets on disk.
-  const validatedPath = validateDownloadPath(targetDir, filename);
+  const validatedPath = validateDownloadPath(targetDir, filename, !nameDecoded);
   const safeFilename = path.basename(validatedPath);
   log("DEBUG", `secureDownload: path validated as ${validatedPath}`);
 
@@ -201,11 +203,13 @@ export async function secureStreamDownload(options: {
    * not one safe component is refused.
    */
   verbatimName?: boolean;
+  /** `filename` is already decoded (a Content-Disposition filename*= name), so it is sanitized but not decoded again. */
+  nameDecoded?: boolean;
 }): Promise<{ path: string; size: number; mime: string }> {
-  const { targetDir, filename, originalFilename, body, maxBytes, expectedBytes, replaceExisting, replaceGuard, signal, verbatimName } = options;
+  const { targetDir, filename, originalFilename, body, maxBytes, expectedBytes, replaceExisting, replaceGuard, signal, verbatimName, nameDecoded } = options;
 
   await assertAllowedDestination(targetDir);
-  const safeFilename = verbatimName ? verbatimComponent(targetDir, filename) : path.basename(validateDownloadPath(targetDir, filename));
+  const safeFilename = verbatimName ? verbatimComponent(targetDir, filename) : path.basename(validateDownloadPath(targetDir, filename, !nameDecoded));
   const partialPath = path.join(targetDir, `.download-${randomUUID()}.part`);
 
   let size = 0;
@@ -239,7 +243,6 @@ export async function secureStreamDownload(options: {
       throw error;
     }
     if (expectedBytes !== undefined && size < expectedBytes) throw incomplete();
-    if (size === 0) throw new DownloadError("empty", "File is empty (0 bytes)");
     const type = await validateFileTypeOfFile(partialPath, undefined, safeFilename, originalFilename);
     const { mime } = type;
     const finalName = nameForType(safeFilename, type);
