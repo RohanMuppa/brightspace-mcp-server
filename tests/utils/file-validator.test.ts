@@ -160,7 +160,7 @@ describe("validateFileType: empty body", () => {
       (e) => e
     );
     expect(error).toBeInstanceOf(DownloadError);
-    expect(error.kind).toBe("undetectableType");
+    expect(error.kind).toBe("empty");
   });
 
   it("still accepts a file that is only whitespace", async () => {

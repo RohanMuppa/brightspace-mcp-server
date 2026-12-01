@@ -286,6 +286,8 @@ async function finishDownload(
   }
 
   const effectiveFilename = customFilename || originalFilename;
+  const header = contentDispositionName(response.headers.get("Content-Disposition") ?? "");
+  const nameDecoded = !customFilename && header?.decoded === true && header.name === originalFilename;
 
   if (!response.body) {
     throw new DownloadError("undetectableType", "File is empty (0 bytes)");
@@ -300,6 +302,7 @@ async function finishDownload(
     body: response.body,
     maxBytes: DISK_MAX_FILE_SIZE,
     expectedBytes: expectedLength(response),
+    nameDecoded,
   });
 
   log(
@@ -550,22 +553,33 @@ async function downloadAssignmentAttachment(
 export function parseContentDispositionFilename(
   disposition: string
 ): string | null {
+  return contentDispositionName(disposition)?.name ?? null;
+}
+
+/**
+ * The Content-Disposition filename, and whether it is already percent-decoded
+ * (a filename*= value), so the save does not decode it a second time.
+ * **Why:** a header name "a%2525b.pdf" was saved as "a%b.pdf", not "a%25b.pdf" (#436).
+ */
+export function contentDispositionName(
+  disposition: string
+): { name: string; decoded: boolean } | null {
   const extended = disposition.match(/filename\*\s*=\s*([^;]+)/i);
   if (extended?.[1]) {
     const value = extended[1].trim();
     const parts = value.split("'");
     const encoded = parts.length >= 3 ? parts.slice(2).join("'") : value;
     try {
-      return decodeURIComponent(encoded);
+      return { name: decodeURIComponent(encoded), decoded: true };
     } catch {
-      return encoded;
+      return { name: encoded, decoded: false };
     }
   }
 
   const plain = disposition.match(/filename\s*=\s*("([^"]*)"|[^;\n]*)/i);
   if (plain) {
     const value = (plain[2] ?? plain[1] ?? "").trim();
-    if (value) return value;
+    if (value) return { name: value, decoded: false };
   }
 
   return null;

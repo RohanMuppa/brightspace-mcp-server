@@ -123,21 +123,25 @@ export const ALLOWED_MIME_TYPES: string[] = [
  *
  * @param baseDir - Base directory where downloads are allowed
  * @param filename - User-provided filename (potentially malicious)
+ * @param decode - false when `filename` is already decoded (a Content-Disposition filename*= name)
  * @returns Validated absolute path within baseDir
  * @throws Error if path traversal detected
  */
 export function validateDownloadPath(
   baseDir: string,
-  filename: string
+  filename: string,
+  decode = true
 ): string {
   // A filename carrying a bare '%' (say "100% Final.doc") makes
   // decodeURIComponent throw URIError. Brightspace supplies these names, so
   // that is remote input, and the raw name is the right fallback.
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(filename);
-  } catch {
-    decoded = filename;
+  let decoded = filename;
+  if (decode) {
+    try {
+      decoded = decodeURIComponent(filename);
+    } catch {
+      // Keep the raw name.
+    }
   }
 
   // Sanitize filename (removes path separators, null bytes, etc.)
@@ -182,7 +186,7 @@ export async function validateFileType(
   // below would otherwise wave it through as text/plain and write a zero-byte
   // file to disk under whatever name the download was given.
   if (buffer.length === 0) {
-    throw new DownloadError("undetectableType", "File is empty (0 bytes)");
+    throw new DownloadError("empty", "File is empty (0 bytes)");
   }
 
   // Try magic byte detection first
@@ -208,7 +212,7 @@ export async function validateFileTypeOfFile(
 ): Promise<{ mime: string; ext: string }> {
   const { size } = await fs.stat(filePath);
   if (size === 0) {
-    throw new DownloadError("undetectableType", "File is empty (0 bytes)");
+    throw new DownloadError("empty", "File is empty (0 bytes)");
   }
 
   const { fileTypeFromFile } = await getFileType();

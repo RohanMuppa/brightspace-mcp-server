@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.9.1 (2026-11-30)
+
+- fix: under WSL, a Windows drive root such as `/mnt/c` is now refused as a download folder, as `C:\` already is on Windows (folders on the drive, such as `/mnt/c/Users/you/Documents`, still work); `download_file` and `get_syllabus` keep a real `%25` in a file's name instead of saving `a%25b.pdf` as `a%b.pdf`; and a 0-byte file (a syllabus attachment, or `download_file` without `downloadPath`) now says it is empty on Brightspace instead of "format could not be identified" (#436).
+
 ## 5.9.0 (2026-11-29)
 
 - feat: on AI apps that support MCP Tasks (Claude Code 2.1.304 or newer in a terminal; 2.1.331 or newer in VS Code, the desktop app and subagents; on MCP 2026-07-28), `download_course_files` now returns at once and keeps downloading in the background. The app shows progress such as "14 of 37 files" and can cancel, which stops cleanly and keeps the files already saved. The final answer is the same text as before. Apps without Tasks, older versions, and a `dryRun` get the answer when the download ends, exactly as before. If you need to sign in, that happens first in the chat as before, and the download then continues in the background. If the session ends mid-download, the task ends with the approval number in its answer (kept until it is read once, or 10 minutes): approve it and ask again. Cancel reads "Stopping…" until the download has really stopped. A finished task and its result are kept one hour, and the shared runtime stays up for that hour. Fixed with it: a download longer than an hour no longer lets a second download into the same folder take over its lock (#498).

@@ -15,7 +15,7 @@ import { secureDownload, readBodyCapped } from "../utils/download-helpers.js";
 import { DownloadError } from "../utils/download-errors.js";
 import { MAX_FILE_SIZE } from "../utils/file-validator.js";
 import { extractPdfText } from "../utils/pdf-extractor.js";
-import { parseContentDispositionFilename } from "./download-file.js";
+import { contentDispositionName } from "./download-file.js";
 import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
 import { log } from "../utils/logger.js";
 import path from "node:path";
@@ -297,6 +297,7 @@ export function registerGetSyllabus(
         // Always attempt to fetch the attachment so we can extract PDF text
         let attachmentBuffer: Buffer | null = null;
         let attachmentFilename = "syllabus";
+        let attachmentNameDecoded = false;
         let hasAttachment = false;
         // Set when the attachment request failed for any reason but a 404, so
         // a failed read is never reported as "this course has no attachment".
@@ -322,9 +323,11 @@ export function registerGetSyllabus(
             }
 
             // Get filename from Content-Disposition header
-            const disposition = response.headers.get("Content-Disposition") ?? "";
-            attachmentFilename =
-              parseContentDispositionFilename(disposition) || attachmentFilename;
+            const header = contentDispositionName(response.headers.get("Content-Disposition") ?? "");
+            if (header?.name) {
+              attachmentFilename = header.name;
+              attachmentNameDecoded = header.decoded;
+            }
 
             // Download body as buffer
             // Capped read: Content-Length can be missing or understated.
@@ -368,6 +371,7 @@ export function registerGetSyllabus(
               targetDir: downloadPath,
               filename: attachmentFilename,
               data: attachmentBuffer,
+              nameDecoded: attachmentNameDecoded,
             });
             log("INFO", `Syllabus attachment downloaded: ${result.path} (${result.size} bytes)`);
             download = {
@@ -380,7 +384,9 @@ export function registerGetSyllabus(
             log("ERROR", "Failed to save syllabus attachment", error);
             download = {
               success: false,
-              error: "Failed to save attachment to disk.",
+              error: error instanceof DownloadError && error.kind === "empty"
+                ? "The syllabus attachment is empty (0 bytes) on Brightspace, so nothing was saved."
+                : "Failed to save attachment to disk.",
             };
           }
         } else if (downloadPath && !attachmentBuffer) {
