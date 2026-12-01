@@ -172,7 +172,22 @@ describe("sanitizeError", () => {
 
     expect(text).toContain("possibly in another open chat");
     expect(text).not.toContain("in this batch");
-    expect(text).not.toContain("47");
+    expect(text).not.toContain("Show the user that number");
+  });
+
+  // The call with the full text can reach the chat late or not at all (T3 Code, 2026-11-30).
+  it("leads a duplicate mfaPending with the number and asks for it to be shown before any other call", () => {
+    const text = textOf(sanitizeError(new AuthProcessError("mfaPending", "internal detail", "47", true)));
+
+    expect(text.startsWith("Open Microsoft Authenticator and enter 47 within 5 minutes")).toBe(true);
+    expect(text).toContain("before you make any other tool call");
+  });
+
+  it("leads a pending approval with the number, not with a failure", () => {
+    const text = textOf(sanitizeError(new AuthProcessError("mfaPending", "internal detail", "47")));
+
+    expect(text.startsWith("Open Microsoft Authenticator and enter 47 within 5 minutes")).toBe(true);
+    expect(text).not.toContain("Could not sign in");
   });
 
   describe("2FA shortcuts tip", () => {

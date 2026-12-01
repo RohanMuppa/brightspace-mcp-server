@@ -82,6 +82,8 @@ describe("2026-07-28 through the relay", { timeout: 30_000 }, () => {
             () => Promise.reject(new AuthProcessError("mfaPending", "enter 57", "57")),
             currentApprovalPrompt(),
             () => new Promise<boolean>((resolve) => release.push(() => resolve(true))),
+            // Each call is the retry of one already told this number: only a retry is prompted.
+            () => new AuthProcessError("mfaPending", "enter 57", "57"),
           );
           outcomes.push("signed in");
         } catch {

@@ -115,50 +115,55 @@ type Outcome =
   | { from: "budget" };
 
 /**
- * Run a sign-in, and when it stops on an approval number and the calling
- * client can show a prompt, show it instead of sending the user away with
- * "call again".
+ * Answers the number a call's sign-in was told before, if any (see
+ * AuthRunner.toldApproval): the call is a retry of one that carried it.
+ */
+export type ToldApproval = () => AuthProcessError | undefined;
+
+/**
+ * Run a sign-in, and show the in-chat approval prompt on a retry, never on
+ * the call that first carries the number.
  *
- * `run` is the sign-in (AuthRunner.run). The first run answers within
- * seconds of the challenge appearing, as it always has. Only then does the
- * prompt open, and `join` (AuthRunner.joinApproval) waits on that same
- * background sign-in. It never starts a new one, and it skips the sibling
- * answer a second `run()` would get inside SIBLING_GRACE_MS. The call then
- * ends one of four ways:
+ * The call that first meets an approval number answers with it at once, as
+ * `run` (AuthRunner.run) always has, whether or not its client can show a
+ * prompt. **Why:** a client that holds a parallel batch until every call
+ * answers kept the number out of the chat for the whole hold, about 50
+ * seconds (T3 Code, 2026-11-30), and a 2026-07-28 client kept it until the
+ * user answered the prompt.
+ *
+ * A call made after that number was told (`told` answers it) is the retry the
+ * answer asked for. When its client can show a prompt, the prompt opens at
+ * once and `join` (AuthRunner.joinApproval) waits on the same background
+ * sign-in. It never starts a new one. The call then ends one of four ways:
  *
  * - The sign-in finishes (the user approved, whether or not they touched
  *   the prompt): the prompt is withdrawn and the call succeeds.
  * - The user accepts the prompt: the call keeps waiting on the join.
  * - The user declines or cancels, the prompt fails, or the client never
- *   answers it: the call is answered with the first run's error, the one
- *   that carries the number, exactly as it would be with no prompt.
+ *   answers it: the call is answered with the number, exactly as it would
+ *   be with no prompt.
  * - The deadline passes: same as above.
  *
  * There is one deadline, PROMPT_BUDGET_MS from the start of the tool call,
- * shared by the prompt and the join, so a call is never held longer than
- * one that does not prompt. With less than MIN_PROMPT_MS left no prompt
- * opens. Returning aborts the join, and nothing here rejects unhandled.
+ * shared by the prompt and the join. With less than MIN_PROMPT_MS left no
+ * prompt opens. Returning aborts the join, and nothing here rejects unhandled.
  */
 export async function signInWithApprovalPrompt(
   run: () => Promise<boolean>,
   prompt: ApprovalPrompt | undefined,
   join: JoinSignIn | undefined,
+  told?: ToldApproval,
 ): Promise<boolean> {
   const trip = prompt?.roundTrip;
   if (trip?.resume && join) return resumeApproval(trip.resume, run, join);
-  try {
-    return await run();
-  } catch (error) {
-    // `duplicate` answers are the short "already told" ones to calls in the
-    // same batch: the call that carries the number is prompting already.
-    if (!prompt || !join || !(error instanceof AuthProcessError) || error.kind !== "mfaPending" || error.duplicate) throw error;
-    const deadline = prompt.startedAt + PROMPT_BUDGET_MS;
-    if (deadline - Date.now() < MIN_PROMPT_MS) throw error;
-    // 2026-07-28: nothing can be sent mid-call, so stop here and let the
-    // client ask. The sign-in carries on in the background.
-    if (trip) throw trip.park(error, deadline);
-    return awaitApproval(error, prompt, join, deadline);
-  }
+  const first = prompt && join ? told?.() : undefined;
+  if (!prompt || !join || !first) return run();
+  const deadline = prompt.startedAt + PROMPT_BUDGET_MS;
+  if (deadline - Date.now() < MIN_PROMPT_MS) return run();
+  // 2026-07-28: nothing can be sent mid-call, so stop here and let the
+  // client ask. The sign-in carries on in the background.
+  if (trip) throw trip.park(first, deadline);
+  return awaitApproval(first, prompt, join, deadline);
 }
 
 /**

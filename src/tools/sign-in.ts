@@ -79,7 +79,7 @@ export function registerSignIn(
   server: McpServer,
   config: AppConfig,
   tokenManager: Pick<TokenManager, "getToken" | "isValid">,
-  authRunner?: Pick<AuthRunner, "run" | "busy" | "requestVisibleBrowser"> & Partial<Pick<AuthRunner, "joinApproval">>
+  authRunner?: Pick<AuthRunner, "run" | "busy" | "requestVisibleBrowser"> & Partial<Pick<AuthRunner, "joinApproval" | "toldApproval">>
 ): void {
   server.registerTool(
     "sign_in",
@@ -124,6 +124,7 @@ export function registerSignIn(
           () => authRunner.run(),
           windowOpened ? undefined : currentApprovalPrompt(),
           authRunner.joinApproval && ((first, options) => authRunner.joinApproval!(first, options)),
+          authRunner.toldApproval && (() => authRunner.toldApproval!()),
         );
         return text(SUCCESS);
       } catch (error) {

@@ -12,6 +12,7 @@ The student-facing guides are [../sign-in.md](../sign-in.md) and [../troubleshoo
 - Never call a tool only to establish a session.
 - Relay a sign-in error text as given. It names the cause and the next step. Causes include a locked credential store, a paused MFA cooldown, an unsupported login page, and a network outage.
 - When a tool answer carries a number, relay that text as given. Tell the user to approve it, then call the tool again right away.
+- Every answer to a call that meets a pending approval carries the number, and the first one returns as soon as the number exists. The answer leads with the number. No prompt and no wait holds it back.
 - Before any sign-in has started, firing several tools at once is safe. Concurrent calls on a cold session share one sign-in and produce a single MFA prompt.
 - Once an answer has shown an MFA number, call one Brightspace tool at a time until sign-in finishes. See [How long a call waits](#how-long-a-call-waits) for why.
 - Only some failures need the terminal command (`auth`). The tool texts in `src/tools/tool-helpers.ts` name it for `cooldown`, `unsupported`, `busy`, `timeout` and `failed`.
@@ -81,19 +82,22 @@ npx -y brightspace-mcp-server@latest auth
 
 **Approval prompt (elicitation)**
 
-- When the client declared it can show an elicitation, a sign-in that stops on an approval number opens a prompt in the chat: "Open Microsoft Authenticator and enter 57, then accept this prompt to continue." The call then waits for the approval and answers normally.
+- When the client declared it can show an elicitation, a retry made while an approval number is pending opens a prompt in the chat: "Open Microsoft Authenticator and enter 57, then accept this prompt to continue." The call then waits for the approval and answers normally.
+- The call that first meets the number never prompts. It answers with the number at once, like a call from a client with no elicitation.
+  - **Why:** a call held on the prompt held its whole parallel batch, so the number reached the chat only when the 55-second budget ran out. Seen in T3 Code on 2026-11-30: the number existed at 04:05:36 and the agent wrote it at 04:06:26, and the other call in the batch had answered without it. A 2026-07-28 client held the number until the user answered the prompt. `tests/http/time-to-number.test.ts` measures every kind of client: before, 54.7 seconds or never; after, under 15 ms.
 - Code: `signInWithApprovalPrompt` in `src/tools/mfa-prompt.ts`. The prompt itself is built in `src/tools/mfa-relay.ts` (`currentApprovalPrompt`). It is used by the API client's re-auth hook (`src/server.ts`) and by `sign_in` when no window was opened.
-- **Why:** an assistant that had to relay the number and call again left the number in a place the user might not read in time (#498, phase 1 of the MCP elicitation work). Skills and Tasks are not part of this.
+- **Why the prompt exists:** an assistant that had to relay the number and call again left the number in a place the user might not read in time (#498, phase 1 of the MCP elicitation work). Skills and Tasks are not part of this.
 - How it works:
-  - The first `run()` answers with `mfaPending` exactly as before. Only then does the prompt open, and the call joins the sign-in already running with `AuthRunner.joinApproval`.
-  - **Why `joinApproval` and not a second `run()`:** a `run()` made right after an answer is treated as a queued sibling (`SIBLING_GRACE_MS`, `WAVE_MS`) and is answered at once with the same number, which would withdraw the prompt as it opens. `joinApproval` skips those checks, never starts a sign-in (with none running it throws the number it was given), and waits on the background child, or on the other process's lock when the sign-in is relayed.
+  - `AuthRunner.toldApproval` answers the number a caller here was already told for the sign-in still running. With no told number, `run()` answers as always. A changed number, a queued sibling (`SIBLING_GRACE_MS`) and another process's sign-in also get no prompt, because `run()` answers them at once.
+  - With a told number, the prompt opens at once, and the call joins the sign-in already running with `AuthRunner.joinApproval`. It never calls `run()`.
+  - **Why `joinApproval` and not `run()`:** `joinApproval` skips the sibling and wave checks, never starts a sign-in (with none running it throws the number it was given), and waits on the background child.
   - It waits until the sign-in finishes, the deadline passes, or its `AbortSignal` aborts. A changed number answers at once, as for a retry. While it waits it counts as a caller, so the sign-in is not abandoned under a user who is approving (`ABANDON_MS`). It does not touch what callers were told (`challengeTold`).
   - The wait finishing first (the user approved on the phone) withdraws the prompt and the call succeeds. Accepting the prompt keeps the call waiting.
   - Declining or cancelling the prompt, a client error (including a JSON-RPC error answer), no answer, or the deadline answers with the first run's `mfaPending` error. The text and the number in the answer are unchanged. The wait is aborted at that moment, so it holds no caller count and keeps nothing alive.
   - **One deadline for the whole call:** `PROMPT_BUDGET_MS` (55 seconds, the same as `CALL_BUDGET_MS`) counts from when the tool call began, not from the prompt, and the joined wait is given that deadline. A call that spent 30 seconds reaching the number holds for at most 25 more.
   - With less than `MIN_PROMPT_MS` (10 seconds) left, no prompt opens and the call answers with the number.
   - **Why:** clients commonly time a tool call out at 60 seconds.
-  - A `duplicate` answer (a sibling in a parallel batch) never prompts. The call that carries the number does.
+  - Several retries in one parallel batch each open their own prompt with the same number. The tool text asks for one call at a time while a sign-in is pending.
   - The prompt is cancelled when the tool call is cancelled.
 - The prompt is form mode with a schema of no fields. **Why:** MCP forbids sensitive data in form mode, and this server never asks for a password, a passcode or an authenticator key in the chat. `tests/tools/mfa-prompt.test.ts` pins both the schema and the text.
 - Only the client whose call hit the sign-in is asked: the question goes out on that call's own request. The router below is runtime-wide, but a question's id is an unguessable random UUID that appears only on the asking call's stream. A second chat whose call hits the same pending sign-in is told the same number in its own answer (and prompted on its own call), as before (#201).
@@ -107,6 +111,8 @@ npx -y brightspace-mcp-server@latest auth
 - Not used, and why:
   - URL mode. There is no page the user has to open to finish a sign-in: a window opens on the user's own screen, which is not a URL. If the sign-in ever serves one, add it with the same fallback rules.
   - Prompting while a window is open: the window shows the number.
+  - Opening the prompt on the first call and answering it with the number at once. After the answer, nothing can withdraw a prompt the user still sees, and its "accept to continue" would continue nothing.
+  - The number as an MCP log message (`notifications/message`). No client in use is known to show those to the user or the model. Clients that send a progress token already get the number as a progress message (see Progress tokens above).
 - Not verified live: a prompt in Claude Code or another real client. The tests use the SDK's client and a fake sign-in.
 
 ### Approval prompt on 2026-07-28 (input required)
@@ -116,9 +122,10 @@ A client on protocol revision 2026-07-28 gets the same question, the same text a
 - **Why:** the prompt would otherwise be silently lost for every client on the new revision, which falls back to the number in the text. Phase 1 had to gain this path before the revision could be served (#498, phase 2 step 3).
 - Code: the round trip is in `signInWithApprovalPrompt` (`src/tools/mfa-prompt.ts`, `roundTrip`), the question and the retry are in `relayMfaChallenges` (`src/tools/mfa-relay.ts`, `roundTripPromptFor`), and the parked state is `ApprovalRounds` (`src/tools/approval-rounds.ts`).
 - **Who is asked:** a request whose own `_meta` (`io.modelcontextprotocol/clientCapabilities`) declares form-mode elicitation. Not the relay's header, and not an `initialize` this server never saw. A client that declared none, or only URL mode, gets the number in the answer, as before.
-- **The first call:** the sign-in runs as always and stops on `mfaPending`. With at least `MIN_PROMPT_MS` of the budget left, the call does not wait. It parks the error that carries the number and the deadline (`startedAt + PROMPT_BUDGET_MS`) in `ApprovalRounds`, and the tool wrapper answers `inputRequired` with one question, `approval`, whatever the tool did with the error on its way out. The sign-in keeps running in the background.
+- **The first round:** only a retry made while a told number is pending is asked, as above. The call that first meets the number answers with it in the text.
+  - With at least `MIN_PROMPT_MS` of the budget left, the retry does not wait. It parks the told error and the deadline (`startedAt + PROMPT_BUDGET_MS`) in `ApprovalRounds`, and the tool wrapper answers `inputRequired` with one question, `approval`, whatever the tool did with the error on its way out. The sign-in keeps running in the background.
   - **Why the wrapper decides the answer:** the sign-in error passes through the API client and the tool's own error handling, which turn it into text. A flag set where the call stopped survives that. Throwing an `inputRequired` result from the sign-in would not.
-  - A call that makes several reads in parallel parks once, for whichever read asked first. The others get the short "already told" answer, as before.
+  - A call that makes several reads in parallel parks once, for whichever read asked first.
 - **The state id:** `requestState` is `bsa1.` and 192 random bits. It is a key into the runtime's memory, not the state. The state never leaves the runtime, so there is nothing to forge, and a client that edits it only gets "unknown".
   - It is used once (`take` removes it), only by a call with the same tool name and arguments as the one that parked it (`callKey`), and not after the deadline. At most 32 are held. Past that the oldest is dropped, its retry starts over, and a WARN is logged with no id and no number.
   - **Why the arguments too:** the server cannot tell two chats apart (they share one token), so a retry that presents another chat's id with its own arguments must not take over that chat's wait.
@@ -147,6 +154,8 @@ A client on protocol revision 2026-07-28 gets the same question, the same text a
 **Parallel batches**
 
 - While MFA is pending, call one Brightspace tool at a time.
+- Every call in a batch gets the number. Only the first gets the full instructions; the others get a short answer that leads with the number (`mfaAlreadyReported` in `src/tools/tool-helpers.ts`).
+  - **Why:** the short answer used to say only that another call had the number. When the call with the full text was held, or reached the chat later, the agent had nothing to tell the user (T3 Code, 2026-11-30). The long text is still given once, because repeating it made a batch unreadable (#212).
 - **Why:** a client that holds parallel results until the whole batch finishes can keep the number from the user until it is too late.
 - The code comment on `MFA_SOLO_CALL` in `src/tools/tool-helpers.ts` cites issue #199.
 

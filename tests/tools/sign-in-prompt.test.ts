@@ -9,9 +9,10 @@ import { AuthProcessError } from "../../src/auth/auth-runner.js";
 import type { AppConfig } from "../../src/types/index.js";
 
 /**
- * sign_in with a client that can show a prompt: the approval number goes to
- * the prompt and the call waits, instead of answering "approve it and call
- * again". A window the user is already typing in never gets a prompt.
+ * sign_in with a client that can show a prompt, called again after an answer
+ * carried the number: the number goes to the prompt and the call waits,
+ * instead of answering "approve it and call again". A window the user is
+ * already typing in never gets a prompt.
  */
 const config: AppConfig = {
   baseUrl: "https://school.example",
@@ -27,11 +28,12 @@ describe("sign_in with an approval prompt", () => {
   let client: Client;
   afterEach(async () => { await client?.close(); });
 
-  async function signIn(options: { capabilities: Record<string, unknown>; action: "accept" | "decline"; phoneApproved?: boolean; args?: Record<string, unknown>; password?: boolean }) {
-    // The first attempt stops on the number; the second (the join) succeeds.
-    const run = vi.fn()
-      .mockRejectedValueOnce(new AuthProcessError("mfaPending", "Open Microsoft Authenticator and enter 57 within 5 minutes, then try again.", "57"))
-      .mockResolvedValue(true);
+  async function signIn(options: { capabilities: Record<string, unknown>; action: "accept" | "decline"; phoneApproved?: boolean; args?: Record<string, unknown>; password?: boolean; firstCall?: boolean }) {
+    // The sign-in is waiting on 57, which an earlier answer already carried
+    // (unless this is the first call); the join is what an approval ends.
+    const number = new AuthProcessError("mfaPending", "Open Microsoft Authenticator and enter 57 within 5 minutes, then try again.", "57");
+    const run = vi.fn().mockRejectedValue(number);
+    const toldApproval = vi.fn(() => (options.firstCall ? undefined : number));
     // Declining does not approve anything: the sign-in is still waiting on the phone.
     const joinApproval = vi.fn(() => (options.phoneApproved === false ? new Promise<boolean>(() => {}) : Promise.resolve(true)));
     const server = new McpServer({ name: "t", version: "1" });
@@ -40,7 +42,7 @@ describe("sign_in with an approval prompt", () => {
       server,
       options.password === false ? { ...config, password: undefined } : config,
       { getToken: async () => null, isValid: () => false } as never,
-      { run, busy: () => false, requestVisibleBrowser: vi.fn(), joinApproval } as never,
+      { run, busy: () => false, requestVisibleBrowser: vi.fn(), joinApproval, toldApproval } as never,
     );
     client = new Client({ name: "t", version: "1" }, { capabilities: options.capabilities });
     const asked: string[] = [];
@@ -60,8 +62,15 @@ describe("sign_in with an approval prompt", () => {
     const { text, asked, run, joinApproval } = await signIn({ capabilities: { elicitation: {} }, action: "accept" });
     expect(asked).toEqual(["Open Microsoft Authenticator and enter 57, then accept this prompt to continue."]);
     expect(text).toMatch(/^Signed in to Brightspace/);
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
     expect(joinApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers the first call with the number at once and does not prompt it", async () => {
+    const { text, asked, joinApproval } = await signIn({ capabilities: { elicitation: {} }, action: "accept", firstCall: true });
+    expect(asked).toEqual([]);
+    expect(text).toContain("enter 57");
+    expect(joinApproval).not.toHaveBeenCalled();
   });
 
   it("keeps today's answer, with the number, when the user declines", async () => {

@@ -226,10 +226,20 @@ const AUTH_FAILURE_GUIDANCE: Record<AuthFailureKind, string> = {
  * strictly `/^\d{1,3}$/`-matched marker the child process printed (see
  * auth-runner.ts MFA_NUMBER_MARKER) — a bounded, pre-validated value, not
  * arbitrary child output, so it is safe to interpolate here.
+ *
+ * The short answer for the other calls in a batch (issue #212) still carries
+ * the number. **Why:** the call with the full text can reach the chat later
+ * than this one, or not at all, and "another call has the number" left the
+ * agent with nothing to tell the user (T3 Code, 2026-11-30).
  */
-const MFA_ALREADY_REPORTED =
-  "Brightspace sign-in is already in progress; another call, possibly in another open chat, has the " +
-  "number to approve. Retry this call once the sign-in completes.";
+function mfaAlreadyReported(numberMatch: string | undefined): string {
+  const step = numberMatch
+    ? `Open Microsoft Authenticator and enter ${numberMatch} within 5 minutes`
+    : "Approve the sign-in request on your phone (Microsoft Authenticator or Duo)";
+  return `${step}: Brightspace sign-in is waiting for that approval. Tell the user now, as text in your ` +
+    "reply, before you make any other tool call. Another call, possibly in another open chat, has the " +
+    "full instructions. Then make one Brightspace call at a time until the sign-in completes.";
+}
 
 const AUTOMATIC_ALREADY_REPORTED =
   "Brightspace sign-in is already in progress, answering its own verification code; another call, " +
@@ -241,7 +251,7 @@ function authFailureMessage(error: AuthProcessError): string {
   // server, may be another chat's) already carries the number and the
   // instructions (issue #212). Repeating them in every response made a batch
   // unreadable; one short line is enough for this call.
-  if (error.kind === "mfaPending" && error.duplicate) return MFA_ALREADY_REPORTED;
+  if (error.kind === "mfaPending" && error.duplicate) return mfaAlreadyReported(error.numberMatch);
   if (error.kind === "automaticPending" && error.duplicate) return AUTOMATIC_ALREADY_REPORTED;
   if (error.kind === "mfaPending") {
     return withShortcutTip(mfaPendingMessage(error));
@@ -257,7 +267,7 @@ function withShortcutTip(message: string): string {
 
 function mfaPendingMessage(error: AuthProcessError): string {
   if (error.numberMatch) {
-    return `Open Microsoft Authenticator and enter ${error.numberMatch} within 5 minutes. ` +
+    return `Open Microsoft Authenticator and enter ${error.numberMatch} within 5 minutes to finish signing in to Brightspace. ` +
       "Show the user that number now, as text in your reply, before you make any other tool call: " +
       "they can't see tool results, and some apps show nothing until you write it. Then call this " +
       "tool again right away without waiting for them " +
@@ -366,6 +376,9 @@ function describeError(error: unknown): CallToolResult {
   // here rather than from a dedicated auth tool. Checked first: the kind
   // carries guidance that the generic branches below would throw away.
   if (error instanceof AuthProcessError) {
+    // A pending approval is not a failure, and the number has to be the first
+    // thing the agent reads (T3 Code, 2026-11-30).
+    if (error.kind === "mfaPending") return errorResponse(authFailureMessage(error));
     return errorResponse(
       `Could not sign in to Brightspace automatically. ${authFailureMessage(error)}`
     );

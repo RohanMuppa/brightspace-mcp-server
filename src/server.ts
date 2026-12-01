@@ -130,6 +130,7 @@ export function createRuntime(config: AppConfig, version: string): ServerRuntime
           () => authRunner.run(currentMfaAnnouncer()),
           currentApprovalPrompt(),
           (first, options) => authRunner.joinApproval(first, options),
+          () => authRunner.toldApproval(),
         )
       : undefined,
     authExpiredMessage: envCredentialRejectedMessage(config.envAccessToken, config.envSessionCookie),
