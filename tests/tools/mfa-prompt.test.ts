@@ -14,8 +14,9 @@ import {
 
 /**
  * The runner and the prompt are fakes; no browser, no client, no real
- * waiting. What matters: every way the prompt can end other than an approval
- * leaves the caller with exactly the answer it had before prompts existed.
+ * waiting. What matters: the call that first carries a number is never held
+ * on a prompt, and every way a retry's prompt can end other than an approval
+ * leaves the caller with the number, as a retry with no prompt gets it.
  */
 
 const pending = (numberMatch: string | undefined = "57", duplicate = false) =>
@@ -47,127 +48,135 @@ describe("signInWithApprovalPrompt", () => {
     return { join, waiting, calls };
   }
 
-  it("never prompts when the sign-in succeeds the first time", async () => {
-    const ask = vi.fn<ApprovalPrompt["ask"]>();
-    await expect(signInWithApprovalPrompt(async () => true, promptOf(ask), fakeJoin().join)).resolves.toBe(true);
-    expect(ask).not.toHaveBeenCalled();
+  /** A sign-in a retry must never run: it joins the one already running. */
+  const neverRun = () => vi.fn<() => Promise<boolean>>().mockRejectedValue(new Error("ran a second sign-in"));
+
+  /** The retry of a call that was told `first`. */
+  const retry = (prompt: ApprovalPrompt, join: JoinSignIn, first = pending("57"), run = neverRun()) =>
+    signInWithApprovalPrompt(run, prompt, join, () => first);
+
+  describe("the call that first carries the number", () => {
+    it("answers with the number at once and never prompts, though the client could show one", async () => {
+      // T3 Code, 2026-11-30: a call held on the prompt kept its parallel batch,
+      // and the number, out of the chat for about 50 seconds.
+      const first = pending("57");
+      const ask = vi.fn<ApprovalPrompt["ask"]>();
+      const { join, calls } = fakeJoin();
+      await expect(signInWithApprovalPrompt(vi.fn().mockRejectedValue(first), promptOf(ask), join, () => undefined)).rejects.toBe(first);
+      expect(ask).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+    });
+
+    it("never prompts when the sign-in succeeds", async () => {
+      const ask = vi.fn<ApprovalPrompt["ask"]>();
+      await expect(signInWithApprovalPrompt(async () => true, promptOf(ask), fakeJoin().join, () => undefined)).resolves.toBe(true);
+      expect(ask).not.toHaveBeenCalled();
+    });
+
+    it("runs the sign-in as before when the client has no prompt, there is nothing to join, or nothing was told", async () => {
+      const first = pending();
+      const run = vi.fn().mockRejectedValue(first);
+      await expect(signInWithApprovalPrompt(run, undefined, fakeJoin().join, () => first)).rejects.toBe(first);
+      await expect(signInWithApprovalPrompt(run, promptOf(async () => true), undefined, () => first)).rejects.toBe(first);
+      await expect(signInWithApprovalPrompt(run, promptOf(async () => true), fakeJoin().join)).rejects.toBe(first);
+      expect(run).toHaveBeenCalledTimes(3);
+    });
   });
 
-  it("answers the first error untouched when the client has no prompt or there is nothing to join", async () => {
-    const first = pending();
-    const run = vi.fn().mockRejectedValue(first);
-    await expect(signInWithApprovalPrompt(run, undefined, fakeJoin().join)).rejects.toBe(first);
-    await expect(signInWithApprovalPrompt(run, promptOf(async () => true), undefined)).rejects.toBe(first);
-    expect(run).toHaveBeenCalledTimes(2);
-  });
+  describe("a retry, made after the number was told", () => {
+    it("prompts at once with the number and joins the sign-in already running instead of starting one", async () => {
+      const first = pending("57");
+      const { join, waiting, calls } = fakeJoin();
+      const run = neverRun();
+      const ask = vi.fn<ApprovalPrompt["ask"]>().mockResolvedValue(true);
 
-  it.each([
-    ["a different kind of failure", new AuthProcessError("timeout", "timed out")],
-    ["a short answer to a sibling call", pending("57", true)],
-    ["an error that is not an AuthProcessError", new Error("boom")],
-  ])("does not prompt for %s", async (_name, error) => {
-    const ask = vi.fn<ApprovalPrompt["ask"]>();
-    const { join, calls } = fakeJoin();
-    await expect(signInWithApprovalPrompt(vi.fn().mockRejectedValue(error), promptOf(ask), join)).rejects.toBe(error);
-    expect(ask).not.toHaveBeenCalled();
-    expect(calls).toEqual([]);
-  });
+      const result = retry(promptOf(ask), join, first, run);
+      await settle();
+      expect(ask).toHaveBeenCalledWith("57", expect.any(AbortSignal));
+      expect(run).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(1);
+      expect(calls[0].first).toBe(first);
 
-  it("runs the sign-in once, then prompts with the number and joins that sign-in instead of running it again", async () => {
-    const first = pending("57");
-    const { join, waiting, calls } = fakeJoin();
-    const run = vi.fn().mockRejectedValue(first);
-    const ask = vi.fn<ApprovalPrompt["ask"]>().mockResolvedValue(true);
+      waiting.resolve(true);
+      await expect(result).resolves.toBe(true);
+    });
 
-    const result = signInWithApprovalPrompt(run, promptOf(ask), join);
-    await settle();
-    expect(ask).toHaveBeenCalledWith("57", expect.any(AbortSignal));
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(calls).toHaveLength(1);
-    expect(calls[0].first).toBe(first);
+    it("succeeds without the prompt being touched when the user approves on the phone first, and withdraws the prompt", async () => {
+      const { join, waiting } = fakeJoin();
+      let signal: AbortSignal | undefined;
+      const ask: ApprovalPrompt["ask"] = (_n, s) => { signal = s; return new Promise<boolean>(() => {}); };
 
-    waiting.resolve(true);
-    await expect(result).resolves.toBe(true);
-  });
+      const result = retry(promptOf(ask), join);
+      await settle();
+      expect(signal?.aborted).toBe(false);
+      waiting.resolve(true);
+      await expect(result).resolves.toBe(true);
+      expect(signal?.aborted).toBe(true);
+    });
 
-  it("succeeds without the prompt being touched when the user approves on the phone first, and withdraws the prompt", async () => {
-    const { join, waiting } = fakeJoin();
-    let signal: AbortSignal | undefined;
-    const ask: ApprovalPrompt["ask"] = (_n, s) => { signal = s; return new Promise<boolean>(() => {}); };
+    it("after an accept, answers the sign-in's own number-to-enter error if it is still not approved", async () => {
+      const again = pending("57");
+      const join: JoinSignIn = () => Promise.reject(again);
+      await expect(retry(promptOf(async () => true), join)).rejects.toBe(again);
+    });
 
-    const result = signInWithApprovalPrompt(vi.fn().mockRejectedValue(pending()), promptOf(ask), join);
-    await settle();
-    expect(signal?.aborted).toBe(false);
-    waiting.resolve(true);
-    await expect(result).resolves.toBe(true);
-    expect(signal?.aborted).toBe(true);
-  });
+    it("after an accept, passes on a different failure from the sign-in", async () => {
+      const failure = new AuthProcessError("failed", "wrong password");
+      const join: JoinSignIn = () => Promise.reject(failure);
+      await expect(retry(promptOf(async () => true), join)).rejects.toBe(failure);
+    });
 
-  it("after an accept, answers the sign-in's own number-to-enter error if it is still not approved", async () => {
-    const again = pending("57");
-    const join: JoinSignIn = () => Promise.reject(again);
-    await expect(signInWithApprovalPrompt(vi.fn().mockRejectedValue(pending("57")), promptOf(async () => true), join)).rejects.toBe(again);
-  });
+    it.each([
+      ["declined or cancelled", async () => false],
+      ["failed with an error", async () => { throw new Error("client does not support it"); }],
+      ["threw synchronously", () => { throw new Error("sync"); }],
+    ])("answers with the number when the prompt is %s, and stops the joined wait", async (_name, ask) => {
+      const first = pending("57");
+      const { join, waiting, calls } = fakeJoin();
 
-  it("after an accept, passes on a different failure from the sign-in", async () => {
-    const failure = new AuthProcessError("failed", "wrong password");
-    const join: JoinSignIn = () => Promise.reject(failure);
-    await expect(signInWithApprovalPrompt(vi.fn().mockRejectedValue(pending()), promptOf(async () => true), join)).rejects.toBe(failure);
-  });
+      await expect(retry(promptOf(ask as ApprovalPrompt["ask"]), join, first)).rejects.toBe(first);
+      expect(calls[0].signal.aborted).toBe(true);
+      // The abandoned wait ending later must not surface anywhere.
+      waiting.reject(new Error("late"));
+      await settle();
+    });
 
-  it.each([
-    ["declined or cancelled", async () => false],
-    ["failed with an error", async () => { throw new Error("client does not support it"); }],
-    ["threw synchronously", () => { throw new Error("sync"); }],
-  ])("falls back to the first answer, the one with the number, when the prompt is %s, and stops the joined wait", async (_name, ask) => {
-    const first = pending("57");
-    const { join, waiting, calls } = fakeJoin();
+    it("answers with the number at the deadline when the client never answers the prompt, and stops the joined wait", async () => {
+      const first = pending("57");
+      const { join, calls } = fakeJoin();
+      let signal: AbortSignal | undefined;
+      const ask: ApprovalPrompt["ask"] = (_n, s) => { signal = s; return new Promise<boolean>(() => {}); };
 
-    await expect(signInWithApprovalPrompt(vi.fn().mockRejectedValue(first), promptOf(ask as ApprovalPrompt["ask"]), join)).rejects.toBe(first);
-    expect(calls[0].signal.aborted).toBe(true);
-    // The abandoned wait ending later must not surface anywhere.
-    waiting.reject(new Error("late"));
-    await settle();
-  });
+      let outcome: unknown = "pending";
+      const result = retry(promptOf(ask), join, first).catch((error) => { outcome = error; });
+      await vi.advanceTimersByTimeAsync(PROMPT_BUDGET_MS - 1);
+      expect(outcome).toBe("pending");
+      await vi.advanceTimersByTimeAsync(1);
+      await result;
+      expect(outcome).toBe(first);
+      expect(signal?.aborted).toBe(true);
+      expect(calls[0].signal.aborted).toBe(true);
+    });
 
-  it("falls back to the first answer at the deadline when the client never answers the prompt, and stops the joined wait", async () => {
-    const first = pending("57");
-    const { join, calls } = fakeJoin();
-    let signal: AbortSignal | undefined;
-    const ask: ApprovalPrompt["ask"] = (_n, s) => { signal = s; return new Promise<boolean>(() => {}); };
-
-    let outcome: unknown = "pending";
-    const result = signInWithApprovalPrompt(vi.fn().mockRejectedValue(first), promptOf(ask), join).catch((error) => { outcome = error; });
-    await vi.advanceTimersByTimeAsync(PROMPT_BUDGET_MS - 1);
-    expect(outcome).toBe("pending");
-    await vi.advanceTimersByTimeAsync(1);
-    await result;
-    expect(outcome).toBe(first);
-    expect(signal?.aborted).toBe(true);
-    expect(calls[0].signal.aborted).toBe(true);
-  });
-
-  it("falls back at the deadline after an accept when the sign-in never finishes", async () => {
-    const first = pending("57");
-    let outcome: unknown = "pending";
-    const result = signInWithApprovalPrompt(vi.fn().mockRejectedValue(first), promptOf(async () => true), fakeJoin().join)
-      .catch((error) => { outcome = error; });
-    await vi.advanceTimersByTimeAsync(PROMPT_BUDGET_MS);
-    await result;
-    expect(outcome).toBe(first);
+    it("answers with the number at the deadline after an accept when the sign-in never finishes", async () => {
+      const first = pending("57");
+      let outcome: unknown = "pending";
+      const result = retry(promptOf(async () => true), fakeJoin().join, first).catch((error) => { outcome = error; });
+      await vi.advanceTimersByTimeAsync(PROMPT_BUDGET_MS);
+      await result;
+      expect(outcome).toBe(first);
+    });
   });
 
   describe("one budget for the whole call, counted from when the call began", () => {
-    it("never holds a call past the budget, however long the first sign-in attempt took", async () => {
+    it("never holds a call past the budget, however long the call took to reach the sign-in", async () => {
       const { join, calls } = fakeJoin();
       const callStart = Date.now();
-      // The first attempt took 30 seconds to reach the number.
-      const run = vi.fn(async () => { await new Promise((r) => setTimeout(r, 30_000)); throw pending("57"); });
+      vi.setSystemTime(callStart + 30_000);
 
       let outcome: unknown = "pending";
-      const result = signInWithApprovalPrompt(run, promptOf(() => new Promise<boolean>(() => {}), callStart), join)
-        .catch((error) => { outcome = error; });
-      await vi.advanceTimersByTimeAsync(30_000);
+      const result = retry(promptOf(() => new Promise<boolean>(() => {}), callStart), join).catch((error) => { outcome = error; });
+      await settle();
       expect(calls[0].deadline).toBe(callStart + PROMPT_BUDGET_MS);
 
       await vi.advanceTimersByTimeAsync(PROMPT_BUDGET_MS - 30_000 - 1);
@@ -178,14 +187,15 @@ describe("signInWithApprovalPrompt", () => {
       expect(Date.now() - callStart).toBe(PROMPT_BUDGET_MS);
     });
 
-    it("skips the prompt, answering with the number at once, when less than MIN_PROMPT_MS is left", async () => {
-      const first = pending("57");
+    it("skips the prompt and waits as a plain retry when less than MIN_PROMPT_MS is left", async () => {
       const ask = vi.fn<ApprovalPrompt["ask"]>();
       const { join, calls } = fakeJoin();
       const callStart = Date.now();
       vi.setSystemTime(callStart + PROMPT_BUDGET_MS - MIN_PROMPT_MS + 1);
+      const run = vi.fn().mockResolvedValue(true);
 
-      await expect(signInWithApprovalPrompt(vi.fn().mockRejectedValue(first), promptOf(ask, callStart), join)).rejects.toBe(first);
+      await expect(retry(promptOf(ask, callStart), join, pending("57"), run)).resolves.toBe(true);
+      expect(run).toHaveBeenCalledTimes(1);
       expect(ask).not.toHaveBeenCalled();
       expect(calls).toEqual([]);
     });
@@ -194,7 +204,7 @@ describe("signInWithApprovalPrompt", () => {
       const callStart = Date.now();
       vi.setSystemTime(callStart + PROMPT_BUDGET_MS - MIN_PROMPT_MS);
       const ask = vi.fn<ApprovalPrompt["ask"]>().mockResolvedValue(false);
-      await signInWithApprovalPrompt(vi.fn().mockRejectedValue(pending()), promptOf(ask, callStart), fakeJoin().join).catch(() => {});
+      await retry(promptOf(ask, callStart), fakeJoin().join).catch(() => {});
       expect(ask).toHaveBeenCalled();
     });
   });

@@ -10,10 +10,11 @@ import { sanitizeError } from "../../src/tools/tool-helpers.js";
  * expired session got N full "authentication pending" answers, each repeating
  * the same Entra number and the same long instructions, so the user could not
  * tell which tool answered. Intended behavior (single-flight): the first
- * caller owns the sign-in and its answer alone carries the digits and the full
- * notice; concurrent callers get a short "sign-in already in progress, retry"
- * answer without the digits, and none of them blocks for the MFA window. The
- * digits must still reach someone if the owner's answer is lost (issue #201).
+ * caller owns the sign-in and its answer alone carries the full notice;
+ * concurrent callers get a short answer that still leads with the digits
+ * (the owner's answer can reach the chat later, T3 Code 2026-11-30), and
+ * none of them blocks for the MFA window. The digits must still reach
+ * someone if the owner's answer is lost (issue #201).
  */
 
 vi.mock("node:child_process", () => ({ spawn: vi.fn(), execFileSync: vi.fn() }));
@@ -70,14 +71,14 @@ describe("a parallel batch of tool calls against an expired session", () => {
     vi.clearAllMocks();
   });
 
-  it("puts the number-match digits in exactly one response, not one per call", async () => {
+  it("puts the number-match digits in every response", async () => {
     const runner = new AuthRunner();
     const answers = BATCH_ANSWERS(runner);
     child.stdout.write(`MFA_NUMBER:${NUMBER}\n`);
 
     const texts = await Promise.all(answers);
 
-    expect(withDigits(texts)).toHaveLength(1);
+    expect(withDigits(texts)).toHaveLength(BATCH);
   });
 
   it("puts the long MFA instructions in exactly one response, not one per call", async () => {
@@ -90,7 +91,7 @@ describe("a parallel batch of tool calls against an expired session", () => {
     expect(withLongNotice(texts)).toHaveLength(1);
   });
 
-  it("gives the owner the digits and full notice, and every other call a short retry answer", async () => {
+  it("gives the owner the digits and full notice, and every other call a short answer with the digits", async () => {
     const runner = new AuthRunner();
     const answers = BATCH_ANSWERS(runner);
     child.stdout.write(`MFA_NUMBER:${NUMBER}\n`);
@@ -100,9 +101,9 @@ describe("a parallel batch of tool calls against an expired session", () => {
     expect(owner).toContain(NUMBER);
     expect(owner).toMatch(LONG_NOTICE);
     for (const text of contenders) {
-      expect(text).toMatch(/sign-in (is )?already in progress/i);
-      expect(text).toMatch(/retry|try again/i);
-      expect(text).not.toContain(NUMBER);
+      expect(text).toMatch(/another call/i);
+      expect(text).toContain(`enter ${NUMBER}`);
+      expect(text).not.toMatch(LONG_NOTICE);
       expect(text.length).toBeLessThan(owner.length / 2);
     }
   });
@@ -151,8 +152,8 @@ describe("a parallel batch of tool calls against an expired session", () => {
 
     expect(contenderText).toBeDefined();
     expect(contenderAnsweredAt - startedAt).toBeLessThanOrEqual(6000);
-    expect(contenderText).toMatch(/already in progress/i);
-    expect(contenderText).not.toContain(NUMBER);
+    expect(contenderText).toMatch(/another call/i);
+    expect(contenderText).toContain(`enter ${NUMBER}`);
   });
 
   it("still delivers the digits to the next caller when the owner's response was lost", async () => {

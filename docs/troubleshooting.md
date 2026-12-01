@@ -42,9 +42,9 @@ When a sign-in can't finish in the chat, the assistant gets one of the kinds bel
 
 **What is happening:** the sign-in has sent the prompt and waits up to 5 minutes for it. If the number expires or you deny it, the sign-in asks Microsoft for a new number by itself (see [When a number expires](sign-in.md#when-a-number-expires)).
 
-**What to do:** approve on your phone, and give the user the number as text in the reply. Call the tool again straight away. Each call waits up to 45 seconds and returns when the sign-in completes. If the answer says the sign-in is already in progress, another call (possibly in another chat) has the number; retry once it completes. The line "to be asked less often" appears only when both 2FA shortcuts are off (see [Fewer 2FA prompts](sign-in.md#fewer-2fa-prompts)).
+**What to do:** approve on your phone, and give the user the number as text in the reply. Call the tool again straight away. Each call waits up to 45 seconds and returns when the sign-in completes. An answer that says another call (possibly in another chat) has the full instructions still starts with the number: give the user that number too, then make one call at a time until the sign-in completes. The line "to be asked less often" appears only when both 2FA shortcuts are off (see [Fewer 2FA prompts](sign-in.md#fewer-2fa-prompts)).
 
-*Source: `src/tools/tool-helpers.ts` (`mfaPending` text, `MFA_ALREADY_REPORTED`), `src/auth/auth-runner.ts`.*
+*Source: `src/tools/tool-helpers.ts` (`mfaPending` text, `mfaAlreadyReported`), `src/auth/auth-runner.ts`.*
 
 ### `mfaHeld`
 

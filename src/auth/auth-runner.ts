@@ -625,6 +625,23 @@ export class AuthRunner {
     return () => { this.holds.delete(hold); };
   }
 
+  /**
+   * The approval number a caller here was already told for the sign-in still
+   * running, as the answer a retry would get, or undefined. Undefined, too,
+   * when a call arriving now is a queued sibling (SIBLING_GRACE_MS), when the
+   * number changed since it was told, or when the sign-in is another
+   * process's: run() answers those at once. The in-chat approval prompt opens
+   * only on a call this returns an answer for (see signInWithApprovalPrompt),
+   * so the call that first carries a number is never held on a prompt.
+   */
+  toldApproval(now = Date.now()): AuthProcessError | undefined {
+    const pending = this.pendingChallenge;
+    if (!this.childDone || this.relayProbe || pending?.kind !== "mfaPending") return undefined;
+    if (this.challengeToldKey !== relayKey(pending.kind, pending.numberMatch)) return undefined;
+    if (isQueuedSibling(this.challengeTold ?? undefined, now)) return undefined;
+    return new AuthProcessError(...mfaPendingFailure(pending.numberMatch), pending.numberMatch);
+  }
+
   private holdUntil(): number {
     let latest = 0;
     for (const { until } of this.holds) latest = Math.max(latest, until);

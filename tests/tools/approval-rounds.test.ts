@@ -86,28 +86,32 @@ describe("signInWithApprovalPrompt, for a client on 2026-07-28", () => {
     return { prompt, parked };
   };
   const signal = () => new AbortController().signal;
+  /** A retry parks or joins; it never starts a sign-in of its own. */
+  const neverRun = async (): Promise<boolean> => { throw new Error("must not start a sign-in"); };
 
   it("parks the wait, with the original deadline, and throws the error the call is stopped with", async () => {
     const now = Date.now();
     const first = pending();
     const { prompt, parked } = roundTripPrompt(now);
-    await expect(signInWithApprovalPrompt(() => Promise.reject(first), prompt, async () => true)).rejects.toBe(first);
+    await expect(signInWithApprovalPrompt(neverRun, prompt, async () => true, () => first)).rejects.toBe(first);
     expect(parked).toEqual([{ first, deadline: now + PROMPT_BUDGET_MS }]);
   });
 
   it("parks nothing, and throws the number, with less than the minimum budget left", async () => {
     const first = pending();
     const { prompt, parked } = roundTripPrompt(Date.now() - PROMPT_BUDGET_MS + MIN_PROMPT_MS - 1_000);
-    await expect(signInWithApprovalPrompt(() => Promise.reject(first), prompt, async () => true)).rejects.toBe(first);
+    await expect(signInWithApprovalPrompt(() => Promise.reject(first), prompt, async () => true, () => first)).rejects.toBe(first);
     expect(parked).toEqual([]);
   });
 
-  it("parks nothing for a sibling's short answer, or for an error that is not a pending approval", async () => {
+  it("parks nothing on the call that first carries the number: it answers with the number at once", async () => {
+    // T3 Code, 2026-11-30: answering "input required" first kept the number
+    // out of the chat until the user answered the prompt.
     const { prompt, parked } = roundTripPrompt(Date.now());
-    const sibling = Object.assign(pending(), { duplicate: true });
-    await expect(signInWithApprovalPrompt(() => Promise.reject(sibling), prompt, async () => true)).rejects.toBe(sibling);
+    const first = pending();
+    await expect(signInWithApprovalPrompt(() => Promise.reject(first), prompt, async () => true, () => undefined)).rejects.toBe(first);
     const other = new AuthProcessError("failed", "no");
-    await expect(signInWithApprovalPrompt(() => Promise.reject(other), prompt, async () => true)).rejects.toBe(other);
+    await expect(signInWithApprovalPrompt(() => Promise.reject(other), prompt, async () => true, () => undefined)).rejects.toBe(other);
     expect(parked).toEqual([]);
   });
 

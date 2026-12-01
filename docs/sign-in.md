@@ -10,7 +10,9 @@ Tokens renew over HTTPS, and a background browser silently replays your saved Mi
 
 The number to approve shows up right in the tool's response, and sign-in finishes in the background — approve it, call the tool again, and use the newest number if one goes stale. TOTP apps (Google Authenticator, etc.) get prompted via the terminal; visible-browser mode opens a window instead, though automatic recovery during a tool call still runs headless unless you set `D2L_HEADLESS=false`.
 
-**In AI apps that can ask you a question mid-answer** (they support MCP "elicitation"), a box appears in the chat with the number: "Open Microsoft Authenticator and enter 57, then accept this prompt to continue." Enter the number on your phone, accept the box, and the answer arrives with no second question. If you decline or close the box, or the app can't show one, nothing is lost: the answer carries the number as above. The box never asks for a password, a code or a key.
+The number comes back in the first answer that has it, in every AI app, so the assistant can show it to you right away. When the assistant asked for several things at once, every one of those answers carries the number.
+
+**In AI apps that can ask you a question mid-answer** (they support MCP "elicitation"), the assistant's next try also shows a box in the chat with the number: "Open Microsoft Authenticator and enter 57, then accept this prompt to continue." Enter the number on your phone, accept the box, and the answer arrives with no further question. If you decline or close the box, or the app can't show one, nothing is lost: the answer carries the number as above. The box never asks for a password, a code or a key.
 
 If `sign_in` says Brightspace "could not be reached" or that sign-in "got stuck", just call it again: a window is not needed and does not help when a password is saved. A stuck sign-in (the school's sign-in page never settled) is retried once automatically before it is reported. A window opens only when no password is saved, or when you ask for one.
 

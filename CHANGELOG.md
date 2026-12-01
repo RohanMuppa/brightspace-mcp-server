@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.10.0 (2026-11-30)
+
+- fix: when sign-in needs a Microsoft Authenticator number, every AI app now gets it in the first answer, as soon as the number exists, so the assistant can show it to you right away. Before, in an app that runs several requests together and can show an approval box (such as T3 Code), the number could take about 50 seconds to reach the chat, and an app on MCP 2026-07-28 showed it only in the box. Every answer in a batch now carries the number instead of "another call has the number". The approval box still appears, on the assistant's next try while you approve, and still finishes the request once you approve.
+
 ## 5.9.1 (2026-11-30)
 
 - fix: under WSL, a Windows drive root such as `/mnt/c` is now refused as a download folder, as `C:\` already is on Windows (folders on the drive, such as `/mnt/c/Users/you/Documents`, still work); `download_file` and `get_syllabus` keep a real `%25` in a file's name instead of saving `a%25b.pdf` as `a%b.pdf`; and a 0-byte file (a syllabus attachment, or `download_file` without `downloadPath`) now says it is empty on Brightspace instead of "format could not be identified" (#436).

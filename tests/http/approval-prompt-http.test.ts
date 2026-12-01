@@ -78,6 +78,8 @@ describe("sign-in approval prompt over the shared HTTP server", { timeout: 30_00
             () => Promise.reject(new AuthProcessError("mfaPending", `enter ${number}`, number)),
             currentApprovalPrompt(),
             () => new Promise<boolean>((resolve) => releases.push(() => resolve(true))),
+            // Each call is the retry of one already told this number: only a retry is prompted.
+            () => new AuthProcessError("mfaPending", `enter ${number}`, number),
           );
           outcomes.push(`signed in ${number}`);
         } catch (error) {

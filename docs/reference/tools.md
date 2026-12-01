@@ -674,7 +674,8 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - If the saved session is still valid, the call does nothing.
   - If no password is saved, a visible browser window opens. A headless run has nothing to type, so it would only time out.
   - Otherwise, a background sign-in runs. The response reports the MFA number that the user must approve.
-  - If the client declared MCP elicitation, the number is also shown in a prompt in the chat and the call waits for the approval, until 55 seconds after the call began (and not at all if less than 10 seconds of that are left). Declining the prompt, an error, or a client without elicitation gives the response above. This applies to every tool whose call has to sign in, not only `sign_in`. See [the internals](../internals/sign-in.md#how-long-a-call-waits).
+  - The call that first meets the number answers with it at once, whatever the client can show.
+  - If the client declared MCP elicitation, a later call made while that number is still pending also shows it in a prompt in the chat and waits for the approval, until 55 seconds after the call began (and not at all if less than 10 seconds of that are left). Declining the prompt, an error, or a client without elicitation gives the response above. This applies to every tool whose call has to sign in, not only `sign_in`. See [the internals](../internals/sign-in.md#how-long-a-call-waits).
 - When to pass `visible`:
   - Omit it. A window then opens by itself only when no password is saved on this computer.
   - Pass `true` only when the user asks for a window, or when an error says a step needs the user's own hands (an unsupported sign-in, or no saved password).

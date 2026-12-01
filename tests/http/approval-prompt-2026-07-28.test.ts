@@ -100,6 +100,8 @@ describe("sign-in approval prompt on 2026-07-28", { timeout: 30_000 }, () => {
                 gates.set(first.numberMatch ?? "?", resolve);
               });
             },
+            // Each call is the retry of one already told this number: only a retry is prompted.
+            () => new AuthProcessError("mfaPending", `enter ${number}`, number),
           );
           outcomes.push(`signed in ${number}`);
         } catch (error) {
@@ -183,8 +185,8 @@ describe("sign-in approval prompt on 2026-07-28", { timeout: 30_000 }, () => {
     const call = courses(client);
     await vi.waitFor(() => expect(joined).toHaveLength(1));
     expect(asked).toEqual([MESSAGE("57")]);
-    // The retry joined the sign-in already running: it did not start another.
-    expect(runs).toBe(1);
+    // Neither round started a sign-in: the first was asked about one already told, and the retry joined it.
+    expect(runs).toBe(0);
     expectDeadlineFromStart(joined[0].deadline);
     approve();
     await call;
@@ -296,7 +298,7 @@ describe("sign-in approval prompt on 2026-07-28", { timeout: 30_000 }, () => {
     expect(joined[0].number).toBe("57");
     expectDeadlineFromStart(joined[0].deadline);
     expect(retry.resultType).not.toBe("input_required");
-    expect(runs).toBe(1);
+    expect(runs).toBe(0);
     expect(outcomes).toEqual(["answered 57", "answered 57"]);
   });
 
@@ -306,7 +308,7 @@ describe("sign-in approval prompt on 2026-07-28", { timeout: 30_000 }, () => {
     // joinApproval throws the very error it was given when nothing is running.
     joinOutcome = (firstError) => Promise.reject(firstError);
     await rawCall(url, { inputResponses: accepted, requestState: first.requestState });
-    expect(runs).toBe(2);
+    expect(runs).toBe(1);
   });
 
   describe("with several chats parking at once on the same runtime", () => {
