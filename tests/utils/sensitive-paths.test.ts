@@ -120,6 +120,12 @@ describe("what is refused", () => {
     expect(await check("/mnt/d/Courses")).toBeNull();
   });
 
+  it.runIf(posix)("refuses a Windows drive root seen from WSL, but not the folders on it (#436)", async () => {
+    for (const dir of ["/mnt/c", "/mnt/D", "/mnt/c/"]) expect(await check(dir), dir).toBe("it is the root of a drive");
+    expect(await check("/mnt/c/Users/me/Documents")).toBeNull();
+    expect(await check("/mnt/wsl")).toBeNull();
+  });
+
   it.runIf(process.platform === "win32")("refuses Windows system and AppData folders on any drive, and device paths", async () => {
     for (const dir of ["C:\\Windows\\x", "D:\\Windows", "D:\\Program Files\\x", "E:\\Program Files (x86)\\x", "D:\\ProgramData", path.join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup")]) {
       expect(await check(dir), dir).not.toBeNull();
@@ -202,6 +208,13 @@ describe("D2L_DOWNLOAD_ROOTS", () => {
     expect(await check(home)).toMatch(/home directory/);
     expect(await check(path.parse(process.cwd()).root)).toMatch(/root/);
     expect(await check(path.join(home, ".ssh"))).toMatch(/hidden/);
+  });
+
+  it.runIf(posix)("never allows a WSL drive root, listed or not (#436)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await downloadRootsFromEnv("/mnt/c", home)).toEqual([]);
+    withRoots("/mnt");
+    expect(await check("/mnt/c")).toBe("it is the root of a drive");
   });
 
   it("never allows a device path", async () => {

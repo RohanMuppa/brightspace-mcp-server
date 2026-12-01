@@ -93,6 +93,13 @@ describe("secureDownload: path containment", () => {
 });
 
 describe("secureDownload: ordinary downloads still work", () => {
+  it("reports a 0-byte file as empty, as the stream path does (#436)", async () => {
+    const error = await secureDownload({ targetDir, filename: "Syllabus.pdf", data: Buffer.alloc(0) }).catch((e) => e);
+    expect(error).toBeInstanceOf(DownloadError);
+    expect(error.kind).toBe("empty");
+    expect(await fs.readdir(targetDir)).toEqual([]);
+  });
+
   it("writes the file and reports its path, size and type", async () => {
     const data = pdfBuffer();
     const result = await secureDownload({ targetDir, filename: "Lecture 7.pdf", data });

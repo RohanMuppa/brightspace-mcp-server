@@ -496,6 +496,21 @@ describe("get_syllabus attachment filename (#247)", () => {
   it("keeps a plain quoted filename as given", async () => {
     expect(await savedName('attachment; filename="Fall Syllabus.txt"')).toBe("Fall Syllabus.txt");
   });
+
+  it("decodes a filename* name once, so a real %25 in the name survives (#436)", async () => {
+    expect(await savedName("attachment; filename*=UTF-8''a%2525b.txt")).toBe("a%25b.txt");
+  });
+
+  it("says a 0-byte attachment is empty on Brightspace, and saves nothing (#436)", async () => {
+    const run = setup({
+      overview: EMPTY_OVERVIEW,
+      attachment: () => new Response(new Uint8Array(0), { status: 200, headers: { "Content-Disposition": 'attachment; filename="Syllabus.pdf"' } }),
+    });
+    const out = await run({ downloadPath: dir });
+    expect(out.download.success).toBe(false);
+    expect(out.download.error).toMatch(/empty \(0 bytes\) on Brightspace/);
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
 });
 
 // A 401 left over after signing in failed is not a permission the student

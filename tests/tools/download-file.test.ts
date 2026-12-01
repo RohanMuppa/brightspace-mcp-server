@@ -361,6 +361,25 @@ describe("download_file: filenames from Brightspace stay inside the download dir
     expect(await fs.readFile(payload.filePath)).toHaveLength(521);
   });
 
+  it("decodes a filename* name once, so a real %25 in the name survives (#436)", async () => {
+    const { call } = setup({ disposition: "attachment; filename*=UTF-8''a%2525b.pdf" });
+
+    const payload = parse(await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir }));
+
+    expect(payload.filePath).toBe(path.join(targetDir, "a%25b.pdf"));
+  });
+
+  it("still keeps a decoded filename* name inside the download directory", async () => {
+    const { call } = setup({ disposition: "attachment; filename*=UTF-8''..%2F..%2Fpwned.pdf" });
+
+    const result = await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir });
+
+    const written = await walk(root);
+    expect(written).not.toContain("pwned.pdf");
+    expect(written).not.toContain("a/pwned.pdf");
+    if (!result.isError) expect(path.dirname(parse(result).filePath)).toBe(targetDir);
+  });
+
   it("appends a counter rather than overwriting an existing file", async () => {
     await fs.writeFile(path.join(targetDir, "Lecture 7.pdf"), "already here");
     const { call } = setup({ disposition: 'attachment; filename="Lecture 7.pdf"' });
