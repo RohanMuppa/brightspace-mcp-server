@@ -1,6 +1,6 @@
 # Downloads and course sync internals
 
-This file explains how file downloads and the whole-course sync work inside the server, and why each rule exists. The code writes files that a remote course chose onto the student's disk, so most rules here are security rules. Read a rule and its reason before you change the code that enforces it.
+For a developer or agent about to change the download code: how file downloads and the whole-course sync work inside the server, and why each rule exists. The code writes files that a remote course chose onto the student's disk, so most rules here are security rules. Read a rule and its reason before you change the code that enforces it.
 
 The arguments that callers pass are in [the tool reference](../reference/tools.md). The student-facing description is the "Download a whole course" section of the [README](../../README.md). Paths below are relative to `src/` unless they start with `docs/`.
 

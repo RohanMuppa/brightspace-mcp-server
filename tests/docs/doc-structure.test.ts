@@ -12,7 +12,12 @@
  * - a reference or internals page grows a line too long to read;
  * - the version in package.json has no CHANGELOG.md entry;
  * - a page under docs/ is not reachable from AGENTS.md;
- * - CLAUDE.md stops importing AGENTS.md, so agents would get different rules.
+ * - CLAUDE.md stops importing AGENTS.md, so agents would get different rules;
+ * - a page under docs/, or STABILITY.md, does not say who it is for;
+ * - a github.com or raw.githubusercontent.com link to this repository's own
+ *   files (README.md, llms.txt) names a file or #anchor that is gone;
+ * - a page a student or an outside tool reads is missing from llms.txt;
+ * - a page a student or an installing agent reads names a src/ or tests/ path.
  *
  * Why these exist: LLMs.md grew to 13,000 words one reasonable paragraph at
  * a time, with single lines over 4,000 characters, while STABILITY.md and
@@ -82,6 +87,23 @@ function withoutFences(text: string): string {
     })
     .join("\n");
 }
+
+/** The first paragraph after the page's `# ` title. */
+function firstParagraph(text: string): string {
+  const lines = withoutFences(text).split("\n");
+  let index = lines.findIndex((line) => line.startsWith("# ")) + 1;
+  while (index < lines.length && lines[index].trim() === "") index += 1;
+  const paragraph: string[] = [];
+  while (index < lines.length && lines[index].trim() !== "") paragraph.push(lines[index++]);
+  return paragraph.join(" ");
+}
+
+/** A phrase that names a reader: "For a student ...", "... for someone about to change it". */
+const NAMES_READER = /\bfor (?:a|an|anyone|someone|students?|agents?|developers?|contributors?|people)\b/i;
+
+/** Absolute links to this repository's own files, as llms.txt and README images use them. */
+const REPO_URL =
+  /https:\/\/(?:github\.com\/RohanMuppa\/brightspace-mcp-server\/(?:blob|tree)\/main|raw\.githubusercontent\.com\/RohanMuppa\/brightspace-mcp-server\/main)\/([^\s)>"'`#]+)(?:#([^\s)>"'`]+))?/gi;
 
 function withoutInlineCode(text: string): string {
   return text.replace(/`[^`\n]*`/g, "``");
@@ -205,6 +227,52 @@ describe("docs can be followed", () => {
       .filter((file) => file.startsWith("docs/"))
       .filter((file) => !agents.includes(file) && !agents.includes(`${path.posix.dirname(file)}/\``));
     expect(orphans, "name each new page in AGENTS.md, in the table that says which doc owns what").toEqual([]);
+  });
+
+  it("says who each page under docs/, and STABILITY.md, is for in its first paragraph", () => {
+    const pages = files.filter((file) => file.startsWith("docs/") || file === "STABILITY.md");
+    expect(pages.length, "no pages found: the scan is broken").toBeGreaterThan(5);
+    const problems = pages
+      .filter((file) => !NAMES_READER.test(firstParagraph(read(file))))
+      .map((file) =>
+        `${file}: the first paragraph after the title does not say who the page is for. Start it with "For <reader>", such as "For a student whose sign-in fails." AGENTS.md names each page's reader.`);
+    expect(problems).toEqual([]);
+  });
+
+  it("has no link to this repository's own files on GitHub that points at nothing", () => {
+    const problems: string[] = [];
+    let checked = 0;
+    for (const file of [...files, "llms.txt"]) {
+      for (const match of read(file).matchAll(REPO_URL)) {
+        const [url, target, anchor] = match;
+        checked += 1;
+        if (!exists(target)) {
+          problems.push(`${file}: ${url} names ${target}, which does not exist`);
+        } else if (anchor && target.endsWith(".md") && !anchors(target).has(anchor.toLowerCase())) {
+          problems.push(`${file}: ${url} names #${anchor}, but ${target} has no heading with that anchor`);
+        }
+      }
+    }
+    expect(checked, "no links into this repository found: the scan is broken").toBeGreaterThan(5);
+    expect(problems, "fix the URL, or restore the file or heading it points at").toEqual([]);
+  });
+
+  it("lists in llms.txt every page a student or an outside tool reads", () => {
+    const index = read("llms.txt");
+    const pages = files.filter((file) => file.startsWith("docs/") && !file.startsWith("docs/internals/"));
+    const missing = pages.filter((file) => !index.includes(`/main/${file}`));
+    expect(missing, "add each page to llms.txt with a one-line description of what it holds").toEqual([]);
+  });
+
+  it("keeps source paths out of the pages a student or an installing agent reads", () => {
+    // Why: troubleshooting.md mixed "*Source: src/...*" lines into every fix, so a
+    // student page doubled as an internals page and the two copies drifted apart.
+    const pages = files.filter((file) => file === "README.md" || file === "LLMs.md" || /^docs\/[^/]+\.md$/.test(file));
+    expect(pages, "the student pages were not found: the scan is broken").toContain("docs/troubleshooting.md");
+    const problems = pages.flatMap((file) =>
+      [...withoutFences(read(file)).matchAll(/`((?:src|tests)\/[^`]+)`/g)].map((match) =>
+        `${file} names \`${match[1]}\`. Move the source detail to docs/internals/ and link to it from here.`));
+    expect(problems).toEqual([]);
   });
 
   it("gives every agent the same rules: CLAUDE.md imports AGENTS.md", () => {

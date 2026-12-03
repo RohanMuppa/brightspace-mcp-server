@@ -1,6 +1,6 @@
 # Commands
 
-Every command the package has, with its flags, output and exit codes. Each is run as `npx -y brightspace-mcp-server@latest <command>`. Which flags are stable is in [STABILITY.md](../../STABILITY.md).
+For anyone who needs the exact behaviour of a command: every command the package has, with its flags, output and exit codes. Each is run as `npx -y brightspace-mcp-server@latest <command>`. Which flags are stable is in [STABILITY.md](../../STABILITY.md).
 
 Always include `@latest`. Without it, `npx` prefers a copy already on `PATH` and can silently run an old global install. The canonical command strings shown to users come from `src/utils/commands.ts`.
 
@@ -12,6 +12,7 @@ Always include `@latest`. Without it, `npx` prefers a copy already on `PATH` and
 | [`schedule`](#schedule) | Run `sync` every day (macOS) |
 | [`doctor`](#doctor) | Check a setup and say what to fix |
 | [`repair`](#repair) | Restore the browser sign-in uses |
+| [`fresh-user`](#fresh-user) | For maintainers: set aside this computer's setup to retest the new-user install, then put it back |
 | [(no command)](#no-command-the-server) | Run the MCP server. This is what AI apps start |
 | [`http`](#http) | Run one shared server yourself, over HTTP |
 
@@ -58,14 +59,30 @@ The step-by-step install an agent follows, including the `--prepare --json` resu
 
 The auth CLI re-runs itself through the pinned `@latest` command when it detects that it is a stale copy (`src/utils/self-update.ts`). `D2L_NO_UPDATE_CHECK` turns that off.
 
-Exit codes for each sign-in failure are in `src/auth/auth-exit-code.ts`. How sign-in and sign-out work is in [docs/internals/sign-in.md](../internals/sign-in.md).
+`auth` exits with one code per sign-in failure kind (`src/auth/auth-exit-code.ts`). What each kind means and how to fix it is in [What each sign-in message means](../troubleshooting.md#what-each-sign-in-message-means).
+
+| Exit | Kind |
+|------|------|
+| 0 | Signed in |
+| 1 | `failed`, and any code the server does not recognize |
+| 2 | `busy` |
+| 3 | `cooldown` |
+| 4 | `unsupported` (a chat shows `mfaHeld` instead when Microsoft held every prompt) |
+| 5 | `secureStorage` |
+| 6 | `transport` |
+| 7 | `cooldown`: an MFA approval was not completed |
+| 8 | `browserInstall` |
+| 9 | `dependencyMissing` |
+| 10 | `stuck` |
+
+How sign-in and sign-out work is in [docs/internals/sign-in.md](../internals/sign-in.md).
 
 ## sync
 
 `src/sync/sync-cli.ts`.
 
 ```
-sync --course <id> --dest <dir> [--existing skip|replace|keep_both] [--module <id>] [--dry-run] [--json] [--max-files <n>]
+sync --course <id> --dest <dir> [--existing skip|replace|keep_both] [--module <id>] [--dry-run] [--json] [--max-files <n>] [--notify]
 ```
 
 Downloads a whole course into folders named after its modules, using the saved sign-in. A rerun fetches only what is new.
@@ -124,6 +141,35 @@ schedule --remove --course <id>
 ## repair
 
 `src/repair.ts`. Restores and verifies this installation's Chromium: a full browser executable plus a real headless launch. It signs in to nothing and changes no AI app's config. `--json` is for automation. For a global install, run `brightspace-mcp-server repair`.
+
+## fresh-user
+
+`src/fresh-user/`. For maintainers and contributors. It sets aside what a new user would not have, so you can run the install from [LLMs.md](../../LLMs.md) again, then puts it all back. It is not an MCP tool, and no AI app or agent should run it. How to use it for a retest is in [Testing the new-user flow](../internals/architecture.md#testing-the-new-user-flow).
+
+```
+fresh-user [--sign-in-only] [--keep-keychain | --reset-authenticator] [--dry-run] [--yes-i-am-human]
+fresh-user --restore [--dry-run] [--yes-i-am-human]
+fresh-user --status
+```
+
+- **Reset** (no mode flag) sets aside:
+  - the `brightspace` entry, and only that entry, in each app `setup` registers. Claude Desktop, Cursor and Antigravity files are edited by key and written atomically. Codex and Claude Code (user and local scope) are changed through their own `codex mcp` and `claude mcp` commands. `.claude.json` is only read, never written.
+  - `~/.brightspace-mcp/config.json`. `saved-topics.json` stays.
+  - the whole session root: `D2L_SESSION_DIR`, else `sessionDir` in `config.json`, else `~/.d2l-session`. That includes the saved session, the MFA cooldown, a held approval prompt and the sign-in lock.
+  - the credential-store entries: the saved password and each session encryption key. They are copied to the service `brightspace-mcp-server.fresh-user`, read back, and only then deleted from `brightspace-mcp-server`. No secret is printed, logged, written to a file or passed on a command line.
+- It does not sign out anywhere. `auth --logout` is a different command.
+- An entry it cannot put back exactly is left registered, with a line that says why: a Codex entry with `env`, `cwd`, headers, tool lists, timeouts or `enabled = false`, and a Claude Code entry whose `env` or `headers` hold a value instead of a `${VAR}` reference. A config file that is not valid JSON is left untouched.
+- The saved authenticator key stays in place by default, so a retest does not mean enrolling an authenticator again. `--reset-authenticator` sets it aside too, for a retest of setup's authenticator question.
+- `--sign-in-only` keeps the app entries and sets aside only `config.json`, the session root and the credential-store entries. `--keep-keychain` leaves the credential store alone, and cannot go with `--reset-authenticator`.
+- `--restore` puts back each item exactly as it was, at the same scope.
+  - When the retest created something in the same place, the original goes back and the new one is kept: files, folders and app entries in `~/.brightspace-mcp/fresh-user-<time>.bak/`, credentials under the service `brightspace-mcp-server.fresh-user-bak`. A line says what was kept and where.
+  - Anything new that does not collide stays where it is.
+  - The snapshot is deleted only after every item is back. Running `--restore` again finishes an interrupted restore. With nothing set aside it prints `Nothing to restore.`
+- The snapshot is `~/.brightspace-mcp/fresh-user-snapshot/` (0700). Its `manifest.json` is rewritten after every step and holds no secret values. A second reset is refused until `--restore` has run.
+- `--status` lists what is set aside and since when, and says what a retest does not cover. `--dry-run` prints the plan and changes nothing.
+- **Guards.** Reset and restore run only for a person at a terminal. They exit 2 and change nothing when `CI` is set, when an AI agent's shell variable is set (the list is `AGENT_ENV_VARS` in `src/fresh-user/guards.ts`; `CLAUDECODE` is also set in some IDE terminals, so use a plain terminal window), when stdin or stdout is not a terminal, or when the typed word is not `reset` (or `restore`). `--yes-i-am-human` skips only the typed word. `--help`, `--status` and `--dry-run` always run.
+- Reset and restore also exit 2 while a shared server or a sign-in uses the session root. Quit the AI apps (the shared server stops after 10 minutes idle) and run it again.
+- Every line it prints starts with `Brightspace MCP: `. Exit codes: 0 done, 1 something could not be moved (run `--restore` to put back the rest), 2 refused or a usage error.
 
 ## No command: the server
 

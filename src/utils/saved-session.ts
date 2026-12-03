@@ -8,10 +8,9 @@
  * runs the doctor command.
  */
 
-import * as path from "node:path";
 import * as os from "node:os";
 import type { ConfigStoreData } from "./config-store.js";
-import { accountSessionDirectory, expandTilde } from "./config.js";
+import { accountSessionDirectory, resolveSessionRoot } from "./config.js";
 import { TokenManager, type TokenManagerOptions } from "../auth/token-manager.js";
 import { SessionStore } from "../auth/session-store.js";
 import type { TokenData } from "../types/index.js";
@@ -62,12 +61,7 @@ export function sessionDirFor(
   baseUrl: string,
   username: string | undefined,
 ): string {
-  const sessionRoot = env.D2L_SESSION_DIR
-    ? expandTilde(env.D2L_SESSION_DIR)
-    : store?.sessionDir
-      ? expandTilde(store.sessionDir)
-      : path.join(os.homedir(), ".d2l-session");
-  return accountSessionDirectory(sessionRoot, baseUrl, username);
+  return accountSessionDirectory(resolveSessionRoot(store, env, os.homedir()), baseUrl, username);
 }
 
 /** True for the Node versions this package supports (22 and newer). */

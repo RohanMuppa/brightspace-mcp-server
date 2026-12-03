@@ -1,6 +1,6 @@
 # Tool reference
 
-This file describes each tool the server registers: its arguments, the fields it returns, and its limits. Tool names and existing response fields are stable, and any change must be additive, as [STABILITY.md](../../STABILITY.md) sets out.
+For anyone who needs the exact behaviour of a tool: each tool the server registers, its arguments, the fields it returns, and its limits. A running agent never reads this file, only the tool descriptions and answers. Tool names and existing response fields are stable, and any change must be additive, as [STABILITY.md](../../STABILITY.md) sets out.
 
 | Tool | Purpose |
 |------|---------|
@@ -294,6 +294,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - A module with nothing newer is left out entirely.
   - The topics inside a dropped module are listed nowhere. Only the parent's `hiddenModulesByFilter` counts it, or just `filteredOut` for a root module.
   **Why:** `lastModified` is when the instructor last edited an item, not when it became visible. A PDF uploaded weeks before release, then un-hidden, keeps its old date and no `startDate`, so no date filter can return it. An agent told a student HW12 had no problems PDF (course 1632232, 2026-11-19). The tool description and the response `notice` tell an agent never to conclude a file is absent from a `modifiedSince` result.
+- A module or topic that is not available now carries `isAvailable`, `availabilityStatus` (`available`, `not_yet_open`, `ended`, `hidden` or `locked`), `availabilityMessage`, and `startDate` and `endDate` when known. The release window includes restrictions inherited from enclosing modules. With none of these fields, the item is available now.
 - `ContentService` topics (embedded video) carry `embeddedMedia: true` and a `note`. The note says `download_file` cannot fetch them.
 - Module descriptions are Markdown. Embedded links are kept, with a plain-text fallback.
 - A module that links course files from its description also carries `courseFiles`. These are the paths to pass to `download_file` as `coursePath`.
@@ -401,6 +402,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - It never sends an MCP `EmbeddedResource`.
   - Limits: 10MB of file and 400,000 characters of extracted text. Each limit has an explicit truncation or oversize message. The message names `downloadPath` as the way to get the full file.
 - Disk result: a streamed download, up to 2GB.
+- A content file that answers 403 or 404 is checked against the topic's metadata and the course table of contents. A confirmed restriction returns `{ success: false, available: false, reason, message, startDate, endDate }`, so the caller can say when the content opens or why it closed. An unexplained 404, and a server or network failure, keep their original errors.
 - A content topic (`topicId`) saved to disk is recorded by topic id, with its absolute path, in the saved-topic ledger, wherever `downloadPath` and `customFilename` put it. [`get_unsaved_course_files`](#get_unsaved_course_files) reads it. Recording never fails the download. Inline results, and every other target (`coursePath`, dropbox, announcements), record nothing.
 - Instructor handouts (`source: "assignmentAttachment"`):
   - Use `courseId`, `folderId`, `fileId` and `source: "assignmentAttachment"`.
@@ -796,6 +798,12 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 - Applies to: `download_file` (disk mode), `download_course_files`, `download_dropbox_submission_file`, `get_syllabus` (when `downloadPath` is given).
 - `downloadPath` must be an absolute path to a directory that already exists. The server does not create it. Create the folder first if needed.
 - Every tool that writes to disk applies the destination rules. The rules, the manifest, name cleaning and the implementation are in [downloads.md](../internals/downloads.md).
+
+### HTML converted to Markdown
+
+- Applies to: every tool that returns course content, announcements, discussions or descriptions as Markdown.
+- A `javascript:` or `data:` link becomes plain text. The link is dropped, not followed.
+- D2L's per-session query parameters (`d2lSessionVal`, `d2lSecureSessionVal`, and the cache-busting `_`) are stripped from every remaining link and image (`src/utils/html-converter.ts`).
 
 ### Update notice
 

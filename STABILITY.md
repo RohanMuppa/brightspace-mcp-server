@@ -1,6 +1,6 @@
 # Stability
 
-What outside integrations and PRs may rely on, and what counts as a breaking change.
+For anyone building on this server, and for anyone opening a PR: what an outside integration may rely on, and what counts as a breaking change. What each tool, command and setting does is in [docs/reference/](docs/reference/tools.md).
 
 The rule across all of it: **additive only**. New tools, new optional parameters and new response fields are fine. Renaming an existing tool, removing or renaming a field a caller already gets back, or changing the shape of existing output is not. The rule for contributors is "Changing behaviour" in [AGENTS.md](AGENTS.md#changing-behaviour). Anything that does change is recorded in [CHANGELOG.md](CHANGELOG.md).
 
@@ -56,7 +56,7 @@ Every environment variable in [docs/reference/settings.md](docs/reference/settin
 ## Files on disk
 
 - `~/Library/LaunchAgents/com.brightspace-mcp-server.sync.<course id>.plist` (0600, macOS, since 5.3.0): a daily sync that `schedule` created. Only plists with that name and Label are ever read or removed. Its log is `<session root>/logs/sync-<course id>.log` (the folder is 0700). The plist never holds a password, cookie or token.
-- `~/.brightspace-mcp/config.json` (0600). Keys: `baseUrl`, `username`, `campus`, `sessionDir`, `tokenTtl`, `headless`, `rememberMfa`, `passwordless`, `includeCourses`, `excludeCourses`, `activeOnly`, `currentOnly`. No plaintext password; the password lives in the OS credential store.
+- `~/.brightspace-mcp/config.json` (0600), with the keys listed in [Settings: files on disk](docs/reference/settings.md#files-on-disk). No plaintext password; the password lives in the OS credential store.
 - `~/.d2l-session/accounts/<account-hash>/session.json` and `storage-state.encrypted.json` (AES-256-GCM, 0600). `<account-hash>` is `sha256([origin, username])`. Used only when a username is configured; otherwise state sits directly under `~/.d2l-session/`.
 - `.brightspace-sync.json` in a synced course folder: the manifest a sync keeps, keyed by course id and topic id. Since 5.2.21 it may also hold an `extras` key (assignment and announcement files and `feedback.md`, by course id); an older server that rewrites the manifest drops it, which is safe. With those options on, the extras go in the top-level folders `Assignments` and `Announcements` of the destination, or the first free name (`Assignments (2)`, ...), which also avoids anything already in the destination with that name. Existing Content is never moved: a module that would share an extras folder's name is saved under the next free name. The chosen folder is recorded in the manifest.
 - `~/.brightspace-mcp/saved-topics.json` (0600): the topics `download_file` saved to disk, by school, course and topic id, plus the folders a course sync wrote into. Written by the server (`download_file`, `mark_course_files_saved`); read by `get_unsaved_course_files`. An entry may carry `marked: true`, and a marked entry may have no `path`, so `path` is optional. An older server (5.2.15 or 5.2.16) that rewrites the ledger drops path-less marks and strips `marked` from pathed ones. A network or device path in an entry is dropped when the ledger is loaded. A `version` other than 1 is read as unreadable, never rewritten. A damaged one is moved to `saved-topics.json.corrupt-<time>`.

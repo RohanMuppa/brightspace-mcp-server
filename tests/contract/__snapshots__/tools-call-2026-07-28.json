@@ -156,7 +156,7 @@
       "content": [
         {
           "type": "text",
-          "text": "The sign-in did not complete. Run `npx -y brightspace-mcp-server@latest auth` in a terminal (from your home folder) to see why, or `brightspace-setup` if your saved school or username is wrong."
+          "text": "The sign-in did not complete. Run `npx -y brightspace-mcp-server@latest auth` in a terminal (from your home folder) to see why, or `npx -y brightspace-mcp-server@latest setup` if your saved school or username is wrong."
         }
       ]
     }

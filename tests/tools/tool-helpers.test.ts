@@ -89,6 +89,18 @@ describe("sanitizeError", () => {
     expect(text).toContain("forcing a browser window does not help");
   });
 
+  // Issue #132: a one-time Keychain Allow makes later headless sign-ins fail.
+  it("tells a locked credential store to choose Always Allow on a Mac", () => {
+    expect(textOf(sanitizeError(new AuthProcessError("secureStorage", "x")))).toContain("choose Always Allow");
+  });
+
+  // A bare `brightspace-setup` exists only for a global install, so an npx user could not run it.
+  it("names the npx setup command for a wrong school or username", () => {
+    expect(textOf(sanitizeError(new AuthProcessError("failed", "x")))).toContain(
+      "`npx -y brightspace-mcp-server@latest setup`",
+    );
+  });
+
   it.each(expectedGuidance)("explains a %s sign-in failure", (kind, expected) => {
     const result = sanitizeError(new AuthProcessError(kind, "internal detail"));
 

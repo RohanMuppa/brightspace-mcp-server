@@ -1,5 +1,8 @@
 # Dev activity log (optional)
 
+For a student filing a bug report, or a developer reading one: what the optional
+activity log records, and what it never records.
+
 Set `D2L_DEV_MODE=true` in the MCP server's environment and restart the server
 to record local tool and authentication activity. It is disabled by default;
 other values do not enable it. Logs are JSONL files under the resolved account

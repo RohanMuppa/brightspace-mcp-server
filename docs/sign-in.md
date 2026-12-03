@@ -1,6 +1,6 @@
 # Signing in
 
-There's no login step — asking a question signs you in. This page covers what happens when a session lapses, how MFA is handled, the per-school details, and the browser-free escape hatches.
+For a student who wants to know how signing in works. There's no login step: asking a question signs you in. This page covers what happens when a session lapses, how MFA is handled, the per-school details, and how to run without a browser. When a sign-in message needs fixing, see [Troubleshooting](troubleshooting.md#what-each-sign-in-message-means). How it works inside the code is in [Sign-in internals](internals/sign-in.md).
 
 ## Normal days
 
@@ -8,7 +8,7 @@ Tokens renew over HTTPS, and a background browser silently replays your saved Mi
 
 ## When MFA is asked
 
-The number to approve shows up right in the tool's response, and sign-in finishes in the background — approve it, call the tool again, and use the newest number if one goes stale. TOTP apps (Google Authenticator, etc.) get prompted via the terminal; visible-browser mode opens a window instead, though automatic recovery during a tool call still runs headless unless you set `D2L_HEADLESS=false`.
+The number to approve shows up right in the tool's response, and sign-in finishes in the background. Approve it, ask again, and use the newest number if one goes stale. A code from an authenticator app such as Google Authenticator is asked for in the terminal by `auth`. Visible-browser mode opens a window instead, though automatic recovery during a tool call still runs headless unless you set `D2L_HEADLESS=false`.
 
 The number comes back in the first answer that has it, in every AI app, so the assistant can show it to you right away. When the assistant asked for several things at once, every one of those answers carries the number.
 
@@ -18,21 +18,21 @@ If `sign_in` says Brightspace "could not be reached" or that sign-in "got stuck"
 
 If a second app (say Claude Desktop and a terminal session) is signed in to the same account, it waits on the first app's sign-in instead of asking again: approve the number once and both carry on.
 
-**Duo:** sign-in auto-answers "Is this your device?" with **yes**, since a headless run has nobody to click it — this also makes Duo remember the device, so skip it on shared machines. Set `D2L_DUO_PASSCODE` to swap the push for a typed passcode.
+**Duo:** sign-in auto-answers "Is this your device?" with **yes**, since a headless run has nobody to click it. That also makes Duo remember the device, so skip it on shared machines. Set `D2L_DUO_PASSCODE` to swap the push for a typed passcode.
 
 To be asked less often, see [Fewer 2FA prompts](#fewer-2fa-prompts).
 
 ## When a number expires
 
-Each number has 5 minutes to be approved. If it expires, or you tap Deny, the sign-in asks Microsoft for a new number by itself, at most twice, so one sign-in waits 15 minutes at most. Each new number gets its own full 5 minutes (PR #426), so a resend doesn't cut your time short. The limits are `MFA_APPROVAL_WINDOW_MS`, `MFA_MAX_RESENDS` and `MFA_MAX_WAIT_MS` in `src/auth/mfa-challenge.ts`, and the resend itself is in `src/auth/purdue-sso.ts`.
+Each number has 5 minutes to be approved. If it expires, or you tap Deny, the sign-in asks Microsoft for a new number by itself, at most twice, so one sign-in waits 15 minutes at most. Each new number gets its own full 5 minutes, so a resend doesn't cut your time short.
 
 A new number replaces the old one. **Approve only the latest number.** The next answer from your assistant carries it, and an earlier number no longer works. This applies to Microsoft number matching only; Duo doesn't resend.
 
 ## When Microsoft holds a prompt
 
-Sometimes Microsoft shows **"We're having trouble verifying your account"** instead of a number. The answer then says Microsoft is holding a new prompt (`mfaHeld`). The page is matched by `MFA_HELD_TEXT` in `src/auth/purdue-sso.ts`.
+Sometimes Microsoft shows **"We're having trouble verifying your account"** instead of a number. The answer then says Microsoft is holding a new prompt (`mfaHeld`).
 
-This happens because an earlier prompt for your account is still open. Microsoft refuses a new one until that prompt expires, up to 5 minutes after it was sent. While the hold lasts, the sign-in asks Microsoft again every minute (`HELD_RETRY_MS`, up to six times). The first ask after the old prompt expires sends one new prompt, and its number ends the hold.
+This happens because an earlier prompt for your account is still open. Microsoft refuses a new one until that prompt expires, up to 5 minutes after it was sent. While the hold lasts, the sign-in asks Microsoft again every minute, up to six times. The first ask after the old prompt expires sends one new prompt, and its number ends the hold.
 
 That has three effects:
 
@@ -45,7 +45,7 @@ Cancelling the sign-in doesn't make Microsoft send a prompt any sooner. Call the
 ## More than one computer or app
 
 - **Each computer has its own sign-in.** Its session is in `~/.d2l-session` (or wherever `D2L_SESSION_DIR` points), and its saved password is in that computer's keychain. Signing in on one computer doesn't sign in another.
-- **Signing out is local.** `sign_out` and `auth --logout` clear only this computer (`src/tools/sign-out.ts`). They don't sign you out of Microsoft or Brightspace on other devices.
+- **Signing out is local.** `sign_out` and `auth --logout` clear only this computer. They don't sign you out of Microsoft or Brightspace on other devices.
 - **Sign in on one computer or app at a time.** If two of them sign in at once, each one sends its own prompt, and Microsoft holds the second. Finish one sign-in, then start the other.
 
 ## Passwordless sign-in
@@ -101,7 +101,7 @@ A missed MFA approval pauses automatic sign-in for 5 minutes. This retries immed
 npx -y brightspace-mcp-server@latest auth
 ```
 
-Run it from your home folder — macOS blocks `npx` from Documents, Desktop, or Downloads without Files and Folders permission (`EPERM`). Grant access in System Settings → Privacy & Security → Files and Folders, or run elsewhere.
+Run it from your home folder. On a Mac, `npx` fails with `EPERM` elsewhere ([fix](troubleshooting.md#common-problems)).
 
 Each message you might see is explained in [What each sign-in message means](troubleshooting.md#what-each-sign-in-message-means). Pressing Ctrl-C during `auth` has a known problem: it records the automatic cooldown. See [Stopping `auth` with Ctrl-C](troubleshooting.md#stopping-auth-with-ctrl-c-known-issue).
 
@@ -135,29 +135,29 @@ Other AI apps open on this computer are signed out too and will ask you to sign 
 | Ngee Ann Polytechnic | `--ngeeann` | Plain Microsoft Entra, no extra steps. |
 | Any other D2L school | none | Run `setup` with no flag and paste your Brightspace URL (for example `https://yourschool.brightspace.com`). If the login page isn't recognized, answer 2 ("Another way") to setup's sign-in question: the page then opens for you to finish by hand when you sign in with `setup` or `auth`. With 1, an unrecognized page stops with an error. |
 
-The setup wizard saves your password in the native credential store and asks how you confirm it's you: 1, a phone app (tap Approve or type a code in the terminal), or 2, another way such as a text message, which shows you the sign-in page to finish yourself. The page only opens when you sign in with `setup` or `auth`; automatic sign-ins later always run in the background. It can also configure Claude Desktop, Cursor, Codex Desktop and CLI, and Claude Code when installed — restart your AI client when it finishes.
+`setup` asks how you confirm it's you: 1, a phone app (tap Approve or type a code in the terminal), or 2, another way such as a text message, which shows you the sign-in page to finish yourself. The page only opens when you sign in with `setup` or `auth`. Automatic sign-ins later always run in the background.
 
 ## No browser? Paste a session cookie or token
 
-The normal setup drives a real (usually hidden) browser through sign-in, which doesn't work in Docker, headless Linux, WSL without a display, or on a tenant whose MFA requires a hardware security key. Two environment variables skip the browser entirely; set one and leave the normal setup untouched:
+The normal setup drives a real (usually hidden) browser through sign-in, which doesn't work in Docker, headless Linux, WSL without a display, or on a tenant whose MFA requires a hardware security key. Two environment variables skip the browser entirely. Set one and leave the normal setup untouched:
 
-- **`D2L_SESSION_COOKIE`** — the `d2lSessionVal` and `d2lSecureSessionVal` cookies from a browser tab where you're already signed in to Brightspace. In Chrome DevTools: open your Brightspace site, **F12 → Application → Cookies**, find `d2lSessionVal` and `d2lSecureSessionVal`, and set the variable to either form:
+- **`D2L_SESSION_COOKIE`**: the `d2lSessionVal` and `d2lSecureSessionVal` cookies from a browser tab where you're already signed in to Brightspace. In Chrome DevTools: open your Brightspace site, **F12 → Application → Cookies**, find `d2lSessionVal` and `d2lSecureSessionVal`, and set the variable to either form:
   ```bash
   export D2L_SESSION_COOKIE="d2lSessionVal=<value>; d2lSecureSessionVal=<value>"
   # or just the two values, in that order:
   export D2L_SESSION_COOKIE="<d2lSessionVal>;<d2lSecureSessionVal>"
   ```
-- **`D2L_ACCESS_TOKEN`** — a pre-issued Bearer token (an admin-issued Valence token, or one minted by a TA script):
+- **`D2L_ACCESS_TOKEN`**: a pre-issued Bearer token (an admin-issued Valence token, or one minted by a TA script):
   ```bash
   export D2L_ACCESS_TOKEN="<token>"
   ```
 
 Set either in your MCP client's `env` config instead of a shell export if you're not running the server from a terminal. If both are set, `D2L_ACCESS_TOKEN` wins.
 
-If this is a Docker or other headless setup with no `~/.brightspace-mcp/config.json` on disk, also set **`D2L_BASE_URL`** to your school's Brightspace URL — with no config file to read it from, the server otherwise defaults to Purdue's.
+If this is a Docker or other headless setup with no `~/.brightspace-mcp/config.json` on disk, also set **`D2L_BASE_URL`** to your school's Brightspace URL. With no config file to read it from, the server otherwise defaults to Purdue's.
 
-**The catch:** neither one renews itself. A pasted session cookie dies at D2L's own idle timeout (the same timeout that would eventually log you out in a browser), and a pre-issued token dies whenever it expires or is revoked. When that happens the server does **not** fall back to a browser login — it answers with an error telling you to paste a fresh value. There's no in-between: this is a deliberate escape hatch for environments that can't run a browser at all, not a way to skip typing your password once.
+**The catch:** neither one renews itself. A pasted session cookie dies at D2L's own idle timeout (the same timeout that would eventually log you out in a browser), and a pre-issued token dies whenever it expires or is revoked. When that happens the server does **not** fall back to a browser login. It answers with an error telling you to paste a fresh value. This is for environments that can't run a browser at all, not a way to skip typing your password once.
 
 ## What's stored where
 
-Your password is saved in your operating system's native credential store (macOS Keychain, Windows Credential Manager, or Linux Secret Service) — never in a plaintext file. Session state on disk is encrypted with AES-256-GCM. None of the server's tools submit, edit, or delete anything in your courses; they only read. An approval tap or number match stays on your phone, and the server never sees it. A code you type, or one generated from a saved authenticator key, goes only to the sign-in page.
+Your password is saved in your operating system's native credential store (macOS Keychain, Windows Credential Manager, or Linux Secret Service), never in a plaintext file. Session state on disk is encrypted with AES-256-GCM. None of the server's tools submit, edit, or delete anything in your courses; they only read. An approval tap or number match stays on your phone, and the server never sees it. A code you type, or one generated from a saved authenticator key, goes only to the sign-in page.

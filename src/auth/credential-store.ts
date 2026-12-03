@@ -11,7 +11,8 @@ import { spawn } from "node:child_process";
 import { acquireProcessLock, AuthenticationInProgressError } from "./auth-lock.js";
 import { canonicalUsername } from "./username.js";
 
-const SERVICE = "brightspace-mcp-server";
+/** The credential-store service every secret of this app is saved under. */
+export const CREDENTIAL_SERVICE = "brightspace-mcp-server";
 const LINUX_GUIDANCE = "Linux requires secret-tool and an unlocked Secret Service. Install libsecret-tools (Debian/Ubuntu) or your distribution's libsecret tools, unlock the desktop keyring, then retry. Temporary kernel key storage is not supported.";
 
 export interface CredentialBackend {
@@ -167,7 +168,7 @@ export const nativeCredentialBackend: CredentialBackend = {
  * already the canonical key. TOTP idea from ElliotDrel/brightspace-mcp-server
  * (branch codex/purdue-totp).
  */
-function accountKeys(prefix: "password" | "totp", baseUrl: string, username: string): [string, ...string[]] {
+export function credentialAccounts(prefix: "password" | "totp", baseUrl: string, username: string): [string, ...string[]] {
   const origin = new URL(baseUrl).origin;
   const key = (name: string) => `${prefix}:${createHash("sha256").update(JSON.stringify([origin, name])).digest("hex")}`;
   const canonical = key(canonicalUsername(username));
@@ -182,15 +183,15 @@ function accountKeys(prefix: "password" | "totp", baseUrl: string, username: str
  * and the secret is returned either way.
  */
 async function getSecret(prefix: "password" | "totp", baseUrl: string, username: string, backend: CredentialBackend): Promise<string | null> {
-  const [canonical, ...legacy] = accountKeys(prefix, baseUrl, username);
-  const current = await backend.getPassword(SERVICE, canonical);
+  const [canonical, ...legacy] = credentialAccounts(prefix, baseUrl, username);
+  const current = await backend.getPassword(CREDENTIAL_SERVICE, canonical);
   if (current !== null) return current;
   for (const account of legacy) {
-    const value = await backend.getPassword(SERVICE, account);
+    const value = await backend.getPassword(CREDENTIAL_SERVICE, account);
     if (value === null) continue;
     try {
-      await backend.setPassword(SERVICE, canonical, value);
-      if (await backend.getPassword(SERVICE, canonical) === value) await backend.deletePassword(SERVICE, account);
+      await backend.setPassword(CREDENTIAL_SERVICE, canonical, value);
+      if (await backend.getPassword(CREDENTIAL_SERVICE, canonical) === value) await backend.deletePassword(CREDENTIAL_SERVICE, account);
     } catch {
       // Migration is best effort; the legacy entry still answers next time.
     }
@@ -200,18 +201,18 @@ async function getSecret(prefix: "password" | "totp", baseUrl: string, username:
 }
 
 async function setSecret(prefix: "password" | "totp", baseUrl: string, username: string, value: string, backend: CredentialBackend, unverified: string): Promise<void> {
-  const [account] = accountKeys(prefix, baseUrl, username);
-  await backend.setPassword(SERVICE, account, value);
-  if (await backend.getPassword(SERVICE, account) !== value) throw new NativeCredentialStoreError(unverified);
+  const [account] = credentialAccounts(prefix, baseUrl, username);
+  await backend.setPassword(CREDENTIAL_SERVICE, account, value);
+  if (await backend.getPassword(CREDENTIAL_SERVICE, account) !== value) throw new NativeCredentialStoreError(unverified);
 }
 
 /** Remove the secret under every key it may sit under. Safe when none was saved. */
 async function deleteSecret(prefix: "password" | "totp", baseUrl: string, username: string, backend: CredentialBackend, kept: string): Promise<void> {
-  for (const account of accountKeys(prefix, baseUrl, username)) {
+  for (const account of credentialAccounts(prefix, baseUrl, username)) {
     // Some native stores raise on deleting an entry that does not exist.
-    if (await backend.getPassword(SERVICE, account) === null) continue;
-    await backend.deletePassword(SERVICE, account);
-    if (await backend.getPassword(SERVICE, account) !== null) throw new NativeCredentialStoreError(kept);
+    if (await backend.getPassword(CREDENTIAL_SERVICE, account) === null) continue;
+    await backend.deletePassword(CREDENTIAL_SERVICE, account);
+    if (await backend.getPassword(CREDENTIAL_SERVICE, account) !== null) throw new NativeCredentialStoreError(kept);
   }
 }
 
@@ -249,7 +250,8 @@ function decodeKey(value: string): Buffer {
   return Buffer.from(value, "hex");
 }
 
-function sessionKeyAccount(canonicalDir: string): string {
+/** The account a session directory's encryption key is saved under, from its realpath. */
+export function sessionKeyAccount(canonicalDir: string): string {
   return `session-key:${createHash("sha256").update(canonicalDir).digest("hex")}`;
 }
 
@@ -261,7 +263,7 @@ function sessionKeyAccount(canonicalDir: string): string {
  */
 export async function hasSessionEncryptionKey(sessionDir: string, backend: CredentialBackend = nativeCredentialBackend): Promise<boolean> {
   const canonicalDir = await fs.realpath(sessionDir);
-  return (await backend.getPassword(SERVICE, sessionKeyAccount(canonicalDir))) !== null;
+  return (await backend.getPassword(CREDENTIAL_SERVICE, sessionKeyAccount(canonicalDir))) !== null;
 }
 
 /** The canonical session directory stays stable when DHCP changes the hostname. */
@@ -269,7 +271,7 @@ export async function getSessionEncryptionKey(sessionDir: string, backend: Crede
   await fs.mkdir(sessionDir, { recursive: true, mode: 0o700 });
   const canonicalDir = await fs.realpath(sessionDir);
   const account = sessionKeyAccount(canonicalDir);
-  const existing = await backend.getPassword(SERVICE, account);
+  const existing = await backend.getPassword(CREDENTIAL_SERVICE, account);
   if (existing !== null) {
     try {
       return decodeKey(existing);
@@ -295,7 +297,7 @@ export async function getSessionEncryptionKey(sessionDir: string, backend: Crede
     }
   }
   try {
-    const current = await backend.getPassword(SERVICE, account);
+    const current = await backend.getPassword(CREDENTIAL_SERVICE, account);
     if (current !== null) return decodeKey(current);
     // Creating a replacement key would orphan other encrypted files in this directory.
     for (const name of ["storage-state.encrypted.json", "session.json"]) {
@@ -309,8 +311,8 @@ export async function getSessionEncryptionKey(sessionDir: string, backend: Crede
       }
     }
     const key = randomBytes(32).toString("hex");
-    await backend.setPassword(SERVICE, account, key);
-    if (await backend.getPassword(SERVICE, account) !== key) {
+    await backend.setPassword(CREDENTIAL_SERVICE, account, key);
+    if (await backend.getPassword(CREDENTIAL_SERVICE, account) !== key) {
       throw new NativeCredentialStoreError("The session encryption key could not be verified in the native credential store. No session data was written.");
     }
     return decodeKey(key);
