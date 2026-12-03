@@ -1,6 +1,6 @@
 # Shared server
 
-Most people never need this page. Every chat already shares one Brightspace server, with nothing to set up. Read on only if you use Codex, or want one server you start yourself and point every chat at.
+For a student who uses Codex, or who wants to run one Brightspace server and point every chat at it. Most people never need this page: every chat already shares one server, with nothing to set up.
 
 ## Automatic (the default)
 
@@ -41,4 +41,4 @@ Things that change:
 
 Any other MCP client that can connect to a Streamable HTTP URL with a bearer token can share this server. To go back to the automatic shared server, put the `command`/`args` entry back (rerun `setup` and say yes when it offers to switch Codex back) and stop the server you started.
 
-Tool and setting reference: [LLMs.md](../LLMs.md). Common problems: [troubleshooting](troubleshooting.md).
+The exact flags and settings are in [Commands: http](reference/cli.md#http) and [Settings](reference/settings.md). Common problems: [troubleshooting](troubleshooting.md).

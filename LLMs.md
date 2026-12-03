@@ -2,7 +2,7 @@
 
 You are an AI agent, and a person has asked you to install `brightspace-mcp-server`. It lets their AI app read their Brightspace courses. Follow this page top to bottom. You do steps 1 and 3. Only step 2 needs the person. If a step fails and you cannot fix it yourself, stop and tell them what failed.
 
-Not installing? To change this repository, read [AGENTS.md](AGENTS.md). For what each tool, command and setting does, see [docs/reference/](docs/reference/tools.md).
+Not installing? A student's questions start at [README.md](README.md), and changing this repository starts at [AGENTS.md](AGENTS.md). Exact behaviour is in the reference for [tools](docs/reference/tools.md), [commands](docs/reference/cli.md) and [settings](docs/reference/settings.md).
 
 ## Before you start
 
@@ -92,8 +92,6 @@ It needs a terminal. Without one it exits 2 instead of waiting for typing. So ne
 - **Warn them about the password prompt.** Only asterisks appear as they type, and they still press Enter. Then it asks how they confirm sign-in and waits for the approval on their phone.
 - **Do not take "done" on faith.** Read the terminal yourself if you can. If you cannot see it, ask them to paste its last few lines. It is finished only when it prints `Setup complete!`. If it is still on a prompt, tell the person which question it is waiting on and where to answer it. Do not just ask again whether they are done. Do not offer a one-click "I'm done" reply: a beginner will click it before they have typed anything.
 - **If typing in your panel does not work,** give them the one command to paste into their own terminal app, and say how to open that app.
-
-A person setting up alone can instead run `setup <school flag>` with no mode flag. That interactive wizard asks everything, registers apps before asking "Sign in now?", and also needs a terminal.
 
 ## Step 3: verify (you run this)
 

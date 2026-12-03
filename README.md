@@ -90,7 +90,7 @@ Ask your assistant to save a course, or run it yourself from a terminal:
 npx -y brightspace-mcp-server@latest sync --course 123456 --dest ~/Courses/ECE-264
 ```
 
-Every file in the course's Content area is saved into folders named after its modules. Running it again fetches only what is new. By default it covers the Content area only. To save everything else in the same run, ask your assistant for the whole course (it sets `everything`): your own submitted files, a `feedback.md` per assignment with your score, the instructor's comments and the rubric, the instructor's assignment attachments, and announcement attachments, in `Assignments/` and `Announcements/` folders. Rerun it after grading and `feedback.md` is refreshed, unless you edited it. The syllabus is separate (ask your assistant for it by name). The `sync` command covers the Content area only.
+Every file in the course's Content area is saved into folders named after its modules. Running it again fetches only what is new. By default it covers the Content area only. To save everything else in the same run, ask your assistant for the whole course (it sets `everything`): your own submitted files, a `feedback.md` per assignment with your score, the instructor's comments and the rubric, the instructor's assignment attachments, and announcement attachments, in `Assignments/` and `Announcements/` folders. Rerun it after grading and `feedback.md` is refreshed, unless you edited it. The syllabus is separate (ask your assistant for it by name). The `sync` command always covers the Content area only.
 
 | Option | What it does |
 |--------|--------------|
@@ -123,18 +123,9 @@ Every tool the server registers. Each tool's arguments and response fields are i
 
 **Notifications and a daily schedule (macOS).** Sign-in approval numbers ("Approve 91 in Microsoft Authenticator") and `sync --notify` results show as system notifications; `D2L_NOTIFY=0` turns them off. To sync every day: `brightspace-mcp-server schedule --course 123456 --dest ~/Courses/ECE-264 --at 08:00` (also `schedule --list` and `schedule --remove --course 123456`). Details: [docs/reference/cli.md](docs/reference/cli.md#schedule).
 
-## Prompts
+## Skills and prompts
 
-Apps with a prompt picker (like Claude Desktop) also offer four one-click prompts:
-
-- `weekly_briefing`: a 7-day rollup of what's due, what's new, and what changed in your grades
-- `grade_audit` (optional `courseId`): flags missing or low-scoring items
-- `study_planner` (optional `daysAhead`, default 7): plans study time from due dates and calendar events
-- `course_summary` (required `courseId`): syllabus, outline, assignments and grades for one course
-
-## Skills
-
-In Claude Code 2.1.331 or newer, on a 2026-07-28 connection, the server also offers six skills your assistant can load by itself: `sign-in-help`, `download-course`, `weekly-briefing`, `grade-check`, `study-plan` and `course-summary`. They replace the four prompts, which still work and stay until at least 6.0.0. Details: [docs/reference/tools.md](docs/reference/tools.md#skills).
+In Claude Code 2.1.331 or newer, the server also offers six skills your assistant can load by itself: `sign-in-help`, `download-course`, `weekly-briefing`, `grade-check`, `study-plan` and `course-summary`. Apps with a prompt picker (like Claude Desktop) offer four one-click prompts instead: `weekly_briefing`, `grade_audit`, `study_planner` and `course_summary`. The skills replace the prompts, which still work. Details: [skills](docs/reference/tools.md#skills) and [prompts](docs/reference/tools.md#prompts).
 
 ## When it asks you to sign in
 
@@ -152,7 +143,7 @@ How often your school asks for two-factor is up to the school, not this tool.
 
 **To sign in** from a chat, ask your AI app to sign you in to Brightspace. It can start the sign-in itself, and opens a window for you when no password is saved.
 
-**To sign out early** (on a shared computer, say), ask your AI app to sign you out of Brightspace, or run `npx -y brightspace-mcp-server@latest auth --logout`. This deletes this computer's saved session, so the next question does a full sign-in. Your password and authenticator key are kept. It doesn't sign you out of Microsoft or Brightspace elsewhere. On a shared computer, also delete the saved `brightspace-mcp-server` entries from Keychain Access (Mac) or Credential Manager (Windows). Details: [docs/sign-in.md](docs/sign-in.md#signing-out-early).
+**To sign out early** (on a shared computer, say), ask your AI app to sign you out of Brightspace, or run `npx -y brightspace-mcp-server@latest auth --logout`. This deletes this computer's saved session but keeps your password. What it keeps and how to clear a shared computer: [docs/sign-in.md](docs/sign-in.md#signing-out-early).
 
 Duo, authenticator codes, visible-browser mode, and running without a browser at all (Docker, WSL, hardware keys) are covered in [docs/sign-in.md](docs/sign-in.md).
 
@@ -182,7 +173,7 @@ Every chat shares one Brightspace server automatically, with one sign-in, one se
 
 ## Privacy and security
 
-Your password is stored in your computer's password store, never in a plaintext file. Saved session state is encrypted with AES-256-GCM. Approvals (the tap or number) stay on your phone, and the server never sees them. A code you type, or one generated from a saved authenticator key, goes only to the sign-in page. None of the tools submit, edit or delete anything in your courses. More detail: [docs/sign-in.md](docs/sign-in.md#whats-stored-where).
+Your password stays in your computer's password store, never in a plaintext file, and the saved session is encrypted. None of the tools submit, edit or delete anything in your courses. What is stored where: [docs/sign-in.md](docs/sign-in.md#whats-stored-where).
 
 ## Something not working?
 

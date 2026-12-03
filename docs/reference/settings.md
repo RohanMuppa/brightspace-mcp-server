@@ -1,6 +1,6 @@
 # Settings and saved files
 
-Every setting the server reads, and every file it keeps on disk. The handful a student is likely to change are in the README's ["Settings you might want"](../../README.md#settings-you-might-want). Which of these are stable is in [STABILITY.md](../../STABILITY.md).
+For anyone who needs the exact meaning of a setting or a saved file: every setting the server reads, and every file it keeps on disk. The handful a student is likely to change are in the README's ["Settings you might want"](../../README.md#settings-you-might-want). Which of these are stable is in [STABILITY.md](../../STABILITY.md).
 
 ## How a setting is resolved
 
@@ -24,12 +24,12 @@ Every setting the server reads, and every file it keeps on disk. The handful a s
 | `D2L_PASSWORD` | none | Sign-in password. Copied into the OS credential store for the account on startup, never to a file. Ignored when passwordless sign-in is on |
 | `D2L_CAMPUS` | from `config.json` | Campus on a shared multi-campus instance (SUNY). `setup --suny` asks for it |
 | `D2L_HEADLESS` | `true` | `false` shows the browser during sign-in, for MFA methods that need a click. Automatic recovery stays headless unless this is set explicitly |
-| `D2L_REMEMBER_MFA` | `false` | Tick Microsoft Entra's "Don't ask again" box ([how](../internals/sign-in.md)) |
-| `D2L_PASSWORDLESS` | `false` | Microsoft Entra passwordless phone approval; no password is read or saved ([how](../internals/sign-in.md)) |
+| `D2L_REMEMBER_MFA` | `false` | Tick Microsoft Entra's "Don't ask again" box ([how](../sign-in.md#fewer-2fa-prompts), [internals](../internals/sign-in.md#remember-this-device)) |
+| `D2L_PASSWORDLESS` | `false` | Microsoft Entra passwordless phone approval; no password is read or saved ([how](../sign-in.md#passwordless-sign-in), [internals](../internals/sign-in.md#passwordless-shelved)) |
 | `D2L_TOTP_SECRET` | none | Authenticator setup key or `otpauth://` link for Entra code challenges. For CI and containers only; weaker than the keychain entry `setup` saves |
 | `D2L_DUO_PASSCODE` | unset | Any non-empty value makes Duo type a Duo Mobile passcode instead of waiting for a push |
-| `D2L_ACCESS_TOKEN` | none | Pre-issued Bearer token; skips the browser ([how](../internals/sign-in.md)) |
-| `D2L_SESSION_COOKIE` | none | Pasted `d2lSessionVal`/`d2lSecureSessionVal` cookies; skips the browser ([how](../internals/sign-in.md)) |
+| `D2L_ACCESS_TOKEN` | none | Pre-issued Bearer token; skips the browser ([how](../sign-in.md#no-browser-paste-a-session-cookie-or-token), [internals](../internals/sign-in.md#browser-free-sign-in)) |
+| `D2L_SESSION_COOKIE` | none | Pasted `d2lSessionVal`/`d2lSecureSessionVal` cookies; skips the browser ([how](../sign-in.md#no-browser-paste-a-session-cookie-or-token), [internals](../internals/sign-in.md#browser-free-sign-in)) |
 | `D2L_SESSION_DIR` | `~/.d2l-session` | Root of the per-account session directories. `~` is expanded |
 | `D2L_TOKEN_TTL` | `3600` | Seconds an access token is used before it is re-minted. Must be a whole positive number; anything else is ignored with a warning |
 
@@ -68,7 +68,7 @@ More on `D2L_DOWNLOAD_ROOTS`:
 
 Notification text never holds a password, cookie, token or code. It holds only the text it needs (`src/utils/notify.ts`): a 1 to 3 digit approval number; or a file count with `Course <id>` or the course's name (text the instructor wrote, cut short, and left out when it reads like a sign-in prompt) and the name of the destination folder. Notifications go only to macOS; nothing is sent over the network.
 
-macOS hides notifications from `osascript` when Script Editor is not allowed to show them, and `osascript` still reports success, so nothing tells the server. If none ever appear, open System Settings > Notifications > Script Editor and turn on Allow Notifications (and check that no Focus mode is on).
+If no notification ever appears, see [No notification appears](../troubleshooting.md#startup-browser-and-password-store-problems).
 
 ## Files on disk
 
