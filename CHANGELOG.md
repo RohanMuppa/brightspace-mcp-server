@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.11.0 (2026-12-02)
+
+- feat: new `fresh-user` command for maintainers and contributors who want to retry the install a new student gets. It sets aside the `brightspace` entry in each AI app that setup registers, your saved settings, your saved sign-in and your saved password, and `fresh-user --restore` puts them all back. Your saved authenticator key stays unless you add `--reset-authenticator`. It never signs you out, and it runs only when you type it yourself in a terminal: never in CI or from an AI agent's shell. See [the command reference](docs/reference/cli.md#fresh-user).
+- fix: when sign-in fails, the answer now names the full `npx -y brightspace-mcp-server@latest setup` command instead of `brightspace-setup`, which works only on a global install. When the password store is locked on a Mac, it now says to choose Always Allow in Keychain.
+- docs: each fact now has one home, and every page says who it is for. AI agents and students now find the right page first.
+
 ## 5.10.0 (2026-11-30)
 
 - fix: when sign-in needs a Microsoft Authenticator number, every AI app now gets it in the first answer, as soon as the number exists, so the assistant can show it to you right away. Before, in an app that runs several requests together and can show an approval box (such as T3 Code), the number could take about 50 seconds to reach the chat, and an app on MCP 2026-07-28 showed it only in the box. Every answer in a batch now carries the number instead of "another call has the number". The approval box still appears, on the assistant's next try while you approve, and still finishes the request once you approve.
