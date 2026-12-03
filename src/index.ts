@@ -40,7 +40,7 @@ if (subcommand !== undefined && !subcommand.startsWith('-') && !COMMANDS.include
     '  (none)   run the MCP server on stdio (what MCP clients launch)\n' +
     '  http     run one shared MCP server on localhost\n' +
     '  setup    configure your school and sign-in\n' +
-    '  auth     sign in to Brightspace now\n' +
+    '  auth     sign in to Brightspace now (auth --logout [--this-computer | --everywhere] signs out)\n' +
     '  doctor   check the install and configuration\n' +
     '  sync     download every file of a course (sync --help for options)\n' +
     '  schedule run sync every day at a set time (macOS; schedule --help)\n' +
