@@ -14,20 +14,49 @@ A PR needs the bump when it changes what ships in the npm package: anything unde
 
 ## What happens next
 
-`.github/workflows/publish.yml` runs on every push to `main`. Its `publish` job runs `.github/scripts/npm-release.sh`, which makes every npm decision.
+`.github/workflows/publish.yml` runs on every push to `main`. It has three steps in order. `verify` runs the CI matrix. `build` installs, builds and packs the package with `npm pack`. `publish` publishes that tarball. The `publish` job runs `.github/scripts/npm-release.sh`, which makes every npm decision.
 
+- **Approve the `npm` deployment.** The `publish` job uses the GitHub environment `npm`, so the run pauses at "Waiting for review" once `build` is green. A maintainer opens the run on GitHub, reviews the pending deployment and approves it. Nothing is published before that. The environment deploys only from `main`.
 - It publishes only when `version` in `package.json` changed, and only after the CI matrix passes on macOS, Windows and Linux.
 - A stable version reaches users in three steps:
   1. `npm publish --tag staged`. The version is on npm, but `latest` still points at the previous one, so `npx -y brightspace-mcp-server@latest` keeps serving the previous version.
   2. `.github/scripts/wait-for-npm.sh` polls npm every 20 seconds, up to 15 minutes, until the metadata for the exact version exists and the `dist.tarball` URL in it answers 200.
   3. `npm dist-tag add brightspace-mcp-server@<version> latest`. The script then reads `dist-tags.latest` back, for up to 5 minutes, until it shows the version. `staged` is left where it is.
 - A prerelease (a version containing `-`) is published with `--tag next` and stops there.
+- Every publish is `npm publish <tarball> --provenance --access public --ignore-scripts --tag <tag>`, so the registry shows provenance for the package.
 - Once npm is done, the `github-release` job tags that run's commit `v<version>` and creates the GitHub release with generated notes, and the `registry` job publishes `server.json` to the MCP Registry. Both run only when the `publish` job's `published` output is `true`.
 
 To confirm a release:
 - `npm view brightspace-mcp-server dist-tags` shows `latest` on the new version. `staged` shows it too.
 - The tarball downloads: `curl -sSL -o /dev/null -w '%{http_code}\n' "$(npm view brightspace-mcp-server@<version> dist.tarball)"` prints `200`.
 - `gh release view v<version>` finds the release.
+
+## Trusted publishing
+
+npm publishing uses trusted publishing (GitHub Actions OIDC). No npm token is stored in the repository, and the `publish` job asks npm for a short-lived credential tied to this repository, the workflow file and the `npm` environment.
+
+### One-time npm setup (a package maintainer does this)
+
+On npmjs.com, open the package `brightspace-mcp-server`, then Settings, then Trusted Publisher, choose GitHub Actions, and enter:
+
+| Field | Value |
+|---|---|
+| Organization or user | `RohanMuppa` |
+| Repository | `brightspace-mcp-server` |
+| Workflow filename | `publish.yml` |
+| Environment name | `npm` |
+| Allowed actions | tick `npm publish` and `npm dist-tag` |
+
+The workflow filename and the environment name must match exactly, because npm compares them with the workflow run that asks for the credential. `npm dist-tag` is needed because the release script moves `latest` after the tarball is downloadable. npm stage publish is always allowed.
+
+### How the jobs are split
+
+- **`build` has no publish rights.** It runs `npm ci --ignore-scripts`, the build and `npm pack`, with `contents: read` only.
+- **`publish` installs nothing.** It holds `id-token: write`, checks out the repository for the release script, downloads the tarball and the npm CLI from the `build` job's artifact, and runs the script. No package scripts run there: `npm publish` gets `--ignore-scripts`.
+- **The npm CLI comes from the artifact.** Dist-tags with trusted publishing need npm 11.21.0 or newer, newer than the npm that ships with Node. `build` downloads `npm@11.21.3`, checks it against the integrity value pinned in `publish.yml`, and `publish` runs it from the archive. To change the version, change both values together.
+- **`gitHead` is written before packing.** `build` runs `npm pkg set gitHead=$GITHUB_SHA` so the published package records its commit, which the script reads to decide which run may finish a release.
+- **Actions are pinned to commits.** Every `uses:` in `.github/workflows/` names a full commit SHA with a `# vX.Y.Z` comment. `tests/release/publish-workflow.test.ts` fails on a `uses:` that is not pinned. To update one, resolve the tag to its commit (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`, and follow an annotated tag to its commit) and change the SHA and the comment together.
+- **The `registry` job is not in the `npm` environment.** It runs only after the approved `publish` job and publishes to the MCP Registry, not npm. It checks the `mcp-publisher` download against a pinned sha256 in `publish.yml`.
 
 ## Rules the publish step obeys
 
@@ -61,7 +90,7 @@ To confirm a release:
 
 `tests/release/publish-workflow.test.ts` runs the script against a fake registry for each row above and each failure below.
 
-**Why:** the first real run of this flow, 5.2.20 on 2026-11-19, showed what the `NPM_TOKEN` secret may do.
+**Why:** the first real run of this flow, 5.2.20 on 2026-11-19, showed that removing the `staged` tag can be refused.
 
 - Publishing as `staged` and `npm dist-tag add ... latest` both worked, and `latest` never pointed at a tarball that could not be downloaded.
 - `npm dist-tag rm brightspace-mcp-server staged` was refused with a 403.
@@ -79,12 +108,12 @@ To confirm a release:
 
 ## A release that is stuck
 
-A stuck release is a failed `publish` job, with `npm view brightspace-mcp-server dist-tags` showing `latest` on the previous version and `staged` on the new one. Users are unaffected: they still get the previous version. There is no GitHub release and no MCP Registry entry for the new version yet. The job's error says which of these happened and prints the command to promote by hand.
+A run that waits at "Waiting for review" is not stuck: approve the `npm` deployment. A stuck release is a failed `publish` job, with `npm view brightspace-mcp-server dist-tags` showing `latest` on the previous version and `staged` on the new one. Users are unaffected: they still get the previous version. There is no GitHub release and no MCP Registry entry for the new version yet. The job's error says which of these happened and prints the command to promote by hand.
 
 | The error says | What happened | What to do |
 |---|---|---|
 | npm never served the tarball | 15 minutes passed without a 200 | Re-run the failed job. It skips the publish, waits again and promotes. |
-| npm refused to move `latest` | `npm dist-tag add` failed. The `NPM_TOKEN` secret could do this on 5.2.20, so check whether the token was replaced or narrowed | Run `npm dist-tag add brightspace-mcp-server@<version> latest` as a maintainer, then re-run the failed job. |
+| npm refused to move `latest` | `npm dist-tag add` failed. Check that the trusted publisher on npm has `npm dist-tag` ticked and that the job ran npm 11.21.0 or newer (the job prints `npm -v`) | Run `npm dist-tag add brightspace-mcp-server@<version> latest` as a maintainer, then re-run the failed job. |
 | could not ask the repository whether the tag exists | `git ls-remote` failed, before anything was changed | Re-run the failed job. |
 | npm accepted the move but still reports the old `latest` | npm did not show the new tag within 5 minutes | Check `npm view brightspace-mcp-server dist-tags`, promote by hand if `latest` is still old, then re-run the failed job. |
 
