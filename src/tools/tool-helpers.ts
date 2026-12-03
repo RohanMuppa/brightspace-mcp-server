@@ -10,7 +10,7 @@ import { ApiError, RateLimitError, NetworkError } from "../api/index.js";
 import { CredentialRejectedError, TokenRefreshError } from "../api/errors.js";
 import { AuthProcessError, type AuthFailureKind } from "../auth/auth-runner.js";
 import { log } from "../utils/logger.js";
-import { AUTH_COMMAND } from "../utils/commands.js";
+import { AUTH_COMMAND, SETUP_COMMAND } from "../utils/commands.js";
 import { dependencyRepairHint, PLAYWRIGHT_INSTALL_HINT } from "../utils/browser-install.js";
 import { getUpdateNotice } from "../utils/update-checker.js";
 import { mfaShortcutTip } from "../utils/two-factor-shortcuts.js";
@@ -158,7 +158,7 @@ const AUTH_FAILURE_GUIDANCE: Record<AuthFailureKind, string> = {
   browserInstall: PLAYWRIGHT_INSTALL_HINT,
   dependencyMissing: dependencyRepairHint(),
   busy: "A sign-in is already running in another process. Let it finish, then try again, " +
-    `or run \`${AUTH_COMMAND}\` in a terminal to take over that background attempt.`,
+    `or run \`${AUTH_COMMAND}\` in a terminal (from your home folder) to take over that background attempt.`,
   cooldown:
     "Automatic sign-in is paused because an MFA prompt went unanswered; the pause ends 5 minutes " +
     "after that prompt was missed. Until then " +
@@ -171,7 +171,8 @@ const AUTH_FAILURE_GUIDANCE: Record<AuthFailureKind, string> = {
     `Run \`${AUTH_COMMAND}\` in a terminal (from your home folder) and sign in there.`,
   secureStorage:
     "The operating system credential store is locked or unavailable, so the saved " +
-    "password could not be read. Unlock your keychain or keyring, then try again.",
+    "password could not be read. Unlock your keychain or keyring, then try again. " +
+    "On a Mac, choose Always Allow when Keychain asks: a one-time Allow can make later sign-ins fail.",
   transport:
     "Brightspace could not be reached to sign in. The saved session was kept. " +
     "Call sign_in once more without visible; forcing a browser window does not help. " +
@@ -186,7 +187,7 @@ const AUTH_FAILURE_GUIDANCE: Record<AuthFailureKind, string> = {
     `Run \`${AUTH_COMMAND}\` in a terminal (from your home folder) to complete it with the number visible.`,
   failed:
     `The sign-in did not complete. Run \`${AUTH_COMMAND}\` in a terminal (from your home folder) to see why, ` +
-    "or `brightspace-setup` if your saved school or username is wrong.",
+    `or \`${SETUP_COMMAND}\` if your saved school or username is wrong.`,
   automaticPending:
     "Brightspace sign-in is answering its own verification code from the saved authenticator " +
     "enrollment. No phone approval is being requested, so don't ask the user to approve anything. " +
