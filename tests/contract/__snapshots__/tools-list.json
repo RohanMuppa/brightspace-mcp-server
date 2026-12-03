@@ -1211,17 +1211,26 @@
   {
     "name": "sign_out",
     "title": "Sign Out of Brightspace",
-    "description": "Sign out of Brightspace on this computer: cancel any sign-in still waiting for MFA approval here, then delete the saved Brightspace session, so every Brightspace app here must sign in again from scratch on its next question. Keeps the saved password, settings, and authenticator key. Does not sign out of Microsoft or Brightspace on other devices. Cancelling a waiting sign-in doesn't get a new prompt sooner: Microsoft sends no other prompt to the account until the one already sent expires, up to 5 minutes after it was sent. Call this ONLY when the user explicitly asks to sign out or log out of Brightspace (a shared computer, handing the machine on). Never call it on your own to fix an error, to get a new prompt, or as part of answering another question.",
+    "description": "Sign out of Brightspace. Before calling, ask the user \"Sign out of Brightspace on this computer only, or everywhere?\" and always pass their answer as scope. scope \"this_computer\" (this computer only): cancel any sign-in still waiting for MFA approval here, then delete the saved Brightspace session, so every Brightspace app here must sign in again from scratch on its next question. Keeps the saved password, settings, and authenticator key. Does not sign out of Microsoft or Brightspace on other devices. scope \"everywhere\": all of that, and also end the saved session on the school's Brightspace server; it still keeps the saved password, settings, and authenticator key. The server cannot sign the school account out on other devices: the answer gives a Microsoft page for that, which you must relay to the user. Cancelling a waiting sign-in doesn't get a new prompt sooner: Microsoft sends no other prompt to the account until the one already sent expires, up to 5 minutes after it was sent. Call this ONLY when the user explicitly asks to sign out or log out of Brightspace (a shared computer, handing the machine on). Never call it on your own to fix an error, to get a new prompt, or as part of answering another question.",
     "inputSchema": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "scope": {
+          "description": "How far to sign out. Ask the user \"Sign out of Brightspace on this computer only, or everywhere?\" before calling, and always pass their answer. \"this_computer\": delete this computer's saved session only. \"everywhere\": also end that session on the school's Brightspace server. Neither deletes the saved password or authenticator key.",
+          "type": "string",
+          "enum": [
+            "this_computer",
+            "everywhere"
+          ]
+        }
+      },
       "$schema": "http://json-schema.org/draft-07/schema#"
     },
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": true,
       "idempotentHint": true,
-      "openWorldHint": false
+      "openWorldHint": true
     },
     "execution": {
       "taskSupport": "forbidden"

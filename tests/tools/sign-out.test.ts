@@ -80,7 +80,7 @@ async function signOut(appConfig: AppConfig, clear?: Clear, authRunner?: Runner,
 }
 
 describe("sign_out registration", () => {
-  it("is listed with a title, an empty input schema, and destructive, non-read-only annotations", async () => {
+  it("is listed with a title, only the optional scope argument, and destructive, non-read-only annotations", async () => {
     const { client, close } = await connect(config());
     try {
       const { tools } = await client.listTools();
@@ -91,9 +91,10 @@ describe("sign_out registration", () => {
         readOnlyHint: false,
         destructiveHint: true,
         idempotentHint: true,
-        openWorldHint: false,
+        openWorldHint: true,
       });
-      expect(tool.inputSchema.properties ?? {}).toEqual({});
+      expect(Object.keys(tool.inputSchema.properties ?? {})).toEqual(["scope"]);
+      expect(tool.inputSchema.required ?? []).toEqual([]);
     } finally {
       await close();
     }

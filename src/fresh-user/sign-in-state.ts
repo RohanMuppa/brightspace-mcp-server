@@ -32,7 +32,7 @@ export function configFile(home: string): string {
 }
 
 /** The saved settings, or null when there are none or they don't parse; the file itself is set aside either way. */
-export function readStore(home: string): ConfigStoreData | null {
+function readStore(home: string): ConfigStoreData | null {
   try {
     const parsed: unknown = JSON.parse(fs.readFileSync(configFile(home), "utf-8"));
     return typeof parsed === "object" && parsed !== null ? parsed as ConfigStoreData : null;
@@ -141,7 +141,6 @@ function sessionKeyAccounts(root: string): string[] {
 
 const SECRET_LABELS: Record<SecretKind, string> = {
   password: "saved password",
-  totp: "saved authenticator key",
   "session-key": "session encryption key",
 };
 
@@ -160,14 +159,11 @@ async function deleteVerified(ctx: Context, service: string, account: string): P
 
 export const secretKind: ItemKind<"secret"> = {
   group: "sign-in",
-  async plan({ deps }, { keepKeychain, resetAuthenticator }) {
+  async plan({ deps }, { keepKeychain }) {
     if (keepKeychain) return { items: [], notes: ["Keeping the credential-store entries (--keep-keychain)."] };
-    const notes: string[] = [];
     const candidates: { account: string; secretKind: SecretKind }[] = [];
     for (const { baseUrl, username } of accounts(deps)) {
-      for (const prefix of ["password", "totp"] as const) {
-        for (const account of credentialAccounts(prefix, baseUrl, username)) candidates.push({ account, secretKind: prefix });
-      }
+      for (const account of credentialAccounts("password", baseUrl, username)) candidates.push({ account, secretKind: "password" });
     }
     for (const account of sessionKeyAccounts(currentSessionRoot(deps))) candidates.push({ account, secretKind: "session-key" });
 
@@ -177,13 +173,9 @@ export const secretKind: ItemKind<"secret"> = {
       if (seen.has(account)) continue;
       seen.add(account);
       if (await deps.backend.getPassword(CREDENTIAL_SERVICE, account) === null) continue;
-      if (secretKind === "totp" && !resetAuthenticator) {
-        if (notes.length === 0) notes.push("Keeping the saved authenticator key (add --reset-authenticator to set it aside too).");
-        continue;
-      }
       items.push({ kind: "secret", state: "set-aside", service: CREDENTIAL_SERVICE, account, secretKind });
     }
-    return { items, notes };
+    return { items, notes: [] };
   },
   label: (item) => SECRET_LABELS[item.secretKind],
   async setAside(item, ctx) {

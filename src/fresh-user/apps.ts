@@ -126,7 +126,7 @@ const isEmpty = (value: unknown) =>
  * keeps settings the CLI has no flag for (env, cwd, headers, tool lists,
  * timeouts, disabled); removing such an entry would lose them, so it stays.
  */
-export function codexTransport(raw: Record<string, unknown>): { transport: CodexTransport } | { reason: string } {
+function codexTransport(raw: Record<string, unknown>): { transport: CodexTransport } | { reason: string } {
   const unrestorable = { reason: "it has settings `codex mcp add` cannot put back (env, cwd, headers, tool lists, timeouts or disabled)" };
   if (raw.enabled !== true) return unrestorable;
   for (const key of ["disabled_reason", "enabled_tools", "disabled_tools", "startup_timeout_sec", "tool_timeout_sec"]) {

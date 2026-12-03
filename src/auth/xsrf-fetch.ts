@@ -10,7 +10,7 @@ import { log } from "../utils/logger.js";
 const EXPIRED_MARKER = "/d2l/login?sessionExpired=1";
 
 /** Same identity the API client sends, see buildAuthHeaders in api/client.ts. */
-const USER_AGENT =
+export const USER_AGENT =
   "BrightspaceMCP/1.0 (Rohan Muppa; github.com/rohanmuppa/brightspace-mcp-server)";
 
 const DEFAULT_TIMEOUT_MS = 15000;

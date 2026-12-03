@@ -299,7 +299,7 @@ To walk the install a new student gets (README, then [LLMs.md](../../LLMs.md): `
 
 1. Quit every AI app that uses the server, so no shared server or sign-in holds the session.
 2. Run `npx -y brightspace-mcp-server@latest fresh-user --dry-run` to see what will be set aside.
-3. Run `npx -y brightspace-mcp-server@latest fresh-user` and type `reset`. To keep the app registrations and retest only sign-in, add `--sign-in-only`. The saved authenticator key stays unless you add `--reset-authenticator`, which you need to retest setup's authenticator question.
+3. Run `npx -y brightspace-mcp-server@latest fresh-user` and type `reset`. To keep the app registrations and retest only sign-in, add `--sign-in-only`. The saved authenticator key is never touched, so it stays set up through a retest.
 4. Do the install as a new user would.
 5. Run `npx -y brightspace-mcp-server@latest fresh-user --restore` and type `restore`. If the retest saved anything in the same place, the line it prints says where the new copy was kept.
 

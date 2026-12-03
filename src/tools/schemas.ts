@@ -232,7 +232,10 @@ export const GetAvailableGroupsSchema = z.object({
 
 export const GetServerInfoSchema = z.object({});
 
-export const SignOutSchema = z.object({});
+export const SignOutSchema = z.object({
+  scope: z.enum(["this_computer", "everywhere"]).optional()
+    .describe("How far to sign out. Ask the user \"Sign out of Brightspace on this computer only, or everywhere?\" before calling, and always pass their answer. \"this_computer\": delete this computer's saved session only. \"everywhere\": also end that session on the school's Brightspace server. Neither deletes the saved password or authenticator key."),
+});
 
 export const SignInSchema = z.object({
   visible: z.boolean().optional()

@@ -41,7 +41,7 @@ The full description of each command is in [docs/reference/cli.md](docs/referenc
   - `--prepare`, `--sign-in`, `--url`, `--username`, `--campus`, `--json`, `--replace` and `--no-browser-install`.
   - `--prepare --json` prints `{state, school?, steps, apps, restart, next}`. Its `state` values and those fields follow the additive-only rule.
   - Since 4.0.0, an unknown flag is an error (exit 2) instead of being ignored. The wizard and `--sign-in` exit 2 when stdin is not a terminal, instead of waiting for typing.
-- **`auth`**: manual sign-in, with no required flags. `auth --logout` deletes this computer's saved session. `--automatic` is internal and not a user flag.
+- **`auth`**: manual sign-in, with no required flags. `auth --logout` deletes this computer's saved session. `--this-computer` and `--everywhere` (since 5.11.0) choose how far it signs out without asking. `--automatic` is internal and not a user flag.
 - **`sync`**: `--course`, `--dest`, `--existing`, `--module`, `--dry-run`, `--json`, `--max-files`, `--notify` (since 5.3.0), and exit codes 0, 1, 2 and 130.
 - **`schedule`** (since 5.3.0, macOS only): `--course`, `--dest`, `--at HH:MM`, `--existing`, `--list`, `--remove`, and exit codes 0, 1 and 2.
 - **`doctor`**: `--json` prints `{checks: [{id, ok, line}], allOk, notes}`. Check ids may be added (4.0.0 added `browser`).
