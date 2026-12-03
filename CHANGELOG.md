@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.13.1 (2026-12-02)
+
+- fix: on Windows, a file you download could be rejected as "empty" right after it was saved, and recording a saved file could be skipped while another copy of the server was writing the same list. Both now work. 5.12.0 and 5.13.0 never reached npm, so 5.13.1 is the first release with their changes below.
+
 ## 5.13.0 (2026-12-02)
 
 - feat: `get_syllabus` now returns the text of a Simple Syllabus, the syllabus Purdue requires for every course from Fall 2026, instead of only a link. It finds your course in your school's public Simple Syllabus library by its subject, number, section and term, and returns the syllabus as markdown in a new `simpleSyllabus` field with its source link. `matchConfidence` is `exact` when the document names your Brightspace course and `likely` when it matched on subject, number, section and term alone, in which case the assistant should ask you to confirm it. When it cannot be sure, or the library cannot be reached, you get `ambiguous`, `not-found`, `unmatched`, `no-content` or `unavailable` with a note, and never text that might be the wrong section. None of those means your course has no syllabus. Only the course's subject, number and section are sent to the school's library site, and your sign-in, name and course id are not. Every field `get_syllabus` returned before is unchanged. See [the tool reference](docs/reference/tools.md#get_syllabus).

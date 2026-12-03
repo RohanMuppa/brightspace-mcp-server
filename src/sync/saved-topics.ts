@@ -191,7 +191,16 @@ async function withLedgerLock<T>(file: string, work: () => Promise<T>, waitMs: n
       await fs.writeFile(lock, body, { flag: "wx", mode: 0o600 });
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      // Windows reports EPERM or EACCES, not EEXIST, when the lock was just removed but another handle
+      // (our own poll reading it, a virus scanner) still holds it open: the file is pending deletion
+      // for a moment. That is the lock being busy, so wait and try again.
+      if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) {
+        if (Date.now() >= deadline) throw error;
+        await pause(LOCK_POLL_MS);
+        continue;
+      }
+      if (code !== "EEXIST") throw error;
     }
     const held = await readOrNull(lock);
     if (held === null) continue; // released meanwhile: try again
