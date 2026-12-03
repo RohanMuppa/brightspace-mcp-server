@@ -11,7 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { writeFileAtomicSync } from "../utils/atomic-write.js";
 
-export type ItemState = "set-aside" | "restored";
+type ItemState = "set-aside" | "restored";
 
 export type JsonApp = "claude-desktop" | "cursor" | "antigravity";
 
@@ -23,7 +23,8 @@ export type ClaudeCodeScope =
   | { scope: "user" }
   | { scope: "local"; projectDir: string };
 
-export type SecretKind = "password" | "totp" | "session-key";
+/** Never the authenticator key: fresh-user leaves it where it is in every mode. */
+export type SecretKind = "password" | "session-key";
 
 /** Every value here is what was removed. A credential's value never is: it waits in the credential store. */
 export type Item = { state: ItemState } & (
@@ -36,7 +37,7 @@ export type Item = { state: ItemState } & (
 
 export type ItemOf<K extends Item["kind"]> = Extract<Item, { kind: K }>;
 
-export type Mode = "full" | "sign-in-only";
+type Mode = "full" | "sign-in-only";
 
 export interface Manifest {
   version: 1;
@@ -46,7 +47,7 @@ export interface Manifest {
   items: Item[];
 }
 
-export const MANIFEST_FILE = "manifest.json";
+const MANIFEST_FILE = "manifest.json";
 
 export function writeManifest(snapshotDir: string, manifest: Manifest): void {
   writeFileAtomicSync(path.join(snapshotDir, MANIFEST_FILE), JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });

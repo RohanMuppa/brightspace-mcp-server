@@ -15,7 +15,7 @@ import type { Item, ItemOf, Manifest } from "./manifest.js";
 export const PREFIX = "Brightspace MCP: ";
 
 /** Every client CLI runs from a chosen folder, because Codex and Claude Code answer for the folder they run in. */
-export type RunCommand = (command: string, args: string[], options: { cwd: string }) => { status: number | null; stdout: string };
+type RunCommand = (command: string, args: string[], options: { cwd: string }) => { status: number | null; stdout: string };
 
 export interface FreshUserDeps {
   home: string;
@@ -64,10 +64,8 @@ export interface Context {
   backupDir(): string;
 }
 
-export interface PlanOptions {
+interface PlanOptions {
   keepKeychain: boolean;
-  /** The authenticator key is kept unless asked for: re-enrolling it means a trip to Microsoft's Security info page. */
-  resetAuthenticator: boolean;
 }
 
 export interface ItemKind<K extends Item["kind"]> {

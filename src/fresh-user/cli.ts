@@ -44,13 +44,12 @@ const COMMAND = "brightspace-mcp-server fresh-user";
 const RESTORE_COMMAND = `${COMMAND} --restore`;
 
 const USAGE = [
-  `Usage: ${COMMAND} [--sign-in-only] [--keep-keychain | --reset-authenticator] [--dry-run] [--yes-i-am-human]`,
+  `Usage: ${COMMAND} [--sign-in-only] [--keep-keychain] [--dry-run] [--yes-i-am-human]`,
   `       ${COMMAND} --restore [--dry-run] [--yes-i-am-human]`,
   `       ${COMMAND} --status`,
   "Sets aside your Brightspace MCP settings, sign-in and app registrations so you can try the new-user install, then --restore puts them back.",
   "  --sign-in-only    keep the app registrations; set aside only the settings, session and saved credentials",
   "  --keep-keychain   leave the saved password and session key in the credential store",
-  "  --reset-authenticator  also set aside the saved authenticator key (kept by default)",
   "  --dry-run         print what would happen and change nothing",
   "  --yes-i-am-human  skip typing the confirmation word (every other check still applies)",
   "  --status          show what is set aside",
@@ -65,13 +64,13 @@ const NOT_COVERED = [
 type Parsed =
   | { mode: "help" }
   | { mode: "status" }
-  | { mode: "reset"; signInOnly: boolean; keepKeychain: boolean; resetAuthenticator: boolean; dryRun: boolean; yes: boolean }
+  | { mode: "reset"; signInOnly: boolean; keepKeychain: boolean; dryRun: boolean; yes: boolean }
   | { mode: "restore"; dryRun: boolean; yes: boolean }
   | { mode: "usage-error"; message: string };
 
-const FLAGS = ["--sign-in-only", "--keep-keychain", "--reset-authenticator", "--dry-run", "--yes-i-am-human", "--restore", "--status", "--help", "-h"];
+const FLAGS = ["--sign-in-only", "--keep-keychain", "--dry-run", "--yes-i-am-human", "--restore", "--status", "--help", "-h"];
 
-export function parseArgs(argv: string[]): Parsed {
+function parseArgs(argv: string[]): Parsed {
   const unknown = argv.find((arg) => !FLAGS.includes(arg));
   if (unknown !== undefined) return { mode: "usage-error", message: `Unknown option: ${unknown}` };
   const has = (flag: string) => argv.includes(flag);
@@ -80,13 +79,10 @@ export function parseArgs(argv: string[]): Parsed {
   const dryRun = has("--dry-run");
   const yes = has("--yes-i-am-human");
   if (has("--restore")) {
-    if (has("--sign-in-only") || has("--keep-keychain") || has("--reset-authenticator")) return { mode: "usage-error", message: "--restore puts back everything that was set aside; it takes only --dry-run and --yes-i-am-human" };
+    if (has("--sign-in-only") || has("--keep-keychain")) return { mode: "usage-error", message: "--restore puts back everything that was set aside; it takes only --dry-run and --yes-i-am-human" };
     return { mode: "restore", dryRun, yes };
   }
-  if (has("--keep-keychain") && has("--reset-authenticator")) {
-    return { mode: "usage-error", message: "--keep-keychain keeps the authenticator key, so it cannot go with --reset-authenticator" };
-  }
-  return { mode: "reset", signInOnly: has("--sign-in-only"), keepKeychain: has("--keep-keychain"), resetAuthenticator: has("--reset-authenticator"), dryRun, yes };
+  return { mode: "reset", signInOnly: has("--sign-in-only"), keepKeychain: has("--keep-keychain"), dryRun, yes };
 }
 
 export async function runFreshUser(argv: string[], deps: FreshUserDeps): Promise<number> {
@@ -185,7 +181,7 @@ async function reset(
   const items: Item[] = [];
   for (const kind of Object.values(KINDS) as ItemKind<Item["kind"]>[]) {
     if (options.signInOnly && kind.group === "apps") continue;
-    const plan = await kind.plan(planCtx, { keepKeychain: options.keepKeychain, resetAuthenticator: options.resetAuthenticator });
+    const plan = await kind.plan(planCtx, { keepKeychain: options.keepKeychain });
     plan.notes.forEach(say);
     items.push(...plan.items);
   }
