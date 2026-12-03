@@ -4,8 +4,8 @@
 > announcements, syllabus, roster, discussions, and course content.
 
 An MCP (Model Context Protocol) server that lets Claude, ChatGPT, Cursor, Windsurf, and any other
-MCP client read a student's Brightspace courses on demand, with browser-driven SSO for Purdue,
-SUNY, Western University, TU Delft, CUNY, Leiden University, and any other D2L school.
+MCP client read a student's Brightspace courses on demand, with browser-driven sign-in for any
+D2L school. The schools with a built-in preset are listed in the README.
 
 Install: `npx -y brightspace-mcp-server@latest setup`
 
@@ -18,6 +18,8 @@ Install: `npx -y brightspace-mcp-server@latest setup`
 - [README](https://github.com/RohanMuppa/brightspace-mcp-server/blob/main/README.md): what it does, supported schools, things to ask, common settings
 - [Signing in](https://github.com/RohanMuppa/brightspace-mcp-server/blob/main/docs/sign-in.md): MFA, numbers, fewer prompts, per-school notes
 - [Troubleshooting](https://github.com/RohanMuppa/brightspace-mcp-server/blob/main/docs/troubleshooting.md): what each sign-in message means and how to fix it
+- [Shared server](https://github.com/RohanMuppa/brightspace-mcp-server/blob/main/docs/shared-server.md): one server for every chat, and running it yourself for Codex
+- [Dev activity log](https://github.com/RohanMuppa/brightspace-mcp-server/blob/main/docs/dev-mode.md): the optional local log to attach to a bug report
 
 ## Reference
 
