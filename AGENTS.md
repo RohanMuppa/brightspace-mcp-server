@@ -68,6 +68,7 @@ Every fact has one home. Everywhere else links to it.
 - `CHANGELOG.md` has no entry for the version in `package.json`;
 - an `AuthFailureKind` is missing from `docs/sign-in.md` and `docs/troubleshooting.md`;
 - a `D2L_*` variable the code reads is missing from `docs/reference/settings.md`, or from the docs a user reads;
+- a variable in `docs/reference/settings.md` is missing from `.env.example`;
 - a school preset is missing from `README.md` or `LLMs.md`, or a tool is missing from `README.md` or `docs/reference/tools.md`.
 
 These check names and links, not wording. Whether the text is right is still a review job.
