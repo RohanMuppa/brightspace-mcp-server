@@ -697,6 +697,8 @@ describe("get_syllabus reads a Simple Syllabus course from the school's public l
     const result = await call();
 
     expect(result.simpleSyllabus.status).toBe("found");
+    expect(result.message).toMatch(/Simple Syllabus was read/);
+    expect(result.message).not.toMatch(/No syllabus\/overview found/);
   });
 
   it("returns likely, with a warning to confirm, when the document does not name the course", async () => {

@@ -96,7 +96,7 @@ const SEARCH_PAGE_SIZE = 50;
 const MAX_SEARCH_PAGES = 3;
 const MAX_CANDIDATES = 4;
 
-/** Said plainly to the library, which the student never sees; it also refuses clients that do not look like a browser. */
+/** Names this server honestly. The library's CDN answers 403 to a bare or `curl` User-Agent, so it opens with `Mozilla/5.0 (compatible; ...)` as crawlers do. */
 const USER_AGENT = "Mozilla/5.0 (compatible; brightspace-mcp-server; +https://github.com/RohanMuppa/brightspace-mcp-server)";
 
 /**

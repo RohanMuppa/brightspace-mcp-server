@@ -68,6 +68,10 @@ const EXTERNAL_SYLLABUS_NOTE =
 const SIMPLE_SYLLABUS_NOTE =
   " For Simple Syllabus the server instead looks the course up in the school's public syllabus library; simpleSyllabus says what it found.";
 
+function simpleSyllabusRead(fields: Record<string, unknown>): boolean {
+  return (fields.simpleSyllabus as SimpleSyllabusResult | undefined)?.status === "found";
+}
+
 // D2L enrollment (/enrollments/myenrollments/), trimmed to what the syllabus lookup reads
 interface EnrolledCourse {
   OrgUnit: { Id: number; Name?: unknown; Code?: unknown };
@@ -344,9 +348,11 @@ export function registerGetSyllabus(
               courseId,
               description: null,
               hasAttachment: false,
-              message: discovery.complete
-                ? "No syllabus/overview found for this course."
-                : "No course overview found, but external syllabus discovery was incomplete (the course navbar, for one, cannot be checked), so the course may still have a syllabus elsewhere.",
+              message: simpleSyllabusRead(discovery.fields)
+                ? "No course overview found, but the course's Simple Syllabus was read: see simpleSyllabus."
+                : discovery.complete
+                  ? "No syllabus/overview found for this course."
+                  : "No course overview found, but external syllabus discovery was incomplete (the course navbar, for one, cannot be checked), so the course may still have a syllabus elsewhere.",
               ...discovery.fields,
             });
           }
