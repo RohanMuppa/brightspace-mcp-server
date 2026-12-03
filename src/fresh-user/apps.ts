@@ -199,6 +199,10 @@ export const codexEntryKind: ItemKind<"codex-entry"> = {
     deps.runCommand("codex", codexAddArgs(item.transport), { cwd: deps.home });
     const after = readCodex(deps);
     if (after.state === "missing") return { done: false, reason: "codex mcp add did not add it back" };
+    const readBack = after.state === "present" ? codexTransport(after.raw) : null;
+    if (!readBack || !("transport" in readBack) || !sameValue(readBack.transport, item.transport)) {
+      return { done: false, reason: "codex mcp add saved a different entry than the one set aside" };
+    }
     return { done: true, kept };
   },
 };
@@ -305,7 +309,9 @@ export const claudeCodeEntryKind: ItemKind<"claude-code-entry"> = {
       removeClaudeEntry(deps, at);
     }
     deps.runCommand("claude", ["mcp", "add-json", "--scope", at.scope, NAME, JSON.stringify(item.entry)], { cwd: claudeCwd(deps, at) });
-    if (currentClaudeEntry(deps, at) === undefined) return { done: false, reason: "claude mcp add-json did not add it back" };
+    const added = currentClaudeEntry(deps, at);
+    if (added === undefined) return { done: false, reason: "claude mcp add-json did not add it back" };
+    if (!sameValue(added, item.entry)) return { done: false, reason: "claude mcp add-json saved a different entry than the one set aside" };
     return { done: true, kept };
   },
 };
