@@ -210,7 +210,15 @@ export async function validateFileTypeOfFile(
   filename?: string,
   originalFilename?: string
 ): Promise<{ mime: string; ext: string }> {
-  const { size } = await fs.stat(filePath);
+  // Ask the open file, not the path: on Windows a path stat can report 0 bytes for a file that was
+  // just written and closed (the directory entry's size lags, e.g. while a scanner holds it).
+  const handle = await fs.open(filePath, "r");
+  let size: number;
+  try {
+    ({ size } = await handle.stat());
+  } finally {
+    await handle.close();
+  }
   if (size === 0) {
     throw new DownloadError("empty", "File is empty (0 bytes)");
   }

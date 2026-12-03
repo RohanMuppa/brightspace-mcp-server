@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -341,5 +341,24 @@ describe("validateFileTypeOfFile: text fallback", () => {
     await expect(validateFileTypeOfFile(file, ["application/pdf"])).rejects.toMatchObject({
       kind: "undetectableType",
     });
+  });
+});
+
+describe("validateFileTypeOfFile: size comes from the open file", () => {
+  it("is not fooled by a path stat that reports 0 bytes for a file with content (Windows, 2026-12-02)", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "validator-size-"));
+    try {
+      const file = path.join(dir, "n.txt");
+      await fs.writeFile(file, "hello");
+      const realStat = fs.stat.bind(fs);
+      vi.spyOn(fs, "stat").mockImplementation((async (p: any, ...rest: any[]) => {
+        const stats = await (realStat as any)(p, ...rest);
+        return String(p) === file ? Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, { size: 0 }) : stats;
+      }) as never);
+      await expect(validateFileTypeOfFile(file)).resolves.toEqual({ mime: "text/plain", ext: "txt" });
+    } finally {
+      vi.restoreAllMocks();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 });

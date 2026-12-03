@@ -489,3 +489,26 @@ describe("recording a download_file save never holds up the answer", () => {
     expect((await readSavedState(ORIGIN, COURSE)).topics.has(12)).toBe(true);
   });
 });
+
+describe("the ledger lock on Windows", () => {
+  it("waits and retries when creating the lock fails with EPERM because it is pending deletion", async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      const realWrite = fs.writeFile.bind(fs);
+      let refused = 0;
+      vi.spyOn(fs, "writeFile").mockImplementation(((file: any, ...rest: any[]) => {
+        if (String(file).endsWith(".lock") && refused < 3) {
+          refused++;
+          return Promise.reject(Object.assign(new Error("EPERM: operation not permitted, open"), { code: "EPERM" }));
+        }
+        return (realWrite as any)(file, ...rest);
+      }) as never);
+      await recordSyncRoot(ORIGIN, COURSE, path.join(dir, "course"));
+      expect(refused).toBe(3);
+      expect(JSON.parse(await fs.readFile(ledger, "utf8")).schools[ORIGIN].syncRoots[String(COURSE)]).toHaveLength(1);
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+  });
+});
