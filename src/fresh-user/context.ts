@@ -64,11 +64,17 @@ export interface Context {
   backupDir(): string;
 }
 
+export interface PlanOptions {
+  keepKeychain: boolean;
+  /** The authenticator key is kept unless asked for: re-enrolling it means a trip to Microsoft's Security info page. */
+  resetAuthenticator: boolean;
+}
+
 export interface ItemKind<K extends Item["kind"]> {
   /** `apps` items stay in place with --sign-in-only. */
   group: "apps" | "sign-in";
   /** What reset would set aside, plus one line for each thing it leaves on purpose. Reads only. */
-  plan(ctx: Omit<Context, "manifest" | "backupDir">, options: { keepKeychain: boolean }): Promise<{ items: ItemOf<K>[]; notes: string[] }>;
+  plan(ctx: Omit<Context, "manifest" | "backupDir">, options: PlanOptions): Promise<{ items: ItemOf<K>[]; notes: string[] }>;
   /** A short name for the item. Never a value. */
   label(item: ItemOf<K>): string;
   setAside(item: ItemOf<K>, ctx: Context): Promise<void>;

@@ -160,8 +160,9 @@ async function deleteVerified(ctx: Context, service: string, account: string): P
 
 export const secretKind: ItemKind<"secret"> = {
   group: "sign-in",
-  async plan({ deps }, { keepKeychain }) {
+  async plan({ deps }, { keepKeychain, resetAuthenticator }) {
     if (keepKeychain) return { items: [], notes: ["Keeping the credential-store entries (--keep-keychain)."] };
+    const notes: string[] = [];
     const candidates: { account: string; secretKind: SecretKind }[] = [];
     for (const { baseUrl, username } of accounts(deps)) {
       for (const prefix of ["password", "totp"] as const) {
@@ -176,9 +177,13 @@ export const secretKind: ItemKind<"secret"> = {
       if (seen.has(account)) continue;
       seen.add(account);
       if (await deps.backend.getPassword(CREDENTIAL_SERVICE, account) === null) continue;
+      if (secretKind === "totp" && !resetAuthenticator) {
+        if (notes.length === 0) notes.push("Keeping the saved authenticator key (add --reset-authenticator to set it aside too).");
+        continue;
+      }
       items.push({ kind: "secret", state: "set-aside", service: CREDENTIAL_SERVICE, account, secretKind });
     }
-    return { items, notes: [] };
+    return { items, notes };
   },
   label: (item) => SECRET_LABELS[item.secretKind],
   async setAside(item, ctx) {

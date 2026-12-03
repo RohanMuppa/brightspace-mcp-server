@@ -56,7 +56,7 @@ describe.skipIf(process.platform === "win32")("fresh-user round trip", { timeout
     const valuesBefore = h.backend.values();
 
     h.answers.push("reset");
-    expect(await h.run()).toBe(0);
+    expect(await h.run("--reset-authenticator")).toBe(0);
     expectCleanOutput(h);
 
     const desktop = JSON.parse(fs.readFileSync(s.desktopFile, "utf-8"));
@@ -185,11 +185,11 @@ describe.skipIf(process.platform === "win32")("fresh-user round trip", { timeout
     expect(fs.existsSync(path.join(h.home, ".brightspace-mcp", "fresh-user-2026-12-02T10-00-00-000Z.bak", "config.json"))).toBe(false);
   });
 
-  it("--sign-in-only keeps every app entry", async () => {
+  it("--sign-in-only --reset-authenticator keeps every app entry and round-trips the authenticator key", async () => {
     const h = setup();
     const s = await seedRealSetup(h);
     h.answers.push("reset");
-    expect(await h.run("--sign-in-only")).toBe(0);
+    expect(await h.run("--sign-in-only", "--reset-authenticator")).toBe(0);
     expect(fs.readFileSync(s.desktopFile)).toEqual(s.desktopBytes);
     expect(h.codexRegistry()).toEqual(s.codexBefore);
     expect(h.claudeJson()).toEqual(s.claudeBefore);
@@ -199,6 +199,32 @@ describe.skipIf(process.platform === "win32")("fresh-user round trip", { timeout
     h.answers.push("restore");
     expect(await h.run("--restore")).toBe(0);
     expect(await getStoredTotpUri(BASE_URL, USERNAME, h.backend)).toBe(TOTP);
+  });
+
+  it("keeps the saved authenticator key in place unless --reset-authenticator is given", async () => {
+    const h = setup();
+    await seedRealSetup(h);
+    h.answers.push("reset");
+    expect(await h.run()).toBe(0);
+    expect(h.text()).toContain("Keeping the saved authenticator key (add --reset-authenticator to set it aside too).");
+    expect(await getStoredPassword(BASE_URL, USERNAME, h.backend)).toBeNull();
+    expect(await getStoredTotpUri(BASE_URL, USERNAME, h.backend)).toBe(TOTP);
+    const manifest = JSON.parse(fs.readFileSync(path.join(snapshotDir(h), "manifest.json"), "utf-8"));
+    expect(manifest.items.some((i: { secretKind?: string }) => i.secretKind === "totp")).toBe(false);
+
+    h.answers.push("restore");
+    expect(await h.run("--restore")).toBe(0);
+    expect(await getStoredPassword(BASE_URL, USERNAME, h.backend)).toBe(PASSWORD);
+    expect(await getStoredTotpUri(BASE_URL, USERNAME, h.backend)).toBe(TOTP);
+    expect(new Set(h.backend.services())).toEqual(new Set([CREDENTIAL_SERVICE]));
+  });
+
+  it.each([["--keep-keychain", "--reset-authenticator"], ["--restore", "--reset-authenticator"]])("refuses %s with %s as a usage error", async (...flags) => {
+    const h = setup();
+    await seedRealSetup(h);
+    const before = [...h.backend.entries.entries()];
+    expect(await h.run(...flags)).toBe(2);
+    expect([...h.backend.entries.entries()]).toEqual(before);
   });
 
   it("--keep-keychain leaves the credential store alone", async () => {
