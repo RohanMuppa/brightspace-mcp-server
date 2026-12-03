@@ -59,6 +59,7 @@ If your school uses D2L Brightspace, yes. These have automatic sign-in built in:
 | Memorial University of Newfoundland | MUN Login (CAS, no two-factor when tested) | `--mun` |
 | Javeriana Cali | OneGate (password + authenticator code) | `--javeriana` |
 | Ngee Ann Polytechnic | Microsoft Entra | `--ngeeann` |
+| Utrecht University | SURFconext → Solis-ID, authenticator code (can be answered automatically) | `--utrecht` |
 | Any other D2L school | Paste your Brightspace address at setup. If the sign-in page isn't recognized, answer 2 to setup's sign-in question to finish it by hand | none |
 
 School-specific quirks are in [docs/sign-in.md](docs/sign-in.md#per-school-notes).

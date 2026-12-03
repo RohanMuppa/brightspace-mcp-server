@@ -15,6 +15,7 @@ import { LeidenSSOFlow, isLeidenBrightspace } from "./leiden-sso.js";
 import { McgillSSOFlow, isMcgillBrightspace } from "./mcgill-sso.js";
 import { JaverianaSSOFlow, isJaverianaBrightspace } from "./javeriana-sso.js";
 import { MunSSOFlow, isMunBrightspace } from "./mun-sso.js";
+import { UtrechtSSOFlow, isUtrechtBrightspace } from "./uu-sso.js";
 import { BrowserAuthError } from "../utils/errors.js";
 import type { RememberMfaResult } from "./microsoft-session.js";
 import { AUTH_COMMAND } from "../utils/commands.js";
@@ -92,8 +93,9 @@ export function createSSOFlow(
     username: config.username,
     password: config.password,
     // Handed to every flow, gated by none: the enrollment is saved per
-    // account, and the only code that reads it answers Microsoft Entra's
-    // verification-code form on login.microsoftonline.com. Gating on a
+    // account, and the code that reads it answers Microsoft Entra's
+    // verification-code form on login.microsoftonline.com, or a school
+    // flow's own code page on its own identity provider (uu-sso.ts). Gating on a
     // school's own URL instead would hard-code one tenant into a
     // school-agnostic server, and would still be the wrong test — what
     // matters is the identity provider and the challenge it is showing.
@@ -134,6 +136,10 @@ export function createSSOFlow(
 
   if (isJaverianaBrightspace(config.baseUrl)) {
     return new JaverianaSSOFlow(credentials);
+  }
+
+  if (isUtrechtBrightspace(config.baseUrl)) {
+    return new UtrechtSSOFlow(credentials);
   }
 
   if (isMunBrightspace(config.baseUrl)) {

@@ -78,7 +78,7 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/auth/purdue-sso.ts` | The default flow: Shibboleth, CAS and Microsoft Entra forms, including the MFA wait loop |
 | `src/auth/duo-mfa.ts` | Duo prompts |
 | `src/auth/totp.ts` | Authenticator codes generated locally (RFC 6238) |
-| `src/auth/suny-sso.ts`, `cuny-sso.ts`, `mcgill-sso.ts`, `mun-sso.ts`, `javeriana-sso.ts`, `leiden-sso.ts`, `tudelft-sso.ts`, `western-sso.ts` | One file per school whose sign-in differs from the default |
+| `src/auth/suny-sso.ts`, `cuny-sso.ts`, `mcgill-sso.ts`, `mun-sso.ts`, `javeriana-sso.ts`, `leiden-sso.ts`, `tudelft-sso.ts`, `uu-sso.ts`, `western-sso.ts` | One file per school whose sign-in differs from the default |
 | `src/auth/mfa-challenge.ts` | The pending MFA challenge, shared with other processes through the lock directory; the MFA time limits |
 | `src/auth/auth-lock.ts` | Sign-in and write locks shared between processes |
 | `src/auth/auth-cooldown.ts` | The pause on automatic sign-in after a missed MFA prompt |

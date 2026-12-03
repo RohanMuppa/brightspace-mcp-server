@@ -32,6 +32,13 @@ export const SCHOOL_PRESETS: Record<string, SchoolPreset> = {
     mfaNote: "Leiden usually asks for a code from your authenticator app, which you can type here.",
     usernameHint: "Use the full address you sign in to Microsoft with, e.g. s1234567@vuw.leidenuniv.nl.",
   },
+  utrecht: {
+    name: "Utrecht University",
+    baseUrl: "https://uu.brightspace.com",
+    usernameLabel: "Solis-ID",
+    mfaNote: "Solis-ID asks for a code from your authenticator app. Save its key at the next question (option 3) to sign in without your phone, or type the code here.",
+    usernameHint: "Use your Solis-ID, the same one you sign in to uu.nl services with.",
+  },
   purdue: {
     name: "Purdue University",
     baseUrl: "https://purdue.brightspace.com",
