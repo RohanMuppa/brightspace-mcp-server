@@ -8,6 +8,8 @@ The rule across all of it: **additive only**. New tools, new optional parameters
 
 Every tool name in [docs/reference/tools.md](docs/reference/tools.md) is stable, as is every field its response carries today (defined in `src/tools/` and `src/tools/schemas.ts`). A field can be added. It is never removed, renamed, or repurposed to mean something else.
 
+A field that names a state, such as `get_syllabus`'s `simpleSyllabus.status` or `matchConfidence`, can gain new values. Treat a value you do not know as "not read", never as "there is none".
+
 ## Protocol revisions
 
 The server speaks MCP 2026-07-28 as well as 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 and 2024-10-07. A client that opens with `initialize` is served exactly as before: the same five revisions, tool listing, answers and error texts. A client on 2026-07-28 gets the same tools, with the same names, titles, descriptions, schemas and answer content. What that revision itself changes is not this server's: no `execution` field on a listed tool, a `_meta` on each result, and no `subscriptions/listen` (answered "method not found": the tool list never changes while the server runs).

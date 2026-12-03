@@ -14,12 +14,25 @@ import { ApiError, CredentialRejectedError } from "../../src/api/index.js";
 
 const COURSE_ID = 101;
 
+/** The tests never reach a real Simple Syllabus: a request no test routes fails like a lost connection. */
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async () => {
+    throw new TypeError("fetch failed");
+  }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 interface Routes {
   overview?: unknown;
   toc?: unknown;
   ltiLinks?: unknown;
   /** LTI Advantage (1.3) links; defaults to an empty page. */
   ltiAdvantageLinks?: unknown;
+  /** The student's enrollments (OrgUnit rows); defaults to none. An Error is thrown instead. */
+  enrollments?: unknown;
   attachment?: () => Response;
 }
 
@@ -32,7 +45,12 @@ function setup(routes: Routes) {
   const apiClient = {
     le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
     leGlobal: (p: string) => `/d2l/api/le/1.0${p}`,
+    lp: (p: string) => `/d2l/api/lp/1.0${p}`,
     get: vi.fn(async (path: string) => {
+      if (path.includes("/enrollments/myenrollments/")) {
+        if (routes.enrollments instanceof Error) throw routes.enrollments;
+        return { Items: routes.enrollments ?? [], PagingInfo: { HasMoreItems: false, Bookmark: null } };
+      }
       if (path.endsWith(`/${COURSE_ID}/overview`)) return respond(routes.overview, path);
       if (path.endsWith("/content/toc")) return respond(routes.toc, path);
       if (path.endsWith(`/lti/link/${COURSE_ID}/`)) return respond(routes.ltiLinks, path);
@@ -601,5 +619,155 @@ describe("get_syllabus when the attachment can't be read (#414)", () => {
     const result = await call.raw();
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toBe(guidance);
+  });
+});
+
+describe("get_syllabus reads a Simple Syllabus course from the school's public library", () => {
+  const SIMPLE_LINK = [{ LtiLinkId: 7, Title: "Simple Syllabus", Url: "https://purdue.simplesyllabus.com/ui/lti-launch", IsVisible: true }];
+  const ENROLLMENT = [{ OrgUnit: { Id: COURSE_ID, Name: "Fall 2026 ECE 36200-001 LEC", Code: "wl.202710.ECE.36200.001" } }];
+
+  function library(docProperties: Record<string, unknown> = { ca_5: String(COURSE_ID) }) {
+    const requested: string[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = new URL(url);
+      requested.push(`${u.origin}${u.pathname}?${u.searchParams}`);
+      if (u.pathname === "/api2/doc-library-search") {
+        return new Response(
+          JSON.stringify({
+            items: [{ code: "hb82e6wjd", title: "ECE (WL) 36200 001", term_name: "WL Fall 2026", entity_type: "section" }],
+            pagination: { total: 1 },
+          })
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              doc_data: {
+                code: "hb82e6wjd",
+                properties: docProperties,
+                components: [{ html: "<h2>Grading</h2><p>Exams are 70%.</p>", sort_order: 1, is_public: true }],
+              },
+            },
+          ],
+        })
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { requested, fetchMock };
+  }
+
+  it("adds the syllabus text, its source and the match confidence, and keeps the existing fields", async () => {
+    library();
+    const call = setup({ overview: EMPTY_OVERVIEW, toc: tocWith([]), ltiLinks: SIMPLE_LINK, enrollments: ENROLLMENT });
+
+    const result = await call();
+
+    expect(result.simpleSyllabus).toMatchObject({
+      status: "found",
+      matchConfidence: "exact",
+      source: { title: "ECE (WL) 36200 001", url: "https://purdue.simplesyllabus.com/en-US/doc/hb82e6wjd" },
+    });
+    expect(result.simpleSyllabus.markdown).toContain("Exams are 70%.");
+    expect(result.courseId).toBe(COURSE_ID);
+    expect(result.description).toBeNull();
+    expect(result.externalSyllabusSources).toEqual([
+      { title: "Simple Syllabus", location: "lti-link", url: "https://purdue.simplesyllabus.com/ui/lti-launch" },
+    ]);
+    expect(result.externalSyllabusNote).toMatch(/cannot launch LTI tools/);
+    expect(result.externalSyllabusNote).toMatch(/simpleSyllabus says what it found/);
+  });
+
+  it("asks the site named by the LTI link, and sends nothing about the student", async () => {
+    const { requested } = library();
+    const call = setup({ overview: EMPTY_OVERVIEW, toc: tocWith([]), ltiLinks: SIMPLE_LINK, enrollments: ENROLLMENT });
+
+    await call();
+
+    expect(requested).toEqual([
+      "https://purdue.simplesyllabus.com/api2/doc-library-search?search=ECE+36200+001&page=0&size=50",
+      "https://purdue.simplesyllabus.com/api2/doc-full-page-get?code=hb82e6wjd",
+    ]);
+  });
+
+  it("also reads it when the course has no overview at all (404)", async () => {
+    library();
+    const call = setup({ ltiLinks: SIMPLE_LINK, toc: tocWith([]), enrollments: ENROLLMENT });
+
+    const result = await call();
+
+    expect(result.simpleSyllabus.status).toBe("found");
+    expect(result.message).toMatch(/Simple Syllabus was read/);
+    expect(result.message).not.toMatch(/No syllabus\/overview found/);
+  });
+
+  it("returns likely, with a warning to confirm, when the document does not name the course", async () => {
+    library({ ca_9: "LEC" });
+    const call = setup({ overview: EMPTY_OVERVIEW, toc: tocWith([]), ltiLinks: SIMPLE_LINK, enrollments: ENROLLMENT });
+
+    const result = await call();
+
+    expect(result.simpleSyllabus).toMatchObject({ status: "found", matchConfidence: "likely" });
+    expect(result.simpleSyllabus.note).toMatch(/confirm/);
+  });
+
+  it("says unavailable, not that there is no syllabus, when the library cannot be reached", async () => {
+    const call = setup({ overview: EMPTY_OVERVIEW, toc: tocWith([]), ltiLinks: SIMPLE_LINK, enrollments: ENROLLMENT });
+
+    const result = await call();
+
+    expect(result.simpleSyllabus).toMatchObject({ status: "unavailable", reason: "search-failed" });
+    expect(result.simpleSyllabus.note).toMatch(/not proof/);
+    expect(result.simpleSyllabus.markdown).toBeUndefined();
+    expect(result.externalSyllabusSources).toHaveLength(1);
+  });
+
+  it("says unavailable when the course's code and name cannot be read, without calling the library", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const call = setup({
+      overview: EMPTY_OVERVIEW,
+      toc: tocWith([]),
+      ltiLinks: SIMPLE_LINK,
+      enrollments: new ApiError(500, "/enrollments/myenrollments/", "boom"),
+    });
+
+    const result = await call();
+
+    expect(result.simpleSyllabus).toMatchObject({ status: "unavailable", reason: "course-info" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not contact anyone for a syllabus tool that is not Simple Syllabus", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const call = setup({
+      overview: EMPTY_OVERVIEW,
+      toc: tocWith([]),
+      ltiLinks: [{ LtiLinkId: 7, Title: "Syllabus", Url: "https://syllabus.example.edu/launch", IsVisible: true }],
+      enrollments: ENROLLMENT,
+    });
+
+    const result = await call();
+
+    expect(result.externalSyllabusSources).toHaveLength(1);
+    expect(result.simpleSyllabus).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not follow an LTI link that only looks like Simple Syllabus", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const call = setup({
+      overview: EMPTY_OVERVIEW,
+      toc: tocWith([]),
+      ltiLinks: [{ LtiLinkId: 7, Title: "Syllabus", Url: "https://169.254.169.254/simplesyllabus.com", IsVisible: true }],
+      enrollments: ENROLLMENT,
+    });
+
+    const result = await call();
+
+    expect(result.simpleSyllabus).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -165,6 +165,7 @@ Read [downloads.md](downloads.md) before changing anything here.
 | `src/utils/html-converter.ts`, `src/utils/html-attributes.ts` | HTML to Markdown, and quote-aware attribute reading for raw D2L HTML |
 | `src/utils/pdf-extractor.ts`, `src/utils/zip-extract.ts` | Text out of PDFs and Office files |
 | `src/utils/transcript/` | Video transcripts: platform detection, Kaltura, YouTube, LTI launch pages, captions |
+| `src/utils/simple-syllabus.ts` | Finding a course in a school's public Simple Syllabus library and reading it: parsing the Brightspace code into a course key, matching library documents, and the tagged result `get_syllabus` returns ([how](../reference/tools.md#get_syllabus)) |
 | `src/utils/two-factor-shortcuts.ts` | The one "how often do you approve sign-ins" setup question, plus the wording shared by setup, the MFA tip and doctor |
 | `src/utils/browser-install.ts` | Chromium check, install through the bundled Playwright, and the missing-browser hint |
 | `src/utils/saved-session.ts` | Read-only saved sign-in checks shared by doctor and prepare |
