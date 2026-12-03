@@ -12,6 +12,14 @@ import type { TokenManager } from "../auth/token-manager.js";
 import { AuthenticationInProgressError } from "../auth/auth-lock.js";
 import { clearSavedSession, RemoveError } from "../auth/logout.js";
 import { authLockPath } from "../auth/mfa-challenge.js";
+import {
+  defaultEverywhereDeps,
+  endBrightspaceSession,
+  everywhereLines,
+  MICROSOFT_SIGN_OUT_URL,
+  readSessionForSignOut,
+  type EverywhereDeps,
+} from "../auth/sign-out-everywhere.js";
 import { log } from "../utils/logger.js";
 import { SignOutSchema } from "./schemas.js";
 import { textResponse as text } from "./tool-helpers.js";
@@ -31,6 +39,7 @@ const NEXT_QUESTION =
 const ALREADY_SIGNED_OUT =
   "You're already signed out of Brightspace on this computer; there was no saved session to remove.";
 const NOTHING_SAVED = "There was no saved session to remove.";
+const RELAY_MICROSOFT = `Give the user the link ${MICROSOFT_SIGN_OUT_URL} from the line above; this server can't open it for them.`;
 const UNEXPECTED_FAILURE =
   "Could not clear the saved session because of an unexpected error. Nothing more was changed; try again, or run `npx -y brightspace-mcp-server@latest auth --logout` in a terminal to see the details.";
 
@@ -56,7 +65,15 @@ const UNEXPECTED_FAILURE =
  * that child taking the cross-process lock, when the lock alone still looks
  * free. It is absent when the server uses a pasted credential (no runner).
  *
- * clear and stopElsewhere are injection seams for tests.
+ * `scope` is optional so a call without it answers exactly as before the
+ * argument existed (STABILITY.md: never repurpose an existing call), and
+ * "this_computer" gives that same answer. "everywhere" reads the saved
+ * session, deletes the files, and only then ends that session on the
+ * school's server (endBrightspaceSession), so a sign-out refused because a
+ * sign-in is running reaches no server. Its answer adds `structuredContent`.
+ * No scope touches the saved password or authenticator key.
+ *
+ * clear, stopElsewhere and everywhere are injection seams for tests.
  */
 export function registerSignOut(
   server: McpServer,
@@ -65,7 +82,8 @@ export function registerSignOut(
   tokenManager: Pick<TokenManager, "forgetSession">,
   authRunner?: Pick<AuthRunner, "cancel">,
   clear: (sessionDir: string) => Promise<{ removed: string[] }> = clearSavedSession,
-  stopElsewhere: (sessionDir: string) => Promise<boolean> = (dir) => stopAutomaticSignIn(authLockPath(dir))
+  stopElsewhere: (sessionDir: string) => Promise<boolean> = (dir) => stopAutomaticSignIn(authLockPath(dir)),
+  everywhere: EverywhereDeps = defaultEverywhereDeps
 ): void {
   server.registerTool(
     "sign_out",
@@ -73,10 +91,10 @@ export function registerSignOut(
       title: "Sign Out of Brightspace",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       description:
-        "Sign out of Brightspace on this computer: cancel any sign-in still waiting for MFA approval here, then delete the saved Brightspace session, so every Brightspace app here must sign in again from scratch on its next question. Keeps the saved password, settings, and authenticator key. Does not sign out of Microsoft or Brightspace on other devices. Cancelling a waiting sign-in doesn't get a new prompt sooner: Microsoft sends no other prompt to the account until the one already sent expires, up to 5 minutes after it was sent. Call this ONLY when the user explicitly asks to sign out or log out of Brightspace (a shared computer, handing the machine on). Never call it on your own to fix an error, to get a new prompt, or as part of answering another question.",
+        "Sign out of Brightspace. Before calling, ask the user \"Sign out of Brightspace on this computer only, or everywhere?\" and always pass their answer as scope. scope \"this_computer\" (this computer only): cancel any sign-in still waiting for MFA approval here, then delete the saved Brightspace session, so every Brightspace app here must sign in again from scratch on its next question. Keeps the saved password, settings, and authenticator key. Does not sign out of Microsoft or Brightspace on other devices. scope \"everywhere\": all of that, and also end the saved session on the school's Brightspace server; it still keeps the saved password, settings, and authenticator key. The server cannot sign the school account out on other devices: the answer gives a Microsoft page for that, which you must relay to the user. Cancelling a waiting sign-in doesn't get a new prompt sooner: Microsoft sends no other prompt to the account until the one already sent expires, up to 5 minutes after it was sent. Call this ONLY when the user explicitly asks to sign out or log out of Brightspace (a shared computer, handing the machine on). Never call it on your own to fix an error, to get a new prompt, or as part of answering another question.",
       inputSchema: SignOutSchema,
     },
-    async () => {
+    async ({ scope }) => {
       if (config.envAccessToken || config.envSessionCookie) {
         return text(
           "Nothing was signed out. This server uses a credential from its configuration (D2L_ACCESS_TOKEN or D2L_SESSION_COOKIE, set in your AI app's client configuration or a .env file), and sign_out cannot remove that. To stop using it, remove that setting and restart the app."
@@ -90,8 +108,32 @@ export function registerSignOut(
         // This server's own sign-in first: stopping it also answers its waiting calls.
         let cancelled = (await authRunner?.cancel()) ?? false;
         if (await stopElsewhere(config.sessionDir)) cancelled = true;
+        const saved = scope === "everywhere" ? await readSessionForSignOut(config.sessionDir, everywhere) : undefined;
         const { removed } = await clear(config.sessionDir);
         dropInMemory();
+        if (saved) {
+          const server = await endBrightspaceSession(config.baseUrl, saved, everywhere.fetchImpl);
+          const lines = [
+            ...(cancelled ? [CANCELLED] : []),
+            ...(removed.length > 0 ? ["Signed out of Brightspace on this computer.", `Removed: ${removed.join(", ")}`] : [NOTHING_SAVED]),
+            KEPT,
+            ...everywhereLines(server),
+            ...(removed.length > 0 ? [OTHER_APPS] : []),
+            ...(cancelled ? [NEXT_QUESTION] : []),
+            ...(removed.length > 0 ? [NEXT_SIGN_IN] : []),
+            RELAY_MICROSOFT,
+          ];
+          return {
+            ...text(lines.join("\n")),
+            structuredContent: {
+              scope,
+              removedFiles: removed,
+              brightspaceServerSignOut: server.status,
+              ...(server.detail ? { brightspaceServerSignOutDetail: server.detail } : {}),
+              microsoftSignOutUrl: MICROSOFT_SIGN_OUT_URL,
+            },
+          };
+        }
         if (removed.length === 0) {
           return text(cancelled ? [CANCELLED, NOTHING_SAVED, NEXT_QUESTION].join("\n") : ALREADY_SIGNED_OUT);
         }
