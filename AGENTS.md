@@ -60,6 +60,7 @@ Every fact has one home, and everywhere else links to it. Do not paste a fact in
 - Commit subjects are conventional commits: `feat:`, `fix:`, `docs:`, `test:`, `ci:`, `chore:`.
 - No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, PR text, code comments or docs.
 - Browser tests are opt-in behind `BRIGHTSPACE_TEST_BROWSER=1`. CI installs with `npm ci --ignore-scripts` and has no Chromium, so nothing in the default suite may need one.
+- To retest the new-user install, the human runs `fresh-user` ([how](docs/internals/architecture.md#testing-the-new-user-flow)). Never run it yourself: give them the command.
 
 ## What CI checks for you
 

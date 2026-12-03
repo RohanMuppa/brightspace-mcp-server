@@ -292,3 +292,15 @@ Rules a new tool must follow:
 2. Add its `--<flag>` to the school tables in `README.md` and `LLMs.md`. `tests/docs/doc-coverage.test.ts` fails until both name it.
 3. Add any quirks to "Per-school notes" in [docs/sign-in.md](../sign-in.md#per-school-notes).
 4. If the school's login is not handled by the default flow (SAML, Shibboleth, custom SSO), add a handler in `src/auth/` beside `src/auth/purdue-sso.ts` and register it in `createSSOFlow()` in `src/auth/sso-flow.ts`.
+
+## Testing the new-user flow
+
+To walk the install a new student gets (README, then [LLMs.md](../../LLMs.md): `setup --prepare --json`, `setup --sign-in`, `doctor`), set your own setup aside first. Run these yourself in a plain terminal window. The command refuses to run from CI or an AI agent's shell, so an agent can only tell you the command.
+
+1. Quit every AI app that uses the server, so no shared server or sign-in holds the session.
+2. Run `npx -y brightspace-mcp-server@latest fresh-user --dry-run` to see what will be set aside.
+3. Run `npx -y brightspace-mcp-server@latest fresh-user` and type `reset`. To keep the app registrations and retest only sign-in, add `--sign-in-only`. The saved authenticator key stays unless you add `--reset-authenticator`, which you need to retest setup's authenticator question.
+4. Do the install as a new user would.
+5. Run `npx -y brightspace-mcp-server@latest fresh-user --restore` and type `restore`. If the retest saved anything in the same place, the line it prints says where the new copy was kept.
+
+A retest does not reset Microsoft's side. Your phone's authenticator enrollment stays, and an approval push that is still pending can hold back a new prompt for up to about 5 minutes. `fresh-user --status` says this too. The flags, guards and files are in [the `fresh-user` reference](../reference/cli.md#fresh-user).
