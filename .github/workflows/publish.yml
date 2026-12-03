@@ -10,13 +10,74 @@ concurrency:
   group: publish-npm
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     uses: ./.github/workflows/ci.yml
 
-  publish:
+  # Builds the package and keeps no credentials: nothing here can publish. The
+  # tarball it packs, and the npm CLI the publish job runs, travel to that job as
+  # one artifact, so the job that holds `id-token` installs nothing and runs no
+  # package scripts.
+  build:
     needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - run: npm ci --ignore-scripts
+
+      - run: npm run build
+
+      # npm records the commit a package was published from as `gitHead`.
+      # Publishing a tarball does not add it, so it is written in before packing.
+      - name: Pack the package
+        run: |
+          npm pkg set gitHead="$GITHUB_SHA"
+          npm pack --ignore-scripts --pack-destination release
+
+      # Dist-tags with trusted publishing need npm 11.21.0 or newer, newer than
+      # the npm bundled with Node. The tarball is checked against a pinned
+      # integrity value, and the publish job runs it straight from the archive.
+      - name: Fetch the npm CLI
+        env:
+          NPM_CLI_VERSION: 11.21.3
+          NPM_CLI_INTEGRITY: sha512-5Cf+jE+XctbhH/zjOOqXC+ity7eec/Tkk4Ql38tf6w+1htp2wYPHmE4c1R1Es3DY227Ac14+SLrlYJwkBicbTg==
+        run: |
+          npm pack "npm@$NPM_CLI_VERSION" --ignore-scripts --pack-destination npm-cli
+          ACTUAL=$(node -e 'const c=require("crypto"),fs=require("fs");const f=process.argv[1];process.stdout.write("sha512-"+c.createHash("sha512").update(fs.readFileSync(f)).digest("base64"))' "npm-cli/npm-$NPM_CLI_VERSION.tgz")
+          if [ "$ACTUAL" != "$NPM_CLI_INTEGRITY" ]; then
+            echo "::error::npm@$NPM_CLI_VERSION does not match the pinned integrity value ($ACTUAL)"
+            exit 1
+          fi
+          mv "npm-cli/npm-$NPM_CLI_VERSION.tgz" release/npm-cli.tgz
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+          retention-days: 7
+
+  # Publishes the packed tarball with npm trusted publishing: npm exchanges this
+  # job's GitHub OIDC identity for a short-lived publish credential, so no npm
+  # token is stored anywhere. The job runs in the `npm` environment, which needs
+  # a maintainer's approval on GitHub and only deploys from `main`. It checks out
+  # the repo for the release script only: no install, and no package scripts run.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: npm
     permissions:
       contents: read
       id-token: write
@@ -24,16 +85,28 @@ jobs:
       published: ${{ steps.publish.outputs.published }}
       version: ${{ steps.publish.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
+          persist-credentials: false
 
-      - run: npm ci --ignore-scripts
+      # No registry-url on purpose: it writes an .npmrc that expects a token,
+      # and an empty token there can stop npm from using the OIDC exchange.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
 
-      - run: npm run build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Use the npm CLI from the artifact
+        run: |
+          mkdir -p "$RUNNER_TEMP/npm-cli" "$RUNNER_TEMP/npm-bin"
+          tar -xzf release/npm-cli.tgz -C "$RUNNER_TEMP/npm-cli"
+          printf '#!/bin/sh\nexec node "%s/npm-cli/package/bin/npm-cli.js" "$@"\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/npm-bin/npm"
+          chmod +x "$RUNNER_TEMP/npm-bin/npm"
+          echo "$RUNNER_TEMP/npm-bin" >> "$GITHUB_PATH"
 
       # A stable version is published under the dist-tag `staged`, and
       # `latest` moves to it only once npm serves its tarball: npm reports a new
@@ -43,9 +116,11 @@ jobs:
       # a version users cannot download. docs/internals/releasing.md has the rules.
       - name: Publish if version changed
         id: publish
-        run: bash .github/scripts/npm-release.sh
+        run: |
+          npm -v
+          bash .github/scripts/npm-release.sh
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TARBALL_DIR: release
 
   # Tags the commit npm just published and creates its GitHub release, so the
   # repo's releases and "Latest" follow npm instead of being made by hand.
@@ -81,6 +156,10 @@ jobs:
   #   docs/modelcontextprotocol-io/github-actions.mdx (OIDC workflow + mcp-publisher install)
   #   docs/reference/cli/commands.md (mcp-publisher login/publish CLI reference)
   #   docs/contributing/add-package-registry.md (npm ownership verification via `mcpName`)
+  #
+  # Not in the `npm` environment: it needs the `publish` job, which has already been approved
+  # there, and it publishes to the MCP Registry, not npm. A second approval for the same
+  # release would add a click and no control.
   registry:
     needs: publish
     if: needs.publish.outputs.published == 'true'
@@ -93,8 +172,12 @@ jobs:
       # Pin to a specific mcp-publisher release; bump deliberately, not via `latest`, so a
       # registry-side change can't silently alter CI behavior.
       MCP_PUBLISHER_VERSION: v1.8.1
+      # sha256 of mcp-publisher_linux_amd64.tar.gz for that release; update it with the version.
+      MCP_PUBLISHER_SHA256: a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Verify server.json version matches package.json
         run: |
@@ -127,7 +210,9 @@ jobs:
 
       - name: Install mcp-publisher
         run: |
-          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          curl -fsSL -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
+          tar xzf mcp-publisher.tar.gz mcp-publisher
 
       - name: Authenticate to MCP Registry (GitHub OIDC)
         run: ./mcp-publisher login github-oidc

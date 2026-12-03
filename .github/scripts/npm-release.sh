@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Publishes the version in package.json to npm and, for a stable version, moves
 # `latest` to it only once its tarball can be downloaded. Run from the repo
-# root by the `publish` job of .github/workflows/publish.yml. The rules and the
+# root by the `publish` job of .github/workflows/publish.yml, which publishes
+# the tarball the `build` job packed ($NPM_TARBALL_DIR/<name>-<version>.tgz)
+# with npm trusted publishing: no stored token, and `npm dist-tag` is allowed by
+# the trusted publisher's "Allow npm dist-tag" setting. The rules and the
 # reasons for them are in docs/internals/releasing.md.
 #
 # Writes to $GITHUB_OUTPUT:
@@ -12,8 +15,8 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 # The dist-tag a stable version is published under before `latest` moves to it.
-# It is never removed (the NPM_TOKEN secret may not delete a dist-tag), so it
-# always sits on the newest stable version and says nothing about a release.
+# It is never removed, so it always sits on the newest stable version and says
+# nothing about a release.
 STAGED_TAG=staged
 VERIFY_ATTEMPTS=${NPM_VERIFY_ATTEMPTS:-15}
 VERIFY_INTERVAL=${NPM_VERIFY_INTERVAL:-20}
@@ -21,6 +24,8 @@ VERIFY_INTERVAL=${NPM_VERIFY_INTERVAL:-20}
 NAME=$(node -p "require('./package.json').name")
 CURRENT=$(node -p "require('./package.json').version")
 echo "version=$CURRENT" >> "$GITHUB_OUTPUT"
+
+TARBALL="${NPM_TARBALL_DIR:-release}/$NAME-$CURRENT.tgz"
 
 PROMOTE_BY_HAND="npm dist-tag add $NAME@$CURRENT latest"
 
@@ -93,7 +98,7 @@ promote() {
     echo "\`latest\` already points at $CURRENT"
   elif is_newer "$CURRENT" "$latest"; then
     if ! npm dist-tag add "$NAME@$CURRENT" latest; then
-      echo "::error::npm refused to move \`latest\` to $NAME@$CURRENT (the NPM_TOKEN secret may not be allowed to change dist-tags). State of npm: $CURRENT is published and its tarball downloads, but it is not promoted; \`latest\` is still $latest, and people running $NAME@latest are unaffected. Run the next command as a maintainer, then re-run this job to finish the release: $PROMOTE_BY_HAND"
+      echo "::error::npm refused to move \`latest\` to $NAME@$CURRENT (the trusted publisher may not allow \`npm dist-tag\`, or npm is older than 11.21.0). State of npm: $CURRENT is published and its tarball downloads, but it is not promoted; \`latest\` is still $latest, and people running $NAME@latest are unaffected. Run the next command as a maintainer, then re-run this job to finish the release: $PROMOTE_BY_HAND"
       exit 1
     fi
   else
@@ -115,6 +120,11 @@ promote() {
   exit 1
 }
 
+if [ ! -f "$TARBALL" ]; then
+  echo "::error::The packed package $TARBALL does not exist, so nothing was published."
+  exit 1
+fi
+
 PUBLISHED=$(npm_view "$NAME" version) || exit 1
 ALREADY=$(npm_view "$NAME@$CURRENT" version) || exit 1
 PUBLISHED=${PUBLISHED:-0.0.0}
@@ -126,7 +136,7 @@ case "$CURRENT" in
       echo "Version $CURRENT is already on npm, skipping"
       done_with false
     elif is_newer "$CURRENT" "$PUBLISHED"; then
-      npm publish --provenance --access public --tag next
+      npm publish "$TARBALL" --provenance --access public --ignore-scripts --tag next
       echo "Published v$CURRENT as next"
       done_with true
     fi
@@ -170,7 +180,7 @@ if [ -n "$ALREADY" ]; then
   echo "Version $CURRENT is on npm but \`latest\` is still $PUBLISHED: waiting for its tarball, then promoting"
 else
   # Not `latest` yet: npm reports a new version minutes before it serves the tarball.
-  npm publish --provenance --access public --tag "$STAGED_TAG"
+  npm publish "$TARBALL" --provenance --access public --ignore-scripts --tag "$STAGED_TAG"
   echo "Published v$CURRENT as $STAGED_TAG"
 fi
 promote

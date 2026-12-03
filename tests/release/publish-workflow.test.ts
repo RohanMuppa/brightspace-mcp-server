@@ -133,6 +133,8 @@ function fakeRegistry(registry: Registry) {
   const run = (version: string, sha = SHA) => {
     const repo = fs.mkdtempSync(path.join(dir, "repo-"));
     fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ name: NAME, version }));
+    fs.mkdirSync(path.join(repo, "release"));
+    fs.writeFileSync(path.join(repo, "release", `${NAME}-${version}.tgz`), "");
     put("package-version", version);
     const output = path.join(repo, "github-output");
     const logFile = path.join(state, "log");
@@ -172,7 +174,8 @@ function fakeRegistry(registry: Registry) {
   return { run, tag, createReleaseTag, knob: (name: string, value = "1") => put(name, value), unknob: (name: string) => fs.rmSync(path.join(state, name), { force: true }) };
 }
 
-const PUBLISH_STAGED = "npm publish --provenance --access public --tag staged";
+const PUBLISH_FLAGS = "--provenance --access public --ignore-scripts";
+const PUBLISH_STAGED = `npm publish release/${NAME}-5.2.19.tgz ${PUBLISH_FLAGS} --tag staged`;
 const PROMOTE = (version: string) => `npm dist-tag add ${NAME}@${version} latest`;
 
 describe("publish workflow", () => {
@@ -185,9 +188,26 @@ describe("publish workflow", () => {
   it("leaves every npm decision to npm-release.sh", () => {
     const step = workflow.slice(workflow.indexOf("- name: Publish if version changed"), workflow.indexOf("# Tags the commit"));
     expect(step).toContain("id: publish");
-    expect(step).toContain("run: bash .github/scripts/npm-release.sh");
-    expect(step).toContain("NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}");
+    expect(step).toContain("bash .github/scripts/npm-release.sh");
     expect(workflow).not.toMatch(/^\s*npm (publish|dist-tag)\b/m);
+  });
+
+  it("publishes with trusted publishing from an approved environment, without installs or a stored token", () => {
+    const build = workflow.slice(workflow.indexOf("\n  build:\n"), workflow.indexOf("\n  publish:\n"));
+    const publish = workflow.slice(workflow.indexOf("\n  publish:\n"), workflow.indexOf("# Tags the commit"));
+    expect(publish).toContain("environment: npm");
+    expect(publish).toContain("id-token: write");
+    expect(build).not.toContain("id-token");
+    expect(publish).not.toMatch(/npm (ci|install|i)\b/);
+    expect(publish).not.toMatch(/^\s*registry-url:/m);
+    expect(workflow).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/);
+  });
+
+  it("pins every action to a commit", () => {
+    for (const file of fs.readdirSync(path.join(root, ".github", "workflows"))) {
+      const uses = read(".github", "workflows", file).match(/^\s*(?:- )?uses: (?!\.\/).*$/gm) ?? [];
+      for (const line of uses) expect(line).toMatch(/uses: \S+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+    }
   });
 
   it("does not move the publish triggers or the release rule", () => {
@@ -201,19 +221,19 @@ describe("npm-release.sh", () => {
   it("never publishes a version straight to latest", () => {
     const publishes = release.split("\n").filter((line) => /^\s*npm publish /.test(line));
     expect(publishes.map((line) => line.trim()).sort()).toEqual([
-      'npm publish --provenance --access public --tag "$STAGED_TAG"',
-      "npm publish --provenance --access public --tag next",
+      'npm publish "$TARBALL" --provenance --access public --ignore-scripts --tag "$STAGED_TAG"',
+      'npm publish "$TARBALL" --provenance --access public --ignore-scripts --tag next',
     ]);
     const staged = /^STAGED_TAG=(\S+)$/m.exec(release)?.[1];
     expect(staged).toBeTruthy();
     expect(["latest", "next"]).not.toContain(staged);
-    // The NPM_TOKEN secret may not delete a dist-tag (403 on 5.2.20), so nothing may depend on it.
+    // Nothing removes the tag, so no release depends on being allowed to.
     expect(release).not.toMatch(/dist-tag rm/);
   });
 
   it("names the command that promotes by hand in every failure", () => {
     expect(release).toContain('PROMOTE_BY_HAND="npm dist-tag add $NAME@$CURRENT latest"');
-    const errors = release.split("\n").filter((line) => line.includes("::error::") && !/npm view \$1|Could not ask the repository/.test(line));
+    const errors = release.split("\n").filter((line) => line.includes("::error::") && !/npm view \$1|Could not ask the repository|packed package/.test(line));
     expect(errors).toHaveLength(3);
     for (const line of errors) expect(line).toContain("$PROMOTE_BY_HAND");
   });
@@ -462,7 +482,7 @@ describe("npm-release.sh", () => {
       const npm = fakeRegistry(released);
       const result = npm.run("5.3.0-beta.1");
       expect(result.status).toBe(0);
-      expect(result.writes).toEqual(["npm publish --provenance --access public --tag next"]);
+      expect(result.writes).toEqual([`npm publish release/${NAME}-5.3.0-beta.1.tgz ${PUBLISH_FLAGS} --tag next`]);
       expect(result.published).toBe("true");
       expect(npm.tag("latest")).toBe("5.2.18");
       const rerun = npm.run("5.3.0-beta.1");
