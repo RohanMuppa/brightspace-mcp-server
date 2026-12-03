@@ -33,7 +33,7 @@ For anyone who needs the exact behaviour of a tool: each tool the server registe
 | [`get_dropbox_feedback`](#get_dropbox_feedback) | Saved feedback for a dropbox folder |
 | [`download_dropbox_submission_file`](#download_dropbox_submission_file) | Staff: download one file from a submission |
 | [`sign_in`](#sign_in) | Start a sign-in from chat |
-| [`sign_out`](#sign_out) | Cancel a pending sign-in, delete the saved session |
+| [`sign_out`](#sign_out) | Cancel a pending sign-in, delete the saved session, or also end it on the school's server |
 | [`get_server_info`](#get_server_info) | Version, runtime, config paths, sign-in state and request counters |
 
 Tools are registered in `src/tools/index.ts`, and their input schemas are in `src/tools/schemas.ts`. Each tool has its own file in `src/tools/`. Code paths in this file are relative to the repository root.
@@ -689,11 +689,21 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 ### sign_out
 
 - Code: `src/tools/sign-out.ts`.
-- No arguments. The result is plain text.
+- Arguments: `scope` (`"this_computer"` or `"everywhere"`, optional). The description tells the agent to ask the user "Sign out of Brightspace on this computer only, or everywhere?" and always pass the answer.
+- No `scope`, or `"this_computer"`: the result is plain text, the same as before `scope` existed.
 - Cancels a sign-in that is still waiting for MFA approval on this computer.
   - This does not get a new prompt sooner. Microsoft sends the account no other until the one already sent expires, up to 5 minutes after it was sent.
 - Deletes this computer's saved Brightspace session for the configured account. This is the in-chat `auth --logout`.
 - Clears this server's response cache and the in-memory token.
+- `"everywhere"` also ends the saved session on the school's Brightspace server and gives a Microsoft link for other devices. The result is plain text plus `structuredContent`:
+  - `scope`: `"everywhere"`.
+  - `removedFiles`: the session files deleted on this computer.
+  - `brightspaceServerSignOut`: `"ended"`, `"not_confirmed"` or `"no_session"`. `"ended"` means Brightspace answered as signed out afterwards.
+  - `brightspaceServerSignOutDetail`: why the server sign-out is not confirmed. Present only with `"not_confirmed"`.
+  - `microsoftSignOutUrl`: `https://mysignins.microsoft.com/security-info`.
+  - `"not_confirmed"` is not `isError`, because the local sign-out finished.
+- No scope deletes the saved password or the authenticator key.
+- How the server step works, and what about it is unverified: [Signing out everywhere](../internals/sign-in.md#signing-out-everywhere).
 - Call it only when the user explicitly asks to sign out or log out of Brightspace.
   - Never call it on its own to fix an error, to get a new prompt, or as part of another answer.
 - Annotated `destructiveHint: true` and `readOnlyHint: false`, so clients ask first.

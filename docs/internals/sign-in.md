@@ -509,7 +509,7 @@ npx -y brightspace-mcp-server@latest auth --logout
 
 **Scope**
 
-- This is a local sign-out only. It does not log out of Microsoft or Brightspace on their servers.
+- Without `--everywhere`, this is a local sign-out only. It does not log out of Microsoft or Brightspace on their servers. What `--everywhere` adds is in [Signing out everywhere](#signing-out-everywhere).
 - Every MCP server already running on this computer notices on its next request.
   - Before it uses its in-memory token or a cached response, it checks that `session.json` still exists.
   - A deleted file means signed out.
@@ -529,7 +529,14 @@ npx -y brightspace-mcp-server@latest auth --logout
 
 - If a sign-in it cannot stop is in progress, it deletes nothing, says so, and exits 2. A terminal `auth` run is one case. Any sign-in on Windows is the other. Exit 2 is the code `auth` uses for the same case.
 - With nothing to clear, it says so and exits 0.
+- With `--everywhere`, a server sign-out it could not confirm exits 1, after the local files are deleted.
 - Any other failure exits 1.
+
+**Choosing the scope (`chooseLogoutScope`)**
+
+- `--this-computer` or `--everywhere` picks the scope. Both together print the usage line and exit 2.
+- With neither flag, and stdin and stdout both a terminal, it asks "Sign out of Brightspace on this computer only, or everywhere?" An empty answer means this computer only.
+- With neither flag and no terminal, it asks nothing and prints exactly what it printed before the flags existed. **Why:** scripts and AI agents run it without a terminal and must not hang or see new output.
 
 **`sign_out` (`src/tools/sign-out.ts`)**
 
@@ -550,7 +557,8 @@ npx -y brightspace-mcp-server@latest auth --logout
 3. A terminal `auth` run (lock mode `explicit`) is never cancelled.
 4. It calls `clearSavedSession(config.sessionDir)`.
 5. It calls `apiClient.clearCache()` and `tokenManager.forgetSession()`. The second drops this process's in-memory token and touches no files.
-6. It answers in plain text, not JSON.
+6. It answers in plain text, not JSON. With `scope: "everywhere"` it also ends the session on the server, as in [Signing out everywhere](#signing-out-everywhere), and adds `structuredContent`.
+7. A call without `scope`, and `scope: "this_computer"`, give the same answer as before `scope` existed. **Why:** [STABILITY.md](../../STABILITY.md) forbids repurposing an existing call. The tool description tells the agent to ask the user and always pass `scope`.
 
 **`sign_out` answers**
 
@@ -569,6 +577,27 @@ npx -y brightspace-mcp-server@latest auth --logout
 - Any other failure: the answer is `isError`, with fixed text and no raw error. The detail goes to the log.
 
 `auth --logout` cancels the same way for a background sign-in that another app started. It has no server of its own to cancel.
+
+### Signing out everywhere
+
+`sign_out` with `scope: "everywhere"` and `auth --logout --everywhere` share `src/auth/sign-out-everywhere.ts`. They do everything the local sign-out does, in this order:
+
+1. Read the saved session with `SessionStore.peek()`, before anything is deleted. `peek()` never creates a key. A session that cannot be read becomes `not_confirmed`, so the local sign-out still runs.
+2. Run the local sign-out above. If a sign-in that cannot be cancelled holds the lock, nothing is deleted and no request is sent.
+3. Send `GET /d2l/logout` to the configured school's origin, with only the saved session's `cookieHeader`. A session saved for a different origin is never sent.
+4. Ask `/d2l/home` with the same cookies (`fetchXsrfToken`). The session counts as `ended` only when Brightspace answers as signed out. Any other answer is `not_confirmed`, with the reason in words.
+5. Give the Microsoft Security info page, `https://mysignins.microsoft.com/security-info`, for signing the school account out on other devices. This server cannot do that for the user.
+
+No scope deletes the saved password, the authenticator key, the session encryption key or `config.json`. **Why:** maintainer decision, 2026-12-02 (PR #515).
+
+"Could not confirm" is never "signed out". A failed or unconfirmed server step still finishes the local sign-out, and the answer says plainly that the session may stay valid on the server until it times out.
+
+**What is unverified**
+
+- D2L documents no `/d2l/logout` route, and no live school has confirmed that it ends the session. That is why only the `/d2l/home` check can turn the result into `ended`.
+- Ending the Brightspace session does not end the school's own sign-in. D2L's SAML sign-in has no Single Logout, so a Brightspace logout leaves the identity provider signed in ([D2L community: SSO restricting complete logout](https://community.d2l.com/brightspace/discussion/5924/sso-restricting-complete-logout)).
+- Microsoft documents the Security info page ([combined security information registration](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-registration-mfa-sspr-combined)). Its "Sign out everywhere" option is confirmed only by school help pages, such as [UWM's](https://kb.uwm.edu/79765).
+- Not every school signs in through Microsoft. The answer offers the link only "if your school signs you in through a Microsoft sign-in page", and sends everyone else to their school's IT help desk.
 
 ## Browser-free sign-in
 

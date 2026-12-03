@@ -45,7 +45,7 @@ Cancelling the sign-in doesn't make Microsoft send a prompt any sooner. Call the
 ## More than one computer or app
 
 - **Each computer has its own sign-in.** Its session is in `~/.d2l-session` (or wherever `D2L_SESSION_DIR` points), and its saved password is in that computer's keychain. Signing in on one computer doesn't sign in another.
-- **Signing out is local.** `sign_out` and `auth --logout` clear only this computer. They don't sign you out of Microsoft or Brightspace on other devices.
+- **Signing out is local unless you choose everywhere.** `sign_out` and `auth --logout` ask whether to sign out on this computer only or everywhere. Neither signs you out of Microsoft on other devices. "Everywhere" gives you the link for that. See [Signing out early](#signing-out-early).
 - **Sign in on one computer or app at a time.** If two of them sign in at once, each one sends its own prompt, and Microsoft holds the second. Finish one sign-in, then start the other.
 
 ## Passwordless sign-in
@@ -116,6 +116,8 @@ npx -y brightspace-mcp-server@latest auth --logout
 This deletes the saved session files for your configured account on this computer (it prints their names), so the next question, or `auth`, does a full sign-in. It keeps your saved password, `config.json`, and any authenticator or credential-store entries. It is a local sign-out only: it does not sign you out of Microsoft or Brightspace on their servers, so a browser you used elsewhere stays signed in.
 
 Or just ask your AI app to sign you out of Brightspace; it does the same thing.
+
+The command and the AI app both ask whether to sign out on this computer only or everywhere. "Everywhere" also ends this session on your school's Brightspace server and gives you a Microsoft link that signs your school account out on other devices. Either way your saved password and authenticator key stay. The exact options are in [the command reference](reference/cli.md#auth) and [the `sign_out` reference](reference/tools.md#sign_out).
 
 Other AI apps open on this computer are signed out too and will ask you to sign in on their next question. (An app you opened before updating may keep answering for up to an hour; quit and reopen it to sign it out right away.) Your saved password and authenticator key stay, so with a saved authenticator key the next sign-in can finish without you; on a shared computer, also delete the saved `brightspace-mcp-server` entries from your computer's password store (Keychain Access on a Mac, Credential Manager on Windows). If an AI app's sign-in is waiting for you to approve it, it cancels that first; Microsoft still won't send a new prompt until the earlier one expires, up to 5 minutes after it was sent. An `auth` run in another terminal (or, on Windows, any sign-in in progress) is left alone: it deletes nothing and asks you to run it again once that sign-in is done. With nothing saved it says so and succeeds, so it is safe to run twice.
 

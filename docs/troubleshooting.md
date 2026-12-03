@@ -152,6 +152,7 @@ These aren't failure kinds, but they show up in the same place:
 - **"No password is saved… nothing to type"**: no password is saved, so a sign-in with no window can only time out. Ask for a window, or run `setup` to save a password.
 - **"A browser window is opening…"**: finish the sign-in in that window, including any 2FA, and then tell the assistant.
 - **`sign_out`: "Not signed out: a sign-in that sign_out can't cancel is in progress"**: a sign-in started in a terminal is still running. Finish or close it, then ask again.
+- **"Could not confirm that Brightspace ended this session on your school's server"**: you signed out everywhere, and this computer is signed out, but Brightspace did not show that the session ended on its server. It may keep working until it times out. To end it sooner, sign in to Brightspace in a browser and sign out there. [Signing out early](sign-in.md#signing-out-early) explains the two choices.
 
 Where each message comes from in the code is in [Sign-in internals](internals/sign-in.md#failure-kinds-and-exit-codes).
 

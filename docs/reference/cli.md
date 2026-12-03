@@ -55,7 +55,11 @@ The step-by-step install an agent follows, including the `--prepare --json` resu
 | Form | What it does |
 |------|--------------|
 | `auth` | Sign in now, in the terminal. Takes over a stuck background sign-in, and is not subject to the cooldown after a missed prompt |
-| `auth --logout` | Delete this computer's saved session so the next call does a full sign-in. Keeps the password, `config.json` and credential-store entries. Local only |
+| `auth --logout` | Delete this computer's saved session so the next call does a full sign-in. Keeps the password, `config.json` and credential-store entries. On a terminal it first asks "Sign out of Brightspace on this computer only, or everywhere?" Without a terminal it asks nothing and signs out on this computer only |
+| `auth --logout --this-computer` | The same local sign-out, without the question |
+| `auth --logout --everywhere` | The local sign-out, then end the saved session on the school's Brightspace server, and print the Microsoft link for other devices. Keeps the password and authenticator key. Exits 1 if it could not confirm the server side, after still signing out locally |
+
+Giving both `--this-computer` and `--everywhere` prints the usage line and exits 2.
 
 The auth CLI re-runs itself through the pinned `@latest` command when it detects that it is a stale copy (`src/utils/self-update.ts`). `D2L_NO_UPDATE_CHECK` turns that off.
 
