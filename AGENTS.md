@@ -1,6 +1,6 @@
 # Brightspace MCP Server: rules for contributors
 
-For people and AI agents changing this repository. `CLAUDE.md` imports this file, so every agent reads the same rules. Installing the server for someone instead? That is [LLMs.md](LLMs.md).
+For people and AI agents changing this repository. `CLAUDE.md` imports this file, so every agent reads the same rules. Installing the server for someone instead? Follow [LLMs.md](LLMs.md). Using it as a student? Start at [README.md](README.md).
 
 The server lets an AI app read a student's Brightspace courses. It signs in through a headless Playwright browser, so sign-in is what users run into most and what breaks most often.
 
@@ -10,9 +10,10 @@ Find the area you are changing. Read its doc first, and update that doc in the s
 
 | You are changing | Read first | Also update when a user would notice |
 |------------------|------------|--------------------------------------|
-| Sign-in: `src/auth/`, `src/auth-cli.ts`, sign-in text in `src/tools/tool-helpers.ts` | [docs/internals/sign-in.md](docs/internals/sign-in.md) | `docs/sign-in.md`, `docs/troubleshooting.md` |
+| Sign-in: `src/auth/`, `src/auth-cli.ts`, sign-in text in `src/tools/tool-helpers.ts` | [docs/internals/sign-in.md](docs/internals/sign-in.md) | `docs/sign-in.md`, `docs/troubleshooting.md`, `skills/sign-in-help/` |
 | Downloads and course sync: `src/sync/`, `src/utils/download-helpers.ts`, `src/utils/sensitive-paths.ts` | [docs/internals/downloads.md](docs/internals/downloads.md) | README "Download a whole course" |
 | A tool's arguments or output: `src/tools/` | [docs/reference/tools.md](docs/reference/tools.md), [STABILITY.md](STABILITY.md) | README tool list, for a new tool |
+| A skill the server serves: `skills/` | [Skills](docs/internals/architecture.md#skills) | [docs/reference/tools.md](docs/reference/tools.md#skills) |
 | A command or flag: `src/index.ts`, `src/setup/`, `src/doctor.ts`, `src/repair.ts` | [docs/reference/cli.md](docs/reference/cli.md) | [LLMs.md](LLMs.md), for anything the install steps use |
 | A setting, a saved file or an environment variable: `src/utils/config.ts` | [docs/reference/settings.md](docs/reference/settings.md) | `.env.example`; README "Settings you might want" |
 | A school preset: `src/setup/presets.ts` | [Adding a school](docs/internals/architecture.md#adding-a-school) | the school tables in `README.md` and `LLMs.md` |
@@ -23,25 +24,27 @@ New to the code? Start with [docs/internals/architecture.md](docs/internals/arch
 
 ## Where each fact lives
 
-Every fact has one home. Everywhere else links to it.
+Every fact has one home, and everywhere else links to it. Do not paste a fact into a second file. Each page names its reader in its first paragraph.
 
 | Doc | Reader | Holds |
 |-----|--------|-------|
 | `README.md` | a student | what it does, install, schools, things to ask, common settings |
 | `LLMs.md` | an agent installing it for a student | the install steps, and nothing else |
+| `llms.txt` | an AI tool looking for this project's docs | one link per student and reference page |
 | `docs/sign-in.md`, `docs/troubleshooting.md`, `docs/shared-server.md`, `docs/dev-mode.md` | a student with a question or a problem | how to use it and how to fix it |
 | `docs/reference/` | anyone who needs the exact behaviour | every tool, command and setting |
-| `docs/internals/` | someone changing the code | how it works and why it is that way |
+| `docs/internals/` | someone changing the code | how it works and why, and which source file does what |
+| `skills/` | an agent using the server, in an app that loads skills | what to tell the student and call next; must agree with the tool text |
 | `STABILITY.md` | someone building on the server | what will not break |
 | `CHANGELOG.md` | anyone asking "did this change?" | what changed in each version |
 
 ## How to keep the docs true
 
-- **One home.** Do not paste a fact into a second file. Link to its home.
-- **Write the reason next to the rule.** When the code does something because of a failure someone hit, add a `**Why:**` line with the issue or PR number, and the date for anything seen on a live school. The next person must be able to tell a deliberate rule from an accident.
+- **Keep each page to its reader.** Source paths, constants and class names go in `docs/internals/`, never in a student page or `LLMs.md`.
+- **Write the reason next to the rule.** When code exists because of a failure someone hit, add a `**Why:**` line with the issue or PR number, and the date for anything seen on a live school, so the next person can tell a deliberate rule from an accident.
 - **Delete what stopped being true** in the same PR. History goes in `CHANGELOG.md`, not in "previously" notes.
-- **A doc that misled you is a bug.** If you wrote something wrong because a doc or an example pointed you there, fix that doc or example in the same PR. Fix the cause, not only your change.
-- **`LLMs.md` and this file stay short.** Both are read in full every time, so both have a word limit that CI enforces. Detail goes in `docs/`.
+- **A doc that misled you is a bug.** Fix that doc or example in the same PR, not only your change.
+- **`LLMs.md` and this file stay short.** Both are read in full every time, so CI caps their words. Detail goes in `docs/`.
 
 ## Changing behaviour
 
@@ -60,15 +63,12 @@ Every fact has one home. Everywhere else links to it.
 
 ## What CI checks for you
 
-`tests/docs/` runs in `npm run test:run`. It fails, and names what to fix, when:
+`tests/docs/` and `tests/release/` run in `npm run test:run`. They fail, and name what to fix, when:
 
-- a relative link or `#anchor` in a tracked Markdown file points at nothing;
-- a doc names a `src/` or `tests/` path that does not exist;
-- `LLMs.md` or `AGENTS.md` grows past its word limit;
-- `CHANGELOG.md` has no entry for the version in `package.json`;
-- an `AuthFailureKind` is missing from `docs/sign-in.md` and `docs/troubleshooting.md`;
-- a `D2L_*` variable the code reads is missing from `docs/reference/settings.md`, or from the docs a user reads;
-- a variable in `docs/reference/settings.md` is missing from `.env.example`;
-- a school preset is missing from `README.md` or `LLMs.md`, or a tool is missing from `README.md` or `docs/reference/tools.md`.
+- a relative link, an `#anchor`, or a GitHub link to this repository's own files points at nothing;
+- a doc names a `src/` or `tests/` path that does not exist, or a student page or `LLMs.md` names one at all;
+- a page under `docs/`, or `STABILITY.md`, does not name its reader in its first paragraph, or a student or reference page is missing from `llms.txt`;
+- `LLMs.md` or `AGENTS.md` grows past its word limit, or `CHANGELOG.md` has no entry for the version in `package.json`;
+- a name the code defines is missing from its doc: an `AuthFailureKind` (`docs/sign-in.md` or `docs/troubleshooting.md`), a `D2L_*` variable (`docs/reference/settings.md` and `.env.example`), a school preset (`README.md` and `LLMs.md`), or a tool (`README.md` and `docs/reference/tools.md`).
 
 These check names and links, not wording. Whether the text is right is still a review job.
