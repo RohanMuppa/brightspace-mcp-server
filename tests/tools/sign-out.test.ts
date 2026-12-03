@@ -91,7 +91,7 @@ describe("sign_out registration", () => {
         readOnlyHint: false,
         destructiveHint: true,
         idempotentHint: true,
-        openWorldHint: false,
+        openWorldHint: true,
       });
       expect(Object.keys(tool.inputSchema.properties ?? {})).toEqual(["scope"]);
       expect(tool.inputSchema.required ?? []).toEqual([]);
