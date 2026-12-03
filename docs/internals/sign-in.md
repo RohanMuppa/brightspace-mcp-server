@@ -218,6 +218,10 @@ This is the only full explanation in this file. Other sections point here.
 - The explicit `auth` command bypasses the pause. The check runs only for automatic attempts (`options.automatic` in `src/auth/browser-auth.ts`).
 - A failed automatic code sign-in records the same cooldown (`recordMfaFailure` in `src/auth/browser-auth.ts`).
 - Exit codes 3 and 7 both mean cooldown. See [Failure kinds and exit codes](#failure-kinds-and-exit-codes).
+- Ctrl-C during `auth` records the cooldown too ([issue #428](https://github.com/RohanMuppa/brightspace-mcp-server/issues/428), what a student sees is in [the known issue](../troubleshooting.md#stopping-auth-with-ctrl-c-known-issue)).
+  - The SIGINT handler is in `attemptAuthentication` in `src/auth/browser-auth.ts`.
+  - The login catch in `src/auth/purdue-sso.ts` turns an interrupted approval into an MFA approval error, which records the cooldown.
+  - The CUNY and Javeriana flows (`src/auth/cuny-sso.ts`, `src/auth/javeriana-sso.ts`) raise the same error. Other sign-in flows were not checked for this.
 
 ## Background sign-ins, sharing and cancelling
 
@@ -432,7 +436,28 @@ The exit codes come from `src/auth/auth-exit-code.ts`. The kinds come from the `
 - Each `AuthFailureKind` maps to its own answer. The answer names the next step. The text is in `src/tools/tool-helpers.ts`.
 - `cooldown`, `mfaHeld` and `mfaPending` say that waiting is the fix.
 - `mfaPending` and `automaticPending` are not marked as errors. **Why:** a prompt awaiting approval is progress, not a failure.
-- The full message for each kind is in [What each sign-in message means](../troubleshooting.md#what-each-sign-in-message-means).
+- The full message for each kind is in [What each sign-in message means](../troubleshooting.md#what-each-sign-in-message-means). The exit codes a person sees are listed in [Commands: auth](../reference/cli.md#auth).
+
+**Where each kind comes from**
+
+Each kind's answer text is its entry in `AUTH_FAILURE_GUIDANCE` in `src/tools/tool-helpers.ts`. The cause is set here:
+
+- `mfaPending`: `src/auth/auth-runner.ts`. The batched answer is `mfaAlreadyReported` in `src/tools/tool-helpers.ts`.
+- `mfaHeld`: `MFA_HELD_TEXT` and `HELD_RETRY_MS` in `src/auth/purdue-sso.ts`, and `mfaHeldFailure` in `src/auth/auth-runner.ts`.
+- `automaticPending`: `automaticPendingFailure` in `src/auth/auth-runner.ts`.
+- `inProgress`: `CALL_BUDGET_MS` and `withinCallBudget` in `src/auth/auth-runner.ts`.
+- `cancelled`: `cancelledFailure` in `src/auth/auth-runner.ts`, and `src/tools/sign-out.ts`.
+- `cooldown`: `src/auth/auth-cooldown.ts`, and the `recordMfaFailure` call in `src/auth/browser-auth.ts`.
+- `timeout`: `watchAttention` and `AUTH_TIMEOUT_MS` in `src/auth/auth-runner.ts`. When nobody was waiting on the sign-in, `watchAttention` kills the process at once and records no cooldown.
+- `busy`: `AuthenticationInProgressError` in `src/auth/auth-lock.ts`.
+- `unsupported`: `UnsupportedAuthenticationError` in `src/auth/sso-flow.ts`.
+- `secureStorage`: `NativeCredentialStoreError` in `src/auth/credential-store.ts`.
+- `transport`: `BrowserAuthTransportError` in `src/auth/browser-auth.ts`.
+- `stuck`: `BrowserAuthStuckError` in `src/auth/browser-auth.ts`, and `retryableStuck` in `src/auth/auth-runner.ts`.
+- `failed`: the `failures` table in `src/auth/auth-runner.ts`.
+- `browserInstall`: `PLAYWRIGHT_INSTALL_HINT` in `src/utils/browser-install.ts`.
+- `dependencyMissing`: `dependencyRepairHint` in `src/utils/browser-install.ts`.
+- The other `sign_in` and `sign_out` answers: `ALREADY`, `ENV_CREDENTIAL`, `NO_RUNNER`, `NEEDS_PASSWORD_FOR_HEADLESS` and `WINDOW_*` in `src/tools/sign-in.ts`, and `IN_PROGRESS` in `src/tools/sign-out.ts`.
 
 **transport and stuck**
 

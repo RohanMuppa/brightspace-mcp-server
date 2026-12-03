@@ -1,6 +1,6 @@
 # Commands
 
-Every command the package has, with its flags, output and exit codes. Each is run as `npx -y brightspace-mcp-server@latest <command>`. Which flags are stable is in [STABILITY.md](../../STABILITY.md).
+For anyone who needs the exact behaviour of a command: every command the package has, with its flags, output and exit codes. Each is run as `npx -y brightspace-mcp-server@latest <command>`. Which flags are stable is in [STABILITY.md](../../STABILITY.md).
 
 Always include `@latest`. Without it, `npx` prefers a copy already on `PATH` and can silently run an old global install. The canonical command strings shown to users come from `src/utils/commands.ts`.
 
@@ -58,14 +58,30 @@ The step-by-step install an agent follows, including the `--prepare --json` resu
 
 The auth CLI re-runs itself through the pinned `@latest` command when it detects that it is a stale copy (`src/utils/self-update.ts`). `D2L_NO_UPDATE_CHECK` turns that off.
 
-Exit codes for each sign-in failure are in `src/auth/auth-exit-code.ts`. How sign-in and sign-out work is in [docs/internals/sign-in.md](../internals/sign-in.md).
+`auth` exits with one code per sign-in failure kind (`src/auth/auth-exit-code.ts`). What each kind means and how to fix it is in [What each sign-in message means](../troubleshooting.md#what-each-sign-in-message-means).
+
+| Exit | Kind |
+|------|------|
+| 0 | Signed in |
+| 1 | `failed`, and any code the server does not recognize |
+| 2 | `busy` |
+| 3 | `cooldown` |
+| 4 | `unsupported` (a chat shows `mfaHeld` instead when Microsoft held every prompt) |
+| 5 | `secureStorage` |
+| 6 | `transport` |
+| 7 | `cooldown`: an MFA approval was not completed |
+| 8 | `browserInstall` |
+| 9 | `dependencyMissing` |
+| 10 | `stuck` |
+
+How sign-in and sign-out work is in [docs/internals/sign-in.md](../internals/sign-in.md).
 
 ## sync
 
 `src/sync/sync-cli.ts`.
 
 ```
-sync --course <id> --dest <dir> [--existing skip|replace|keep_both] [--module <id>] [--dry-run] [--json] [--max-files <n>]
+sync --course <id> --dest <dir> [--existing skip|replace|keep_both] [--module <id>] [--dry-run] [--json] [--max-files <n>] [--notify]
 ```
 
 Downloads a whole course into folders named after its modules, using the saved sign-in. A rerun fetches only what is new.
