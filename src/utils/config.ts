@@ -62,11 +62,7 @@ function readConfigStore(): ConfigStoreData | null {
 function resolveAccountLocation(store: ConfigStoreData | null): {
   baseUrl: string; username: string | undefined; sessionRoot: string; sessionDir: string;
 } {
-  const sessionRoot = process.env.D2L_SESSION_DIR
-    ? expandTilde(process.env.D2L_SESSION_DIR)
-    : store?.sessionDir
-      ? expandTilde(store.sessionDir)
-      : path.join(os.homedir(), ".d2l-session");
+  const sessionRoot = resolveSessionRoot(store, process.env, os.homedir());
 
   const configuredUrl = new URL(process.env.D2L_BASE_URL || store?.baseUrl || "https://purdue.brightspace.com");
   if (configuredUrl.protocol !== "https:" || configuredUrl.username || configuredUrl.password) {
@@ -76,6 +72,13 @@ function resolveAccountLocation(store: ConfigStoreData | null): {
   const username = process.env.D2L_USERNAME || store?.username;
   // A new account must never inherit another account's cookies, even at the same school.
   return { baseUrl, username, sessionRoot, sessionDir: accountSessionDirectory(sessionRoot, baseUrl, username) };
+}
+
+/** The directory every account's session lives under: D2L_SESSION_DIR, then config.json's sessionDir, then ~/.d2l-session. */
+export function resolveSessionRoot(store: ConfigStoreData | null, env: NodeJS.ProcessEnv, home: string): string {
+  if (env.D2L_SESSION_DIR) return expandTilde(env.D2L_SESSION_DIR, home);
+  if (store?.sessionDir) return expandTilde(store.sessionDir, home);
+  return path.join(home, ".d2l-session");
 }
 
 /**
@@ -343,9 +346,9 @@ export function parseSessionCookieEnv(raw: string): string {
 }
 
 /** Exported for the `doctor` CLI, which resolves the same session directory without loading the full app config. */
-export function expandTilde(filePath: string): string {
+export function expandTilde(filePath: string, home: string = os.homedir()): string {
   if (filePath.startsWith("~")) {
-    return path.join(os.homedir(), filePath.slice(1));
+    return path.join(home, filePath.slice(1));
   }
   return filePath;
 }
