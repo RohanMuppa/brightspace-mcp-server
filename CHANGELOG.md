@@ -6,10 +6,14 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.12.0 (2026-12-02)
+
+- feat: when you sign out, you choose "this computer only" or "everywhere". Everywhere also ends your session on your school's Brightspace server and gives you a Microsoft link that signs your school account out on other devices. Your saved password and authenticator key stay either way. In a terminal, `auth --logout` asks, or takes `--this-computer` or `--everywhere`. An AI app that signs you out without choosing gets the same sign-out as before. See [Signing out early](docs/sign-in.md#signing-out-early).
+- **Changed behaviour:** `fresh-user` never touches your saved authenticator key, in any mode. The `--reset-authenticator` option from 5.11.0 is removed and is now an unknown option.
+
 ## 5.11.0 (2026-12-02)
 
-- feat: new `fresh-user` command for maintainers and contributors who want to retry the install a new student gets. It sets aside the `brightspace` entry in each AI app that setup registers, your saved settings, your saved sign-in and your saved password, and `fresh-user --restore` puts them all back. Your saved authenticator key is never touched. It never signs you out, and it runs only when you type it yourself in a terminal: never in CI or from an AI agent's shell. See [the command reference](docs/reference/cli.md#fresh-user).
-- feat: when you sign out, you choose "this computer only" or "everywhere". Everywhere also ends your session on your school's Brightspace server and gives you a Microsoft link that signs your school account out on other devices. Your saved password and authenticator key stay either way. In a terminal, `auth --logout` asks, or takes `--this-computer` or `--everywhere`. See [Signing out early](docs/sign-in.md#signing-out-early).
+- feat: new `fresh-user` command for maintainers and contributors who want to retry the install a new student gets. It sets aside the `brightspace` entry in each AI app that setup registers, your saved settings, your saved sign-in and your saved password, and `fresh-user --restore` puts them all back. Your saved authenticator key stays unless you add `--reset-authenticator`. It never signs you out, and it runs only when you type it yourself in a terminal: never in CI or from an AI agent's shell. See [the command reference](docs/reference/cli.md#fresh-user).
 - fix: when sign-in fails, the answer now names the full `npx -y brightspace-mcp-server@latest setup` command instead of `brightspace-setup`, which works only on a global install. When the password store is locked on a Mac, it now says to choose Always Allow in Keychain.
 - docs: each fact now has one home, and every page says who it is for. AI agents and students now find the right page first.
 
