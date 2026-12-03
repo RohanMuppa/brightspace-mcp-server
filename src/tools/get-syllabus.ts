@@ -6,7 +6,7 @@
 
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
-import { fetchAllObjects } from "../api/paginate.js";
+import { fetchAllItems, fetchAllObjects } from "../api/paginate.js";
 import { GetSyllabusSchema } from "./schemas.js";
 import { toolResponse, sanitizeError, errorResponse, isAuthUnavailable, throwIfCredentialRejected } from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
@@ -18,6 +18,12 @@ import { extractPdfText } from "../utils/pdf-extractor.js";
 import { contentDispositionName } from "./download-file.js";
 import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
 import { log } from "../utils/logger.js";
+import {
+  readSimpleSyllabus,
+  simpleSyllabusOrigin,
+  type CourseIdentity,
+  type SimpleSyllabusResult,
+} from "../utils/simple-syllabus.js";
 import path from "node:path";
 import fs from "node:fs/promises";
 
@@ -58,6 +64,59 @@ const LTI_LAUNCH_PATTERN = /[?&]type=lti\b|\/d2l\/le\/lti\//i;
 
 const EXTERNAL_SYLLABUS_NOTE =
   "This course links its syllabus through an external LTI tool. The server lists these sources but cannot launch LTI tools, so their contents are not included; open the link in Brightspace to read it.";
+
+const SIMPLE_SYLLABUS_NOTE =
+  " For Simple Syllabus the server instead looks the course up in the school's public syllabus library; simpleSyllabus says what it found.";
+
+// D2L enrollment (/enrollments/myenrollments/), trimmed to what the syllabus lookup reads
+interface EnrolledCourse {
+  OrgUnit: { Id: number; Name?: unknown; Code?: unknown };
+}
+
+/**
+ * Read the course's syllabus from Simple Syllabus when one of its sources is
+ * a Simple Syllabus link. The site is taken from that link, so another school
+ * on Simple Syllabus works the same way. A failed read is reported as
+ * unavailable, never as a course with no syllabus.
+ */
+async function readSimpleSyllabusFor(
+  apiClient: D2LApiClient,
+  courseId: number,
+  sources: ExternalSyllabusSource[]
+): Promise<SimpleSyllabusResult | null> {
+  const origin = sources.map((s) => simpleSyllabusOrigin(s.url)).find((o) => o !== null);
+  if (!origin) return null;
+
+  // A student cannot read the course offering itself (/courses/{id}); the
+  // enrollment list is what carries the course's code and name.
+  let course: CourseIdentity | null = null;
+  try {
+    const enrolled = await fetchAllItems<EnrolledCourse>(
+      apiClient,
+      apiClient.lp("/enrollments/myenrollments/?orgUnitTypeId=3"),
+      { ttl: DEFAULT_CACHE_TTLS.enrollments }
+    );
+    const match = enrolled.find((e) => e.OrgUnit.Id === courseId);
+    if (match) {
+      course = {
+        id: courseId,
+        code: typeof match.OrgUnit.Code === "string" ? match.OrgUnit.Code : "",
+        name: typeof match.OrgUnit.Name === "string" ? match.OrgUnit.Name : "",
+      };
+    }
+  } catch (error) {
+    if (isAuthUnavailable(error)) throw error;
+    log("DEBUG", "get_syllabus: could not read the course's code and name", error);
+  }
+  if (!course) {
+    return {
+      status: "unavailable",
+      reason: "course-info",
+      note: "Could not read this course's code and name from the student's Brightspace enrollments, so its Simple Syllabus could not be looked up. This is not proof the course has no syllabus; open the Simple Syllabus link in Brightspace.",
+    };
+  }
+  return readSimpleSyllabus(origin, course);
+}
 
 /** Launch URL without its query string, which can carry launch parameters. */
 function stripQuery(url: string): string {
@@ -197,6 +256,11 @@ async function discoverExternalSyllabusSources(
   if (sources.length > 0) {
     fields.externalSyllabusSources = sources;
     fields.externalSyllabusNote = EXTERNAL_SYLLABUS_NOTE;
+    const simple = await readSimpleSyllabusFor(apiClient, courseId, sources);
+    if (simple) {
+      fields.externalSyllabusNote += SIMPLE_SYLLABUS_NOTE;
+      fields.simpleSyllabus = simple;
+    }
   }
   const complete = unavailable.length === 0 && notChecked.length === 0;
   if (!complete) {
@@ -229,7 +293,7 @@ export function registerGetSyllabus(
     {
       title: "Get Course Syllabus",
       description:
-        "Fetch the syllabus/overview text and optional attachment for a course. Returns the course overview description as markdown. When the syllabus lives in an external LTI tool (e.g. Simple Syllabus), lists those sources in externalSyllabusSources; their contents cannot be read. If some of those lookups could not be completed (e.g. permission denied), or a place could not be checked at all (course navbar links, which no Brightspace API exposes), externalSyllabusDiscovery says which, and an empty result is then not proof the course has no syllabus. If the attachment request fails with anything but a 404, attachmentUnreadable is true and an empty hasAttachment is not proof the course has no syllabus file. If downloadPath is provided, also downloads the syllabus attachment (e.g. PDF); the directory must already exist, since it is not created for you. IMPORTANT: You MUST ask the user where they want to save the file before calling this tool with a downloadPath.",
+        "Fetch the syllabus/overview text and optional attachment for a course. Returns the course overview description as markdown. When the syllabus lives in an external LTI tool (e.g. Simple Syllabus), lists those sources in externalSyllabusSources; their contents cannot be read through the link. For a Simple Syllabus source the tool looks the course up in the school's public Simple Syllabus library and returns what it found in simpleSyllabus: status 'found' carries the syllabus as markdown with matchConfidence 'exact' (the document names this Brightspace course) or 'likely' (matched on subject, number, section and term only, so tell the student to confirm it); 'ambiguous', 'not-found', 'unmatched', 'no-content' and 'unavailable' return no text, and none of them is proof the course has no syllabus. If some of those lookups could not be completed (e.g. permission denied), or a place could not be checked at all (course navbar links, which no Brightspace API exposes), externalSyllabusDiscovery says which, and an empty result is then not proof the course has no syllabus. If the attachment request fails with anything but a 404, attachmentUnreadable is true and an empty hasAttachment is not proof the course has no syllabus file. If downloadPath is provided, also downloads the syllabus attachment (e.g. PDF); the directory must already exist, since it is not created for you. IMPORTANT: You MUST ask the user where they want to save the file before calling this tool with a downloadPath.",
       inputSchema: GetSyllabusSchema,
     },
     async (args: any) => {

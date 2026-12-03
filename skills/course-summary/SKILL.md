@@ -9,7 +9,7 @@ Reads only. It is always about exactly one course, so you need its id. Call `get
 
 ## Steps
 
-1. `get_syllabus` with `courseId`: the course description and policies. It can come back empty or fail; say which.
+1. `get_syllabus` with `courseId`: the course description and policies. It can come back empty or fail; say which. For a Simple Syllabus course the text is in `simpleSyllabus.markdown`. If its `matchConfidence` is `likely`, say the student should confirm it is their section. Any other `simpleSyllabus` status means the syllabus was not read, not that there is none.
 2. `get_course_content` with `courseId`: the module and topic outline. Use `maxDepth` 1 or 2 first on a big course, then go deeper into a module with `moduleTitle`.
 3. `get_assignments` with `courseId`: what is assigned, due dates, and submission status.
 4. `get_my_grades` with `courseId`: where the student stands now.

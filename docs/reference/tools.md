@@ -336,6 +336,26 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `courseId` (required).
   - `downloadPath` (optional). An absolute path to an existing directory where the attachment is saved. See [Writing to disk](#writing-to-disk).
 - Returns the syllabus document for a course.
+  - `description`: the course overview as markdown, or `null`.
+  - `syllabusText` and `totalPages`: the text of a PDF syllabus attachment, when there is one. Otherwise `hasAttachment`. If the attachment request failed for any reason but a 404, `attachmentUnreadable` is `true` and `hasAttachment: false` is not proof there is no file.
+  - `externalSyllabusSources`: syllabus links that live in an external LTI tool, as `{ title, location, url }`, with launch tokens stripped. `externalSyllabusNote` explains them. `externalSyllabusDiscovery` appears when a lookup failed or a place could not be checked (the course navbar, which no Brightspace API exposes), and says an empty result is then not proof of no syllabus.
+  - `simpleSyllabus`: present when one of those sources is a Simple Syllabus link. It is an object whose `status` is one of the following. Only `found` carries text.
+    - `found`: `markdown` is the syllabus, `source` is `{ title, term, url }` (the page a person can open), and `matchConfidence` is `exact` (the library document carries this Brightspace course's id or code) or `likely` (it matched on subject, number, section and term only, so the agent should tell the student to confirm it).
+    - `ambiguous`: several library documents fit and none names this course. `candidates` lists them as `{ title, term, url }`. No text is returned.
+    - `no-content`: the document exists with no published text. `source` is its link.
+    - `not-found`: the library has no document for this subject, number, section and term.
+    - `unmatched`: the course's code and name do not name a subject, number and section.
+    - `unavailable`: a request failed. `reason` is `course-info`, `search-failed`, `document-failed` or `response-too-large`, and `httpStatus` is set when the site answered.
+    - Every status carries a `note`. None of the statuses besides `found` is proof the course has no syllabus.
+  - `download`: set when `downloadPath` was given.
+- The Simple Syllabus lookup (`src/utils/simple-syllabus.ts`):
+  - The site comes from the Simple Syllabus link itself, so any school on Simple Syllabus works. It is used only when the link's host is `simplesyllabus.com` or a subdomain over https, because an instructor can edit that link.
+  - It reads the school's public library without a sign-in: `GET /api2/doc-library-search?search=<SUBJECT number section>` for candidates, then `GET /api2/doc-full-page-get?code=<code>` for each one that fits. Nothing else leaves the machine: no course id, no name of the student, no cookies. It follows no redirects and gives up after 15 seconds per request.
+  - The course's subject, number and section come from its Brightspace code (`campus.termcode.SUBJECT.number.section`, for example `wl.202710.ECE.36200.001`), with the term from its name (`Fall 2026 ECE 36200-001 LEC`). A school whose code has another shape falls back to a name written `<Season> <Year> SUBJECT number-section`.
+  - A candidate must match subject, number and section, and the term when both sides give one. When several campuses teach the same section, the course's own campus code (`wl`) picks among them if one is its. The campus is never guessed otherwise.
+  - A document is `exact` only when a `ca_*` property of it equals the Brightspace course id or code. Purdue's documents carry both. A single remaining candidate with no identifier is `likely`. A document that carries a different Brightspace-shaped code is never used.
+  - The library refuses clients that do not look like a browser (HTTP 403 from the CDN for `curl` or an empty `User-Agent`). The server says what it is, `Mozilla/5.0 (compatible; brightspace-mcp-server; +<repository>)`, and does not claim to be Chrome.
+  - **Why:** Purdue made Simple Syllabus the required syllabus for every course from Fall 2026, so `get_syllabus` answered every current course with a link and no text. The library's pages are rendered in the browser, but the document comes from a plain JSON endpoint, so no browser is needed.
 
 ### get_video_transcript
 
