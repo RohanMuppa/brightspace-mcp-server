@@ -22,6 +22,7 @@ Not installing? A student's questions start at [README.md](README.md), and chang
 | Memorial University of Newfoundland | `--mun` |
 | Javeriana Cali | `--javeriana` |
 | Ngee Ann Polytechnic | `--ngeeann` |
+| Utrecht University | `--utrecht` |
 | Any other school | `--url <their Brightspace address>`. Ask them for the address |
 
 ## Step 1: prepare (you run this, and it asks nothing)

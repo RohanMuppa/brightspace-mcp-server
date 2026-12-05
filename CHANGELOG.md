@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.14.0 (2026-12-03)
+
+- feat: Utrecht University (`--utrecht`). Brightspace at UU goes through SURFconext to UU's own Solis-ID page, which automatic sign-in could not fill in before ("password submit button did not appear"). Sign-in now fills in the Solis-ID page and answers its authenticator-code page from a saved authenticator key (setup option 3), so it needs nothing from your phone. Without a saved key, `auth` asks for the code in the terminal. Automatic sign-in enters your password on login.uu.nl and your code on mfa.uu.nl. See [Per-school notes](docs/sign-in.md#per-school-notes).
+
 ## 5.13.1 (2026-12-02)
 
 - fix: on Windows, a file you download could be rejected as "empty" right after it was saved, and recording a saved file could be skipped while another copy of the server was writing the same list. Both now work. 5.12.0 and 5.13.0 never reached npm, so 5.13.1 is the first release with their changes below.
