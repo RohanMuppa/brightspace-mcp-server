@@ -34,15 +34,21 @@ describe("Utrecht flow routing", () => {
   it("picks the Utrecht flow only for UU's exact Brightspace host", () => {
     expect(isUtrechtBrightspace(UU_URL)).toBe(true);
     expect(isUtrechtBrightspace(`${UU_URL}.example.com`)).toBe(false);
+    expect(isUtrechtBrightspace("http://uu.brightspace.com")).toBe(false);
+    expect(isUtrechtBrightspace(`${UU_URL}:8443`)).toBe(false);
     expect(createSSOFlow({ baseUrl: UU_URL } as AppConfig)).toBeInstanceOf(UtrechtSSOFlow);
   });
 
-  it("trusts only UU's own identity-provider hosts over https", () => {
-    expect(isUtrechtIdp(LOGIN_URL)).toBe(true);
-    expect(isUtrechtIdp(CODE_URL)).toBe(true);
-    expect(isUtrechtIdp("https://login.uu.nl.example.com/nidp")).toBe(false);
-    expect(isUtrechtIdp("http://login.uu.nl/nidp")).toBe(false);
-    expect(isUtrechtIdp("https://engine.surfconext.nl/")).toBe(false);
+  it("trusts the exact HTTPS origin for each Solis-ID step", () => {
+    expect(isUtrechtIdp(LOGIN_URL, "credentials")).toBe(true);
+    expect(isUtrechtIdp(CODE_URL, "code")).toBe(true);
+    expect(isUtrechtIdp(CODE_URL, "credentials")).toBe(false);
+    expect(isUtrechtIdp(LOGIN_URL, "code")).toBe(false);
+    expect(isUtrechtIdp("https://login.uu.nl:8443/nidp", "credentials")).toBe(false);
+    expect(isUtrechtIdp("https://mfa.uu.nl:8443/osp", "code")).toBe(false);
+    expect(isUtrechtIdp("https://login.uu.nl.example.com/nidp", "credentials")).toBe(false);
+    expect(isUtrechtIdp("http://login.uu.nl/nidp", "credentials")).toBe(false);
+    expect(isUtrechtIdp("https://engine.surfconext.nl/", "credentials")).toBe(false);
   });
 
   it("has a --utrecht preset pointing at UU's Brightspace", () => {
@@ -109,6 +115,17 @@ describe.runIf(process.env.BRIGHTSPACE_TEST_BROWSER === "1")("Utrecht sign-in ag
     await expect(flow({ totpUri: undefined, requestMfaCode: async () => "123 456" }).login(page)).resolves.toBe(true);
     expect(new URLSearchParams(codePosts[0]).get("nffc")).toBe("123456");
   }, 30_000);
+
+  it("stops when the MFA page leaves its expected origin while waiting for a code", async () => {
+    await page.goto(CODE_URL);
+    const requestMfaCode = async () => {
+      await page.goto(`${UU_URL}/d2l/home`);
+      return "123456";
+    };
+    await expect(flow({ totpUri: undefined, requestMfaCode }).login(page))
+      .rejects.toThrow(/left the expected identity provider page/);
+    expect(codePosts).toHaveLength(0);
+  });
 
   it("stops before sending the password when a headless run cannot answer the code", async () => {
     await page.goto(LOGIN_URL);

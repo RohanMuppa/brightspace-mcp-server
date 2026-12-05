@@ -308,7 +308,7 @@ This is the only full explanation in this file. Other sections point here.
   - It never engages after a Duo challenge.
   - It never engages on Microsoft's passwordless approval view.
   - One school flow answers its own code page with the same key: Utrecht (`src/auth/uu-sso.ts`), whose Solis-ID identity provider is NetIQ, not Microsoft.
-    - It types the password only on `https://login.uu.nl` and the code only on `https://mfa.uu.nl`, re-checking the host right before typing.
+    - It types the password only on `https://login.uu.nl` and the code only on `https://mfa.uu.nl`, checking the exact HTTPS origin of the document that owns each input before filling it.
     - It waits out a code with under five seconds of life and never resubmits a rejected code.
     - **Why:** UU's Brightspace never reaches Microsoft, so the Entra loop could not answer it, and the default flow stopped at "password submit button did not appear" (seen live 2026-12-03).
 - If Entra offers no way to reach a code within 30 seconds (`AUTOMATIC_FALLBACK_MS`), the login falls back to the ordinary announce-and-approve path.

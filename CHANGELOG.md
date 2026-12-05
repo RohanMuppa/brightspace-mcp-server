@@ -8,7 +8,7 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 ## 5.14.0 (2026-12-03)
 
-- feat: Utrecht University (`--utrecht`). Brightspace at UU goes through SURFconext to UU's own Solis-ID page, which automatic sign-in could not fill in before ("password submit button did not appear"). Sign-in now fills in the Solis-ID page and answers its authenticator-code page from a saved authenticator key (setup option 3), so it needs nothing from your phone. Without a saved key, `auth` asks for the code in the terminal. Your password and code are only ever typed into login.uu.nl and mfa.uu.nl. See [Per-school notes](docs/sign-in.md#per-school-notes).
+- feat: Utrecht University (`--utrecht`). Brightspace at UU goes through SURFconext to UU's own Solis-ID page, which automatic sign-in could not fill in before ("password submit button did not appear"). Sign-in now fills in the Solis-ID page and answers its authenticator-code page from a saved authenticator key (setup option 3), so it needs nothing from your phone. Without a saved key, `auth` asks for the code in the terminal. Automatic sign-in enters your password on login.uu.nl and your code on mfa.uu.nl. See [Per-school notes](docs/sign-in.md#per-school-notes).
 
 ## 5.13.1 (2026-12-02)
 

@@ -1,6 +1,6 @@
 /** Utrecht University login via Solis-ID (NetIQ) and its authenticator-code page. Licensed under MIT; see LICENSE. */
 
-import type { Page } from "playwright";
+import type { ElementHandle, Page } from "playwright";
 import { BrowserAuthError } from "../utils/errors.js";
 import { log } from "../utils/logger.js";
 import { AUTH_COMMAND, SETUP_COMMAND } from "../utils/commands.js";
@@ -29,9 +29,12 @@ import { generateTotp, secondsUntilFreshCode } from "./totp.js";
  * prompt, or from the person at a visible window.
  */
 
-const UU_BRIGHTSPACE_HOST = "uu.brightspace.com";
-/** The only hosts a username, password or code is ever typed into. */
-const UU_IDP_HOSTS = new Set(["login.uu.nl", "mfa.uu.nl"]);
+const UU_BRIGHTSPACE_ORIGIN = "https://uu.brightspace.com";
+const UU_IDP_ORIGINS = {
+  credentials: "https://login.uu.nl",
+  code: "https://mfa.uu.nl",
+} as const;
+type UtrechtStep = keyof typeof UU_IDP_ORIGINS;
 
 const SELECTORS = {
   username: "input#Ecom_User_ID",
@@ -61,17 +64,17 @@ interface UtrechtSSOConfig {
 /** True for Utrecht University's Brightspace tenant. */
 export function isUtrechtBrightspace(baseUrl: string): boolean {
   try {
-    return new URL(baseUrl).hostname.toLowerCase() === UU_BRIGHTSPACE_HOST;
+    const parsed = new URL(baseUrl);
+    return parsed.protocol === "https:" && parsed.origin === UU_BRIGHTSPACE_ORIGIN;
   } catch {
     return false;
   }
 }
 
-/** Compare hosts exactly: a lookalike domain or plain http must never pass. */
-export function isUtrechtIdp(url: string): boolean {
+export function isUtrechtIdp(url: string, step: UtrechtStep): boolean {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "https:" && UU_IDP_HOSTS.has(parsed.hostname.toLowerCase());
+    return parsed.protocol === "https:" && parsed.origin === UU_IDP_ORIGINS[step];
   } catch {
     return false;
   }
@@ -122,46 +125,44 @@ export class UtrechtSSOFlow {
         return;
       }
 
-      if (isUtrechtIdp(page.url())) {
-        if (await this.isVisible(page, SELECTORS.password)) {
-          if (credentialsSubmitted) {
-            // NetIQ shows the password form again after a rejected password.
-            throw new BrowserAuthError(
-              `Solis-ID rejected the saved username or password. Run \`${SETUP_COMMAND}\` to update your password.`,
-              "credentials",
-            );
+      if (isUtrechtIdp(page.url(), "credentials") && await this.isVisible(page, SELECTORS.password)) {
+        if (credentialsSubmitted) {
+          // NetIQ shows the password form again after a rejected password.
+          throw new BrowserAuthError(
+            `Solis-ID rejected the saved username or password. Run \`${SETUP_COMMAND}\` to update your password.`,
+            "credentials",
+          );
+        }
+        // A headless run with no way to answer the code can never finish,
+        // so stop before the password is sent at all.
+        if (this.config.headless !== false && !this.canAnswerCode()) throw this.codePromptUnavailable();
+        credentialsSubmitted = true;
+        await this.enterCredentials(page);
+        await page.waitForTimeout(AFTER_SUBMIT_MS).catch(() => {});
+        continue;
+      }
+
+      if (isUtrechtIdp(page.url(), "code") && await this.isEditable(page, SELECTORS.code)) {
+        if (!challenged) {
+          challenged = true;
+          deadline = Date.now() + MFA_TIMEOUT_MS;
+        }
+        if (this.canAnswerCode()) {
+          // The code page back again after a code was sent is a rejection.
+          if (codesSubmitted >= MAX_CODE_ATTEMPTS) {
+            throw new MfaApprovalError(new Error("Solis-ID rejected the authenticator code."));
           }
-          // A headless run with no way to answer the code can never finish,
-          // so stop before the password is sent at all.
-          if (this.config.headless !== false && !this.canAnswerCode()) throw this.codePromptUnavailable();
-          credentialsSubmitted = true;
-          await this.enterCredentials(page);
+          if (codesSubmitted > 0) log("WARN", "Solis-ID asked for the code again; retrying with a new code");
+          codesSubmitted++;
+          await this.submitCode(page);
           await page.waitForTimeout(AFTER_SUBMIT_MS).catch(() => {});
           continue;
         }
-
-        if (await this.isEditable(page, SELECTORS.code)) {
-          if (!challenged) {
-            challenged = true;
-            deadline = Date.now() + MFA_TIMEOUT_MS;
-          }
-          if (this.canAnswerCode()) {
-            // The code page back again after a code was sent is a rejection.
-            if (codesSubmitted >= MAX_CODE_ATTEMPTS) {
-              throw new MfaApprovalError(new Error("Solis-ID rejected the authenticator code."));
-            }
-            if (codesSubmitted > 0) log("WARN", "Solis-ID asked for the code again; retrying with a new code");
-            codesSubmitted++;
-            await this.submitCode(page);
-            await page.waitForTimeout(AFTER_SUBMIT_MS).catch(() => {});
-            continue;
-          }
-          if (this.config.headless !== false) throw this.codePromptUnavailable();
-          if (!announced) {
-            announced = true;
-            log("WARN", "Enter your authenticator code in the Solis-ID browser window. Waiting up to 5 minutes.");
-            this.config.onMfaChallenge?.(null);
-          }
+        if (this.config.headless !== false) throw this.codePromptUnavailable();
+        if (!announced) {
+          announced = true;
+          log("WARN", "Enter your authenticator code in the Solis-ID browser window. Waiting up to 5 minutes.");
+          this.config.onMfaChallenge?.(null);
         }
       }
 
@@ -178,13 +179,13 @@ export class UtrechtSSOFlow {
     if (!this.config.username) throw new BrowserAuthError("Username is required for SSO login", "credentials");
     if (!this.config.password) throw new BrowserAuthError("Password is required for SSO login", "credentials");
     await page.waitForLoadState("load").catch(() => {});
-    // Re-checked after the wait: a navigation during it must never let
-    // another host receive the username, let alone the password.
-    this.assertOnIdp(page, "entering credentials");
+    const username = await this.stepControl(page, "credentials", SELECTORS.username);
+    const password = await this.stepControl(page, "credentials", SELECTORS.password);
+    const submit = await this.stepControl(page, "credentials", SELECTORS.submit);
     log("INFO", "Entering Solis-ID credentials");
-    await page.locator(SELECTORS.username).first().fill(this.config.username);
-    await page.locator(SELECTORS.password).first().fill(this.config.password);
-    await page.locator(SELECTORS.submit).first().click().catch(() => {});
+    await username.fill(this.config.username);
+    await password.fill(this.config.password);
+    await submit.click().catch(() => {});
   }
 
   private async nextCode(): Promise<string> {
@@ -214,9 +215,10 @@ export class UtrechtSSOFlow {
   private async submitCode(page: Page): Promise<void> {
     const code = await this.nextCode();
     await page.waitForLoadState("load").catch(() => {});
-    this.assertOnIdp(page, "entering the authenticator code");
-    await page.locator(SELECTORS.code).first().fill(code);
-    await page.locator(SELECTORS.submit).first().click().catch(() => {});
+    const field = await this.stepControl(page, "code", SELECTORS.code);
+    const submit = await this.stepControl(page, "code", SELECTORS.submit);
+    await field.fill(code);
+    await submit.click().catch(() => {});
     log("INFO", "Authenticator code submitted");
   }
 
@@ -226,12 +228,18 @@ export class UtrechtSSOFlow {
     );
   }
 
-  /** Never type a secret into anything but UU's own identity provider. */
-  private assertOnIdp(page: Page, action: string): void {
-    if (!isUtrechtIdp(page.url())) {
-      throw new UnsupportedAuthenticationError(
-        `Utrecht sign-in reached an unsupported page while ${action}. No credentials were entered there.`,
-      );
+  private async stepControl(page: Page, step: UtrechtStep, selector: string): Promise<ElementHandle> {
+    // A locator can resolve again after navigation. Check the document that
+    // owns this exact element and use the same handle for the action.
+    this.assertStepOrigin(page.url(), step);
+    const control = await page.locator(selector).first().elementHandle();
+    this.assertStepOrigin(await control.evaluate((element) => element.ownerDocument.URL), step);
+    return control;
+  }
+
+  private assertStepOrigin(url: string, step: UtrechtStep): void {
+    if (!isUtrechtIdp(url, step)) {
+      throw new UnsupportedAuthenticationError("Utrecht sign-in left the expected identity provider page.");
     }
   }
 
@@ -247,7 +255,7 @@ export class UtrechtSSOFlow {
   /** The login shell also sets cookies, so require the home path and a session cookie. */
   private async isAuthenticated(page: Page): Promise<boolean> {
     try {
-      const expected = new URL(this.config.baseUrl ?? `https://${UU_BRIGHTSPACE_HOST}`);
+      const expected = new URL(this.config.baseUrl ?? UU_BRIGHTSPACE_ORIGIN);
       const current = new URL(page.url());
       if (current.origin !== expected.origin || !/^\/d2l\/home(?:\/|$)/.test(current.pathname)) return false;
       const cookies = await page.context().cookies(expected.origin);
