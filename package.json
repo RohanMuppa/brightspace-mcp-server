@@ -44,7 +44,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.11",
     "@types/turndown": "^5.0.6",
     "markdown-it": "^15.0.3",
     "typescript": "^5.9.0",
