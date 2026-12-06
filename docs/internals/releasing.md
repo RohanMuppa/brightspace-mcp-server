@@ -12,6 +12,8 @@ Every PR that ships takes its own version number. If another PR merged first and
 
 A PR needs the bump when it changes what ships in the npm package: anything under `src/`, `README.md`, or `package.json`. Users run `npx -y brightspace-mcp-server@latest`, so they get a change only after a publish, and the workflow skips publishing when the version is unchanged. A PR that touches only tests, CI or files under `docs/` does not need one.
 
+[LLMs.md](../../LLMs.md) starts on `main` and sends installing agents to the guide at npm's `gitHead`. That commit is available before the GitHub release job creates the tag. Ship changes to the setup steps with a version bump so npm can point agents to them. Keep the initial release lookup usable with the previous release.
+
 ## What happens next
 
 `.github/workflows/publish.yml` runs on every push to `main`. Its `publish` job runs `.github/scripts/npm-release.sh`, which makes every npm decision.

@@ -1,14 +1,20 @@
 # Install the Brightspace MCP server for someone
 
-You are an AI agent, and a person has asked you to install `brightspace-mcp-server`. It lets their AI app read their Brightspace courses. Follow this page top to bottom. You do steps 1 and 3. Only step 2 needs the person. If a step fails and you cannot fix it yourself, stop and tell them what failed.
+You are an AI agent installing `brightspace-mcp-server` so a person's AI app can read their Brightspace courses. You run steps 1 and 3. The person runs step 2.
 
 Not installing? A student's questions start at [README.md](README.md), and changing this repository starts at [AGENTS.md](AGENTS.md). Exact behaviour is in the reference for [tools](docs/reference/tools.md), [commands](docs/reference/cli.md) and [settings](docs/reference/settings.md).
 
 ## Before you start
 
-1. Run `node --version`. If Node is missing or below v22, tell the person to install the LTS from https://nodejs.org/ and stop.
-2. Ask the person, in chat, which school they attend and the username they sign in to Brightspace with. Do not ask for their password. They type it themselves in step 2.
-3. Find the school's flag:
+Run `node --version`. If Node is missing or below v22, tell the person to install the LTS from https://nodejs.org/ and stop.
+
+Run `npm view brightspace-mcp-server@latest version gitHead --json` once. If the person requested an exact version for the setup commands, query that version instead. Save both fields. Require an exact version and a 40-character hexadecimal commit hash.
+
+Read `https://raw.githubusercontent.com/RohanMuppa/brightspace-mcp-server/<gitHead>/LLMs.md` using that hash. Resolve its relative links at the same commit. If the lookup or guide fails, stop and report the failure.
+
+Use the saved version in place of `latest` for prepare, sign-in, and doctor, including retries. Keep the released guide's arguments even if its examples say `@latest`. New automatic app registrations still use `@latest`. Keep any existing version pin and follow the person's requested pin for manual registration.
+
+Ask which school the person attends and which username they use to sign in. They enter their password themselves in step 2. Use the matching guide's school list and setup steps.
 
 | School | Flag |
 |--------|------|
@@ -34,7 +40,6 @@ npx -y brightspace-mcp-server@latest setup <school flag> --prepare --username <t
 - For a Purdue student who signs in as `jdoe`, that is `setup --purdue --prepare --username jdoe --json`.
 - For SUNY, most campuses want the full sign-in address as the username, such as `abc123@sunypoly.edu`. Add `--campus "<campus>"` only if the person gave you the name the way SUNY's sign-in page lists it, such as `SUNY Poly`. Otherwise leave it out, and step 2 asks them.
 - Allow several minutes. A first run can download Chromium (about 200 MB).
-- Keep `@latest`. Without it, `npx` can run an old copy that is already installed.
 
 What it does, all without a prompt:
 
@@ -65,11 +70,11 @@ Two outcomes to leave as they are:
 - `different_left`: the app already has a `brightspace` entry that runs something else. It was left alone. Tell the person, and pass `--replace` only if they want it changed.
 - `shared_http` (carries a `url`): the app connects to a shared local server at `http://127.0.0.1:<port>/mcp`. That is a deliberate setup ([docs/shared-server.md](docs/shared-server.md)), so it is reported as set up and kept, auth settings included. Do not pass `--replace` unless the person asks to go back to one copy per chat.
 
-Is their app not one of those five (Windsurf, Copilot, Zed, Continue and so on)? Register the command `npx -y brightspace-mcp-server@latest` in it yourself. On Windows that is `cmd /c npx -y brightspace-mcp-server@latest`. Config formats and paths differ per app and change over time, so check the app's current docs instead of guessing.
+For another app, check its current docs and register `npx -y brightspace-mcp-server@latest` yourself. On Windows, prepend `cmd /c`.
 
 ## Step 2: sign in (the person runs this)
 
-`next.command` from step 1 is the person's command. Give them that exact string. It looks like this:
+Give the person `next.command` from step 1 with the saved version in place of `latest`. The returned command looks like this:
 
 ```bash
 npx -y brightspace-mcp-server@latest setup <school flag> --sign-in
