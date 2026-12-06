@@ -131,7 +131,12 @@ export function getCursorConfigPath(home: string = os.homedir()): string {
   return path.join(home, ".cursor", "mcp.json");
 }
 
-export function getAntigravityConfigPath(home: string = os.homedir()): string {
+export function getAntigravityConfigPath(
+  home: string = os.homedir(),
+  existsSync: (file: string) => boolean = fs.existsSync,
+): string {
+  const currentDir = path.join(home, ".gemini", "config");
+  if (existsSync(currentDir)) return path.join(currentDir, "mcp_config.json");
   return path.join(home, ".gemini", "antigravity", "mcp_config.json");
 }
 
@@ -175,7 +180,10 @@ export function configureMcpClient(configPath: string, warn: (line: string) => v
       // Unparseable, or valid JSON that is not an object (null, an array, a
       // bare string). Merging into it would either throw or silently discard
       // the entry we just reported as written, so start fresh and say so.
-      warn(yellow(`  Warning: existing config was ${readable ? "not a JSON object" : "invalid"}, creating new one.`));
+      const backupDir = fs.mkdtempSync(path.join(path.dirname(configPath), ".brightspace-mcp-backup-"));
+      const backupPath = path.join(backupDir, path.basename(configPath));
+      fs.copyFileSync(configPath, backupPath);
+      warn(yellow(`  Warning: existing config was ${readable ? "not a JSON object" : "invalid"}. Saved a copy at ${backupPath}.`));
       config = {};
     }
   }
@@ -276,7 +284,7 @@ export function detectMcpClients(overrides: Partial<ClientDeps> = {}): McpClient
     targets.push(fileTarget("cursor", "Cursor", cursorPath,
       "Cursor detected. Would you like to configure it too? (yes/no): "));
   }
-  const antigravityPath = getAntigravityConfigPath(deps.home);
+  const antigravityPath = getAntigravityConfigPath(deps.home, deps.existsSync);
   if (deps.existsSync(path.dirname(antigravityPath))) {
     targets.push(fileTarget("antigravity", "Antigravity", antigravityPath,
       "Antigravity detected. Would you like to configure it too? (yes/no): "));

@@ -48,6 +48,8 @@ The step-by-step install an agent follows, including the `--prepare --json` resu
 - `--prepare` and `--sign-in` together is an error.
 - The wizard and `--sign-in` need a terminal. Without one they exit 2 instead of waiting for typing.
 
+For Antigravity, setup prefers the [current global config](https://antigravity.google/docs/mcp/) at `~/.gemini/config/mcp_config.json` when its directory exists and falls back to `~/.gemini/antigravity/mcp_config.json` for older installations.
+
 ## auth
 
 `src/auth-cli.ts`.

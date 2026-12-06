@@ -18,10 +18,27 @@ Works with Claude Desktop, Claude Code, Cursor, ChatGPT Desktop, Windsurf, and a
   <img src="https://raw.githubusercontent.com/RohanMuppa/brightspace-mcp-server/main/docs/how-it-works.svg" alt="Architecture diagram" width="100%">
 </p>
 
-## Get started in 3 steps
+## Get started
+
+### Recommended: let your AI set it up
+
+Install [Node.js](https://nodejs.org/) 22 or newer, then paste this into a local AI app with terminal access, such as Claude Code, Codex, Cursor, or Antigravity:
+
+```
+Install the Brightspace MCP server for me. Follow the steps at
+https://raw.githubusercontent.com/RohanMuppa/brightspace-mcp-server/main/LLMs.md
+```
+
+The AI can configure each supported app it finds on this computer, including Claude Desktop, Claude Code, Cursor, Antigravity, and Codex. You provide your school and username in chat, then run the one setup command it gives you in a terminal you control. Enter your password in that terminal and complete any sign-in prompt from your school. Your password is saved in your computer's password store, never sent through chat. Restart the AI apps when setup finishes.
+
+This prompt works best in an AI app with terminal access. If yours cannot run commands or hand one to you, use the terminal setup below.
+
+**On a Mac:** when Keychain asks whether `node` may use the saved Brightspace password, choose **Always Allow**, not just Allow.
+
+### Or: run setup yourself
 
 1. **Install [Node.js](https://nodejs.org/)** version 22 or newer.
-2. **Run the setup in a terminal:**
+2. **Run setup in a terminal:**
    ```bash
    npx -y brightspace-mcp-server@latest setup
    ```
@@ -29,17 +46,7 @@ Works with Claude Desktop, Claude Code, Cursor, ChatGPT Desktop, Windsurf, and a
 
    If your school is in the table below, add its flag (such as `--purdue`) to skip typing the address.
 
-   **On a Mac:** when Keychain asks whether `node` may use the saved Brightspace password, choose **Always Allow**, not just Allow.
-3. **Restart your AI app and ask it something.** The first question signs you in. If your phone asks you to approve a sign-in, approve it and ask again.
-
-**Rather have the AI install it?** Paste this into Claude Code, Cursor, Windsurf, Copilot, or Codex:
-
-```
-Install the Brightspace MCP server for me. Follow the steps at
-https://raw.githubusercontent.com/RohanMuppa/brightspace-mcp-server/main/LLMs.md
-```
-
-The AI asks which school you attend and your username, does everything it can by itself, then gives you one terminal command. That command asks for your password and waits for you to approve the sign-in on your phone. That's the only part that needs you. Afterwards the AI checks that it can see your courses.
+3. **Restart your AI apps and ask a question.** The first question signs you in. If your phone asks you to approve a sign-in, approve it and ask again.
 
 Using a different AI app? Add the command `npx -y brightspace-mcp-server@latest` to its MCP settings (on Windows: `cmd /c npx -y brightspace-mcp-server@latest`). Codex and Claude Code commands, and general steps, are in [docs/troubleshooting.md](docs/troubleshooting.md).
 

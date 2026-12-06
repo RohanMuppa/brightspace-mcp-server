@@ -51,6 +51,36 @@ describe("detectMcpClients", () => {
       .toEqual(["claude-desktop", "cursor", "antigravity"]);
   });
 
+  it("registers Antigravity in the current global config and leaves the legacy file alone", () => {
+    const current = path.join(home, ".gemini", "config", "mcp_config.json");
+    const legacy = path.join(home, ".gemini", "antigravity", "mcp_config.json");
+    fs.mkdirSync(path.dirname(current), { recursive: true });
+    const options = { platform: "darwin" as const, home, runCommand: noCli, warn: silent };
+    expect(detectMcpClients(options).some((target) => target.id === "antigravity")).toBe(true);
+
+    fs.mkdirSync(path.dirname(legacy), { recursive: true });
+    fs.writeFileSync(legacy, "{}");
+    const target = detectMcpClients(options).find((client) => client.id === "antigravity");
+    expect(target?.write(false)).toBe(true);
+    expect(readServers(current).brightspace).toBeDefined();
+    expect(fs.readFileSync(legacy, "utf8")).toBe("{}");
+  });
+
+  it("backs up an unreadable config before replacing it", () => {
+    const current = path.join(home, ".gemini", "config", "mcp_config.json");
+    const configDir = path.dirname(current);
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.writeFileSync(current, "{bad json");
+    const target = detectMcpClients({ home, runCommand: noCli, warn: silent })
+      .find((client) => client.id === "antigravity");
+
+    expect(target?.write(false)).toBe(true);
+    const backupDir = fs.readdirSync(configDir).find((name) => name.startsWith(".brightspace-mcp-backup-"));
+    expect(backupDir).toBeDefined();
+    expect(fs.readFileSync(path.join(configDir, backupDir!, "mcp_config.json"), "utf8")).toBe("{bad json");
+    expect(readServers(current).brightspace).toBeDefined();
+  });
+
   it("lists a CLI app only when its command runs", () => {
     const onlyClaude: CommandRunner = (command) => ({ status: command === "claude" ? 0 : null, stdout: "" });
     const ids = detectMcpClients({ platform: "darwin", home, runCommand: onlyClaude, warn: silent }).map((t) => t.id);

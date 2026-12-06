@@ -21,7 +21,7 @@ function section(heading: string): string {
 
 describe("README explains the macOS credential-store prompt", () => {
   it("tells setup users to choose Always Allow, in bold", () => {
-    expect(section("Get started in 3 steps")).toContain("**Always Allow**");
+    expect(section("Get started")).toContain("**Always Allow**");
   });
 
   it("warns in the sign-in section that a one-time Allow can make later requests fail or hang", () => {
