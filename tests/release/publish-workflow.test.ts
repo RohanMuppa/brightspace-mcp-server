@@ -186,8 +186,24 @@ describe("publish workflow", () => {
     const step = workflow.slice(workflow.indexOf("- name: Publish if version changed"), workflow.indexOf("# Tags the commit"));
     expect(step).toContain("id: publish");
     expect(step).toContain("run: bash .github/scripts/npm-release.sh");
-    expect(step).toContain("NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}");
+    expect(step).not.toMatch(/NODE_AUTH_TOKEN|NPM_TOKEN/);
     expect(workflow).not.toMatch(/^\s*npm (publish|dist-tag)\b/m);
+  });
+
+  it("publishes with trusted publishing: OIDC, an exactly pinned npm that can move dist-tags, and no token", () => {
+    // npmjs.com trusted publishing needs npm >= 11.5.1 and `id-token: write`; moving a
+    // dist-tag through it needs npm >= 11.21.0. Node 22 bundles npm 10.
+    const publishJob = workflow.slice(workflow.indexOf("\n  publish:\n"), workflow.indexOf("\n  # Tags the commit"));
+    expect(publishJob).toMatch(/permissions:\n {6}contents: read\n {6}id-token: write/);
+    const pinned = /npm install -g npm@(\S+)/.exec(publishJob)?.[1];
+    expect(pinned).toMatch(/^\d+\.\d+\.\d+$/);
+    const [major, minor] = pinned!.split(".").map(Number);
+    expect(major > 11 || (major === 11 && minor >= 21)).toBe(true);
+    expect(publishJob.indexOf("npm install -g npm@")).toBeLessThan(publishJob.indexOf("npm-release.sh"));
+    // registry-url would write a placeholder token into .npmrc; the secret expired on 2026-12-03.
+    const code = workflow.split("\n").filter((line) => !line.trim().startsWith("#")).join("\n");
+    expect(code).not.toMatch(/registry-url|NODE_AUTH_TOKEN|NPM_TOKEN/);
+    expect(release).not.toMatch(/NPM_TOKEN/);
   });
 
   it("does not move the publish triggers or the release rule", () => {
@@ -207,7 +223,7 @@ describe("npm-release.sh", () => {
     const staged = /^STAGED_TAG=(\S+)$/m.exec(release)?.[1];
     expect(staged).toBeTruthy();
     expect(["latest", "next"]).not.toContain(staged);
-    // The NPM_TOKEN secret may not delete a dist-tag (403 on 5.2.20), so nothing may depend on it.
+    // Nothing may depend on removing a tag: `staged` is never removed (5.2.20 was refused a removal).
     expect(release).not.toMatch(/dist-tag rm/);
   });
 
