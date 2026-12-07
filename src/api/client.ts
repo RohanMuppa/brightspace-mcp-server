@@ -7,6 +7,7 @@
 import type { D2LApiClientOptions, ApiVersions, TokenData, ClientStats } from "./types.js";
 import { TTLCache } from "./cache.js";
 import { TokenBucket } from "./rate-limiter.js";
+import { ConcurrencyLimiter } from "./concurrency.js";
 import { discoverVersions } from "./version-discovery.js";
 import { ApiError, CredentialRejectedError, RateLimitError, NetworkError } from "./errors.js";
 import {
@@ -119,6 +120,12 @@ function touchOnProgress(response: Response, idle: ReturnType<typeof idleTimeout
   });
 }
 
+/** Requests on the wire at once. Brightspace is a shared service: a browser page load holds about this many. */
+const MAX_IN_FLIGHT = 8;
+
+/** How long every request waits after a 429 that named no Retry-After. */
+const DEFAULT_RATE_LIMIT_PAUSE_MS = 1000;
+
 const LP_VERSION = "{lp}";
 const LE_VERSION = "{le}";
 
@@ -140,6 +147,10 @@ export class D2LApiClient {
   private readonly tokenManager: D2LApiClientOptions["tokenManager"];
   private readonly cache: TTLCache;
   private readonly rateLimiter: TokenBucket;
+  /** At most this many requests are on the wire at once, whoever asked. */
+  private readonly slots: ConcurrencyLimiter;
+  /** After a 429, no request starts before this time (epoch ms). */
+  private pausedUntil = 0;
   private readonly timeoutMs: number;
   private readonly onAuthExpired?: () => Promise<boolean>;
   private readonly authExpiredMessage?: string;
@@ -201,17 +212,22 @@ export class D2LApiClient {
 
     // Initialize cache and rate limiter
     this.cache = new TTLCache();
-    // Sized for the per-course fan-out the tools do (a dozen courses is ~60
-    // requests); at 3/s that took ~17 s once the limiter actually reserved
-    // tokens. Brightspace 429s are still retried with Retry-After.
+    // The in-flight cap is what keeps a burst polite: a tool may start every
+    // request of a per-course fan-out at once and only MAX_IN_FLIGHT are on
+    // the wire at a time. The bucket is a wide backstop for long jobs (a
+    // course download), not the pacing of a normal call. It used to be 20
+    // tokens at 8/s, which made the 82 requests of get_upcoming_due_dates wait
+    // 7.9 s although each took about 90 ms. A 429 pauses every request for its
+    // Retry-After (see throttled).
     const rateLimitConfig = options.rateLimitConfig ?? {
-      capacity: 20,
-      refillRate: 8,
+      capacity: 100,
+      refillRate: 40,
     };
     this.rateLimiter = new TokenBucket(
       rateLimitConfig.capacity,
       rateLimitConfig.refillRate,
     );
+    this.slots = new ConcurrencyLimiter(options.maxConcurrent ?? MAX_IN_FLIGHT);
 
     log("DEBUG", `D2LApiClient initialized for ${this.baseUrl}`);
   }
@@ -467,10 +483,39 @@ export class D2LApiClient {
     else classes.other++;
   }
 
-  /** One rate limiter token per attempt. */
+  /**
+   * One rate limiter token and one in-flight slot per attempt. A 429 pauses
+   * every request that has not started yet, so a burst that met the limit
+   * backs off together instead of each request finding out for itself.
+   */
   private async throttled<T>(fn: () => Promise<T>): Promise<T> {
     await this.rateLimiter.consume();
-    return fn();
+    return this.slots.run(async () => {
+      // Checked once a slot is held, so a request that queued before a 429
+      // still sees the pause that 429 set.
+      await this.waitOutRateLimit();
+      try {
+        return await fn();
+      } catch (error) {
+        if (error instanceof RateLimitError) this.pauseAfterRateLimit(error);
+        throw error;
+      }
+    });
+  }
+
+  private pauseAfterRateLimit(error: RateLimitError): void {
+    const requested = retryAfterMsFrom(error) ?? DEFAULT_RATE_LIMIT_PAUSE_MS;
+    // A Retry-After the retry layer will not wait out is surfaced to the
+    // caller at once; holding every other request for it would only stall them.
+    if (requested > (this.retryConfig.maxRetryAfterMs ?? 30_000)) return;
+    this.pausedUntil = Math.max(this.pausedUntil, Date.now() + requested);
+  }
+
+  private async waitOutRateLimit(): Promise<void> {
+    const wait = this.pausedUntil - Date.now();
+    if (wait <= 0) return;
+    const sleep = this.retryConfig.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+    await sleep(wait);
   }
 
   /** Retry 429, 5xx, and network failures. A 401 is never retried here. */

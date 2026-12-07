@@ -103,9 +103,16 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/api/paginate.ts` | Bookmark pagination, bounded by a page ceiling |
 | `src/api/retry.ts` | Retry with backoff, jitter and Retry-After |
 | `src/api/cache.ts` | In-memory response cache |
-| `src/api/rate-limiter.ts` | Token-bucket limiter |
+| `src/api/rate-limiter.ts` | Token-bucket limiter, a wide backstop for long jobs |
+| `src/api/concurrency.ts` | `ConcurrencyLimiter`: at most N jobs in flight, started in the order asked |
 | `src/api/errors.ts` | API error taxonomy |
 | `src/api/types.ts` | D2L response types |
+
+**How requests are paced.** Every request the client sends takes one token from the bucket (capacity 100, 40 per second) and one of 8 in-flight slots. Two rules follow.
+
+- **A tool fans out with plain `Promise.all`.** The client starts at most 8 requests at a time and queues the rest, so a tool needs no pool of its own and must not add one.
+- **A 429 pauses every request that has not started** for its `Retry-After` (1 s when it names none, nothing when it is longer than the retry layer waits). The 429 request itself is retried by `src/api/retry.ts`.
+- **Why:** the bucket alone used to be 20 tokens at 8 per second. It paced the 82 requests of `get_upcoming_due_dates` to 7.9 s although each took about 90 ms, and `get_assignments` to 17.9 s. The cap on requests in flight is what keeps a burst polite, as a browser page load is. Measured on 2026-12-07, real Purdue account, fresh runtime: `get_upcoming_due_dates` 7.9 s to 1.1 s, `get_assignments` 17.9 s to 5.1 s, all 200s.
 
 ### `src/tools/` and `src/prompts/`: what the AI app can call
 
