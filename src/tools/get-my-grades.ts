@@ -254,13 +254,14 @@ export function registerGetMyGrades(
               item.OrgUnit.Id,
               "/grades/values/myGradeValues/"
             );
-            const gradeValues = await apiClient.get<GradeValue[]>(path, { ttl: DEFAULT_CACHE_TTLS.grades });
-            // The quiz list only labels grade rows, so a course with no grade
-            // rows has nothing to label and its list is not read.
-            // **Why:** 5 of 13 real courses had no grade rows, and their quiz
-            // lists were a fifth of the requests behind a 1.1 s call, which
-            // the client's request limiter holds to 8 a second (2026-12-07).
-            const quizzes = gradeValues.length > 0 ? await fetchQuizzes(apiClient, item.OrgUnit.Id) : [];
+            // Both reads start together. The quiz list is read even for a
+            // course with no grade rows: a list that fails must still come
+            // back as quizzesUnavailable, and waiting for the grade rows first
+            // made every course a two-step chain.
+            const [gradeValues, quizzes] = await Promise.all([
+              apiClient.get<GradeValue[]>(path, { ttl: DEFAULT_CACHE_TTLS.grades }),
+              fetchQuizzes(apiClient, item.OrgUnit.Id),
+            ]);
 
             const grades = toGradeItems(gradeValues, quizzes, config.baseUrl, item.OrgUnit.Id);
 

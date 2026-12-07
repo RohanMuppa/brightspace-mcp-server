@@ -529,27 +529,34 @@ describe("get_my_grades quiz feedback source", () => {
     expect(payload.notice).toContain(String(COURSE_A.Id));
   });
 
-  it("does not read the quiz list of a course with no grade rows, and still reads it for one with rows", async () => {
-    const asked: string[] = [];
+  it("flags a failed quiz list even for a course with no grade rows", async () => {
     const { call } = setup((path) => {
-      asked.push(path);
-      if (path.includes("/enrollments/")) {
-        return {
-          Items: [...enrollmentPage(COURSE_A, true).Items, ...enrollmentPage(COURSE_B, true).Items],
-          PagingInfo: { HasMoreItems: false, Bookmark: "" },
-        };
-      }
-      if (path.includes("/quizzes/")) return { Objects: [QUIZ] };
-      return path.includes(`/${COURSE_A.Id}/`) ? [quizGrade] : [];
+      if (path.includes("/enrollments/")) return enrollmentPage(COURSE_A, true);
+      if (path.includes("/quizzes/")) throw Object.assign(new Error("Forbidden"), { status: 403 });
+      return [];
     });
 
     const payload = parse(await call({}));
 
-    expect(asked.filter((p) => p.includes("/quizzes/")).map((p) => p.match(/\/(\d+)\/quizzes\//)?.[1]))
-      .toEqual([String(COURSE_A.Id)]);
-    expect(payload.courses.map((c: any) => [c.courseId, c.grades.length])).toEqual([[COURSE_A.Id, 1], [COURSE_B.Id, 0]]);
-    expect(payload.courses[0].grades[0].feedbackUrl).toBe(quizUrl);
-    expect(payload.notice).toBeUndefined();
+    expect(payload.courses[0]).toMatchObject({ courseId: COURSE_A.Id, grades: [], quizzesUnavailable: true });
+    expect(payload.notice).toContain(String(COURSE_A.Id));
+  });
+
+  it("starts a course's grade rows and quiz list together, not one after the other", async () => {
+    const started: string[] = [];
+    const releases: Array<() => void> = [];
+    // Every read parks until released, so what is in flight at once is visible.
+    const { call } = setup((path) => {
+      if (path.includes("/enrollments/")) return enrollmentPage(COURSE_A, true);
+      started.push(path.includes("/quizzes/") ? "quizzes" : "grades");
+      return new Promise((resolve) => releases.push(() => resolve(path.includes("/quizzes/") ? { Objects: [] } : [])));
+    });
+
+    const pending = call({});
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    expect(started.sort()).toEqual(["grades", "quizzes"]);
+    releases.forEach((release) => release());
+    await pending;
   });
 
   it("adds no quiz notice when the quiz list loads", async () => {
