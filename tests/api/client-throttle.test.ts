@@ -132,6 +132,95 @@ describe("D2LApiClient throttling", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  describe("on a clock the test controls", () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it("makes a request already waiting out a pause honour a longer pause set while it waited", async () => {
+      const c = await client({ maxConcurrent: 3, retry: { jitter: () => 0 } });
+      const t0 = Date.now();
+      const sentAt = new Map<string, number>();
+      const answeredOnce = new Set<string>();
+      fetchMock.mockImplementation(async (url: string) => {
+        const key = String(url).split("/").pop()!;
+        if (!sentAt.has(key)) sentAt.set(key, Date.now() - t0);
+        if (key === "a" && !answeredOnce.has(key)) {
+          answeredOnce.add(key);
+          return reply({}, 429, { "Retry-After": "1" }); // pause until 1.0 s
+        }
+        if (key === "c" && !answeredOnce.has(key)) {
+          answeredOnce.add(key);
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          return reply({}, 429, { "Retry-After": "5" }); // pause until 5.4 s
+        }
+        return reply({ ok: true });
+      });
+      const base = "/d2l/api/lp/1.62/users/";
+
+      const requests = [c.get(base + "c"), c.get(base + "a")];
+      await vi.advanceTimersByTimeAsync(100); // b arrives after a's 429, before c's
+      requests.push(c.get(base + "b"));
+      await vi.advanceTimersByTimeAsync(10_000);
+      await Promise.all(requests);
+
+      expect(sentAt.get("b")).toBeGreaterThanOrEqual(5400);
+    });
+
+    it("lets a caller that aborts while a pause is in force stop waiting at once", async () => {
+      const c = await client({ maxConcurrent: 1, retry: { jitter: () => 0 } });
+      let first = true;
+      fetchMock.mockImplementation(async () => {
+        if (first) {
+          first = false;
+          return reply({}, 429, { "Retry-After": "3" });
+        }
+        return reply({ ok: true });
+      });
+      void c.get("/d2l/api/lp/1.62/users/a").catch(() => {});
+      await vi.advanceTimersByTimeAsync(50);
+      const controller = new AbortController();
+      let outcome = "waiting";
+      c.get("/d2l/api/lp/1.62/users/b", { signal: controller.signal }).then(
+        () => { outcome = "resolved"; },
+        (error) => { outcome = `rejected: ${error.message}`; },
+      );
+      await vi.advanceTimersByTimeAsync(100);
+
+      controller.abort(new Error("user cancelled"));
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(outcome).toBe("rejected: user cancelled");
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/users/b"))).toBe(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+
+    it("lets a caller that aborts while queued for a slot stop waiting at once, and never send", async () => {
+      const c = await client({ maxConcurrent: 1 });
+      const gate = new Promise<void>((resolve) => setTimeout(resolve, 60_000));
+      fetchMock.mockImplementation(async (url: string) => {
+        if (String(url).endsWith("/users/a")) await gate;
+        return reply({ ok: true });
+      });
+      const slow = c.get("/d2l/api/lp/1.62/users/a");
+      await vi.advanceTimersByTimeAsync(10);
+      const controller = new AbortController();
+      let outcome = "waiting";
+      c.get("/d2l/api/lp/1.62/users/b", { signal: controller.signal }).then(
+        () => { outcome = "resolved"; },
+        (error) => { outcome = `rejected: ${error.message}`; },
+      );
+      await vi.advanceTimersByTimeAsync(100);
+
+      controller.abort(new Error("user cancelled"));
+      await vi.advanceTimersByTimeAsync(10);
+
+      expect(outcome).toBe("rejected: user cancelled");
+      await vi.advanceTimersByTimeAsync(60_000);
+      await slow;
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/users/b"))).toBe(false);
+    });
+  });
+
   it("does not hold other requests for a Retry-After too long to wait out", async () => {
     const sleep = vi.fn(async () => {});
     const c = await client({ maxConcurrent: 1, retry: { sleep, jitter: () => 0 } });

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { ConcurrencyLimiter } from "../../src/api/concurrency.js";
 
 function deferred<T = void>() {
@@ -56,6 +56,49 @@ describe("ConcurrencyLimiter", () => {
     const limiter = new ConcurrencyLimiter(1);
     await expect(limiter.run(async () => { throw new Error("boom"); })).rejects.toThrow("boom");
     await expect(limiter.run(async () => "after")).resolves.toBe("after");
+    expect(limiter.inFlight).toBe(0);
+  });
+
+  it("lets a waiting job leave the queue when its signal aborts, without taking a slot", async () => {
+    const limiter = new ConcurrencyLimiter(1);
+    const gate = deferred();
+    const running = limiter.run(() => gate.promise);
+    const controller = new AbortController();
+    const order: string[] = [];
+    const aborted = limiter.run(async () => { order.push("aborted"); }, controller.signal);
+    const next = limiter.run(async () => { order.push("next"); });
+    expect(limiter.queued).toBe(2);
+
+    controller.abort(new Error("cancelled"));
+
+    await expect(aborted).rejects.toThrow("cancelled");
+    expect(limiter.queued).toBe(1);
+    gate.resolve();
+    await Promise.all([running, next]);
+    expect(order).toEqual(["next"]);
+    expect(limiter.inFlight).toBe(0);
+  });
+
+  it("does not start a job whose signal is already aborted", async () => {
+    const limiter = new ConcurrencyLimiter(2);
+    const job = vi.fn(async () => "ran");
+    const controller = new AbortController();
+    controller.abort(new Error("already"));
+
+    await expect(limiter.run(job, controller.signal)).rejects.toThrow("already");
+
+    expect(job).not.toHaveBeenCalled();
+    expect(limiter.inFlight).toBe(0);
+  });
+
+  it("ignores an abort that comes after the job has its slot", async () => {
+    const limiter = new ConcurrencyLimiter(1);
+    const controller = new AbortController();
+    const gate = deferred();
+    const job = limiter.run(async () => { await gate.promise; return "done"; }, controller.signal);
+    controller.abort(new Error("late"));
+    gate.resolve();
+    await expect(job).resolves.toBe("done");
     expect(limiter.inFlight).toBe(0);
   });
 

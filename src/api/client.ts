@@ -124,6 +124,17 @@ function touchOnProgress(response: Response, idle: ReturnType<typeof idleTimeout
 /** Requests on the wire at once. Brightspace is a shared service: a browser page load holds about this many. */
 const MAX_IN_FLIGHT = 8;
 
+/** Settles with `promise`, or rejects with the signal's reason the moment it aborts. */
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 /** How long every request waits after a 429 that named no Retry-After. */
 const DEFAULT_RATE_LIMIT_PAUSE_MS = 1000;
 
@@ -455,7 +466,7 @@ export class D2LApiClient {
       token = await this.tryAutoReauth(path);
       authenticated = true;
     }
-    const send = (current: TokenData) => this.retrying(() => this.throttled(() => request(current)), signal);
+    const send = (current: TokenData) => this.retrying(() => this.throttled(() => request(current), signal), signal);
     try {
       return await send(token);
     } catch (error) {
@@ -503,21 +514,24 @@ export class D2LApiClient {
   /**
    * One rate limiter token and one in-flight slot per attempt. A 429 pauses
    * every request that has not started yet, so a burst that met the limit
-   * backs off together instead of each request finding out for itself.
+   * backs off together instead of each request finding out for itself. A
+   * caller whose `signal` aborts stops waiting for the slot or the pause at
+   * once, and never takes a slot.
    */
-  private async throttled<T>(fn: () => Promise<T>): Promise<T> {
+  private async throttled<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     await this.rateLimiter.consume();
     return this.slots.run(async () => {
       // Checked once a slot is held, so a request that queued before a 429
       // still sees the pause that 429 set.
-      await this.waitOutRateLimit();
+      await this.waitOutRateLimit(signal);
       try {
         return await fn();
       } catch (error) {
         if (error instanceof RateLimitError) this.pauseAfterRateLimit(error);
         throw error;
       }
-    });
+    }, signal);
   }
 
   private pauseAfterRateLimit(error: RateLimitError): void {
@@ -528,11 +542,19 @@ export class D2LApiClient {
     this.pausedUntil = Math.max(this.pausedUntil, Date.now() + requested);
   }
 
-  private async waitOutRateLimit(): Promise<void> {
-    const wait = this.pausedUntil - Date.now();
-    if (wait <= 0) return;
+  /**
+   * Wait until no 429 pause is in force. The pause is read again after every
+   * sleep, because a 429 that lands while this request waits can extend it.
+   */
+  private async waitOutRateLimit(signal?: AbortSignal): Promise<void> {
     const sleep = this.retryConfig.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
-    await sleep(wait);
+    for (let until = this.pausedUntil; until > Date.now();) {
+      signal?.throwIfAborted();
+      await abortable(sleep(until - Date.now()), signal);
+      // Only a pause that was extended while this slept is waited on again.
+      if (this.pausedUntil <= until) return;
+      until = this.pausedUntil;
+    }
   }
 
   /** Retry 429, 5xx, and network failures. A 401 is never retried here. */

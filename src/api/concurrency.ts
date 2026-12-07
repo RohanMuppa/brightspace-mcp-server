@@ -22,9 +22,14 @@ export class ConcurrencyLimiter {
     }
   }
 
-  /** Run `fn` when a slot is free. The slot is released when `fn` settles, however it ends. */
-  async run<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.active >= this.max) await new Promise<void>((resolve) => this.waiting.push(resolve));
+  /**
+   * Run `fn` when a slot is free. The slot is released when `fn` settles,
+   * however it ends. A caller whose `signal` aborts while it waits leaves the
+   * queue and rejects with the signal's reason at once; it never takes a slot.
+   */
+  async run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
+    if (this.active >= this.max) await this.waitForSlot(signal);
     else this.active++;
     try {
       return await fn();
@@ -34,6 +39,24 @@ export class ConcurrencyLimiter {
       if (next) next();
       else this.active--;
     }
+  }
+
+  private waitForSlot(signal?: AbortSignal): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const grant = () => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        // Granted already: the slot is this caller's, and its own code sees the abort.
+        const at = this.waiting.indexOf(grant);
+        if (at === -1) return;
+        this.waiting.splice(at, 1);
+        reject(signal!.reason);
+      };
+      this.waiting.push(grant);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
   }
 
   /** Jobs running now. */
