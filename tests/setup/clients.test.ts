@@ -226,7 +226,7 @@ describe("registerAll", () => {
     expect(written).toContain("[mcp_servers.other]");
     expect(written).toContain("[mcp_servers.brightspace]");
     expect(written).toContain('command = "npx"');
-    expect(fs.statSync(configToml).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(fs.statSync(configToml).mode & 0o777).toBe(0o600);
 
     expect(registerAll(targets, { replace: false })[0]).toMatchObject({ id: "codex", outcome: "current" });
   });
