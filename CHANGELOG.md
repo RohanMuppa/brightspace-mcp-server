@@ -14,6 +14,7 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 - perf: the server sends up to 8 requests to Brightspace at once, instead of pacing them at 8 a second after a burst of 20. A 429 from Brightspace still pauses every request that has not started. The server keeps a connection to Brightspace open for 2 minutes between questions, and looks up Brightspace's API versions as soon as it starts, so the first question does not wait for either.
 - perf: `get_upcoming_due_dates` and `get_calendar_events` read the calendar for many courses in one request, `get_my_grades` skips the quiz list of a course with no grades, and `get_assignments` and `get_course_content` read a course's parts at the same time instead of one after another. The answers are the same.
 - fix: set up Brightspace in Codex's `config.toml` even when the `codex` command is not on `PATH` (for example, Codex Desktop).
+  - Setup never makes `config.toml` invalid: a `brightspace` entry written as dotted keys or an inline table is reported as different and left alone, comments above the next table survive a replace, and a symlinked `config.toml` is written through instead of being replaced by a regular file.
 - New dependency: `undici`, pinned to an exact version, for the connection that stays open.
 
 ## 5.14.2 (2026-12-07)
