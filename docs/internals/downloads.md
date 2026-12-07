@@ -182,7 +182,7 @@ The tool is `src/tools/download-course-files.ts`. The `sync` command is in `src/
 
 Names are in `src/sync/names.ts`.
 
-- The base name comes from the upload name in the topic's Url. The query and fragment are removed.
+- The base name comes from the upload name in the topic's Url. The query is removed. A `#` stays, because topic Urls keep the upload name unencoded and `#` is part of it. **Why:** #522 (2026-12-06), `Workshop #1_and_info_session.pdf` was saved as `Workshop`, with no extension.
 - A percent-encoded name is decoded once. Any `%XX` that is still left becomes `_`.
   **Why:** "a valid %XX escape left in a name would be decoded a second time by anything that decodes names, so none is left."
 - If there is no usable base name, the topic title is used with the Url's extension.

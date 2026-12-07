@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 5.14.2 (2026-12-07)
+
+- fix: downloading a whole course saved a file whose name has a `#` (`Workshop #1_notes.pdf`) under the part before the `#` (`Workshop`), without its extension. It now keeps the full name. A file already saved under a cut name keeps that name; delete it and download the course again to get the full name.
+
 ## 5.14.1 (2026-12-05)
 
 - docs: start with the AI install prompt to set up multiple apps in one pass. The terminal wizard is still available.
