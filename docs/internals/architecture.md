@@ -33,6 +33,10 @@ AI app ──stdio──▶ relay (src/runtime-relay.ts)
   - **Why:** a relay polls `state.json` every 50 ms, and on Windows a rename over a file another process has open can fail. The bare rename threw, the runtime exited, and the relay waited out its 30 s start timeout (Windows CI timeout, 2026-11-19, PR #474). Not reproduced locally; the cause is read from the code.
 - **A relay that cannot read `state.json` looks again.** `readRuntimeAddress` re-reads a locked or half-parsed file a few times before treating it as unreadable; a missing file is "no runtime yet". **Why:** the same replace race, seen from the reader (PR #474).
 - **Nothing signs in at startup.** `lp()` and `le()` in the API client return a path with a `{lp}` or `{le}` placeholder. `get()` and `getRaw()` fill it in on the first request, which is when API versions are discovered and sign-in happens.
+- **The runtime discovers API versions in the background once it is listening** (`warmUp()`, called from `src/index.ts`), so the first tool call does not wait for them. That request is the public `/d2l/api/versions/`: it reads no token and never signs in, and a failure is only logged because the first request asks again.
+- **One connection pool serves every request to Brightspace** (`src/api/http-agent.ts`, an `undici` `Agent` passed to `fetch`). It keeps an idle connection 2 minutes. It speaks HTTP/1.1, like Node's own fetch; HTTP/2 opened as many connections for a burst and was slower once on Node 22.
+  - **Why:** Node's own fetch drops an idle connection after 4 s, so each call after a pause in the chat paid 100 to 115 ms of TCP and TLS first (measured 2026-12-07 on Node 22 and 26 against a Purdue tenant). With the pool a call 5 s to 60 s after the last one opens no new connection.
+  - `undici` is pinned to an exact version like the SDK, because the package ships no lockfile and the pool is handed to the `fetch` of whichever Node runs it (22 and 26 tested).
 - **Sign-in runs in a child process** so a tool call can return within a client's timeout while the sign-in carries on, and so several server processes can share one sign-in. How that works, and every rule it obeys, is in [sign-in.md](sign-in.md).
 - **Tokens are re-minted without a browser** from the saved session cookie (`src/auth/token-manager.ts`, `src/auth/token-mint.ts`). A browser is needed only when that session has ended.
 
@@ -104,6 +108,7 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/api/retry.ts` | Retry with backoff, jitter and Retry-After |
 | `src/api/cache.ts` | In-memory response cache |
 | `src/api/rate-limiter.ts` | Token-bucket limiter, a wide backstop for long jobs |
+| `src/api/http-agent.ts` | The shared `undici` connection pool: long keep-alive |
 | `src/api/concurrency.ts` | `ConcurrencyLimiter`: at most N jobs in flight, started in the order asked |
 | `src/api/errors.ts` | API error taxonomy |
 | `src/api/types.ts` | D2L response types |

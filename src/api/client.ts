@@ -8,6 +8,7 @@ import type { D2LApiClientOptions, ApiVersions, TokenData, ClientStats } from ".
 import { TTLCache } from "./cache.js";
 import { TokenBucket } from "./rate-limiter.js";
 import { ConcurrencyLimiter } from "./concurrency.js";
+import { viaBrightspacePool } from "./http-agent.js";
 import { discoverVersions } from "./version-discovery.js";
 import { ApiError, CredentialRejectedError, RateLimitError, NetworkError } from "./errors.js";
 import {
@@ -260,6 +261,22 @@ export class D2LApiClient {
     }
 
     return this.versionsInFlight;
+  }
+
+  /**
+   * Start version discovery, and the connection it opens, without waiting for
+   * it. A long-running server calls this once it is listening, so a tool call
+   * that comes seconds later finds the versions and a warm connection instead
+   * of paying about 150 ms for them first.
+   *
+   * Never signs in and never reads a token: /d2l/api/versions/ is public. A
+   * failure is only logged, because the request that needs the versions asks
+   * again and reports its own error.
+   */
+  warmUp(): void {
+    this.ensureVersions().catch((error) => {
+      log("DEBUG", "Warm-up could not discover API versions; the first request will try again", error);
+    });
   }
 
   /**
@@ -580,6 +597,7 @@ export class D2LApiClient {
       const response = await fetch(url, {
         method: "GET",
         headers,
+        ...viaBrightspacePool(),
         signal: signal ? AbortSignal.any([AbortSignal.timeout(this.timeoutMs), signal]) : AbortSignal.timeout(this.timeoutMs),
       });
       this.recordStatus(response.status, path);
@@ -674,6 +692,7 @@ export class D2LApiClient {
       const response = await fetch(url, {
         method: "GET",
         headers,
+        ...viaBrightspacePool(),
         signal: signal ? AbortSignal.any([idle.signal, signal]) : idle.signal,
       });
       this.recordStatus(response.status, path);

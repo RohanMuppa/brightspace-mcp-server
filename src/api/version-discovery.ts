@@ -7,6 +7,7 @@
 import type { ApiVersions } from "./types.js";
 import { NetworkError } from "./errors.js";
 import { log } from "../utils/logger.js";
+import { viaBrightspacePool } from "./http-agent.js";
 
 interface D2LVersionEntry {
   ProductCode: string;
@@ -32,6 +33,7 @@ export async function discoverVersions(
 
     const response = await fetch(url, {
       signal: AbortSignal.timeout(timeoutMs),
+      ...viaBrightspacePool(),
       headers: {
         // Browser-like User-Agent for version discovery
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",

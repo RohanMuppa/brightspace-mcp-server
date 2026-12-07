@@ -206,4 +206,43 @@ describe("lazy initialization", () => {
     // The sign-in failed before the request went out, so only discovery ran.
     expect(fetched).toEqual([VERSIONS_URL]);
   });
+  describe("warmUp", () => {
+    it("discovers versions without reading a token, and the first request reuses them", async () => {
+      routeFetch();
+      const getToken = vi.fn(async () => token());
+      const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: { getToken } as unknown as TokenManager });
+
+      client.warmUp();
+      await client.get(client.lp("/users/whoami"));
+
+      expect(getToken).toHaveBeenCalledTimes(1);
+      expect(fetched).toEqual([VERSIONS_URL, `${BASE_URL}/d2l/api/lp/1.56/users/whoami`]);
+    });
+
+    it("never signs in", async () => {
+      routeFetch();
+      const onAuthExpired = vi.fn(async () => true);
+      const getToken = vi.fn(async () => null);
+      const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: { getToken } as unknown as TokenManager, onAuthExpired });
+
+      client.warmUp();
+      await vi.waitFor(() => expect(client.apiVersions).toEqual({ lp: "1.56", le: "1.91" }));
+
+      expect(getToken).not.toHaveBeenCalled();
+      expect(onAuthExpired).not.toHaveBeenCalled();
+    });
+
+    it("swallows a failed discovery, and the next request discovers again and answers", async () => {
+      mockFetch.mockRejectedValueOnce(new Error("offline"));
+      const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: tokenManagerReturning(token()) });
+
+      expect(() => client.warmUp()).not.toThrow();
+      await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      routeFetch();
+      await expect(client.get(client.lp("/users/whoami"))).resolves.toEqual({ ok: true });
+      expect(fetched[0]).toBe(VERSIONS_URL);
+    });
+  });
 });
