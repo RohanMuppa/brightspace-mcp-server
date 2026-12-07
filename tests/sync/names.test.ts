@@ -88,6 +88,12 @@ describe("fileNameFromTopic", () => {
     expect(fileNameFromTopic("/content/enforced/1-x/Lecture 1.pdf?ou=1", "Title", "x")).toBe("Lecture 1.pdf");
   });
 
+  it("keeps a '#' in the upload's name, with its extension (#522)", () => {
+    expect(fileNameFromTopic("/content/enforced/1-x/Workshop #1_and_info_session.pdf", "T", "x")).toBe("Workshop #1_and_info_session.pdf");
+    expect(fileNameFromTopic("/content/enforced/1-x/#Example_2.pdf?ou=1", "T", "x")).toBe("#Example_2.pdf");
+    expect(fileNameFromTopic("/content/enforced/1-x/%236_Lab_DONE.pdf", "T", "x")).toBe("#6_Lab_DONE.pdf");
+  });
+
   it("decodes a percent-encoded name", () => {
     expect(fileNameFromTopic("/content/enforced/1-x/Lecture%201%20%28draft%29.pdf", "T", "x")).toBe("Lecture 1 (draft).pdf");
   });

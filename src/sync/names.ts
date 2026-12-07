@@ -94,9 +94,13 @@ export function sanitizeComponent(raw: string, fallback: string, maxChars: numbe
   return name === "" || name === "." || name === ".." ? fallback : name;
 }
 
-/** Base name of a Url's path: no query, no fragment, no directories. */
+/**
+ * Base name of a Url's path: no query, no directories. A "#" stays: topic Urls
+ * are paths that keep the upload's name unencoded, so "#" is part of the name.
+ * **Why:** #522, "Workshop #1_and_info_session.pdf" was saved as "Workshop".
+ */
 function urlBasename(url: string): string {
-  const pathOnly = url.split(/[?#]/)[0];
+  const pathOnly = url.split("?")[0];
   return pathOnly.split(/[/\\]/).pop() ?? "";
 }
 
