@@ -134,16 +134,12 @@ export async function fetchCourseCalendarEvents(
   from: number,
   to: number
 ): Promise<CalendarEvent[]> {
-  const raw = await fetchCourseRawEvents(apiClient, course, calendarWindowQuery(from, to));
-  return eventsInWindow(raw, baseUrl, course, from, to);
-}
-
-function fetchCourseRawEvents(apiClient: D2LApiClient, course: CourseRef, query: string): Promise<EventDataInfo[]> {
-  return fetchAllObjects<EventDataInfo>(
+  const raw = await fetchAllObjects<EventDataInfo>(
     apiClient,
-    apiClient.le(course.id, `/calendar/events/myEvents/?${query}`),
+    apiClient.le(course.id, `/calendar/events/myEvents/?${calendarWindowQuery(from, to)}`),
     { ttl: DEFAULT_CACHE_TTLS.calendar }
   );
+  return eventsInWindow(raw, baseUrl, course, from, to);
 }
 
 /** The request window for [from, to], widened as `fetchCourseCalendarEvents` explains. */
@@ -180,24 +176,11 @@ const COURSES_PER_CALENDAR_REQUEST = 25;
  * **Why:** every request waits its turn at the API client's rate limiter, and
  * 13 calendar requests were about 1.6 s of a 7.8 s `get_upcoming_due_dates`.
  *
- * Nothing is guessed when that request fails or has an event without an
- * `OrgUnitId` to file it under: each course in the batch is then read on its
- * own route, so its answer, and its failure, are what the per-course read
- * gives. Each promise settles for its own course.
- *
- * An answer with no events at all is what a tenant that ignored `orgUnitIdsCSV`
- * would give, so it is checked against one course's own route, the first of the
- * batch. If that course has no events either, the batch's "none" stands: the
- * common "nothing on the calendar this week" costs 2 requests, not one per
- * course. If it has events, the batch contradicted it, so the rest are read on
- * their own routes (the first course keeps the answer it just got).
- *
- * **Why:** the first version read every course after an empty batch, which made
- * 13 empty courses 14 requests and 30 courses 32, slower than reading each
- * course alone (interrogate review of #524, 2026-12-07). The check does not
- * catch a course other than the first that has events while the first and the
- * batch both say none; that takes a tenant that ignores the filter and also
- * has an empty first course.
+ * Nothing is guessed when that request fails, answers with no events at all
+ * (a tenant that ignored `orgUnitIdsCSV` looks just like that), or has an
+ * event without an `OrgUnitId` to file it under: each course in the batch is
+ * then read on its own route, so its answer, and its failure, are what the
+ * per-course read gives. Each promise settles for its own course.
  */
 export function fetchCalendarEventsByCourse(
   apiClient: D2LApiClient,
@@ -213,47 +196,40 @@ export function fetchCalendarEventsByCourse(
   }
 
   const query = calendarWindowQuery(from, to);
-  const readOwn = (course: CourseRef) => fetchCourseRawEvents(apiClient, course, query);
-
   for (let i = 0; i < courses.length; i += COURSES_PER_CALENDAR_REQUEST) {
     const batch = courses.slice(i, i + COURSES_PER_CALENDAR_REQUEST);
     const asked = new Set(batch.map((course) => course.id));
-    const rawEventsOf: Promise<(course: CourseRef) => Promise<EventDataInfo[]>> = fetchAllObjects<EventDataInfo>(
+    const grouped: Promise<Map<number, EventDataInfo[]> | null> = fetchAllObjects<EventDataInfo>(
       apiClient,
       apiClient.leGlobal(`/calendar/events/myEvents/?orgUnitIdsCSV=${[...asked].join(",")}&${query}`),
       { ttl: DEFAULT_CACHE_TTLS.calendar }
     ).then(
-      async (raw) => {
-        if (raw.length === 0) {
-          const probe = readOwn(batch[0]);
-          probe.catch(() => undefined);
-          const probed = await probe.then((events) => events, () => undefined);
-          if (probed?.length === 0) return () => Promise.resolve([]);
-          log("DEBUG", "calendar: an empty all-courses answer was not confirmed, so each course is read on its own");
-          return (course) => (course.id === batch[0].id ? probe : readOwn(course));
-        }
+      (raw) => {
+        if (raw.length === 0) return null;
         const filed = new Map<number, EventDataInfo[]>();
         for (const event of raw) {
           const orgUnitId = event.OrgUnitId;
-          if (typeof orgUnitId !== "number") return readOwn;
+          if (typeof orgUnitId !== "number") return null;
           // An event of a course nobody asked about is not this batch's to report.
           if (!asked.has(orgUnitId)) continue;
           const list = filed.get(orgUnitId);
           if (list) list.push(event);
           else filed.set(orgUnitId, [event]);
         }
-        return (course) => Promise.resolve(filed.get(course.id) ?? []);
+        return filed;
       },
       (error) => {
         log("DEBUG", "calendar: the all-courses feed failed, so each course is read on its own", error);
-        return readOwn;
+        return null;
       }
     );
 
     for (const course of batch) {
-      const own = rawEventsOf
-        .then((rawEvents) => rawEvents(course))
-        .then((raw) => eventsInWindow(raw, baseUrl, course, from, to));
+      const own = grouped.then((filed) =>
+        filed
+          ? eventsInWindow(filed.get(course.id) ?? [], baseUrl, course, from, to)
+          : fetchCourseCalendarEvents(apiClient, baseUrl, course, from, to)
+      );
       // The caller attaches its own handler; this only stops a course nobody
       // reads from surfacing as an unhandled rejection.
       own.catch(() => undefined);
