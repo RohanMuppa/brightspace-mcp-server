@@ -17,7 +17,7 @@ import { assignmentLinkResolver } from "./assignment-links.js";
 import { dueIn } from "../utils/due-in.js";
 import type { AppConfig } from "../types/index.js";
 import { resolveCoursesWithHidden, type CourseRef } from "./resolve-courses.js";
-import { fetchCourseCalendarEvents, eventEndsAt, type CalendarEvent } from "./calendar-events.js";
+import { fetchCalendarEventsByCourse, eventEndsAt, type CalendarEvent } from "./calendar-events.js";
 
 interface DropboxFolder {
   GroupTypeId?: number | null;
@@ -111,28 +111,40 @@ async function fetchDiscussionDueTopics(
     { ttl: DEFAULT_CACHE_TTLS.assignments }
   );
 
+  // Every forum's topics are asked at once: they are independent, and one
+  // after another they were the longest chain in a course's fetch.
+  const answers = await Promise.all(
+    unwrapList<DiscussionForum>(forums)
+      .filter((forum) => forum.IsHidden !== true)
+      .map(async (forum) => {
+        try {
+          const forumTopics = await apiClient.get<
+            { Objects: DiscussionTopic[] } | DiscussionTopic[]
+          >(
+            apiClient.le(courseId, `/discussions/forums/${forum.ForumId}/topics/`),
+            { ttl: DEFAULT_CACHE_TTLS.assignments }
+          );
+          return { forum, topics: unwrapList<DiscussionTopic>(forumTopics) };
+        } catch (error) {
+          return { forum, error };
+        }
+      })
+  );
+
   const topics: DiscussionTopic[] = [];
   let incomplete = false;
-  for (const forum of unwrapList<DiscussionForum>(forums)) {
-    if (forum.IsHidden === true) continue;
-
-    try {
-      const forumTopics = await apiClient.get<
-        { Objects: DiscussionTopic[] } | DiscussionTopic[]
-      >(
-        apiClient.le(courseId, `/discussions/forums/${forum.ForumId}/topics/`),
-        { ttl: DEFAULT_CACHE_TTLS.assignments }
-      );
-      topics.push(...unwrapList<DiscussionTopic>(forumTopics));
-    } catch (error) {
-      if (isAuthUnavailable(error)) throw error;
-      if (isReportableFailure(error)) incomplete = true;
+  for (const answer of answers) {
+    if ("error" in answer) {
+      if (isAuthUnavailable(answer.error)) throw answer.error;
+      if (isReportableFailure(answer.error)) incomplete = true;
       log(
         "DEBUG",
-        `get_upcoming_due_dates: failed to fetch topics for forum ${forum.ForumId} in course ${courseId}`,
-        error
+        `get_upcoming_due_dates: failed to fetch topics for forum ${answer.forum.ForumId} in course ${courseId}`,
+        answer.error
       );
+      continue;
     }
+    topics.push(...answer.topics);
   }
 
   return { topics, incomplete };
@@ -177,7 +189,8 @@ async function fetchCourseDueItems(
   baseUrl: string,
   course: CourseRef,
   from: number,
-  to: number
+  to: number,
+  calendar: Promise<CalendarEvent[]>
 ): Promise<CourseDueItems> {
   const [dropboxResult, quizResult, discussionResult, calendarResult] = await Promise.allSettled([
     apiClient.get<{ Objects: DropboxFolder[] } | DropboxFolder[]>(
@@ -189,7 +202,7 @@ async function fetchCourseDueItems(
       ttl: DEFAULT_CACHE_TTLS.assignments,
     }),
     fetchDiscussionDueTopics(apiClient, course.id),
-    fetchCourseCalendarEvents(apiClient, baseUrl, course, from, to),
+    calendar,
   ]);
 
   // Each route may fail on its own without costing the others, but a failed
@@ -203,6 +216,7 @@ async function fetchCourseDueItems(
   const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, course.id);
 
   if (dropboxResult.status === "fulfilled") {
+    const dated: Array<{ folder: DropboxFolder; dueDate: string; endDate: string | null }> = [];
     for (const folder of unwrapList<DropboxFolder>(dropboxResult.value)) {
       if (folder.IsHidden === true) continue;
       // An instructor who sets only an availability end date still has a
@@ -218,8 +232,13 @@ async function fetchCourseDueItems(
       // window filter would drop anyway (issue #230).
       const due = new Date(dueDate).getTime();
       if (!Number.isFinite(due) || due < from || due > to) continue;
-      const link = await assignmentLink(folder);
+      dated.push({ folder, dueDate, endDate });
+    }
 
+    // Links are resolved together; the resolver asks for each group category once.
+    const links = await Promise.all(dated.map(({ folder }) => assignmentLink(folder)));
+    dated.forEach(({ folder, dueDate, endDate }, i) => {
+      const link = links[i];
       items.push({
         type: "assignment",
         id: folder.Id,
@@ -233,7 +252,7 @@ async function fetchCourseDueItems(
         ...link,
         url: link.url!,
       });
-    }
+    });
   } else {
     // 403 for past courses and similar: log and keep the other courses.
     if (isReportableFailure(dropboxResult.reason)) unavailable.push("assignments");
@@ -331,9 +350,15 @@ export function registerGetUpcomingDueDates(
         const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config, courseId);
         log("DEBUG", `get_upcoming_due_dates: querying ${courses.length} course(s), window=${daysAhead} days`);
 
+        // One calendar request covers many courses; each course still gets
+        // its own answer, or its own failure, to report.
+        const calendars = fetchCalendarEventsByCourse(apiClient, config.baseUrl, courses, now, windowEnd);
+
         // Fetch every course in parallel; the API client rate limits itself
         const results = await Promise.allSettled(
-          courses.map((course) => fetchCourseDueItems(apiClient, config.baseUrl, course, now, windowEnd))
+          courses.map((course) =>
+            fetchCourseDueItems(apiClient, config.baseUrl, course, now, windowEnd, calendars.get(course.id)!)
+          )
         );
 
         // A pending sign-in only means that course's routes never answered —

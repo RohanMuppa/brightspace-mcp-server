@@ -8,11 +8,14 @@ import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllObjects } from "../api/paginate.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
 import { calendarUrl } from "../utils/deep-links.js";
+import { log } from "../utils/logger.js";
 import type { CourseRef } from "./resolve-courses.js";
 
 /** Calendar.EventDataInfo, trimmed to the fields read here. */
 interface EventDataInfo {
   CalendarEventId: number;
+  /** The course the event belongs to; the all-courses feed files events by it. */
+  OrgUnitId?: number | null;
   Title: string;
   // Documented as a string; tolerate the rich-text shape other LE areas use.
   Description?: string | { Text?: string; Html?: string } | null;
@@ -131,18 +134,23 @@ export async function fetchCourseCalendarEvents(
   from: number,
   to: number
 ): Promise<CalendarEvent[]> {
-  const requestFrom = new Date(Math.floor((from - DAY_MS) / HOUR_MS) * HOUR_MS).toISOString();
-  const requestTo = new Date(Math.ceil(to / HOUR_MS) * HOUR_MS).toISOString();
-
   const raw = await fetchAllObjects<EventDataInfo>(
     apiClient,
-    apiClient.le(
-      course.id,
-      `/calendar/events/myEvents/?startDateTime=${encodeURIComponent(requestFrom)}&endDateTime=${encodeURIComponent(requestTo)}`
-    ),
+    apiClient.le(course.id, `/calendar/events/myEvents/?${calendarWindowQuery(from, to)}`),
     { ttl: DEFAULT_CACHE_TTLS.calendar }
   );
+  return eventsInWindow(raw, baseUrl, course, from, to);
+}
 
+/** The request window for [from, to], widened as `fetchCourseCalendarEvents` explains. */
+function calendarWindowQuery(from: number, to: number): string {
+  const requestFrom = new Date(Math.floor((from - DAY_MS) / HOUR_MS) * HOUR_MS).toISOString();
+  const requestTo = new Date(Math.ceil(to / HOUR_MS) * HOUR_MS).toISOString();
+  return `startDateTime=${encodeURIComponent(requestFrom)}&endDateTime=${encodeURIComponent(requestTo)}`;
+}
+
+/** The raw events of one course that fall inside [from, to], as CalendarEvents. */
+function eventsInWindow(raw: EventDataInfo[], baseUrl: string, course: CourseRef, from: number, to: number): CalendarEvent[] {
   return raw
     .map((event) => toCalendarEvent(event, baseUrl, course))
     .filter((event): event is CalendarEvent => {
@@ -150,4 +158,83 @@ export async function fetchCourseCalendarEvents(
       const start = new Date(event.start).getTime();
       return Number.isFinite(start) && eventEndsAt(event) >= from && start <= to;
     });
+}
+
+/** Courses per all-courses request, so the URL stays short however many a student has. */
+const COURSES_PER_CALENDAR_REQUEST = 25;
+
+/**
+ * Each course's calendar events, as `fetchCourseCalendarEvents` reads them, but
+ * with one request per 25 courses instead of one per course.
+ *
+ * Brightspace's all-courses feed takes `orgUnitIdsCSV` and tags every event
+ * with its `OrgUnitId`. On a 13-course Purdue account it returned exactly the
+ * events the per-course feeds did, over a 14 and a 120 day window (2026-12-07).
+ * A course with no events is absent from it, which means "none" only because
+ * the request as a whole succeeded and carried events for someone.
+ *
+ * **Why:** every request waits its turn at the API client's rate limiter, and
+ * 13 calendar requests were about 1.6 s of a 7.8 s `get_upcoming_due_dates`.
+ *
+ * Nothing is guessed when that request fails, answers with no events at all
+ * (a tenant that ignored `orgUnitIdsCSV` looks just like that), or has an
+ * event without an `OrgUnitId` to file it under: each course in the batch is
+ * then read on its own route, so its answer, and its failure, are what the
+ * per-course read gives. Each promise settles for its own course.
+ */
+export function fetchCalendarEventsByCourse(
+  apiClient: D2LApiClient,
+  baseUrl: string,
+  courses: CourseRef[],
+  from: number,
+  to: number
+): Map<number, Promise<CalendarEvent[]>> {
+  const byCourse = new Map<number, Promise<CalendarEvent[]>>();
+  if (courses.length === 1) {
+    byCourse.set(courses[0].id, fetchCourseCalendarEvents(apiClient, baseUrl, courses[0], from, to));
+    return byCourse;
+  }
+
+  const query = calendarWindowQuery(from, to);
+  for (let i = 0; i < courses.length; i += COURSES_PER_CALENDAR_REQUEST) {
+    const batch = courses.slice(i, i + COURSES_PER_CALENDAR_REQUEST);
+    const asked = new Set(batch.map((course) => course.id));
+    const grouped: Promise<Map<number, EventDataInfo[]> | null> = fetchAllObjects<EventDataInfo>(
+      apiClient,
+      apiClient.leGlobal(`/calendar/events/myEvents/?orgUnitIdsCSV=${[...asked].join(",")}&${query}`),
+      { ttl: DEFAULT_CACHE_TTLS.calendar }
+    ).then(
+      (raw) => {
+        if (raw.length === 0) return null;
+        const filed = new Map<number, EventDataInfo[]>();
+        for (const event of raw) {
+          const orgUnitId = event.OrgUnitId;
+          if (typeof orgUnitId !== "number") return null;
+          // An event of a course nobody asked about is not this batch's to report.
+          if (!asked.has(orgUnitId)) continue;
+          const list = filed.get(orgUnitId);
+          if (list) list.push(event);
+          else filed.set(orgUnitId, [event]);
+        }
+        return filed;
+      },
+      (error) => {
+        log("DEBUG", "calendar: the all-courses feed failed, so each course is read on its own", error);
+        return null;
+      }
+    );
+
+    for (const course of batch) {
+      const own = grouped.then((filed) =>
+        filed
+          ? eventsInWindow(filed.get(course.id) ?? [], baseUrl, course, from, to)
+          : fetchCourseCalendarEvents(apiClient, baseUrl, course, from, to)
+      );
+      // The caller attaches its own handler; this only stops a course nobody
+      // reads from surfacing as an unhandled rejection.
+      own.catch(() => undefined);
+      byCourse.set(course.id, own);
+    }
+  }
+  return byCourse;
 }
