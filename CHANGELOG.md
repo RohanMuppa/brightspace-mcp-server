@@ -6,6 +6,16 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 6.0.0 (2026-12-07)
+
+6.0.0 has no breaking changes to tools, settings or files: every tool name, argument and answer is the same, and nothing was removed or renamed. It is numbered 6 at the maintainer's request. It also carries 5.14.0 to 5.14.2 below, which were never published to npm: the latest version before this one on npm is 5.13.1.
+
+- perf: tools answer much faster. Measured on a real 13-course Purdue account, median of 5 runs, the first question after the server starts: `get_upcoming_due_dates` 7.8 s to 1.1 s, `get_assignments` 17.8 s to 2.2 s, `get_course_content` 2.8 s to 0.7 s, `get_my_grades` 1.1 s to 0.7 s. Later questions in the same chat are faster still: `get_my_grades` 1.7 s to 0.25 s, `get_course_content` 3.7 s to 0.5 s, and `get_announcements` 1.6 s to 0.3 s. `get_my_courses` was already fast (0.26 s to 0.21 s). The first `get_announcements` of a fresh start is about 0.1 s slower (0.42 s to 0.52 s), because it now reads at most 8 courses at a time.
+- perf: the server sends up to 8 requests to Brightspace at once, instead of pacing them at 8 a second after a burst of 20. A 429 from Brightspace still pauses every request that has not started. The server keeps a connection to Brightspace open for 2 minutes between questions, and looks up Brightspace's API versions as soon as it starts, so the first question does not wait for either.
+- perf: `get_upcoming_due_dates` and `get_calendar_events` read the calendar for many courses in one request, `get_my_grades` skips the quiz list of a course with no grades, and `get_assignments` and `get_course_content` read a course's parts at the same time instead of one after another. The answers are the same.
+- fix: set up Brightspace in Codex's `config.toml` even when the `codex` command is not on `PATH` (for example, Codex Desktop).
+- New dependency: `undici`, pinned to an exact version, for the connection that stays open.
+
 ## 5.14.2 (2026-12-07)
 
 - fix: downloading a whole course saved a file whose name has a `#` (`Workshop #1_notes.pdf`) under the part before the `#` (`Workshop`), without its extension. It now keeps the full name. A file already saved under a cut name keeps that name; delete it and download the course again to get the full name.
