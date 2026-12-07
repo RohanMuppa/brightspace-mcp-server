@@ -45,6 +45,16 @@ const enrollment = (id: number, name: string, code: string) => ({
   },
 });
 
+const finalExam = {
+  CalendarEventId: 51,
+  Title: "Final Exam",
+  Description: null,
+  StartDateTime: "2026-12-10T15:00:00.000Z",
+  EndDateTime: "2026-12-10T17:00:00.000Z",
+  LocationName: "Room 101",
+  AssociatedEntity: null,
+};
+
 /** The Brightspace API, answering from fixed data. Unknown routes are an empty list. */
 const fakeApi = {
   lp: (path: string) => `/lp${path}`,
@@ -85,20 +95,12 @@ const fakeApi = {
       return [{ TopicId: 41, Name: "Week 13 Reflection", DueDate: "2026-12-03T05:00:00.000Z", IsHidden: false }];
     }
     if (path.startsWith("/le/1002/calendar/events/myEvents/")) {
-      return {
-        Objects: [
-          {
-            CalendarEventId: 51,
-            Title: "Final Exam",
-            Description: null,
-            StartDateTime: "2026-12-10T15:00:00.000Z",
-            EndDateTime: "2026-12-10T17:00:00.000Z",
-            LocationName: "Room 101",
-            AssociatedEntity: null,
-          },
-        ],
-        Next: null,
-      };
+      return { Objects: [finalExam], Next: null };
+    }
+    // The all-courses feed: the events of the courses named in orgUnitIdsCSV, each tagged with its course.
+    if (path.startsWith("/le/calendar/events/myEvents/")) {
+      const asked = new URLSearchParams(path.split("?")[1]).get("orgUnitIdsCSV")?.split(",") ?? [];
+      return { Objects: asked.includes("1002") ? [{ ...finalExam, OrgUnitId: 1002 }] : [], Next: null };
     }
     return { Objects: [], Items: [], Next: null };
   },
