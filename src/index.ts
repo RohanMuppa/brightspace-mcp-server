@@ -127,7 +127,11 @@ if (subcommand === 'setup') {
       // process's log and to none of them; see createRuntime. Each call's MFA
       // challenge still reaches the client that made the call.
       const runtime = createRuntime(config, PKG_VERSION);
-      // Public request, no sign-in: the first tool call finds versions and a warm connection waiting.
+      // This process stays up between calls, so it keeps its connections warm.
+      // A command that exits when its work is done leaves the pool off.
+      const { enableBrightspacePool } = await import("./api/http-agent.js");
+      enableBrightspacePool();
+      // Public request, no sign-in: the first tool call finds versions and warm connections waiting.
       runtime.apiClient.warmUp();
       // The skills are read once here and served to 2026-07-28 clients.
       const { loadBundledSkills } = await import("./skills.js");
