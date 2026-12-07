@@ -12,8 +12,8 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 # The dist-tag a stable version is published under before `latest` moves to it.
-# It is never removed (the NPM_TOKEN secret may not delete a dist-tag), so it
-# always sits on the newest stable version and says nothing about a release.
+# It is never removed, so it always sits on the newest stable version and says
+# nothing about a release.
 STAGED_TAG=staged
 VERIFY_ATTEMPTS=${NPM_VERIFY_ATTEMPTS:-15}
 VERIFY_INTERVAL=${NPM_VERIFY_INTERVAL:-20}
@@ -93,7 +93,7 @@ promote() {
     echo "\`latest\` already points at $CURRENT"
   elif is_newer "$CURRENT" "$latest"; then
     if ! npm dist-tag add "$NAME@$CURRENT" latest; then
-      echo "::error::npm refused to move \`latest\` to $NAME@$CURRENT (the NPM_TOKEN secret may not be allowed to change dist-tags). State of npm: $CURRENT is published and its tarball downloads, but it is not promoted; \`latest\` is still $latest, and people running $NAME@latest are unaffected. Run the next command as a maintainer, then re-run this job to finish the release: $PROMOTE_BY_HAND"
+      echo "::error::npm refused to move \`latest\` to $NAME@$CURRENT (the trusted publisher for this workflow on npmjs.com may not have \"Allow npm dist-tag\" ticked, or npm is older than 11.21.0). State of npm: $CURRENT is published and its tarball downloads, but it is not promoted; \`latest\` is still $latest, and people running $NAME@latest are unaffected. Run the next command as a maintainer, then re-run this job to finish the release: $PROMOTE_BY_HAND"
       exit 1
     fi
   else

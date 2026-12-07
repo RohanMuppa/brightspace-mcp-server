@@ -26,6 +26,38 @@ A PR needs the bump when it changes what ships in the npm package: anything unde
 - A prerelease (a version containing `-`) is published with `--tag next` and stops there.
 - Once npm is done, the `github-release` job tags that run's commit `v<version>` and creates the GitHub release with generated notes, and the `registry` job publishes `server.json` to the MCP Registry. Both run only when the `publish` job's `published` output is `true`.
 
+## How the publish job signs in to npm
+
+There is no npm token in this repository.
+
+- The `publish` job proves who it is with GitHub's OIDC token (`permissions: id-token: write`). npm accepts it because the package has a trusted publisher, and signs the provenance statement from the same token.
+- The job installs the exact npm in `publish.yml` (`npm install -g npm@<version>`, never a range), because Node 22 ships npm 10.
+- Trusted publishing needs npm 11.5.1 or newer. Moving a dist-tag with it needs 11.21.0 or newer.
+- [npm's trusted publishing docs](https://docs.npmjs.com/trusted-publishers) list the requirements.
+
+The trusted publisher is a setting on npmjs.com that only an owner of the package can change. Package `brightspace-mcp-server` > Settings > Trusted Publisher > GitHub Actions:
+
+| Field | Value |
+|---|---|
+| Organization or user | `RohanMuppa` |
+| Repository | `brightspace-mcp-server` |
+| Workflow filename | `publish.yml` |
+| Environment name | empty (the workflow uses no GitHub environment) |
+| Allowed actions | tick both `npm publish` and `npm dist-tag` |
+
+- All fields are case-sensitive, and npm does not check them when you save. A wrong value shows up only in the next publish, as `404 Not Found - PUT` or "requires you to be logged in" before anything reaches npm.
+- A new trusted publisher expires unless it completes a successful publish within 2 days, and it cannot be edited: delete it and make a new one.
+- Renaming `publish.yml`, moving the repository, or running the publish from another workflow breaks the match. Change the setting in the same step.
+- Without `npm dist-tag` ticked, the publish succeeds under `staged` and the move to `latest` is refused. That is the stuck release below.
+- `registry-url` is left out of `actions/setup-node` on purpose: it writes a placeholder token into `.npmrc`, and a token is the thing this job no longer uses.
+
+**Why:** the `NPM_TOKEN` secret was set on 2026-09-04, and npm write tokens last at most 90 days. It expired on 2026-12-03.
+
+- Every publish run after that failed with `404 Not Found - PUT` right after the provenance statement was signed (run 47931146175). 5.14.0 to 5.14.2 never reached npm.
+- npm is also retiring tokens that bypass two-factor authentication, so a new token would have expired again. Trusted publishing has nothing to expire.
+- Both "Allowed actions" are needed. `npm publish` publishes the version under `staged`, and `npm dist-tag` moves `latest` once the tarball downloads. npm lets a trusted publisher manage dist-tags only when that box is ticked, separately from publishing.
+- Checked 2026-12-07 against npm's docs and the source of npm 11.21.3: OIDC covers `npm publish`, `npm stage publish` and `npm dist-tag`, so the staging below stays. The first real run on this setup is the proof.
+
 To confirm a release:
 - `npm view brightspace-mcp-server dist-tags` shows `latest` on the new version. `staged` shows it too.
 - The tarball downloads: `curl -sSL -o /dev/null -w '%{http_code}\n' "$(npm view brightspace-mcp-server@<version> dist.tarball)"` prints `200`.
@@ -63,11 +95,11 @@ To confirm a release:
 
 `tests/release/publish-workflow.test.ts` runs the script against a fake registry for each row above and each failure below.
 
-**Why:** the first real run of this flow, 5.2.20 on 2026-11-19, showed what the `NPM_TOKEN` secret may do.
+**Why:** the first real run of this flow, 5.2.20 on 2026-11-19, ran with the old `NPM_TOKEN` secret.
 
 - Publishing as `staged` and `npm dist-tag add ... latest` both worked, and `latest` never pointed at a tarball that could not be downloaded.
 - `npm dist-tag rm brightspace-mcp-server staged` was refused with a 403.
-- The script used to remove `staged` and read "`staged` still on the version" as "release not finished". With the removal refused, that was true after every release. So it no longer removes the tag, and reads the release tag instead.
+- The script used to remove `staged` and read "`staged` still on the version" as "release not finished". With the removal refused, that was true after every release. So it no longer removes the tag, and reads the release tag instead. That stays true under trusted publishing: nothing depends on removing a tag.
 
 **Why:** two PRs merged back to back on 2026-11-09 (#413 and #422) ran their publish jobs at the same time. The run for the older commit finished last and left npm's `latest` one version behind what had been published. Serialized publishing and the newer-only rule came from that (#425).
 
@@ -86,7 +118,7 @@ A stuck release is a failed `publish` job, with `npm view brightspace-mcp-server
 | The error says | What happened | What to do |
 |---|---|---|
 | npm never served the tarball | 15 minutes passed without a 200 | Re-run the failed job. It skips the publish, waits again and promotes. |
-| npm refused to move `latest` | `npm dist-tag add` failed. The `NPM_TOKEN` secret could do this on 5.2.20, so check whether the token was replaced or narrowed | Run `npm dist-tag add brightspace-mcp-server@<version> latest` as a maintainer, then re-run the failed job. |
+| npm refused to move `latest` | `npm dist-tag add` failed. Check that the trusted publisher has `npm dist-tag` ticked and that the job's npm is 11.21.0 or newer | Tick `npm dist-tag` on the trusted publisher and re-run the failed job, or run `npm dist-tag add brightspace-mcp-server@<version> latest` as a maintainer and then re-run it. |
 | could not ask the repository whether the tag exists | `git ls-remote` failed, before anything was changed | Re-run the failed job. |
 | npm accepted the move but still reports the old `latest` | npm did not show the new tag within 5 minutes | Check `npm view brightspace-mcp-server dist-tags`, promote by hand if `latest` is still old, then re-run the failed job. |
 

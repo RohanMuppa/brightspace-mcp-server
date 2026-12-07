@@ -26,10 +26,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # No `registry-url`: it makes setup-node write a placeholder token into
+      # `.npmrc`, which npm would send with every request. Trusted publishing
+      # needs no token, and npm's default registry is the one we publish to.
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      # Trusted publishing needs npm 11.5.1 or newer, and moving a dist-tag with
+      # it needs 11.21.0 or newer. Node 22 ships npm 10. Pinned exactly.
+      - name: Install the pinned npm
+        run: |
+          npm install -g npm@11.21.3
+          npm --version
 
       - run: npm ci --ignore-scripts
 
@@ -40,12 +50,13 @@ jobs:
       # version minutes before the tarball can be downloaded, and in that window
       # `npx brightspace-mcp-server@latest` could not start. `published` is true
       # only once the release is finished on npm, so the jobs below never run for
-      # a version users cannot download. docs/internals/releasing.md has the rules.
+      # a version users cannot download. npm authenticates through this job's
+      # OIDC token (`id-token: write`), not a secret: the trusted publisher on
+      # npmjs.com must name this repository and file, and allow `npm publish`
+      # and `npm dist-tag`. docs/internals/releasing.md has the rules.
       - name: Publish if version changed
         id: publish
         run: bash .github/scripts/npm-release.sh
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   # Tags the commit npm just published and creates its GitHub release, so the
   # repo's releases and "Latest" follow npm instead of being made by hand.
