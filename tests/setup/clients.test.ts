@@ -209,4 +209,91 @@ describe("registerAll", () => {
     expect(result).toMatchObject({ id: "claude-code", outcome: "failed" });
     expect(calls.some((c) => c.join(" ").startsWith("claude mcp add --scope user brightspace"))).toBe(true);
   });
+
+  it("registers Codex in config.toml when the CLI is unavailable and ~/.codex exists", () => {
+    const codexDir = path.join(home, ".codex");
+    const configToml = path.join(codexDir, "config.toml");
+    fs.mkdirSync(codexDir, { recursive: true });
+    fs.writeFileSync(configToml, "# user comment\n[mcp_servers.other]\ncommand = \"npx\"\nargs = [\"-y\", \"other\"]\n", { mode: 0o600 });
+
+    const targets = detectMcpClients({ platform: "darwin", home, env: {}, runCommand: noCli, warn: silent })
+      .filter((t) => t.id === "codex");
+    expect(targets).toHaveLength(1);
+
+    expect(registerAll(targets, { replace: false })[0]).toMatchObject({ id: "codex", outcome: "added" });
+    const written = fs.readFileSync(configToml, "utf-8");
+    expect(written).toContain("# user comment");
+    expect(written).toContain("[mcp_servers.other]");
+    expect(written).toContain("[mcp_servers.brightspace]");
+    expect(written).toContain('command = "npx"');
+    expect(fs.statSync(configToml).mode & 0o777).toBe(0o600);
+
+    expect(registerAll(targets, { replace: false })[0]).toMatchObject({ id: "codex", outcome: "current" });
+  });
+
+  it("leaves a different Codex config.toml entry unless replace, and drops subtables on replace", () => {
+    const codexHome = path.join(home, "custom-codex");
+    const configToml = path.join(codexHome, "config.toml");
+    fs.mkdirSync(codexHome, { recursive: true });
+    fs.writeFileSync(
+      configToml,
+      [
+        "[mcp_servers.brightspace]",
+        'command = "node"',
+        'args = ["/old/build/index.js"]',
+        "",
+        "[mcp_servers.brightspace.env]",
+        'TOKEN = "keep-private"',
+        "",
+        "[projects.\"/tmp/app\"]",
+        'trust_level = "trusted"',
+        "",
+      ].join("\n"),
+    );
+
+    const targets = detectMcpClients({
+      platform: "darwin",
+      home,
+      env: { CODEX_HOME: codexHome },
+      runCommand: noCli,
+      warn: silent,
+    }).filter((t) => t.id === "codex");
+
+    expect(registerAll(targets, { replace: false })[0]).toMatchObject({
+      id: "codex",
+      outcome: "different_left",
+      current: "node [1 argument hidden]",
+    });
+
+    expect(registerAll(targets, { replace: true })[0]).toMatchObject({ id: "codex", outcome: "replaced" });
+    const updated = fs.readFileSync(configToml, "utf-8");
+    expect(updated).not.toContain("/old/build/index.js");
+    expect(updated).not.toContain("[mcp_servers.brightspace.env]");
+    expect(updated).toContain('[projects."/tmp/app"]');
+    expect(registerAll(targets, { replace: false })[0]).toMatchObject({ id: "codex", outcome: "current" });
+  });
+
+  it("preserves a shared-server Codex config.toml entry unless replace", () => {
+    const codexDir = path.join(home, ".codex");
+    const configToml = path.join(codexDir, "config.toml");
+    fs.mkdirSync(codexDir, { recursive: true });
+    const original = [
+      "[mcp_servers.brightspace]",
+      'type = "streamable_http"',
+      'url = "http://127.0.0.1:18765/mcp"',
+      'bearer_token_env_var = "D2L_HTTP_TOKEN"',
+      "",
+    ].join("\n");
+    fs.writeFileSync(configToml, original);
+
+    const targets = detectMcpClients({ platform: "darwin", home, env: {}, runCommand: noCli, warn: silent })
+      .filter((t) => t.id === "codex");
+
+    expect(registerAll(targets, { replace: false })[0]).toMatchObject({
+      id: "codex",
+      outcome: "shared_http",
+      url: "http://127.0.0.1:18765/mcp",
+    });
+    expect(fs.readFileSync(configToml, "utf-8")).toBe(original);
+  });
 });

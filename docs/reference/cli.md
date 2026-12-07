@@ -50,6 +50,8 @@ The step-by-step install an agent follows, including the `--prepare --json` resu
 
 For Antigravity, setup prefers the [current global config](https://antigravity.google/docs/mcp/) at `~/.gemini/config/mcp_config.json` when its directory exists and falls back to `~/.gemini/antigravity/mcp_config.json` for older installations.
 
+For Codex, setup uses the `codex` CLI when available and falls back to `config.toml` in `$CODEX_HOME` (or `~/.codex`) when the directory exists without the CLI on `PATH`.
+
 ## auth
 
 `src/auth-cli.ts`.
