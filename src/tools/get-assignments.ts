@@ -679,49 +679,17 @@ async function fetchCourseInventory(
   const assignments: any[] = [];
   const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, courseId);
 
-  // Fetch dropbox folders, quizzes, and the gradebook in parallel. The
-  // gradebook is fetched alongside them but read last: a heads-up row is a
-  // column that nothing the other two returned matched, so the comparison
-  // cannot be made until they have answered.
-  const [dropboxResult, quizResult, gradebookResult, contentResult] = await Promise.allSettled([
-    apiClient.get<{ Objects: DropboxFolder[] } | DropboxFolder[]>(
-      apiClient.le(courseId, "/dropbox/folders/"),
-      { ttl: DEFAULT_CACHE_TTLS.assignments }
-    ),
-    // Quizzes are paged; a course with many of them spills past page one.
-    fetchAllObjects<QuizReadData>(apiClient, apiClient.le(courseId, "/quizzes/"), {
-      ttl: DEFAULT_CACHE_TTLS.assignments,
-    }),
-    apiClient.get<GradeObject[]>(apiClient.le(courseId, "/grades/"), {
-      ttl: DEFAULT_CACHE_TTLS.assignments,
-    }),
-    fetchContentToc(apiClient, courseId),
-  ]);
-
-  // Each route may fail on its own without costing the others, but a failed
-  // sign-in means none of them answered: report that, not an empty course.
-  for (const result of [dropboxResult, quizResult, gradebookResult, contentResult]) {
-    if (result.status === "rejected" && isAuthUnavailable(result.reason)) throw result.reason;
-  }
-
-  // Ids of folders and quizzes the instructor hid or inactivated and that are
-  // therefore left out on purpose; their grade columns are not "uncovered".
-  const skippedIds = new Set<number>();
-
-  // Process Dropbox folders
-  if (dropboxResult.status === "fulfilled") {
+  // The folder list is read as soon as it arrives, one concurrent read per
+  // folder, and the assignments come back in the order D2L listed the folders.
+  const readFolders = async (dropboxRaw: { Objects: DropboxFolder[] } | DropboxFolder[]) => {
     // D2L dropbox endpoint may return paged { Objects: [...] } or flat array
-    const dropboxRaw = dropboxResult.value;
     const folders: DropboxFolder[] = Array.isArray(dropboxRaw) ? dropboxRaw : (dropboxRaw as any).Objects ?? [];
 
-    for (const folder of folders) {
-      // Skip hidden folders. Their ids are remembered: the instructor hid the
-      // work, so its grade column must not resurface as a gradebook row.
-      if (folder.IsHidden) {
-        skippedIds.add(folder.Id);
-        continue;
-      }
+    // Skip hidden folders. Their ids are remembered: the instructor hid the
+    // work, so its grade column must not resurface as a gradebook row.
+    const hiddenIds = folders.filter((folder) => folder.IsHidden).map((folder) => folder.Id);
 
+    const built = await Promise.all(folders.filter((folder) => !folder.IsHidden).map(async (folder) => {
       // Fetch submissions for this folder. Some tenants deny students access
       // to mysubmissions outright (403), in which case an empty list would be
       // indistinguishable from genuinely unsubmitted work — track whether the
@@ -843,8 +811,53 @@ async function fetchCourseInventory(
         ...(commentsRetrieved ? {} : { feedbackStatusNote: FEEDBACK_UNAVAILABLE_NOTE }),
       };
 
-      assignments.push(assignment);
-    }
+      return assignment;
+    }));
+    return { built, hiddenIds };
+  };
+
+  const dropboxRead = apiClient.get<{ Objects: DropboxFolder[] } | DropboxFolder[]>(
+    apiClient.le(courseId, "/dropbox/folders/"),
+    { ttl: DEFAULT_CACHE_TTLS.assignments }
+  );
+  // Each folder costs its own submission and feedback reads, so they start the
+  // moment the folder list arrives instead of waiting for the slowest of the
+  // other three routes (the table of contents, 300 ms on a real course). A
+  // failed folder list is reported through dropboxResult below, not here.
+  const folderWork = dropboxRead.then((raw) => readFolders(raw), () => null);
+  folderWork.catch(() => {});
+
+  // Fetch dropbox folders, quizzes, and the gradebook in parallel. The
+  // gradebook is fetched alongside them but read last: a heads-up row is a
+  // column that nothing the other two returned matched, so the comparison
+  // cannot be made until they have answered.
+  const [dropboxResult, quizResult, gradebookResult, contentResult] = await Promise.allSettled([
+    dropboxRead,
+    // Quizzes are paged; a course with many of them spills past page one.
+    fetchAllObjects<QuizReadData>(apiClient, apiClient.le(courseId, "/quizzes/"), {
+      ttl: DEFAULT_CACHE_TTLS.assignments,
+    }),
+    apiClient.get<GradeObject[]>(apiClient.le(courseId, "/grades/"), {
+      ttl: DEFAULT_CACHE_TTLS.assignments,
+    }),
+    fetchContentToc(apiClient, courseId),
+  ]);
+
+  // Each route may fail on its own without costing the others, but a failed
+  // sign-in means none of them answered: report that, not an empty course.
+  for (const result of [dropboxResult, quizResult, gradebookResult, contentResult]) {
+    if (result.status === "rejected" && isAuthUnavailable(result.reason)) throw result.reason;
+  }
+
+  // Ids of folders and quizzes the instructor hid or inactivated and that are
+  // therefore left out on purpose; their grade columns are not "uncovered".
+  const skippedIds = new Set<number>();
+
+  // Process Dropbox folders
+  if (dropboxResult.status === "fulfilled") {
+    const { built, hiddenIds } = (await folderWork)!;
+    for (const id of hiddenIds) skippedIds.add(id);
+    assignments.push(...built);
   } else {
     // Don't throw: the quizzes and gradebook may still have answered. The
     // failure is reported through assignmentListCoverage below.
