@@ -65,6 +65,11 @@ export function myGradeValuesPath(apiClient: Pick<D2LApiClient, "le">, courseId:
   return apiClient.le(courseId, "/grades/values/myGradeValues/");
 }
 
+/** A course's announcements. One path for get_announcements, search_course and the warm-up, for the same reason as the course list. */
+export function courseNewsPath(apiClient: Pick<D2LApiClient, "le">, courseId: number): string {
+  return apiClient.le(courseId, "/news/");
+}
+
 /**
  * The reads the runtime's warm-up makes ahead of the first call.
  *
@@ -75,7 +80,10 @@ export function myGradeValuesPath(apiClient: Pick<D2LApiClient, "le">, courseId:
  * Then, from that answer, each course's grade rows with the TTL get_my_grades
  * passes: one request per course, the slowest read that tool makes (about
  * twice a quiz list), so its first call finds them done. The quiz lists are
- * left to the call. Nothing is read for a course the filter hides.
+ * left to the call. After the grade reads come each course's announcements,
+ * with the TTL get_announcements passes, so its first all-courses call finds
+ * those done too. Both kinds share the client's cap on requests in flight.
+ * Nothing is read for a course the filter hides.
  */
 export function enrollmentsToPrefetch(
   apiClient: Pick<D2LApiClient, "lp" | "le">,
@@ -86,10 +94,17 @@ export function enrollmentsToPrefetch(
     ttl: DEFAULT_CACHE_TTLS.enrollments,
     then: (page) => {
       const items = (page as { Items?: EnrollmentItem[] | null } | null)?.Items ?? [];
-      return filterEnrollments(items, courseFilter).visible.map((course) => ({
-        path: myGradeValuesPath(apiClient, course.OrgUnit.Id),
-        ttl: DEFAULT_CACHE_TTLS.grades,
-      }));
+      const visible = filterEnrollments(items, courseFilter).visible;
+      return [
+        ...visible.map((course) => ({
+          path: myGradeValuesPath(apiClient, course.OrgUnit.Id),
+          ttl: DEFAULT_CACHE_TTLS.grades,
+        })),
+        ...visible.map((course) => ({
+          path: courseNewsPath(apiClient, course.OrgUnit.Id),
+          ttl: DEFAULT_CACHE_TTLS.announcements,
+        })),
+      ];
     },
   }];
 }
