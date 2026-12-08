@@ -10,6 +10,7 @@ import { NOW, SNAPSHOTS, answer, render, runtime, sessionDir, settle, sortedByNa
 /**
  * Freezes what an MCP client sees from this server: the initialize answer,
  * tools/list, prompts/list, prompts/get, and a handful of tools/call answers.
+ * It enforces rule:additive-only for tool names and response shapes.
  * It exists so the move to the v2 MCP SDK (#498) cannot change what older
  * clients get without a reviewer seeing the diff. The snapshots are committed
  * under tests/contract/__snapshots__/ and are the contract: update them

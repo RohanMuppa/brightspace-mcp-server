@@ -19,6 +19,10 @@
  * - a page a student or an outside tool reads is missing from llms.txt;
  * - a page a student or an installing agent reads names a src/ or tests/ path.
  *
+ * Rules from AGENTS.md checked here (.github/contributing-rules.json maps them):
+ * rule:doc-homes, rule:page-to-reader, rule:short-pages and, for the CHANGELOG
+ * entry, rule:version-bump.
+ *
  * Why these exist: LLMs.md grew to 13,000 words one reasonable paragraph at
  * a time, with single lines over 4,000 characters, while STABILITY.md and
  * six test files kept citing a section that had been removed. Nothing

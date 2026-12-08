@@ -4,8 +4,7 @@
 
 ## Checklist
 
-- [ ] Docs updated (see CLAUDE.md), or not user-visible
-- [ ] `npm run build` and `npm run test:run` pass
-- [ ] Browser tests stay behind `BRIGHTSPACE_TEST_BROWSER=1`
-- [ ] No AI attribution in commits, PR text, code comments or docs
-- [ ] `version` bumped in `package.json` if this ships to users (see the Release workflow in LLMs.md)
+The rules are in [AGENTS.md](../AGENTS.md#every-pr), and [what CI checks](../AGENTS.md#what-ci-checks-for-you) is listed there too. These are yours to judge:
+
+- [ ] I updated the docs a user would notice, or I wrote `Not user-visible: <why>` on its own line in this description
+- [ ] If I changed a rule in AGENTS.md, I updated its check in `.github/contributing-rules.json`
