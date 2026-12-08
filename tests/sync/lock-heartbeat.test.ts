@@ -5,8 +5,15 @@ import path from "node:path";
 import { LOCK_HEARTBEAT_MS, STALE_LOCK_MS, acquireSyncLock } from "../../src/sync/lock.js";
 import { LOCK_NAME } from "../../src/sync/manifest.js";
 
-/** Lets a test hold the heartbeat's write open, to release the lock while a beat is in the middle of it. */
-const write = vi.hoisted(() => ({ gate: undefined as undefined | Promise<void>, entered: undefined as undefined | (() => void) }));
+/**
+ * Lets a test hold the heartbeat's write open, to release the lock while a beat is in the middle of it,
+ * and tells it when a write has landed, so it counts beats without polling the disk against a timeout.
+ */
+const write = vi.hoisted(() => ({
+  gate: undefined as undefined | Promise<void>,
+  entered: undefined as undefined | (() => void),
+  landed: undefined as undefined | (() => void),
+}));
 vi.mock("../../src/utils/atomic-write.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../../src/utils/atomic-write.js")>();
   return {
@@ -14,7 +21,11 @@ vi.mock("../../src/utils/atomic-write.js", async (importOriginal) => {
     writeFileAtomic: async (...args: Parameters<typeof original.writeFileAtomic>) => {
       write.entered?.();
       await write.gate;
-      return original.writeFileAtomic(...args);
+      try {
+        return await original.writeFileAtomic(...args);
+      } finally {
+        write.landed?.();
+      }
     },
   };
 });
@@ -42,11 +53,20 @@ afterEach(async () => {
 
 const startedAt = async (): Promise<number> => JSON.parse(await fs.readFile(path.join(root, LOCK_NAME), "utf8")).startedAt;
 
-/** Move the clock and the interval on by one beat, and wait for the renewal to land on disk. */
+/**
+ * Move the clock and the interval on by one beat, and wait for that beat's renewal to land on disk.
+ * It waits on the write itself, not on a poll of the file: a poll has a deadline, and vi.waitFor also
+ * moves the fake interval on at every poll. A beat that never writes leaves the test to its own timeout.
+ */
 async function beat(): Promise<void> {
   clock += LOCK_HEARTBEAT_MS;
+  const landed = new Promise<void>((resolve) => { write.landed = resolve; });
   await vi.advanceTimersByTimeAsync(LOCK_HEARTBEAT_MS);
-  await vi.waitFor(async () => expect(await startedAt()).toBe(clock));
+  await landed;
+  write.landed = undefined;
+  // The beat clears its in-flight mark a moment after the write: let it, or the next tick would be skipped.
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(await startedAt()).toBe(clock);
 }
 
 describe("the sync lock of a long run", () => {
