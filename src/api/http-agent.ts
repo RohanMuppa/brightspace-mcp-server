@@ -4,7 +4,17 @@
  * Licensed under MIT. See LICENSE file for details.
  */
 
-import { Agent, EnvHttpProxyAgent, type Dispatcher } from "undici";
+import { createRequire } from "node:module";
+import type { Agent as UndiciAgent, EnvHttpProxyAgent as UndiciEnvHttpProxyAgent, Dispatcher } from "undici";
+
+// The plain agent comes from its own file, not from undici's index. The index
+// loads all of undici (its own fetch, WebSocket, cookies, cache and mock
+// layers: 110 files, about 80 ms of the runtime's startup), and this pool
+// sends only through `dispatch`. The package has no `exports` map and its
+// version is pinned, and tests/api/http-agent.test.ts fails if the path moves.
+// Behind an environment proxy the whole package is loaded instead, because
+// the proxy agent calls methods that the index adds to Dispatcher.
+const require = createRequire(import.meta.url);
 
 /**
  * How long an idle connection to Brightspace is kept. Node's own fetch drops
@@ -53,7 +63,13 @@ export function envProxyInUse(env: NodeJS.ProcessEnv = process.env, execArgv: re
 function brightspaceDispatcher(): Dispatcher {
   if (!dispatcher) {
     const options = { keepAliveTimeout: KEEP_ALIVE_MS, keepAliveMaxTimeout: KEEP_ALIVE_MS };
-    dispatcher = envProxyInUse() ? new EnvHttpProxyAgent(options) : new Agent(options);
+    if (envProxyInUse()) {
+      const { EnvHttpProxyAgent } = require("undici") as { EnvHttpProxyAgent: typeof UndiciEnvHttpProxyAgent };
+      dispatcher = new EnvHttpProxyAgent(options);
+    } else {
+      const Agent = require("undici/lib/dispatcher/agent") as typeof UndiciAgent;
+      dispatcher = new Agent(options);
+    }
   }
   return dispatcher;
 }

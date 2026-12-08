@@ -19,6 +19,12 @@ import { startupPhase } from "./utils/startup-phase.js";
 
 /** How long a chat waits for a runtime it started to publish its address. */
 const DEFAULT_START_TIMEOUT_MS = 30_000;
+/**
+ * How often a chat looks for the address of the runtime it started. The
+ * runtime publishes within a few hundred ms, and every call the chat sends
+ * waits for that, so the average wait for the next look is half this.
+ */
+const ADDRESS_POLL_MS = 10;
 /** One try, and one more on a runtime started fresh after the first could not be reached. */
 const MAX_ATTEMPTS = 2;
 const RUNTIME_LOG = "runtime.log";
@@ -94,7 +100,7 @@ export async function relaySharedRuntime(
       return startupPhase("starting the shared runtime", async () => {
         const deadline = Date.now() + startTimeoutMs;
         while (Date.now() < deadline && !disconnected.signal.aborted) {
-          await delay(50);
+          await delay(ADDRESS_POLL_MS);
           const started = await readRuntimeAddress(dir);
           if (started && started.token !== failed?.token) return started;
           if (exited && exited.code !== 0) {

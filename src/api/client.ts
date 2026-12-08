@@ -7,9 +7,10 @@
 import type { D2LApiClientOptions, ApiVersions, TokenData, ClientStats, WarmUpOptions, WarmUpRead } from "./types.js";
 import { TTLCache } from "./cache.js";
 import { TokenBucket } from "./rate-limiter.js";
-import { ConcurrencyLimiter } from "./concurrency.js";
+import { BackgroundJob, ConcurrencyLimiter } from "./concurrency.js";
 import { viaBrightspacePool } from "./http-agent.js";
 import { discoverVersions } from "./version-discovery.js";
+import type { VersionCache } from "./version-cache.js";
 import { ApiError, CredentialRejectedError, RateLimitError, NetworkError } from "./errors.js";
 import {
   withRetry,
@@ -144,6 +145,8 @@ function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
 /** How long every request waits after a 429 that named no Retry-After. */
 const DEFAULT_RATE_LIMIT_PAUSE_MS = 1000;
 
+/** How long a request waits for the saved API versions before it asks Brightspace instead. */
+const VERSION_CACHE_LOAD_TIMEOUT_MS = 250;
 const LP_VERSION = "{lp}";
 const LE_VERSION = "{le}";
 
@@ -173,7 +176,13 @@ export class D2LApiClient {
   private readonly onAuthExpired?: () => Promise<boolean>;
   private readonly authExpiredMessage?: string;
   private readonly retryConfig: RetryConfig;
+  private readonly versionCache?: VersionCache;
   private versions: ApiVersions | null = null;
+  /** True while `versions` came from the saved file rather than from Brightspace. */
+  private versionsFromDisk = false;
+  /** Set when Brightspace refused saved versions: this client never reads the file again. */
+  private savedVersionsRefused = false;
+  private readonly versionWrites = new Set<Promise<void>>();
   /** Single in-flight discovery, so concurrent first requests share one fetch. */
   private versionsInFlight: Promise<ApiVersions> | null = null;
   /**
@@ -191,6 +200,13 @@ export class D2LApiClient {
   private readonly pendingGets = new Map<string, Promise<unknown>>();
   /** Warm-up reads still on their way, keyed by the same path get() caches under. Each promise always resolves. */
   private readonly prefetching = new Map<string, Promise<void>>();
+  /**
+   * The follow-up warm-up reads (each course's grades and announcements) wait
+   * behind every read a caller needs. A caller that asks for one while it is
+   * still queued raises it (see get()), so a read someone waits on never sits
+   * behind reads nobody has asked for.
+   */
+  private readonly prefetchJobs = new Map<string, BackgroundJob>();
   /**
    * Bumped by clearCache(). A GET remembers the value it started under and
    * stores its result only if it is unchanged, so a read begun with the old
@@ -229,6 +245,7 @@ export class D2LApiClient {
     this.onAuthExpired = options.onAuthExpired;
     this.authExpiredMessage = options.authExpiredMessage;
     this.retryConfig = options.retry ?? {};
+    this.versionCache = options.versionCache;
 
     // Initialize cache and rate limiter
     this.cache = new TTLCache();
@@ -267,7 +284,7 @@ export class D2LApiClient {
       // The latch is released by the flow that owns it, as it settles, so a
       // failed discovery is never replayed: the request after a network blip
       // starts a fresh fetch instead of inheriting the stale rejection.
-      const flow = discoverVersions(this.baseUrl, this.timeoutMs)
+      const flow = this.findVersions()
         .then(versions => {
           this.versions = versions;
           log("INFO", `D2L API versions discovered: LP ${versions.lp}, LE ${versions.le}`);
@@ -280,6 +297,88 @@ export class D2LApiClient {
     }
 
     return this.versionsInFlight;
+  }
+
+  /**
+   * The versions from a still-fresh saved answer for this host, else from
+   * Brightspace (and then saved). A saved answer that is old, for another host
+   * or unreadable is ignored, so this only ever skips the request and never
+   * stands in for a failed one.
+   */
+  private async findVersions(): Promise<ApiVersions> {
+    // After a refusal the file is distrusted even before its delete lands.
+    const saved = this.savedVersionsRefused ? undefined : await this.loadSavedVersions();
+    if (saved) {
+      this.versionsFromDisk = true;
+      return saved;
+    }
+    const found = await discoverVersions(this.baseUrl, this.timeoutMs);
+    this.saveVersions(found);
+    return found;
+  }
+
+  /**
+   * The saved answer, or undefined. Waits at most VERSION_CACHE_LOAD_TIMEOUT_MS:
+   * a disk that is slow or hung costs a quarter of a second, not the request.
+   */
+  private async loadSavedVersions(): Promise<ApiVersions | undefined> {
+    const cache = this.versionCache;
+    if (!cache) return undefined;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<undefined>(resolve => {
+      timer = setTimeout(() => {
+        log("DEBUG", "Reading the saved API versions took too long; asking Brightspace");
+        resolve(undefined);
+      }, VERSION_CACHE_LOAD_TIMEOUT_MS);
+      timer.unref();
+    });
+    try {
+      return await Promise.race([cache.load().catch(() => undefined), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Write the versions off the request's path. Never rejects; see `versionCacheSettled`. */
+  private saveVersions(found: ApiVersions): void {
+    // A save waits for a delete already started, so the late delete cannot remove the new file.
+    const cache = this.versionCache;
+    if (!cache) return;
+    const earlier = [...this.versionWrites];
+    this.trackVersionWrite(Promise.all(earlier).then(() => cache.save(found)));
+  }
+
+  private trackVersionWrite(write: Promise<void> | undefined): void {
+    if (!write) return;
+    const tracked: Promise<void> = write.catch(() => {}).finally(() => {
+      this.versionWrites.delete(tracked);
+    });
+    this.versionWrites.add(tracked);
+  }
+
+  /** Resolves once every write or delete of the saved versions that has started is done. */
+  async versionCacheSettled(): Promise<void> {
+    await Promise.all([...this.versionWrites]);
+  }
+
+  /**
+   * Brightspace refused a request built from versions that came off the disk,
+   * and the refusal looks like a version problem (404, or a "version" message
+   * on 400 and 501). Forget them, in memory and on disk, so the next request
+   * discovers again. Versions discovered by this process are trusted: a 404 on
+   * those is far more likely a missing course item, so this happens at most
+   * once per start and a run of ordinary 404s costs nothing.
+   */
+  private suspectSavedVersions(status: number, path: string, body: string): void {
+    if (!this.versionsFromDisk || !this.versions) return;
+    const versioned = path.includes(`/lp/${this.versions.lp}/`) || path.includes(`/le/${this.versions.le}/`);
+    if (!versioned) return;
+    if (status !== 404 && !((status === 400 || status === 501) && /version/i.test(body))) return;
+    log("INFO", `Brightspace refused a request made with the saved API versions (${status}); discovering them again`);
+    this.versionsFromDisk = false;
+    this.savedVersionsRefused = true;
+    this.versions = null;
+    this.trackVersionWrite(this.versionCache?.clear());
   }
 
   /**
@@ -320,10 +419,12 @@ export class D2LApiClient {
    * registers in `prefetching` the moment it is chosen, in the same tick its
    * parent finishes, so a tool that was waiting on the parent finds them.
    */
-  private prefetchWithSavedSession(read: WarmUpRead, session: Promise<TokenData | null>): void {
+  private prefetchWithSavedSession(read: WarmUpRead, session: Promise<TokenData | null>, followUp = false): void {
     const { path, ttl, then } = read;
     if (this.prefetching.has(path)) return;
     const generation = this.cacheGeneration;
+    const job = followUp ? new BackgroundJob() : undefined;
+    if (job) this.prefetchJobs.set(path, job);
     const flow: Promise<void> = (async () => {
       const token = await session;
       if (!token) {
@@ -331,14 +432,17 @@ export class D2LApiClient {
         return;
       }
       const resolved = await this.resolvePath(path);
-      const data = await this.retrying(() => this.throttled(() => this.makeRequest<unknown>(resolved, token)));
+      const data = await this.retrying(() => this.throttled(() => this.makeRequest<unknown>(resolved, token), undefined, job));
       if (generation !== this.cacheGeneration) return;
       this.cache.set(path, data, ttl);
-      for (const next of then?.(data) ?? []) this.prefetchWithSavedSession(next, session);
+      for (const next of then?.(data) ?? []) this.prefetchWithSavedSession(next, session, true);
     })().catch((error) => {
       log("DEBUG", "Warm-up could not prefetch a read; the first request will make it", error);
     }).finally(() => {
-      if (this.prefetching.get(path) === flow) this.prefetching.delete(path);
+      if (this.prefetching.get(path) === flow) {
+        this.prefetching.delete(path);
+        this.prefetchJobs.delete(path);
+      }
     });
     this.prefetching.set(path, flow);
   }
@@ -407,7 +511,10 @@ export class D2LApiClient {
       // rather than send a second request. It never rejects; when it came to
       // nothing the cache stays empty and this read takes the normal path.
       const warming = this.prefetching.get(path);
-      if (warming) await abortable(warming, options.signal);
+      if (warming) {
+        this.prefetchJobs.get(path)?.raise();
+        await abortable(warming, options.signal);
+      }
       // The saved session may have been deleted by another process (logout),
       // or replaced by a different account's. A signed-out server must not
       // answer from memory, so drop every cached response and let this read
@@ -576,7 +683,7 @@ export class D2LApiClient {
    * caller whose `signal` aborts stops waiting for the slot or the pause at
    * once, and never takes a slot.
    */
-  private async throttled<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  private async throttled<T>(fn: () => Promise<T>, signal?: AbortSignal, background?: BackgroundJob): Promise<T> {
     signal?.throwIfAborted();
     await this.rateLimiter.consume();
     return this.slots.run(async () => {
@@ -589,7 +696,7 @@ export class D2LApiClient {
         if (error instanceof RateLimitError) this.pauseAfterRateLimit(error);
         throw error;
       }
-    }, signal);
+    }, signal, background);
   }
 
   private pauseAfterRateLimit(error: RateLimitError): void {
@@ -701,6 +808,7 @@ export class D2LApiClient {
       // Handle other non-OK responses
       if (!response.ok) {
         const responseText = await response.text();
+        this.suspectSavedVersions(response.status, path, responseText);
         throw new ApiError(response.status, path, responseText);
       }
 
@@ -795,6 +903,7 @@ export class D2LApiClient {
 
       // Handle 404 (file not found)
       if (response.status === 404) {
+        this.suspectSavedVersions(404, path, "");
         throw new ApiError(404, path, "File not found");
       }
 

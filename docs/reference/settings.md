@@ -83,6 +83,7 @@ If no notification ever appears, see [No notification appears](../troubleshootin
 | `~/.d2l-session/accounts/<account-hash>/session.json` | Encrypted access token, session cookies, and XSRF token (AES-256-GCM) | 0600 |
 | `~/.d2l-session/accounts/<account-hash>/storage-state.encrypted.json` | Encrypted cookies and browser storage | 0600 |
 | `~/.d2l-session/accounts/<account-hash>/microsoft-session.json` | A plain summary of what Microsoft remembered. No cookie values | 0600 |
+| `<session dir>/api-versions-<school hash>.json` | The API versions your school's Brightspace reported, kept 24 hours so the server need not ask again at each start. One file per school, so schools sharing a session folder never overwrite each other. Public information, no credentials. Deleted by the server if Brightspace refuses a request made with it; delete it yourself to force a fresh look | 0600 |
 | `<session dir>/shared-runtime/<hash>/` | The shared runtime's `state.json` (port and random token) and `runtime.log` | 0600 |
 | Native operating-system credential store | Password, authenticator key if one was saved, and a random encryption key | OS access controls |
 
