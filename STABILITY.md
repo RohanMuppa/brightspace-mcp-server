@@ -4,6 +4,10 @@ For anyone building on this server, and for anyone opening a PR: what an outside
 
 The rule across all of it: **additive only**. New tools, new optional parameters and new response fields are fine. Renaming an existing tool, removing or renaming a field a caller already gets back, or changing the shape of existing output is not. The rule for contributors is "Changing behaviour" in [AGENTS.md](AGENTS.md#changing-behaviour). Anything that does change is recorded in [CHANGELOG.md](CHANGELOG.md).
 
+## Version numbers
+
+A new major version does not by itself mean something broke. 6.0.0 removed or renamed no tool, field, flag, setting or file; it was numbered 6 at the maintainer's request, and speeds up the tools without changing their answers (see [CHANGELOG.md](CHANGELOG.md)). A change that can break a caller is still marked **Changed behaviour** there.
+
 ## Tools
 
 Every tool name in [docs/reference/tools.md](docs/reference/tools.md) is stable, as is every field its response carries today (defined in `src/tools/` and `src/tools/schemas.ts`). A field can be added. It is never removed, renamed, or repurposed to mean something else.
@@ -24,7 +28,7 @@ The skill names `sign-in-help`, `download-course`, `weekly-briefing`, `grade-che
 
 ## Prompts
 
-The four MCP prompts (`weekly_briefing`, `grade_audit`, `study_planner`, `course_summary`) are deprecated in favour of the skills `weekly-briefing`, `grade-check`, `study-plan` and `course-summary`. They are not removed or changed: `prompts/list` and `prompts/get` answer exactly as before, and they stay at least until 6.0.0. A prompt will be removed no earlier than 6.0.0, and the release that removes it says so in [CHANGELOG.md](CHANGELOG.md).
+The four MCP prompts (`weekly_briefing`, `grade_audit`, `study_planner`, `course_summary`) are deprecated in favour of the skills `weekly-briefing`, `grade-check`, `study-plan` and `course-summary`. They are not removed or changed: `prompts/list` and `prompts/get` answer exactly as before, and 6.0.0 still serves all four. A prompt will be removed only in a later major version, and the release that removes it says so in [CHANGELOG.md](CHANGELOG.md).
 
 ## Sign-in prompt
 

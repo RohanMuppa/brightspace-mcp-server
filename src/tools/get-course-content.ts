@@ -159,6 +159,35 @@ function availabilityFields(availability: ContentAvailability): Record<string, u
 }
 
 /**
+ * The student's completion record for a course, keyed by content object.
+ * A 403 or 404 means this course has no progress data for the user. Any other
+ * failure leaves completion unknown, so the result is null and every topic
+ * reports isCompleted: null rather than false. A pending sign-in is rethrown.
+ */
+async function readProgress(
+  apiClient: D2LApiClient,
+  courseId: number
+): Promise<Map<number, ContentProgress> | null> {
+  const progressMap = new Map<number, ContentProgress>();
+  try {
+    const progressArray = await apiClient.get<ContentProgress[]>(
+      apiClient.le(courseId, '/content/userprogress/'),
+      { ttl: DEFAULT_CACHE_TTLS.courseContent }
+    );
+    for (const p of Array.isArray(progressArray) ? progressArray : []) {
+      progressMap.set(p.ContentObjectId, p);
+    }
+  } catch (error: any) {
+    if (isAuthUnavailable(error)) throw error;
+    if (error?.status !== 404 && error?.status !== 403) {
+      log('DEBUG', `Failed to fetch progress for course ${courseId}`, error);
+      return null;
+    }
+  }
+  return progressMap;
+}
+
+/**
  * Recursively build the content tree with progress tracking.
  */
 export async function buildContentTree(
@@ -172,10 +201,13 @@ export async function buildContentTree(
   parentAvailability?: ContentAvailability,
   now = new Date(),
 ): Promise<any[]> {
-  const tree = [];
   const depthLimit = Math.min(maxDepth ?? MAX_CONTENT_DEPTH, MAX_CONTENT_DEPTH);
 
-  for (const item of modules) {
+  // Sibling modules are independent reads, so they are fetched together and
+  // joined in listing order. A strictly serial walk paid one round trip per
+  // module (about 25 for a typical course): 1.8 s and 2.5 s for two real
+  // courses, 2026-12-07.
+  const built = await Promise.all(modules.map(async (item): Promise<any | null> => {
     const availability = contentAvailability(item, now, parentAvailability);
     if (item.Type === 0) {
       // Module: fetch children recursively (unless the depth limit is reached)
@@ -216,7 +248,7 @@ export async function buildContentTree(
       // Only include module if it has matching children (or filter is 'all')
       if (typeFilter === 'all' || processedChildren.length > 0 || childrenUnavailable) {
         const courseFiles = item.Description?.Html ? extractCourseFilePaths(item.Description.Html, courseId, apiClient.origin) : [];
-        tree.push({
+        return {
           type: 'module',
           id: item.Id,
           title: item.Title,
@@ -231,15 +263,16 @@ export async function buildContentTree(
           lastModified: item.LastModifiedDate ?? null,
           ...(childrenUnavailable ? { childrenUnavailable } : {}),
           children: childrenUnavailable ? null : processedChildren,
-        });
+        };
       }
+      return null;
     } else if (item.Type === 1) {
       // Topic — process based on TopicType
       const topicType = TOPIC_TYPE_MAP[item.TopicType ?? 0] ?? 'other';
 
       // Apply type filter
       if (typeFilter !== 'all' && !matchesTypeFilter(item, typeFilter)) {
-        continue;
+        return null;
       }
 
       // A null map means progress couldn't be read: completion is unknown,
@@ -282,9 +315,12 @@ export async function buildContentTree(
         topic.content = convertHtmlToMarkdown(item.Description.Html).markdown;
       }
 
-      tree.push(topic);
+      return topic;
     }
-  }
+    return null;
+  }));
+
+  const tree = built.filter((node) => node !== null);
 
   return tree;
 }
@@ -427,29 +463,12 @@ export function registerGetCourseContent(
         // Parse and validate input
         const { courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince } = GetCourseContentSchema.parse(args);
 
-        // Fetch root modules
+        // Progress and the root listing are independent reads, so both go out
+        // at once. Progress is only consulted per topic, once the tree is built.
+        const progressRead = readProgress(apiClient, courseId);
+        progressRead.catch(() => {});
         const rootModules = await fetchRootContent(apiClient, courseId);
-
-        // Fetch user progress for the course (graceful degradation). 403/404
-        // means this course has no progress data for the user. Any other
-        // failure leaves completion unknown, so the map stays null and every
-        // topic reports isCompleted: null rather than false.
-        let progressMap: Map<number, ContentProgress> | null = new Map();
-        try {
-          const progressArray = await apiClient.get<ContentProgress[]>(
-            apiClient.le(courseId, '/content/userprogress/'),
-            { ttl: DEFAULT_CACHE_TTLS.courseContent }
-          );
-          for (const p of Array.isArray(progressArray) ? progressArray : []) {
-            progressMap.set(p.ContentObjectId, p);
-          }
-        } catch (error: any) {
-          if (isAuthUnavailable(error)) throw error;
-          if (error?.status !== 404 && error?.status !== 403) {
-            log('DEBUG', `Failed to fetch progress for course ${courseId}`, error);
-            progressMap = null;
-          }
-        }
+        const progressMap = await progressRead;
 
         // Recursively build content tree
         let contentTree = await buildContentTree(

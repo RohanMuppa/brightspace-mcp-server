@@ -15,6 +15,7 @@ export { discoverVersions } from "./version-discovery.js";
 // Cache and rate limiting
 export { TTLCache } from "./cache.js";
 export { TokenBucket } from "./rate-limiter.js";
+export { ConcurrencyLimiter } from "./concurrency.js";
 
 // Errors
 export { ApiError, CredentialRejectedError, RateLimitError, NetworkError } from "./errors.js";

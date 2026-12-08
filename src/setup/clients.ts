@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { writeFileAtomicSync } from "../utils/atomic-write.js";
+import { configureCodexConfig, getCodexConfigPath, inspectCodexConfig } from "./codex-config.js";
 import {
   classifyRegistration,
   cliMcpClients,
@@ -291,7 +292,22 @@ export function detectMcpClients(overrides: Partial<ClientDeps> = {}): McpClient
   }
 
   for (const client of cliMcpClients(deps.platform)) {
-    if (!isCliAvailable(client, deps.runCommand)) continue;
+    if (!isCliAvailable(client, deps.runCommand)) {
+      if (client.id === "codex") {
+        const codexConfigPath = getCodexConfigPath(deps.home, deps.env);
+        if (deps.existsSync(path.dirname(codexConfigPath))) {
+          targets.push({
+            id: client.id,
+            name: client.displayName,
+            detected: true,
+            question: `${client.displayName} detected. Configure it automatically? Highly recommended. (yes/no): `,
+            inspect: () => inspectCodexConfig(codexConfigPath, deps.platform),
+            write: () => configureCodexConfig(codexConfigPath, deps.platform),
+          });
+        }
+      }
+      continue;
+    }
     targets.push({
       id: client.id,
       name: client.displayName,

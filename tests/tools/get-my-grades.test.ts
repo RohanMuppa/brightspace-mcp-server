@@ -529,6 +529,36 @@ describe("get_my_grades quiz feedback source", () => {
     expect(payload.notice).toContain(String(COURSE_A.Id));
   });
 
+  it("flags a failed quiz list even for a course with no grade rows", async () => {
+    const { call } = setup((path) => {
+      if (path.includes("/enrollments/")) return enrollmentPage(COURSE_A, true);
+      if (path.includes("/quizzes/")) throw Object.assign(new Error("Forbidden"), { status: 403 });
+      return [];
+    });
+
+    const payload = parse(await call({}));
+
+    expect(payload.courses[0]).toMatchObject({ courseId: COURSE_A.Id, grades: [], quizzesUnavailable: true });
+    expect(payload.notice).toContain(String(COURSE_A.Id));
+  });
+
+  it("starts a course's grade rows and quiz list together, not one after the other", async () => {
+    const started: string[] = [];
+    const releases: Array<() => void> = [];
+    // Every read parks until released, so what is in flight at once is visible.
+    const { call } = setup((path) => {
+      if (path.includes("/enrollments/")) return enrollmentPage(COURSE_A, true);
+      started.push(path.includes("/quizzes/") ? "quizzes" : "grades");
+      return new Promise((resolve) => releases.push(() => resolve(path.includes("/quizzes/") ? { Objects: [] } : [])));
+    });
+
+    const pending = call({});
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    expect(started.sort()).toEqual(["grades", "quizzes"]);
+    releases.forEach((release) => release());
+    await pending;
+  });
+
   it("adds no quiz notice when the quiz list loads", async () => {
     const { call } = setup(respond([quizGrade]));
 

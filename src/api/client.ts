@@ -7,6 +7,8 @@
 import type { D2LApiClientOptions, ApiVersions, TokenData, ClientStats } from "./types.js";
 import { TTLCache } from "./cache.js";
 import { TokenBucket } from "./rate-limiter.js";
+import { ConcurrencyLimiter } from "./concurrency.js";
+import { viaBrightspacePool } from "./http-agent.js";
 import { discoverVersions } from "./version-discovery.js";
 import { ApiError, CredentialRejectedError, RateLimitError, NetworkError } from "./errors.js";
 import {
@@ -119,6 +121,29 @@ function touchOnProgress(response: Response, idle: ReturnType<typeof idleTimeout
   });
 }
 
+/**
+ * Requests on the wire at once. Brightspace is a shared service, so this stays
+ * modest. **Why 12:** measured on 2026-12-07 against a real 13-course account
+ * (median of 5, fresh runtime, all 200s), 8 to 12 cut `get_assignments` from
+ * 2.6 s to 1.7 s and `get_course_content` from 0.95 s to 0.62 s, because a
+ * 13-course fan-out no longer waits in a second wave. 16 was no faster.
+ */
+const MAX_IN_FLIGHT = 12;
+
+/** Settles with `promise`, or rejects with the signal's reason the moment it aborts. */
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+/** How long every request waits after a 429 that named no Retry-After. */
+const DEFAULT_RATE_LIMIT_PAUSE_MS = 1000;
+
 const LP_VERSION = "{lp}";
 const LE_VERSION = "{le}";
 
@@ -140,6 +165,10 @@ export class D2LApiClient {
   private readonly tokenManager: D2LApiClientOptions["tokenManager"];
   private readonly cache: TTLCache;
   private readonly rateLimiter: TokenBucket;
+  /** At most this many requests are on the wire at once, whoever asked. */
+  private readonly slots: ConcurrencyLimiter;
+  /** After a 429, no request starts before this time (epoch ms). */
+  private pausedUntil = 0;
   private readonly timeoutMs: number;
   private readonly onAuthExpired?: () => Promise<boolean>;
   private readonly authExpiredMessage?: string;
@@ -201,17 +230,22 @@ export class D2LApiClient {
 
     // Initialize cache and rate limiter
     this.cache = new TTLCache();
-    // Sized for the per-course fan-out the tools do (a dozen courses is ~60
-    // requests); at 3/s that took ~17 s once the limiter actually reserved
-    // tokens. Brightspace 429s are still retried with Retry-After.
+    // The in-flight cap is what keeps a burst polite: a tool may start every
+    // request of a per-course fan-out at once and only MAX_IN_FLIGHT are on
+    // the wire at a time. The bucket is a wide backstop for long jobs (a
+    // course download), not the pacing of a normal call. It used to be 20
+    // tokens at 8/s, which made the 82 requests of get_upcoming_due_dates wait
+    // 7.9 s although each took about 90 ms. A 429 pauses every request for its
+    // Retry-After (see throttled).
     const rateLimitConfig = options.rateLimitConfig ?? {
-      capacity: 20,
-      refillRate: 8,
+      capacity: 100,
+      refillRate: 40,
     };
     this.rateLimiter = new TokenBucket(
       rateLimitConfig.capacity,
       rateLimitConfig.refillRate,
     );
+    this.slots = new ConcurrencyLimiter(options.maxConcurrent ?? MAX_IN_FLIGHT);
 
     log("DEBUG", `D2LApiClient initialized for ${this.baseUrl}`);
   }
@@ -244,6 +278,22 @@ export class D2LApiClient {
     }
 
     return this.versionsInFlight;
+  }
+
+  /**
+   * Start version discovery, and the connection it opens, without waiting for
+   * it. A long-running server calls this once it is listening, so a tool call
+   * that comes seconds later finds the versions and a warm connection instead
+   * of paying about 150 ms for them first.
+   *
+   * Never signs in and never reads a token: /d2l/api/versions/ is public. A
+   * failure is only logged, because the request that needs the versions asks
+   * again and reports its own error.
+   */
+  warmUp(): void {
+    this.ensureVersions().catch((error) => {
+      log("DEBUG", "Warm-up could not discover API versions; the first request will try again", error);
+    });
   }
 
   /**
@@ -422,7 +472,7 @@ export class D2LApiClient {
       token = await this.tryAutoReauth(path);
       authenticated = true;
     }
-    const send = (current: TokenData) => this.retrying(() => this.throttled(() => request(current)), signal);
+    const send = (current: TokenData) => this.retrying(() => this.throttled(() => request(current), signal), signal);
     try {
       return await send(token);
     } catch (error) {
@@ -467,10 +517,50 @@ export class D2LApiClient {
     else classes.other++;
   }
 
-  /** One rate limiter token per attempt. */
-  private async throttled<T>(fn: () => Promise<T>): Promise<T> {
+  /**
+   * One rate limiter token and one in-flight slot per attempt. A 429 pauses
+   * every request that has not started yet, so a burst that met the limit
+   * backs off together instead of each request finding out for itself. A
+   * caller whose `signal` aborts stops waiting for the slot or the pause at
+   * once, and never takes a slot.
+   */
+  private async throttled<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     await this.rateLimiter.consume();
-    return fn();
+    return this.slots.run(async () => {
+      // Checked once a slot is held, so a request that queued before a 429
+      // still sees the pause that 429 set.
+      await this.waitOutRateLimit(signal);
+      try {
+        return await fn();
+      } catch (error) {
+        if (error instanceof RateLimitError) this.pauseAfterRateLimit(error);
+        throw error;
+      }
+    }, signal);
+  }
+
+  private pauseAfterRateLimit(error: RateLimitError): void {
+    const requested = retryAfterMsFrom(error) ?? DEFAULT_RATE_LIMIT_PAUSE_MS;
+    // A Retry-After the retry layer will not wait out is surfaced to the
+    // caller at once; holding every other request for it would only stall them.
+    if (requested > (this.retryConfig.maxRetryAfterMs ?? 30_000)) return;
+    this.pausedUntil = Math.max(this.pausedUntil, Date.now() + requested);
+  }
+
+  /**
+   * Wait until no 429 pause is in force. The pause is read again after every
+   * sleep, because a 429 that lands while this request waits can extend it.
+   */
+  private async waitOutRateLimit(signal?: AbortSignal): Promise<void> {
+    const sleep = this.retryConfig.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+    for (let until = this.pausedUntil; until > Date.now();) {
+      signal?.throwIfAborted();
+      await abortable(sleep(until - Date.now()), signal);
+      // Only a pause that was extended while this slept is waited on again.
+      if (this.pausedUntil <= until) return;
+      until = this.pausedUntil;
+    }
   }
 
   /** Retry 429, 5xx, and network failures. A 401 is never retried here. */
@@ -535,6 +625,7 @@ export class D2LApiClient {
       const response = await fetch(url, {
         method: "GET",
         headers,
+        ...viaBrightspacePool(),
         signal: signal ? AbortSignal.any([AbortSignal.timeout(this.timeoutMs), signal]) : AbortSignal.timeout(this.timeoutMs),
       });
       this.recordStatus(response.status, path);
@@ -629,6 +720,7 @@ export class D2LApiClient {
       const response = await fetch(url, {
         method: "GET",
         headers,
+        ...viaBrightspacePool(),
         signal: signal ? AbortSignal.any([idle.signal, signal]) : idle.signal,
       });
       this.recordStatus(response.status, path);

@@ -6,6 +6,17 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 6.0.0 (2026-12-07)
+
+6.0.0 has no breaking changes to tools, settings or files: every tool name, argument and answer is the same, and nothing was removed or renamed. It is numbered 6 at the maintainer's request. 5.14.0 and 5.14.1 below were never published to npm; their changes reached npm in 5.14.2.
+
+- perf: tools answer much faster. Measured on a real 13-course Purdue account, median of 5 runs, each on a freshly started server: the first question, asked 1.5 s after the server started, `get_upcoming_due_dates` 7.9 s to 1.0 s, `get_assignments` 17.9 s to 1.8 s, `get_course_content` 3.3 s to 0.7 s, `get_my_grades` 1.1 s to 0.56 s, `get_announcements` 0.58 s to 0.46 s, `get_my_courses` 0.29 s to 0.12 s. Later questions in the same chat: `get_my_grades` 1.7 s to 0.5 s, `get_course_content` 3.6 s to 0.66 s, `get_announcements` 1.6 s to 0.43 s, `get_upcoming_due_dates` 7.6 s to 0.84 s, `get_assignments` 16.2 s to 1.7 s. What is left is Brightspace's own answer time: a question waits for the course list (about 0.1 s) and then for the slowest of its per-course reads.
+- perf: the server sends up to 12 requests to Brightspace at once, instead of pacing them at 8 a second after a burst of 20. A 429 from Brightspace still pauses every request that has not started, for as long as the longest 429 asked, and a cancelled question stops waiting at once. The running server keeps a connection to Brightspace open for 2 minutes between questions and looks up Brightspace's API versions as soon as it starts, so the first question does not wait for either. Commands that finish and exit (`sync`, `doctor`, `setup`) do not keep a connection open, and a network that reaches Brightspace through a proxy (`NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY`) still does.
+- perf: `get_upcoming_due_dates` and `get_calendar_events` read the calendar for many courses in one request, and `get_assignments`, `get_course_content` and `get_my_grades` read a course's parts at the same time instead of one after another. The answers are the same.
+- fix: set up Brightspace in Codex's `config.toml` even when the `codex` command is not on `PATH` (for example, Codex Desktop).
+  - Setup never makes `config.toml` invalid: a `brightspace` entry written as dotted keys or an inline table is reported as different and left alone, comments above the next table survive a replace, and a symlinked `config.toml` is written through instead of being replaced by a regular file.
+- New dependency: `undici`, pinned to an exact version, for the connection that stays open.
+
 ## 5.14.2 (2026-12-07)
 
 - fix: downloading a whole course saved a file whose name has a `#` (`Workshop #1_notes.pdf`) under the part before the `#` (`Workshop`), without its extension. It now keeps the full name. A file already saved under a cut name keeps that name; delete it and download the course again to get the full name.

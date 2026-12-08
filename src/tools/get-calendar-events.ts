@@ -10,7 +10,7 @@ import { GetCalendarEventsSchema } from "./schemas.js";
 import { toolResponse, toolResponseWithNotice, errorResponse, sanitizeError, isAuthUnavailable, authPendingNotice, throwIfCredentialRejected } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
 import { resolveCoursesWithHidden } from "./resolve-courses.js";
-import { fetchCourseCalendarEvents } from "./calendar-events.js";
+import { fetchCalendarEventsByCourse } from "./calendar-events.js";
 import type { AppConfig } from "../types/index.js";
 
 const DEFAULT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -52,11 +52,8 @@ export function registerGetCalendarEvents(
 
         const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config, courseId);
 
-        const results = await Promise.allSettled(
-          courses.map((course) =>
-            fetchCourseCalendarEvents(apiClient, config.baseUrl, course, windowStart, windowEnd)
-          )
-        );
+        const calendars = fetchCalendarEventsByCourse(apiClient, config.baseUrl, courses, windowStart, windowEnd);
+        const results = await Promise.allSettled(courses.map((course) => calendars.get(course.id)!));
 
         // A pending sign-in only means that course's route never answered —
         // it says nothing about the other courses, whose requests may already

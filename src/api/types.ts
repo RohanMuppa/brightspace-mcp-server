@@ -49,6 +49,8 @@ export interface D2LApiClientOptions {
   baseUrl: string;
   tokenManager: TokenManager; // from auth module
   rateLimitConfig?: RateLimitConfig;
+  /** Requests allowed on the wire at once. Default 12. */
+  maxConcurrent?: number;
   timeoutMs?: number; // default 30_000
   /** Called when auth is expired and retries are exhausted. Return true if re-auth succeeded. */
   onAuthExpired?: () => Promise<boolean>;

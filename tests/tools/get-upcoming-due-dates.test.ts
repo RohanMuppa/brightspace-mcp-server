@@ -36,6 +36,7 @@ function setup(respond: Responder, config: AppConfig = makeConfig()) {
   const apiClient = {
     lp: (p: string) => `/d2l/api/lp/1.0${p}`,
     le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
+    leGlobal: (p: string) => `/d2l/api/le/1.0${p}`,
     get: vi.fn(async (path: string) => {
       requested.push(path);
       return respond(path);
@@ -1040,5 +1041,102 @@ describe("get_upcoming_due_dates courses hidden by the course settings", () => {
 
     expect(result.content[1].text).toContain(`(${COURSE_A.Id})`);
     expect(result.content[1].text).not.toContain(String(COURSE_B.Id));
+  });
+});
+
+/**
+ * Every request waits at the API client's rate limiter, so a fan-out of one
+ * calendar request per course and one topic request after another was most of
+ * the time a student waited. The answer must not change, only the request count.
+ */
+describe("get_upcoming_due_dates request count", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const calendarEvent = (id: number, orgUnitId: number, title: string, days: number) => ({
+    CalendarEventId: id,
+    OrgUnitId: orgUnitId,
+    Title: title,
+    Description: "",
+    StartDateTime: daysFromNow(days),
+    EndDateTime: daysFromNow(days),
+    LocationName: "",
+    AssociatedEntity: null,
+  });
+
+  const isAllCoursesCalendar = (path: string) => path.includes("/calendar/events/myEvents/?orgUnitIdsCSV=");
+  const isPerCourseCalendar = (path: string) => /\/\d+\/calendar\/events\/myEvents\//.test(path);
+
+  it("reads every course's calendar with one request and keeps each event with its course", async () => {
+    const { call, requested } = setup((path) => {
+      if (path.includes("/enrollments/")) return enrollments(COURSE_A, COURSE_B);
+      if (isAllCoursesCalendar(path)) {
+        return {
+          Objects: [calendarEvent(1, COURSE_B.Id, "MA 261 exam", 2), calendarEvent(2, COURSE_A.Id, "CS 180 lab", 3)],
+          Next: null,
+        };
+      }
+      return [];
+    });
+
+    const items = parse(await call({ daysAhead: 7 }));
+
+    expect(items.map((i: any) => [i.type, i.title, i.courseId, i.courseName])).toEqual([
+      ["event", "MA 261 exam", COURSE_B.Id, "MA 261"],
+      ["event", "CS 180 lab", COURSE_A.Id, "CS 180"],
+    ]);
+    expect(requested.filter(isAllCoursesCalendar)).toHaveLength(1);
+    expect(requested.filter(isPerCourseCalendar)).toEqual([]);
+  });
+
+  it("names only the course whose own calendar read failed when the all-courses read fails", async () => {
+    const { call } = setup((path) => {
+      if (path.includes("/enrollments/")) return enrollments(COURSE_A, COURSE_B);
+      if (isAllCoursesCalendar(path)) throw serverError(path);
+      if (path.includes(`/${COURSE_B.Id}/calendar/`)) throw serverError(path);
+      if (path.includes(`/${COURSE_A.Id}/calendar/`)) {
+        return { Objects: [calendarEvent(1, COURSE_A.Id, "CS 180 lab", 3)], Next: null };
+      }
+      return [];
+    });
+
+    const result = await call({ daysAhead: 7 });
+
+    expect(parse(result).map((i: any) => i.title)).toEqual(["CS 180 lab"]);
+    expect(result.content[1].text).toContain(`${COURSE_B.Id} (calendar)`);
+    expect(result.content[1].text).not.toContain(`${COURSE_A.Id} (`);
+  });
+
+  it("asks for every forum's topics before waiting on any of them", async () => {
+    let inFlight = 0;
+    let mostInFlight = 0;
+    const { call } = setup(async (path) => {
+      if (path.includes("/enrollments/")) return enrollments(COURSE_A);
+      if (path.endsWith("/discussions/forums/")) {
+        return [1, 2, 3, 4].map((ForumId) => ({ ForumId, Name: `Forum ${ForumId}`, IsHidden: false }));
+      }
+      const forum = path.match(/forums\/(\d+)\/topics\//);
+      if (forum) {
+        inFlight += 1;
+        mostInFlight = Math.max(mostInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        inFlight -= 1;
+        return [{ TopicId: Number(forum[1]), Name: `Topic ${forum[1]}`, DueDate: daysFromNow(Number(forum[1])), IsHidden: false }];
+      }
+      return [];
+    });
+
+    const pending = call({ daysAhead: 7 });
+    await vi.advanceTimersByTimeAsync(50);
+    const items = parse(await pending);
+
+    expect(mostInFlight).toBe(4);
+    expect(items.map((i: any) => i.title)).toEqual(["Topic 1", "Topic 2", "Topic 3", "Topic 4"]);
   });
 });

@@ -33,6 +33,7 @@ function setup(respond: Responder, config: AppConfig = makeConfig()) {
   const apiClient = {
     lp: (p: string) => `/d2l/api/lp/1.0${p}`,
     le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
+    leGlobal: (p: string) => `/d2l/api/le/1.0${p}`,
     get: vi.fn(async (path: string) => {
       requested.push(path);
       return respond(path);
@@ -531,5 +532,37 @@ describe("get_calendar_events courses hidden by the course settings", () => {
 
     expect(result.content[1].text).toContain(`(${COURSE_A.Id})`);
     expect(result.content[1].text).not.toContain(String(COURSE_B.Id));
+  });
+});
+
+describe("get_calendar_events request count", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reads every course's calendar with one request", async () => {
+    const { call, requested } = setup((path) => {
+      if (path.includes("/enrollments/")) return enrollments(COURSE_A, COURSE_B);
+      if (path.includes("/calendar/events/myEvents/?orgUnitIdsCSV=")) {
+        return page(
+          event(1, "MA 261 exam", daysFromNow(2), { OrgUnitId: COURSE_B.Id }),
+          event(2, "CS 180 lab", daysFromNow(3), { OrgUnitId: COURSE_A.Id })
+        );
+      }
+      return [];
+    });
+
+    const events = parse(await call({}));
+
+    expect(events.map((e: any) => [e.title, e.courseId])).toEqual([
+      ["MA 261 exam", COURSE_B.Id],
+      ["CS 180 lab", COURSE_A.Id],
+    ]);
+    expect(requested.filter((p) => p.includes("/calendar/"))).toHaveLength(1);
   });
 });

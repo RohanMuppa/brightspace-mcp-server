@@ -254,6 +254,10 @@ export function registerGetMyGrades(
               item.OrgUnit.Id,
               "/grades/values/myGradeValues/"
             );
+            // Both reads start together. The quiz list is read even for a
+            // course with no grade rows: a list that fails must still come
+            // back as quizzesUnavailable, and waiting for the grade rows first
+            // made every course a two-step chain.
             const [gradeValues, quizzes] = await Promise.all([
               apiClient.get<GradeValue[]>(path, { ttl: DEFAULT_CACHE_TTLS.grades }),
               fetchQuizzes(apiClient, item.OrgUnit.Id),
