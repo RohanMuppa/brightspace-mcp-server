@@ -4,7 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import type { D2LApiClientOptions, ApiVersions, TokenData, ClientStats } from "./types.js";
+import type { D2LApiClientOptions, ApiVersions, TokenData, ClientStats, WarmUpOptions, WarmUpRead } from "./types.js";
 import { TTLCache } from "./cache.js";
 import { TokenBucket } from "./rate-limiter.js";
 import { ConcurrencyLimiter } from "./concurrency.js";
@@ -189,6 +189,8 @@ export class D2LApiClient {
    * Adapted from JhostinAleck/brightspace-mcp (MIT) — RequestCoalescer.ts.
    */
   private readonly pendingGets = new Map<string, Promise<unknown>>();
+  /** Warm-up reads still on their way, keyed by the same path get() caches under. Each promise always resolves. */
+  private readonly prefetching = new Map<string, Promise<void>>();
   /**
    * Bumped by clearCache(). A GET remembers the value it started under and
    * stores its result only if it is unchanged, so a read begun with the old
@@ -286,14 +288,48 @@ export class D2LApiClient {
    * that comes seconds later finds the versions and a warm connection instead
    * of paying about 150 ms for them first.
    *
-   * Never signs in and never reads a token: /d2l/api/versions/ is public. A
-   * failure is only logged, because the request that needs the versions asks
-   * again and reports its own error.
+   * `/d2l/api/versions/` is public, so discovery never signs in and never
+   * reads a token. A failure is only logged, because the request that needs
+   * the versions asks again and reports its own error.
+   *
+   * `prefetch` lists GETs worth having in the cache before anyone asks (the
+   * course list that every course-wide tool starts with). They run only when
+   * a saved session is already valid (TokenManager.peekToken, a read with no
+   * side effect), so a server with no session does nothing here and the
+   * sign-in still waits for a tool call. Each is one request with the token
+   * as it is: a refusal (401) or any failure is dropped, never retried through
+   * the sign-in path. A result is cached under the caller's TTL, from the
+   * moment it arrived, exactly as if a tool had asked then.
    */
-  warmUp(): void {
+  warmUp(options: WarmUpOptions = {}): void {
     this.ensureVersions().catch((error) => {
       log("DEBUG", "Warm-up could not discover API versions; the first request will try again", error);
     });
+    if (options.prefetch?.length) this.prefetchWithSavedSession(options.prefetch);
+  }
+
+  private prefetchWithSavedSession(reads: ReadonlyArray<WarmUpRead>): void {
+    // Started now, alongside version discovery; the reads below wait for both.
+    const session = this.tokenManager.peekToken?.() ?? Promise.resolve(null);
+    for (const { path, ttl } of reads) {
+      if (this.prefetching.has(path)) continue;
+      const generation = this.cacheGeneration;
+      const flow: Promise<void> = (async () => {
+        const token = await session;
+        if (!token) {
+          log("DEBUG", "Warm-up found no valid saved session; nothing to prefetch");
+          return;
+        }
+        const resolved = await this.resolvePath(path);
+        const data = await this.retrying(() => this.throttled(() => this.makeRequest<unknown>(resolved, token)));
+        if (generation === this.cacheGeneration) this.cache.set(path, data, ttl);
+      })().catch((error) => {
+        log("DEBUG", "Warm-up could not prefetch a read; the first request will make it", error);
+      }).finally(() => {
+        if (this.prefetching.get(path) === flow) this.prefetching.delete(path);
+      });
+      this.prefetching.set(path, flow);
+    }
   }
 
   /**
@@ -356,6 +392,11 @@ export class D2LApiClient {
     // ten minutes of due dates to get_upcoming_due_dates. Trusting the
     // surviving entry served the longer caller's staleness to the shorter one.
     if (options?.ttl) {
+      // A warm-up read of this same path that is still on its way: wait for it
+      // rather than send a second request. It never rejects; when it came to
+      // nothing the cache stays empty and this read takes the normal path.
+      const warming = this.prefetching.get(path);
+      if (warming) await abortable(warming, options.signal);
       // The saved session may have been deleted by another process (logout),
       // or replaced by a different account's. A signed-out server must not
       // answer from memory, so drop every cached response and let this read

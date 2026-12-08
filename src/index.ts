@@ -131,8 +131,12 @@ if (subcommand === 'setup') {
       // A command that exits when its work is done leaves the pool off.
       const { enableBrightspacePool } = await import("./api/http-agent.js");
       enableBrightspacePool();
-      // Public request, no sign-in: the first tool call finds versions and warm connections waiting.
-      runtime.apiClient.warmUp();
+      // The first tool call finds versions and a warm connection waiting. The
+      // course list that most tools start with is also read now, but only
+      // when a valid saved session already exists: with none, warm-up does
+      // nothing, and sign-in waits for a tool call. See D2LApiClient.warmUp.
+      const { enrollmentsToPrefetch } = await import("./api/enrollments.js");
+      runtime.apiClient.warmUp({ prefetch: enrollmentsToPrefetch(runtime.apiClient, config.courseFilter.activeOnly) });
       // The skills are read once here and served to 2026-07-28 clients.
       const { loadBundledSkills } = await import("./skills.js");
       runtime.skills = await loadBundledSkills();

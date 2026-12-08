@@ -8,6 +8,7 @@ import { readMyFeedback, readMySubmissions } from "../utils/dropbox-submissions.
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems, fetchAllObjects } from "../api/paginate.js";
+import { myEnrollmentsPath } from "../api/enrollments.js";
 import { GetAssignmentsSchema } from "./schemas.js";
 import { toolResponse, sanitizeError, isAuthUnavailable, authPendingNotice, throwIfCredentialRejected } from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
@@ -1198,11 +1199,7 @@ export function registerGetAssignments(
         // policy, not a constant: with activeOnly off the user asked to see
         // past courses, and the server would otherwise drop them before
         // applyCourseFilter ever saw them.
-        const enrollmentPath = apiClient.lp(
-          `/enrollments/myenrollments/?orgUnitTypeId=3${
-            config.courseFilter.activeOnly ? "&isActive=true" : ""
-          }`
-        );
+        const enrollmentPath = myEnrollmentsPath(apiClient, config.courseFilter.activeOnly);
         // myenrollments is bookmark-paged; reading only the first page hides
         // every course past it, and with it every assignment they carry.
         const enrollmentItems = await fetchAllItems<EnrollmentItem>(

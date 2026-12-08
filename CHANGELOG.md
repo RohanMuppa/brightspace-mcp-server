@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 6.0.1 (2026-12-08)
+
+6.0.1 changes no tool name, argument, setting or answer.
+
+- perf: the first question after the server starts no longer waits for the course list. When you are already signed in and the saved sign-in is still valid, the server reads that list in the background as it starts. It never signs you in, never refreshes the sign-in and never asks for approval on your phone; with no valid sign-in it does nothing. Measured on a real 13-course Purdue account, median of 7 runs, each on a freshly started server, first question 1.5 s after the server started (5.14.2, then 6.0.0, then 6.0.1): `get_my_courses` 0.26 s, 0.12 s, 0.013 s; `get_my_grades` 1.11 s, 0.50 s, 0.40 s; `get_announcements` 0.47 s, 0.40 s, 0.32 s; `get_upcoming_due_dates` 7.9 s, 0.83 s, 0.71 s. A question sent within a fraction of a second of the server starting still waits for that read and is no faster. What is left in `get_my_grades` and `get_announcements` is Brightspace's own answer time for the per-course reads: 26 and 13 requests, 12 at a time.
+
 ## 6.0.0 (2026-12-07)
 
 6.0.0 has no breaking changes to tools, settings or files: every tool name, argument and answer is the same, and nothing was removed or renamed. It is numbered 6 at the maintainer's request. 5.14.0 and 5.14.1 below were never published to npm; their changes reached npm in 5.14.2.

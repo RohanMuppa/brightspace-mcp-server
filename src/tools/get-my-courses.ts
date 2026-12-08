@@ -7,6 +7,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems } from "../api/paginate.js";
+import { myEnrollmentsPath } from "../api/enrollments.js";
 import {
   GetMyCoursesSchema,
 } from "./schemas.js";
@@ -63,9 +64,7 @@ export function registerGetMyCourses(
         const activeOnly = activeOnlyArg ?? config.courseFilter.activeOnly;
 
         // Build path - orgUnitTypeId=3 means "Course Offering" type
-        const path = apiClient.lp(
-          `/enrollments/myenrollments/?orgUnitTypeId=3${activeOnly ? "&isActive=true" : ""}`
-        );
+        const path = myEnrollmentsPath(apiClient, activeOnly);
 
         // Fetch enrollments, following the bookmark chain to the last page
         const items = await fetchAllItems<EnrollmentItem>(apiClient, path, {

@@ -27,5 +27,7 @@ export type {
   RateLimitConfig,
   D2LApiClientOptions,
   ClientStats,
+  WarmUpOptions,
+  WarmUpRead,
 } from "./types.js";
 export { DEFAULT_CACHE_TTLS } from "./types.js";
