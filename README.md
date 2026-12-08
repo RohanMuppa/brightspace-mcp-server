@@ -6,7 +6,7 @@
 
 Ask your AI about your classes. It reads Brightspace for you. Never open Brightspace to hunt for a due date again.
 
-It only reads. It never submits, edits, or deletes anything.
+It only reads Brightspace. It never submits, edits, or deletes anything there.
 
 - **Ask in plain words.** "What's due this week?" "Am I passing all my classes?" "Summarize today's announcements."
 - **See grades, due dates, and announcements** for every course in one answer.
@@ -69,7 +69,7 @@ How each school signs in is in [docs/sign-in.md](docs/sign-in.md#per-school-note
 - "What's due in the next 48 hours?"
 - "Why did I lose points on the analysis part of the lab?"
 - "Find the midterm review slides."
-- "What did the professor say about pinch-off in Tuesday's lecture video?"
+- "What did the professor say about the exam in Tuesday's lecture video?"
 - "Who are the TAs for ECE 264?"
 - "Build me a study schedule for the week."
 
