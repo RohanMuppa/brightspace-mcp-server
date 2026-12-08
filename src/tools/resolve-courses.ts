@@ -6,6 +6,7 @@
 
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems } from "../api/paginate.js";
+import { myEnrollmentsPath } from "../api/enrollments.js";
 import { log } from "../utils/logger.js";
 import { applyCourseFilter, coursesHiddenBySettings, type SettingsHiddenCourses } from "../utils/course-filter.js";
 import type { AppConfig } from "../types/index.js";
@@ -77,9 +78,7 @@ export async function resolveCoursesWithHidden(
     // and every deadline in those courses with it.
     items = await fetchAllItems<EnrollmentItem>(
       apiClient,
-      apiClient.lp(
-        `/enrollments/myenrollments/?orgUnitTypeId=3${config.courseFilter.activeOnly ? "&isActive=true" : ""}`
-      ),
+      myEnrollmentsPath(apiClient, config.courseFilter.activeOnly),
       { ttl: DEFAULT_CACHE_TTLS.enrollments }
     );
   } catch (error) {

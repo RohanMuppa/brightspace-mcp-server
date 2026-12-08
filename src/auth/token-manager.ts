@@ -35,7 +35,7 @@ export interface TokenManagerOptions {
   /** Injection seam for tests. */
   fetchXsrf?: typeof fetchXsrfToken;
   /** Persistence injection keeps unit tests independent of native credentials. */
-  sessionStore?: Pick<SessionStore, "load" | "save" | "clear" | "saveIfCurrent" | "clearIfCurrent"> & Partial<Pick<SessionStore, "fingerprint">>;
+  sessionStore?: Pick<SessionStore, "load" | "save" | "clear" | "saveIfCurrent" | "clearIfCurrent"> & Partial<Pick<SessionStore, "fingerprint" | "peek">>;
   /**
    * Pre-issued Bearer token from D2L_ACCESS_TOKEN. When set, getToken() hands
    * it back directly on every call — no disk, no mint, no browser — and takes
@@ -85,6 +85,8 @@ export class TokenManager {
   /** Single in-flight mint, so concurrent callers share one request. */
   private mintInFlight: Promise<TokenData | null> | null = null;
   private rejectedAccessToken: string | null = null;
+  /** The read-only look at the saved session that peekToken() has in flight, so getToken() joins it instead of reading again. */
+  private peeking: Promise<TokenData | null> | null = null;
   /**
    * The saved session this process last read or wrote, as the account it
    * belongs to. Kept even while cachedToken is null (an unusable token on
@@ -147,6 +149,10 @@ export class TokenManager {
       return token;
     }
 
+    // A look at the saved session that began before this call (the runtime's
+    // warm-up) is joined, not repeated: the credential store is read once.
+    if (this.peeking) await this.peeking;
+
     // Check memory cache first, after asking whether the saved session is
     // still the one this process remembers. Another process may have signed
     // out (deleted it), or signed in again, since this token was cached; when
@@ -179,6 +185,47 @@ export class TokenManager {
 
     log("DEBUG", "No valid token available");
     return null;
+  }
+
+  /**
+   * The saved token when it is usable right now, otherwise null, read with no
+   * side effect. This is the one way to look at the session ahead of a
+   * request. It reads the saved file and, if the token is valid, remembers it
+   * for the first getToken(). It never mints a token, never deletes or writes
+   * the saved session, never signs in and never opens a browser: a stale or
+   * missing token answers null and is left for getToken() to deal with when a
+   * request needs it. A legacy version 1 session file is read but not upgraded
+   * in place (SessionStore.peek), and a credential store that cannot be read
+   * also answers null. D2L_ACCESS_TOKEN and D2L_SESSION_COOKIE
+   * answer null: they have no saved session to look at.
+   *
+   * Concurrent calls, and a getToken() that starts meanwhile, share one read.
+   */
+  peekToken(): Promise<TokenData | null> {
+    if (this.envAccessToken || this.envSessionCookie) return Promise.resolve(null);
+    if (!this.peeking) {
+      const flow: Promise<TokenData | null> = this.readUsableSession().finally(() => {
+        if (this.peeking === flow) this.peeking = null;
+      });
+      this.peeking = flow;
+    }
+    return this.peeking;
+  }
+
+  private async readUsableSession(): Promise<TokenData | null> {
+    try {
+      await this.syncWithDisk();
+      if (this.cachedToken && this.isUsable(this.cachedToken)) return this.cachedToken;
+      const stored = await this.sessionStore.peek?.();
+      if (!stored) return null;
+      await this.observe(stored);
+      if (!this.isUsable(stored)) return null;
+      this.cachedToken = stored;
+      return stored;
+    } catch (error) {
+      log("DEBUG", "Could not read the saved session ahead of the first request; the request will read it itself", error);
+      return null;
+    }
   }
 
   /**

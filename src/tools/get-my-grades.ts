@@ -7,6 +7,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems, fetchAllObjects } from "../api/paginate.js";
+import { myEnrollmentsPath } from "../api/enrollments.js";
 import {
   GetMyGradesSchema,
 } from "./schemas.js";
@@ -223,9 +224,7 @@ export function registerGetMyGrades(
         // configured policy rather than being pinned on: a user who set
         // activeOnly:false is asking to see archived courses, and a query that
         // withholds them leaves applyCourseFilter nothing to let through.
-        const enrollmentPath = apiClient.lp(
-          `/enrollments/myenrollments/?orgUnitTypeId=3${config.courseFilter.activeOnly ? "&isActive=true" : ""}`
-        );
+        const enrollmentPath = myEnrollmentsPath(apiClient, config.courseFilter.activeOnly);
         // Enrollments arrive one page at a time; follow the bookmark chain so a
         // long enrollment history does not silently lose its later courses.
         const enrollmentItems = await fetchAllItems<EnrollmentItem>(

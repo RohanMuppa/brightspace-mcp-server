@@ -68,6 +68,17 @@ export interface D2LApiClientOptions {
 // Re-export TokenData from shared types for convenience
 export type { TokenData };
 
+/** One GET for warmUp() to cache ahead of the first call: the path exactly as the tools pass it to get(), and their TTL. */
+export interface WarmUpRead {
+  path: string;
+  ttl: number;
+}
+
+export interface WarmUpOptions {
+  /** Read only when a valid saved session already exists; see D2LApiClient.warmUp. */
+  prefetch?: ReadonlyArray<WarmUpRead>;
+}
+
 /**
  * Counters read by get_server_info and whatever else wants a cheap sense of
  * what the client has been doing. Never carries a URL, username, or token —
