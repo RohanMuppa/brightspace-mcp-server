@@ -21,7 +21,7 @@ import type { AppConfig } from "../../src/types/index.js";
  * course-wide tool really asks for.
  */
 
-const fakeClient = { lp: (p: string) => `/d2l/api/lp/1.0${p}` };
+const fakeClient = { lp: (p: string) => `/d2l/api/lp/1.0${p}`, le: (id: number, p: string) => `/d2l/api/le/1.0/${id}${p}` };
 
 const config = (activeOnly: boolean) =>
   ({
@@ -56,13 +56,14 @@ describe("the course list that warm-up reads ahead of the first call", () => {
   });
 
   it("carries the enrollments TTL, not a longer one", () => {
-    expect(enrollmentsToPrefetch(fakeClient, true)).toEqual([
+    expect(enrollmentsToPrefetch(fakeClient, { activeOnly: true }).map(({ path, ttl }) => ({ path, ttl }))).toEqual([
       { path: "/d2l/api/lp/1.0/enrollments/myenrollments/?orgUnitTypeId=3&isActive=true", ttl: DEFAULT_CACHE_TTLS.enrollments },
     ]);
   });
 
   for (const activeOnly of [true, false]) {
-    const expected = enrollmentsToPrefetch(fakeClient, activeOnly)[0];
+    const { path, ttl } = enrollmentsToPrefetch(fakeClient, { activeOnly })[0];
+    const expected = { path, ttl };
 
     it(`is exactly what get_my_courses, get_my_grades, get_announcements and get_assignments ask for first (activeOnly ${activeOnly})`, async () => {
       for (const register of [registerGetMyCourses, registerGetMyGrades, registerGetAnnouncements, registerGetAssignments]) {
@@ -85,4 +86,48 @@ describe("the course list that warm-up reads ahead of the first call", () => {
       expect(reads[0]).toEqual(expected);
     });
   }
+});
+
+describe("the grade reads that warm-up makes once the course list is in", () => {
+  const page = {
+    Items: [101, 202, 303].map((id) => ({
+      OrgUnit: { Id: id, Name: `Course ${id}`, Code: `c${id}` },
+      Access: { ClasslistRoleName: "Student", IsActive: id !== 303, LastAccessed: null, StartDate: null, EndDate: null },
+    })),
+    PagingInfo: { HasMoreItems: false },
+  };
+
+  it("are exactly the reads get_my_grades makes for each course, same path and TTL", async () => {
+    const asked: Array<{ path: string; ttl?: number }> = [];
+    const client = {
+      ...fakeClient,
+      get: vi.fn(async (path: string, options?: { ttl?: number }) => {
+        if (path.includes("/enrollments/")) return page;
+        if (path.includes("/quizzes/")) return { Objects: [], Next: null };
+        asked.push({ path, ttl: options?.ttl });
+        return [];
+      }),
+    };
+    let handler!: (args: unknown) => Promise<unknown>;
+    registerGetMyGrades({ registerTool: (_n: string, _m: unknown, fn: typeof handler) => { handler = fn; } } as any, client as any, config(false));
+    await handler({});
+
+    const planned = enrollmentsToPrefetch(fakeClient, { activeOnly: false })[0].then!(page);
+
+    expect(planned.map(({ path, ttl }) => ({ path, ttl }))).toEqual(asked);
+    expect(planned).toHaveLength(3);
+  });
+
+  it("skip a course the course filter hides, and one the enrollment list does not carry", () => {
+    const planned = (filter: { activeOnly: boolean; excludeCourseIds?: number[] }) =>
+      enrollmentsToPrefetch(fakeClient, filter)[0].then!(page).map((read) => read.path);
+
+    expect(planned({ activeOnly: true })).toEqual([
+      "/d2l/api/le/1.0/101/grades/values/myGradeValues/",
+      "/d2l/api/le/1.0/202/grades/values/myGradeValues/",
+    ]);
+    expect(planned({ activeOnly: true, excludeCourseIds: [202] })).toEqual(["/d2l/api/le/1.0/101/grades/values/myGradeValues/"]);
+    expect(enrollmentsToPrefetch(fakeClient, { activeOnly: true })[0].then!({})).toEqual([]);
+    expect(enrollmentsToPrefetch(fakeClient, { activeOnly: true })[0].then!(null)).toEqual([]);
+  });
 });

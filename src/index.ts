@@ -136,7 +136,7 @@ if (subcommand === 'setup') {
       // when a valid saved session already exists: with none, warm-up does
       // nothing, and sign-in waits for a tool call. See D2LApiClient.warmUp.
       const { enrollmentsToPrefetch } = await import("./api/enrollments.js");
-      runtime.apiClient.warmUp({ prefetch: enrollmentsToPrefetch(runtime.apiClient, config.courseFilter.activeOnly) });
+      runtime.apiClient.warmUp({ prefetch: enrollmentsToPrefetch(runtime.apiClient, config.courseFilter) });
       // The skills are read once here and served to 2026-07-28 clients.
       const { loadBundledSkills } = await import("./skills.js");
       runtime.skills = await loadBundledSkills();

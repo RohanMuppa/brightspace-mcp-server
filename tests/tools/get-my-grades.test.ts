@@ -592,3 +592,48 @@ describe("get_my_grades public instructor feedback", () => {
     expect(JSON.stringify(result)).not.toContain("private");
   });
 });
+
+describe("get_my_grades request order", () => {
+  const COURSES = [COURSE_A, COURSE_B, { Id: 303, Name: "PHYS 172", Code: "phys172" }];
+  const enrollments = {
+    Items: COURSES.map((c) => ({ OrgUnit: c, Access: { ClasslistRoleName: "Student", IsActive: true, LastAccessed: null } })),
+    PagingInfo: { HasMoreItems: false },
+  };
+  const answer = (path: string) => {
+    if (path.includes("/enrollments/")) return enrollments;
+    if (path.includes("/quizzes/")) return { Objects: [], Next: null };
+    return [grade("Exam 1")];
+  };
+
+  it("starts every course's grade read before any quiz list, the slower reads first", async () => {
+    const { call, requested } = setup(answer);
+
+    await call({});
+
+    const reads = requested.filter((p) => !p.includes("/enrollments/"));
+    expect(reads).toHaveLength(COURSES.length * 2);
+    const firstQuiz = reads.findIndex((p) => p.includes("/quizzes/"));
+    expect(firstQuiz).toBe(COURSES.length);
+    expect(reads.slice(0, firstQuiz).every((p) => p.includes("/grades/values/myGradeValues/"))).toBe(true);
+  });
+
+  it("answers in course order", async () => {
+    const { call } = setup(answer);
+
+    const payload = parse(await call({}));
+
+    expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual(COURSES.map((c) => c.Id));
+  });
+
+  it("keeps the other courses when one grade read is refused", async () => {
+    const { call } = setup((path) => {
+      if (path.includes(`/${COURSE_B.Id}/grades/`)) throw Object.assign(new Error("Forbidden"), { status: 403 });
+      return answer(path);
+    });
+
+    const payload = parse(await call({}));
+
+    expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual([COURSE_A.Id, 303]);
+    expect(payload.restrictedCourses.map((c: { courseId: number }) => c.courseId)).toEqual([COURSE_B.Id]);
+  });
+});

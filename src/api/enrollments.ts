@@ -6,6 +6,25 @@
 
 import type { D2LApiClient } from "./client.js";
 import { DEFAULT_CACHE_TTLS, type WarmUpRead } from "./types.js";
+import type { CourseFilterConfig } from "../types/index.js";
+import { applyCourseFilter } from "../utils/course-filter.js";
+
+/** One row of the course list, as much of it as the course-wide tools read. */
+export interface EnrollmentItem {
+  OrgUnit: {
+    Id: number;
+    Name: string;
+    Code: string;
+  };
+  Access: {
+    ClasslistRoleName: string;
+    IsActive: boolean;
+    CanAccess?: boolean;
+    StartDate: string | null;
+    EndDate: string | null;
+    LastAccessed: string | null;
+  };
+}
 
 /**
  * The first page of the course list, as a path to hand to `get()` or
@@ -24,11 +43,53 @@ export function myEnrollmentsPath(apiClient: Pick<D2LApiClient, "lp">, activeOnl
 }
 
 /**
- * The read the runtime's warm-up makes ahead of the first call: the same path
- * and TTL that get_my_courses, get_my_grades, get_announcements,
- * get_assignments and the due-date tools pass, so their first call is answered
- * from the cache.
+ * Every enrollment, and the ones the configured filter keeps. Shared by
+ * get_my_grades and the warm-up so both pick the same courses.
  */
-export function enrollmentsToPrefetch(apiClient: Pick<D2LApiClient, "lp">, activeOnly: boolean): WarmUpRead[] {
-  return [{ path: myEnrollmentsPath(apiClient, activeOnly), ttl: DEFAULT_CACHE_TTLS.enrollments }];
+export function filterEnrollments(items: EnrollmentItem[], courseFilter: CourseFilterConfig) {
+  const enrolled = items.map((item) => ({
+    id: item.OrgUnit.Id,
+    name: item.OrgUnit.Name,
+    code: item.OrgUnit.Code,
+    isActive: item.Access.IsActive,
+    canAccess: item.Access.CanAccess,
+    startDate: item.Access.StartDate,
+    endDate: item.Access.EndDate,
+    ...item,
+  }));
+  return { enrolled, visible: applyCourseFilter(enrolled, courseFilter) };
+}
+
+/** A course's own grade rows. One path for get_my_grades and the warm-up, for the same reason as the course list. */
+export function myGradeValuesPath(apiClient: Pick<D2LApiClient, "le">, courseId: number): string {
+  return apiClient.le(courseId, "/grades/values/myGradeValues/");
+}
+
+/**
+ * The reads the runtime's warm-up makes ahead of the first call.
+ *
+ * First the course list: the same path and TTL that get_my_courses,
+ * get_my_grades, get_announcements, get_assignments and the due-date tools
+ * pass, so their first call is answered from the cache.
+ *
+ * Then, from that answer, each course's grade rows with the TTL get_my_grades
+ * passes: one request per course, the slowest read that tool makes (about
+ * twice a quiz list), so its first call finds them done. The quiz lists are
+ * left to the call. Nothing is read for a course the filter hides.
+ */
+export function enrollmentsToPrefetch(
+  apiClient: Pick<D2LApiClient, "lp" | "le">,
+  courseFilter: CourseFilterConfig,
+): WarmUpRead[] {
+  return [{
+    path: myEnrollmentsPath(apiClient, courseFilter.activeOnly),
+    ttl: DEFAULT_CACHE_TTLS.enrollments,
+    then: (page) => {
+      const items = (page as { Items?: EnrollmentItem[] | null } | null)?.Items ?? [];
+      return filterEnrollments(items, courseFilter).visible.map((course) => ({
+        path: myGradeValuesPath(apiClient, course.OrgUnit.Id),
+        ttl: DEFAULT_CACHE_TTLS.grades,
+      }));
+    },
+  }];
 }

@@ -299,37 +299,48 @@ export class D2LApiClient {
    * sign-in still waits for a tool call. Each is one request with the token
    * as it is: a refusal (401) or any failure is dropped, never retried through
    * the sign-in path. A result is cached under the caller's TTL, from the
-   * moment it arrived, exactly as if a tool had asked then.
+   * moment it arrived, exactly as if a tool had asked then. A read may name
+   * follow-up reads chosen from its answer (`then`): they are made the same
+   * way, behind the same in-flight cap, and a tool asking for one of them
+   * while it is on its way waits for it.
    */
   warmUp(options: WarmUpOptions = {}): void {
     this.ensureVersions().catch((error) => {
       log("DEBUG", "Warm-up could not discover API versions; the first request will try again", error);
     });
-    if (options.prefetch?.length) this.prefetchWithSavedSession(options.prefetch);
+    if (!options.prefetch?.length) return;
+    // Read once and shared. Nothing below does anything when no valid saved
+    // session exists, and none of it can reach the sign-in path.
+    const session = this.tokenManager.peekToken?.() ?? Promise.resolve(null);
+    for (const read of options.prefetch) this.prefetchWithSavedSession(read, session);
   }
 
-  private prefetchWithSavedSession(reads: ReadonlyArray<WarmUpRead>): void {
-    // Started now, alongside version discovery; the reads below wait for both.
-    const session = this.tokenManager.peekToken?.() ?? Promise.resolve(null);
-    for (const { path, ttl } of reads) {
-      if (this.prefetching.has(path)) continue;
-      const generation = this.cacheGeneration;
-      const flow: Promise<void> = (async () => {
-        const token = await session;
-        if (!token) {
-          log("DEBUG", "Warm-up found no valid saved session; nothing to prefetch");
-          return;
-        }
-        const resolved = await this.resolvePath(path);
-        const data = await this.retrying(() => this.throttled(() => this.makeRequest<unknown>(resolved, token)));
-        if (generation === this.cacheGeneration) this.cache.set(path, data, ttl);
-      })().catch((error) => {
-        log("DEBUG", "Warm-up could not prefetch a read; the first request will make it", error);
-      }).finally(() => {
-        if (this.prefetching.get(path) === flow) this.prefetching.delete(path);
-      });
-      this.prefetching.set(path, flow);
-    }
+  /**
+   * One prefetched read, then the reads its answer asks for (`then`). Each
+   * registers in `prefetching` the moment it is chosen, in the same tick its
+   * parent finishes, so a tool that was waiting on the parent finds them.
+   */
+  private prefetchWithSavedSession(read: WarmUpRead, session: Promise<TokenData | null>): void {
+    const { path, ttl, then } = read;
+    if (this.prefetching.has(path)) return;
+    const generation = this.cacheGeneration;
+    const flow: Promise<void> = (async () => {
+      const token = await session;
+      if (!token) {
+        log("DEBUG", "Warm-up found no valid saved session; nothing to prefetch");
+        return;
+      }
+      const resolved = await this.resolvePath(path);
+      const data = await this.retrying(() => this.throttled(() => this.makeRequest<unknown>(resolved, token)));
+      if (generation !== this.cacheGeneration) return;
+      this.cache.set(path, data, ttl);
+      for (const next of then?.(data) ?? []) this.prefetchWithSavedSession(next, session);
+    })().catch((error) => {
+      log("DEBUG", "Warm-up could not prefetch a read; the first request will make it", error);
+    }).finally(() => {
+      if (this.prefetching.get(path) === flow) this.prefetching.delete(path);
+    });
+    this.prefetching.set(path, flow);
   }
 
   /**

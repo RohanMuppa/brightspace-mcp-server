@@ -38,10 +38,16 @@ AI app ──stdio──▶ relay (src/runtime-relay.ts)
   - It never mints a token, writes or deletes the session, signs in or opens a browser. A stale, missing or unreadable session answers `null`.
   - With a token it sends one `myenrollments` request and caches it under the enrollments TTL (1 hour). The path and TTL are the ones every course-wide tool uses (`myEnrollmentsPath` in `src/api/enrollments.ts`).
   - With no valid session it does nothing, and sign-in still waits for a tool call.
-  - **It never goes through the sign-in path.** The prefetch is one `makeRequest` with the token as read, not `get()`, so a 401, a failure or a 429 is dropped and logged and can never reach `onAuthExpired` (`tests/api/warm-up-prefetch.test.ts` fails if warm-up calls `getToken`, the mint or the auth runner).
+  - **Once the course list is in, it reads each visible course's grade rows too** (`WarmUpRead.then`, built by `enrollmentsToPrefetch` in `src/api/enrollments.ts`).
+    - It is one `myGradeValues` request per course the course filter keeps, cached under the grades TTL (2 minutes) at the path `get_my_grades` uses (`myGradeValuesPath`).
+    - For a 13-course account that is 13 requests at startup, behind the same 12-in-flight cap as everything else.
+    - The quiz lists are not read ahead: they are the short reads, and a first `get_my_grades` sent within 2 minutes of startup finds the long ones done.
+    - A course the list does not show on its first page is read normally by the tool.
+  - **It never goes through the sign-in path.** Each prefetch is one `makeRequest` with the token as read, not `get()`, so a 401, a failure or a 429 is dropped and logged and can never reach `onAuthExpired` (`tests/api/warm-up-prefetch.test.ts` fails if warm-up calls `getToken`, the mint or the auth runner). A failed course list read makes none of the grade reads.
   - **A tool that asks for that path while the prefetch is still on its way waits for it** instead of sending a second request (`prefetching` in `src/api/client.ts`); if it came to nothing the tool takes the normal path. Cached answers are judged by their age against the caller's own TTL as before, and a prefetch that finishes after `clearCache()` (sign-out) is not stored.
   - **The first `getToken()` joins the peek,** so the credential store is read once, and the token read (about 15 ms) is done before the first call.
-  - **Why:** a first `get_my_courses` waited for the token read and one request (0.12 s), and `get_my_grades` for the same two before its per-course reads could start (measured 2026-12-07, Purdue, 13 courses).
+  - **Why:** a first `get_my_courses` waited for the token read and one request (0.12 s), and `get_my_grades` for the same two before its per-course reads could start (measured 2026-12-07, Purdue, 13 courses). With 26 per-course reads at 12 in flight and a grade read taking about 110 ms, the call itself could not finish in under about 0.3 s, so the grade reads are done ahead (0.39 s to 0.15 s, same account).
+  - **`get_my_grades` starts every grade read before any quiz list.** The grade route is about twice as slow as the quiz route, and with only 12 requests on the wire the slow ones should go first so the short ones fill the gaps. This matters when nothing was prefetched (the saved session was too old, or the question came more than 2 minutes after startup): about 0.37 s to 0.28 s (median of 3, same account, 2026-12-07). Answers are unchanged.
   - Only a saved token that is still valid benefits. Once it is within 5 minutes of expiring (it lives 1 hour by default), warm-up leaves it alone and the first call still mints a new one (about 0.2 s) before anything else.
   - Minting at startup was left out on purpose: it writes the session, and a dead cookie makes it delete it.
 - **One connection pool serves every request to Brightspace** (`src/api/http-agent.ts`, an `undici` `Agent` passed to `fetch`). It keeps an idle connection 2 minutes. It speaks HTTP/1.1, like Node's own fetch; HTTP/2 opened as many connections for a burst and was slower once on Node 22.
@@ -117,7 +123,7 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/api/client.ts` | HTTP client wrapping the Valence/D2L API, with lazy version discovery and sign-in |
 | `src/api/version-discovery.ts` | Resolves per-product API versions |
 | `src/api/paginate.ts` | Bookmark pagination, bounded by a page ceiling |
-| `src/api/enrollments.ts` | The course-list path every course-wide tool uses and the runtime warm-up prefetches, in one place so the cache keys match |
+| `src/api/enrollments.ts` | The course-list path, the course filter and the grade-rows path that the course-wide tools and the runtime warm-up share, in one place so the cache keys match; builds the warm-up's reads |
 | `src/api/retry.ts` | Retry with backoff, jitter and Retry-After |
 | `src/api/cache.ts` | In-memory response cache |
 | `src/api/rate-limiter.ts` | Token-bucket limiter, a wide backstop for long jobs |

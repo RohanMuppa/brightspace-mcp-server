@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 6.0.3 (2026-12-08)
+
+6.0.3 changes no tool name, argument, setting or answer.
+
+- perf: the first `get_my_grades` after the server starts is faster. When you are already signed in and the saved sign-in is still valid, the server now also reads each course's grades in the background right after it reads the course list. That is one more request per course at startup (13 on the account measured), sent no more than 12 at a time like every other request. It never signs you in, never refreshes the sign-in and never asks for approval on your phone, and a refused or failed read is dropped. The grades are kept for 2 minutes, as before, so a question asked later than that reads them again. Measured on a real 13-course Purdue account, median of 7 runs, each on a freshly started server, first question 2 s after the server started: 0.39 s on 6.0.1, 0.15 s now (5.14.2: 1.11 s). A question sent within a fraction of a second of the server starting is no faster. Separately, `get_my_grades` now asks for the slower grade reads before the quiz lists, which makes a call that reads everything fresh about 0.09 s faster. The answers are identical.
+
 ## 6.0.2 (2026-12-08)
 
 - docs: the README is rewritten to be short and simple.
