@@ -30,10 +30,19 @@ AI app ──stdio──▶ relay (src/runtime-relay.ts)
 
 - **The relay and the runtime are separate processes.** Every chat window starts its own relay, and they all share one runtime, so closing one chat never interrupts another. Details for users: [docs/shared-server.md](../shared-server.md).
 - **The runtime publishes its address with `writeFileAtomic`.** `state.json` is written to a temp file and renamed over, retrying EPERM/EBUSY/EACCES. A publish that still fails stops the start with the reason.
-  - **Why:** a relay polls `state.json` every 50 ms, and on Windows a rename over a file another process has open can fail. The bare rename threw, the runtime exited, and the relay waited out its 30 s start timeout (Windows CI timeout, 2026-11-19, PR #474). Not reproduced locally; the cause is read from the code.
+  - **Why:** a relay polls `state.json` every 10 ms (`ADDRESS_POLL_MS`), and on Windows a rename over a file another process has open can fail. The bare rename threw, the runtime exited, and the relay waited out its 30 s start timeout (Windows CI timeout, 2026-11-19, PR #474). Not reproduced locally; the cause is read from the code.
 - **A relay that cannot read `state.json` looks again.** `readRuntimeAddress` re-reads a locked or half-parsed file a few times before treating it as unreadable; a missing file is "no runtime yet". **Why:** the same replace race, seen from the reader (PR #474).
 - **Nothing signs in at startup.** `lp()` and `le()` in the API client return a path with a `{lp}` or `{le}` placeholder. `get()` and `getRaw()` fill it in on the first request, which is when API versions are discovered and sign-in happens.
 - **The runtime discovers API versions in the background as it starts** (`warmUp()`, called from `src/index.ts`), so the first tool call does not wait for them. That request is the public `/d2l/api/versions/`: it reads no token and never signs in, and a failure is only logged because the first request asks again.
+  - **The warm-up starts before the tools and the MCP SDK are loaded.** `src/index.ts` imports `src/runtime.ts` (the session, sign-in and API client, nothing else) and calls `warmUp()` first, then loads `src/server.ts`, which pulls in the SDK and every tool. `createRuntime` lives in `src/runtime.ts` and `src/server.ts` re-exports it. The sign-in prompt modules are loaded on the first 401, not at start. `tests/api/runtime-startup.test.ts` fails if `runtime.ts` starts to import the SDK or a tool.
+  - **The discovered versions are saved for a day** in `api-versions-<hash of the origin>.json` in the session directory (`src/api/version-cache.ts`), so a start within 24 hours of the last one makes no versions request.
+    - **One file per school.** The session directory is shared by every school, and a user with no username has no per-account folder, so the name carries a hash of the origin and two schools cannot overwrite each other.
+    - **A slow disk is not waited for.** `findVersions` waits at most 250 ms for the read, then asks Brightspace. The write is not awaited (`versionCacheSettled()` lets a test wait for it).
+    - **A refusal drops it.** If a request built from saved versions gets a 404, or a 400 or 501 that mentions the version, the client deletes the file and discovers again on the next request. Versions this process discovered itself are not dropped on a 404, which is usually a missing course item, so it happens at most once per start. **Why:** without this a wrong answer would be reused for 24 hours.
+    - The file holds the school's origin, the two version strings and the time it was saved.
+    - It is used only when the origin matches, both strings look like `1.57`, and the age is between 0 and 24 hours. Anything else (stale, garbled, another school's) is ignored and the network is asked.
+    - Writing it is best effort and never fails a start.
+    - **Why:** that request is the public one, and its 150 ms of TCP, TLS and round trip was the first thing every start waited on.
 - **Warm-up also reads the course list, but only when a valid saved session already exists.** `warmUp({ prefetch })` calls `TokenManager.peekToken()`, which reads the saved session without any side effect.
   - It never mints a token, writes or deletes the session, signs in or opens a browser. A stale, missing or unreadable session answers `null`.
   - With a token it sends one `myenrollments` request and caches it under the enrollments TTL (1 hour). The path and TTL are the ones every course-wide tool uses (`myEnrollmentsPath` in `src/api/enrollments.ts`).
@@ -44,6 +53,7 @@ AI app ──stdio──▶ relay (src/runtime-relay.ts)
     - **Then it reads each visible course's announcements** (`/news/`, one request per course), cached under the announcements TTL (5 minutes) at the path `get_announcements` and `search_course` use (`courseNewsPath`, shared with `fetchCourseNews`). They are queued after every grade read, so the grade rows still go first; another 13 requests on that account, 26 in all, under the same cap of 12.
     - The quiz lists are not read ahead: they are the short reads, and a first `get_my_grades` sent within 2 minutes of startup finds the long ones done.
     - A course the list does not show on its first page is read normally by the tool.
+  - **The grade and announcement reads that follow the course list are background work in the request limiter** (`BackgroundJob` in `src/api/concurrency.ts`). A background request waits behind every foreground one, and is raised to foreground the moment a tool asks for the same path. The cap of 12 in flight is unchanged. **Why:** the 26 speculative reads used to fill the 12 slots, so a quiz list or an announcements read that the caller needed waited behind reads nobody had asked for yet.
   - **It never goes through the sign-in path.** Each prefetch is one `makeRequest` with the token as read, not `get()`, so a 401, a failure or a 429 is dropped and logged and can never reach `onAuthExpired` (`tests/api/warm-up-prefetch.test.ts` fails if warm-up calls `getToken`, the mint or the auth runner). A failed course list read makes none of the grade reads.
   - **A tool that asks for that path while the prefetch is still on its way waits for it** instead of sending a second request (`prefetching` in `src/api/client.ts`); if it came to nothing the tool takes the normal path. Cached answers are judged by their age against the caller's own TTL as before, and a prefetch that finishes after `clearCache()` (sign-out) is not stored.
   - **The first `getToken()` joins the peek,** so the credential store is read once, and the token read (about 15 ms) is done before the first call.
@@ -54,6 +64,7 @@ AI app ──stdio──▶ relay (src/runtime-relay.ts)
 - **One connection pool serves every request to Brightspace** (`src/api/http-agent.ts`, an `undici` `Agent` passed to `fetch`). It keeps an idle connection 2 minutes. It speaks HTTP/1.1, like Node's own fetch; HTTP/2 opened as many connections for a burst and was slower once on Node 22.
   - **Why:** Node's own fetch drops an idle connection after 4 s, so each call after a pause in the chat paid 100 to 115 ms of TCP and TLS first (measured 2026-12-07 on Node 22 and 26 against a Purdue tenant). With the pool a call 5 s to 60 s after the last one opens no new connection.
   - `undici` is pinned to an exact version like the SDK, because the package ships no lockfile and the pool is handed to the `fetch` of whichever Node runs it (22 and 26 tested).
+  - **The plain pool is loaded from `undici/lib/dispatcher/agent`, not the package index.** The index loads 110 files (about 100 ms of CPU at start) and the pool needs few of them. The package has no `exports` map and the version is pinned, so the deep path is stable; `tests/api/http-agent.test.ts` fails if the agent starts to pull in the web `fetch` implementation. The proxy path still loads the full package, because the proxy agent needs the dispatcher methods the index installs.
   - **The pool is off until a long-running server turns it on** (`enableBrightspacePool()`, called from `src/index.ts` in the runtime and HTTP modes). `sync`, `doctor` and `setup` run on Node's own fetch. **Why:** the pool's 2-minute idle connection kept those commands alive for 2 minutes after their work finished, because they end by letting the event loop drain (measured 120 s against 4 s on Node's fetch, Node 26, 2026-12-07; found in review of #524).
   - **Behind an environment proxy it is undici's `EnvHttpProxyAgent`,** with the same keep-alive. **Why:** a custom dispatcher replaces the one Node installs for `NODE_USE_ENV_PROXY=1` with a proxy variable, so a bare `Agent` bypassed the proxy and the request failed with `ENOTFOUND` on a network that only reaches Brightspace through it (found in review of #524, Node 26).
 - **Sign-in runs in a child process** so a tool call can return within a client's timeout while the sign-in carries on, and so several server processes can share one sign-in. How that works, and every rule it obeys, is in [sign-in.md](sign-in.md).
@@ -70,7 +81,8 @@ Named here are the files you are most likely to need. Every folder is listed; no
 | `src/index.ts` | Entry point: routes subcommands, then runs the stdio relay (default), `runtime` or `http` |
 | `src/runtime-relay.ts` | Default stdio command: relays each message to the shared runtime, starting one (detached `runtime <dir>`) when none answers |
 | `src/shared-runtime.ts` | `runtime`: the one shared runtime per settings and version (owner lock, 0600 state file with port and random token, idle stop) |
-| `src/server.ts` | The shared runtime's session, sign-in and API client, and the McpServer factory that registers every tool and prompt |
+| `src/runtime.ts` | `createRuntime`: the shared runtime's session, sign-in and API client. Imports no tool and no SDK, so the warm-up can start before they load |
+| `src/server.ts` | The McpServer factory that registers every tool and prompt; re-exports `createRuntime` |
 | `src/skills.ts` | Reads the bundled `skills/` folder into one catalog, once per runtime |
 | `src/http-server.ts` | `http`: stateless Streamable HTTP on 127.0.0.1 with Host/Origin, bearer token and body checks |
 | `src/setup.ts` | `setup`: the interactive wizard and `--sign-in`; routes `--prepare` |
@@ -123,13 +135,14 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 |------|------------|
 | `src/api/client.ts` | HTTP client wrapping the Valence/D2L API, with lazy version discovery and sign-in |
 | `src/api/version-discovery.ts` | Resolves per-product API versions |
+| `src/api/version-cache.ts` | `api-versions-<hash>.json`: the discovered versions kept on disk for 24 hours, checked before use |
 | `src/api/paginate.ts` | Bookmark pagination, bounded by a page ceiling |
 | `src/api/enrollments.ts` | The course-list path, the course filter and the grade-rows path that the course-wide tools and the runtime warm-up share, in one place so the cache keys match; builds the warm-up's reads |
 | `src/api/retry.ts` | Retry with backoff, jitter and Retry-After |
 | `src/api/cache.ts` | In-memory response cache |
 | `src/api/rate-limiter.ts` | Token-bucket limiter, a wide backstop for long jobs |
 | `src/api/http-agent.ts` | The shared `undici` connection pool: long keep-alive |
-| `src/api/concurrency.ts` | `ConcurrencyLimiter`: at most N jobs in flight, started in the order asked |
+| `src/api/concurrency.ts` | `ConcurrencyLimiter`: at most N jobs in flight, started in the order asked; `BackgroundJob` work waits behind everything else until a caller needs it |
 | `src/api/errors.ts` | API error taxonomy |
 | `src/api/types.ts` | D2L response types |
 
@@ -147,8 +160,22 @@ Read [sign-in.md](sign-in.md) before changing anything here.
   - Going lower means more requests in flight or fewer requests.
   - Fewer requests changes answers: the quiz list is read for every course because a failed list must still say `quizzesUnavailable` (see `fetchQuizzes` in `src/tools/get-my-grades.ts`).
   - Measured with a patched copy, `get_my_grades`, first question 1.5 s after start, medians of 5 runs per variant, one session: 0.54 s as shipped, 0.30 s with 26 in flight, 0.32 s with 12 connections opened in advance, 0.22 s with both. A second set of 8 runs put the shipped build at 0.39 s and 12 connections in advance at 0.34 s, so the spread between sets is as large as the gain from connections alone. The cap of 12 is a politeness choice, so it was left alone.
-  - Version discovery and the TLS connection it opens (about 150 ms) start when the runtime is listening, so they are done before an AI app's first call. A call sent within 100 ms of `initialize` waits out what is left.
+  - Version discovery and the TLS connection it opens (about 150 ms) start before the tools load, or are skipped when the saved versions are fresh, so they are done before an AI app's first call. A call sent within 100 ms of `initialize` waits out what is left.
   - Opening more connections in advance was measured and dropped: it changed the first question by less than the spread, and slowed `get_my_courses` by 40 to 70 ms when the call came right after `initialize`.
+- **What bounds the time to `initialize`** (spawn of the relay to its answer), from the startup log lines of each process, medians of 9 interleaved runs on a busy machine (load about 7), 6.0.7 then this change, in milliseconds:
+
+  | Phase | 6.0.7 | now |
+  |-------|-------|-----|
+  | relay `main` starts (first Node boot, its own modules) | 91 | 87 |
+  | runtime `main` starts (second Node boot, after the relay spawns it) | 181 | 176 |
+  | runtime listening, address published | 326 | 292 |
+  | relay finds the address | 360 | 297 |
+  | `initialize` answered | 386 | 328 |
+
+  - **Two Node boots cost about 180 of the 330 ms.** The relay must start the runtime, because the runtime has to outlive the chat window and be shared (above). Nothing inside the design removes a boot. The rest is loading files: Node compiles each module on every start, and the cost follows the number of files, not the code that runs.
+  - **What was cut:** the undici index (110 files, about 100 ms of CPU, now 5 to 40), a formatter built when `src/utils/due-in.ts` loaded (about 15 ms, now built on first use), and the relay's 50 ms wait between looks at `state.json` (now 10 ms, about 20 ms on average). The tools and the SDK now load after the warm-up has started, not before. `node build/index.js` to `initialize`: 371 ms to 307 ms, median of 15 interleaved runs on a quiet machine.
+  - **Why it is not halved:** the only way to answer `initialize` in half the time is for the relay to answer it itself and let the runtime catch up. That moves the wait to the next request (`tools/list` or the first tool call), so what a student waits for does not change, and the answer could drift from the runtime's. It was not done.
+  - **Tried and dropped:** Node's compile cache (13 to 40 ms of CPU, and a cache folder to manage per Node version); sending a request from the relay while it waits for the runtime to warm the connection (no gain); loading the skills later (15 ms or less); opening connections in advance (above); bundling the build into one file (more risk in the published package than the gain).
 
 ### `src/tools/` and `src/prompts/`: what the AI app can call
 

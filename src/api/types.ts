@@ -7,6 +7,7 @@
 import type { TokenData } from "../types/index.js";
 import type { TokenManager } from "../auth/token-manager.js";
 import type { RetryConfig } from "./retry.js";
+import type { VersionCache } from "./version-cache.js";
 
 // D2L API version information returned by /d2l/api/versions/
 export interface ApiVersions {
@@ -63,6 +64,11 @@ export interface D2LApiClientOptions {
   authExpiredMessage?: string;
   /** Backoff for 429, 5xx, and network failures. See retry.ts for defaults. */
   retry?: RetryConfig;
+  /**
+   * Where discovered API versions are kept between runs (see version-cache.ts).
+   * Left off, every client asks Brightspace for them, as before.
+   */
+  versionCache?: VersionCache;
 }
 
 // Re-export TokenData from shared types for convenience

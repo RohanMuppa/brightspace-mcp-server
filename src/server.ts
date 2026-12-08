@@ -6,12 +6,12 @@
 
 import { McpServer } from "@modelcontextprotocol/server";
 import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
-import { TokenManager, AuthRunner } from "./auth/index.js";
-import { D2LApiClient } from "./api/index.js";
+import type { TokenManager, AuthRunner } from "./auth/index.js";
+import type { D2LApiClient } from "./api/index.js";
 import { trackToolActivity } from "./utils/dev-activity.js";
 import { log } from "./utils/logger.js";
 import type { AppConfig } from "./types/index.js";
-import { envCredentialRejectedMessage, ENV_COOKIE_REJECTED } from "./utils/commands.js";
+import { ENV_COOKIE_REJECTED } from "./utils/commands.js";
 import {
   registerGetMyCourses,
   registerGetUpcomingDueDates,
@@ -47,9 +47,6 @@ import {
   registerDownloadDropboxSubmissionFile,
   keepLegacyWire,
   relayMfaChallenges,
-  currentMfaAnnouncer,
-  currentApprovalPrompt,
-  signInWithApprovalPrompt,
   type RelayMfaOptions,
 } from "./tools/index.js";
 import { attachTaskMethods, type TaskStore } from "./tools/tasks.js";
@@ -59,6 +56,8 @@ import {
   registerStudyPlannerPrompt,
   registerCourseSummaryPrompt,
 } from "./prompts/index.js";
+
+export { createRuntime } from "./runtime.js";
 
 /**
  * Everything one server process shares across every MCP connection it
@@ -84,59 +83,6 @@ export interface ServerRuntime {
    * call runs to the end before it answers.
    */
   tasks?: TaskStore;
-}
-
-/**
- * Build the shared runtime. Nothing here reaches Brightspace: API versions
- * are discovered by the first request that needs them, and the first request
- * with no saved session authenticates on its own (see
- * D2LApiClient.withAuthentication). A server that signed in at startup would
- * open an MFA prompt on the user's phone every time their editor restarted,
- * whether or not they ever asked about a course, and a tenant that was
- * briefly unreachable would take the whole server down with it.
- *
- * The runtime serves many clients, so the sign-in child's progress lines go
- * only to its own log, never to a client that did not ask. Each call's MFA
- * challenge still reaches that call's client (see relayMfaChallenges).
- */
-export function createRuntime(config: AppConfig, version: string): ServerRuntime {
-  const tokenManager = new TokenManager({
-    sessionDir: config.sessionDir,
-    baseUrl: config.baseUrl,
-    tokenTtl: config.tokenTtl,
-    envAccessToken: config.envAccessToken,
-    envSessionCookie: config.envSessionCookie,
-    mintEnvCookie: true,
-  });
-
-  // D2L_ACCESS_TOKEN / D2L_SESSION_COOKIE are opt-in browser-free sign-in
-  // escape hatches (Docker, headless Linux, WSL, hardware-key MFA
-  // tenants). When either is set, AuthRunner is never created: there is
-  // no stored credential to drive a browser login from, and a rejected
-  // pasted credential should fail with a clear "paste a fresh one"
-  // message rather than spawning auth-cli.
-  const envAuthActive = Boolean(config.envAccessToken || config.envSessionCookie);
-  const authRunner = envAuthActive
-    ? undefined
-    : new AuthRunner({ sessionDir: config.sessionDir });
-
-  // currentMfaAnnouncer() is read inside the tool call that hit the expired
-  // session, so the challenge is announced to that call's client only.
-  const apiClient = new D2LApiClient({
-    baseUrl: config.baseUrl,
-    tokenManager,
-    onAuthExpired: authRunner
-      ? () => signInWithApprovalPrompt(
-          () => authRunner.run(currentMfaAnnouncer()),
-          currentApprovalPrompt(),
-          (first, options) => authRunner.joinApproval(first, options),
-          () => authRunner.toldApproval(),
-        )
-      : undefined,
-    authExpiredMessage: envCredentialRejectedMessage(config.envAccessToken, config.envSessionCookie),
-  });
-
-  return { config, version, tokenManager, apiClient, authRunner };
 }
 
 /**

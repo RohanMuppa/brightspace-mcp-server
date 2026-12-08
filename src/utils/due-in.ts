@@ -9,7 +9,15 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const WEEK_MS = 7 * DAY_MS;
 
-const relativeTimeFormat = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+// Built on first use: loading the locale data costs about 15 ms, which every
+// runtime start paid although most never format a date.
+let formatter: Intl.RelativeTimeFormat | undefined;
+const relativeTimeFormat = {
+  format(value: number, unit: Intl.RelativeTimeFormatUnit): string {
+    formatter ??= new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+    return formatter.format(value, unit);
+  },
+};
 
 /**
  * Render a due date as a short relative phrase ("in 3 days", "yesterday",

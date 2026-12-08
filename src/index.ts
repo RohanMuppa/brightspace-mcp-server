@@ -117,7 +117,9 @@ if (subcommand === 'setup') {
       const { configureDevActivity } = await import("./utils/dev-activity.js");
       const { setActiveShortcuts } = await import("./utils/two-factor-shortcuts.js");
       const { startUpdateChecks } = await import("./utils/update-checker.js");
-      const { createRuntime } = await import("./server.js");
+      // The session and API client only: the tools and the MCP SDK load after
+      // warm-up has started, so its network reads overlap that load.
+      const { createRuntime } = await import("./runtime.js");
       configureDevActivity(config.sessionDir, { version: PKG_VERSION, role: "server" });
       // Lets the MFA approval message mention the setup options only to users
       // who have neither turned on. Booleans only; the key is never passed.

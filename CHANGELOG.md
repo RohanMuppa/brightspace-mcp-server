@@ -6,6 +6,13 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 6.0.9 (2026-12-08)
+
+6.0.9 changes no tool name, argument, setting or answer.
+
+- The server is ready to answer a little sooner after your AI app starts it (about 60 ms less on a quiet computer), and a question asked right away is answered sooner: the course reads it needs start earlier and no longer queue behind reads nobody asked for.
+- It remembers your school's API versions for a day, in a new small file `api-versions-<letters and numbers>.json` in your session folder, one per school. It holds no password or token. The server deletes it if Brightspace refuses a request made with it, or you can delete it to make the server look again.
+
 ## 6.0.8 (2026-12-08)
 
 6.0.8 changes no tool name, argument, setting or answer.

@@ -385,6 +385,38 @@ describe("warm-up prefetch", () => {
       expect(kinds).toEqual(["grades", "grades", "grades", "news", "news", "news"]);
     });
 
+    it("starts a read a caller waits on before the warm-up reads nobody has asked for", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const fetched: string[] = [];
+      respond = async (url) => {
+        if (url === VERSIONS_URL) return versionsResponse();
+        fetched.push(url);
+        if (url === ENROLLMENTS_URL) return jsonResponse(courses([11, 12, 13]));
+        if (url === gradesUrl(11)) await gate;
+        return jsonResponse(url.includes("/news/") ? NEWS : GRADES);
+      };
+      const client = new D2LApiClient({
+        baseUrl: BASE_URL,
+        tokenManager: tokenManager(token()) as unknown as TokenManager,
+        maxConcurrent: 1,
+        retry: { maxAttempts: 1 },
+      });
+
+      client.warmUp({ prefetch: chained(client) });
+      await client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
+      await settle();
+      expect(fetched).toEqual([ENROLLMENTS_URL, gradesUrl(11)]);
+      const news = client.get(courseNewsPath(client, 13), { ttl: DEFAULT_CACHE_TTLS.announcements });
+      await settle();
+      release();
+
+      expect(await news).toEqual(NEWS);
+      await settle();
+      expect(fetched.slice(0, 3)).toEqual([ENROLLMENTS_URL, gradesUrl(11), newsUrl(13)]);
+      expect(fetched).toHaveLength(7);
+    });
+
     it("answers an announcement read that arrives while its warm-up read is on its way from that read", async () => {
       let release!: () => void;
       const gate = new Promise<void>((resolve) => { release = resolve; });

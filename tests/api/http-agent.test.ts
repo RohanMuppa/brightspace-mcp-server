@@ -74,6 +74,52 @@ describe("the Brightspace connection pool", () => {
     await discoverVersions("https://purdue.brightspace.com");
     expect(dispatcherOf(0)).toBeDefined();
   });
+
+  describe("against a real server", () => {
+    // undici opens a second connection when the next request comes in the same tick
+    // the first one finishes (the full package does too); after that they are reused.
+    it("answers through the pool and reuses its connections", async () => {
+      global.fetch = originalFetch;
+      let connections = 0;
+      const server = http.createServer((_request, response) => response.end("{}"));
+      server.on("connection", () => { connections++; });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      try {
+        const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+        for (let i = 0; i < 4; i++) {
+          const response = await fetch(url, { ...viaBrightspacePool() });
+          expect(await response.text()).toBe("{}");
+        }
+        expect(connections).toBeLessThanOrEqual(2);
+      } finally {
+        await new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); });
+      }
+    });
+  });
+
+  // Loading undici's index costs about 80 ms of every runtime start (110 files:
+  // its own fetch, WebSocket, cookies and cache). The pool needs only the agent.
+  const built = fileURLToPath(new URL("../../build/api/http-agent.js", import.meta.url));
+  it.skipIf(!existsSync(built))("loads the agent without the rest of undici", async () => {
+    const script = `
+      import { createRequire } from "node:module";
+      const { enableBrightspacePool, viaBrightspacePool } = await import(${JSON.stringify(pathToFileURL(built).href)});
+      enableBrightspacePool();
+      viaBrightspacePool();
+      // Windows paths use backslashes, so compare with forward slashes everywhere.
+      const loaded = Object.keys(createRequire(import.meta.url).cache).map((file) => file.replaceAll("\\\\", "/")).filter((file) => file.includes("/undici/"));
+      console.log(JSON.stringify({ count: loaded.length, fetch: loaded.some((file) => file.includes("/lib/web/fetch/")) }));
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"], cwd: fileURLToPath(new URL("../..", import.meta.url)) });
+    let out = "";
+    child.stdout.on("data", (chunk) => { out += chunk; });
+    await new Promise((resolve) => child.once("exit", resolve));
+
+    const { count, fetch } = JSON.parse(out.trim()) as { count: number; fetch: boolean };
+    expect(fetch).toBe(false);
+    expect(count).toBeGreaterThan(5);
+    expect(count).toBeLessThan(40);
+  }, 30_000);
 });
 
 describe("a command that exits when it is done", () => {
