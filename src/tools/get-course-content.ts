@@ -207,7 +207,7 @@ export async function buildContentTree(
   // joined in listing order. A strictly serial walk paid one round trip per
   // module (about 25 for a typical course): 1.8 s and 2.5 s for two real
   // courses, 2026-12-07.
-  const built = await Promise.all(modules.map(async (item): Promise<any | null> => {
+  const walk = Promise.all(modules.map(async (item): Promise<any | null> => {
     const availability = contentAvailability(item, now, parentAvailability);
     if (item.Type === 0) {
       // Module: fetch children recursively (unless the depth limit is reached)
@@ -320,9 +320,48 @@ export async function buildContentTree(
     return null;
   }));
 
+  // The sibling reads above are already queued, so the nested ones go behind them.
+  if (currentDepth === 0) prefetchNestedStructures(apiClient, courseId, modules, depthLimit);
+  const built = await walk;
+
   const tree = built.filter((node) => node !== null);
 
   return tree;
+}
+
+/**
+ * Start the reads of modules below the first level now, without waiting for
+ * their parents' structure to come back.
+ *
+ * Each listing embeds its modules' immediate children, and the walk reads
+ * `/structure/` for every module it finds. The embedded copy already names the
+ * child modules, so their reads are sent alongside the parents' instead of
+ * after them: a course three levels deep took the root, then one parent
+ * round, then one child round, and now takes the first two (about 100 ms
+ * saved on a real course, 2026-12-07). They go through get(), so the walk
+ * later joins each one in flight or reads it from the cache, and the tree is
+ * still built from the authoritative copy of every structure. A module the
+ * parent's own read no longer lists only costs one wasted read. Failures are
+ * dropped here; the walk makes its own read and reports its own error.
+ */
+function prefetchNestedStructures(
+  apiClient: D2LApiClient,
+  courseId: number,
+  roots: ContentObject[],
+  depthLimit: number,
+): void {
+  let level = roots;
+  for (let depth = 0; depth < depthLimit - 1 && level.length > 0; depth++) {
+    const next: ContentObject[] = [];
+    for (const item of level) {
+      if (item.Type === 0 && Array.isArray(item.Structure)) next.push(...item.Structure);
+    }
+    for (const child of next) {
+      if (child.Type !== 0) continue;
+      fetchModuleStructure(apiClient, courseId, child.Id).catch(() => {});
+    }
+    level = next;
+  }
 }
 
 /**

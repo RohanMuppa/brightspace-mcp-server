@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 6.0.4 (2026-12-08)
+
+6.0.4 changes no tool name, argument, setting or answer.
+
+- `get_course_content` answers faster for a course with modules inside modules: the inner modules are read at the same time as their parents instead of after them (about 0.61 s to 0.54 s on a real course).
+
 ## 6.0.3 (2026-12-08)
 
 6.0.3 changes no tool name, argument, setting or answer.
