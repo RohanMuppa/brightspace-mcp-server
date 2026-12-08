@@ -50,7 +50,7 @@ Each value below was checked against the code on 2026-11-11. The code is the aut
 - Access tokens are re-minted from the stored session cookie. No browser is needed for that.
 - The runtime's warm-up may look at the saved session before any tool call, only through `TokenManager.peekToken()`.
   - It reads the saved token and answers it only if it is still valid. It never mints, writes or deletes the session, never starts the auth runner and never opens a browser. A stale, missing or unreadable session answers `null` and is left for the first request to deal with.
-  - The one request it makes is dropped on any failure, a 401 included, and never reaches the sign-in path. See [architecture.md](architecture.md).
+  - Each request it makes (the course list, then each visible course's grades and announcements) is dropped on any failure, a 401 included, and never reaches the sign-in path. See [architecture.md](architecture.md).
   - **Why:** a sign-in pushes an approval to the student's phone, so something that runs whether or not they asked a question must be unable to start one.
 - When browser authentication is required, setup's MFA choice decides how Chromium runs.
   - It stays hidden for approval or terminal code entry.
