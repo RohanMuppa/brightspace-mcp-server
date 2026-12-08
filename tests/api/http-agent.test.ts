@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { D2LApiClient } from "../../src/api/client.js";
 import { discoverVersions } from "../../src/api/version-discovery.js";
 import { viaBrightspacePool, enableBrightspacePool, envProxyInUse, KEEP_ALIVE_MS } from "../../src/api/http-agent.js";
@@ -92,7 +92,7 @@ describe("a command that exits when it is done", () => {
   it.skipIf(!existsSync(built))("exits within seconds of its last response, not after the pool's 2 minutes", async () => {
     const script = `
       import net from "node:net";
-      const { viaBrightspacePool } = await import(${JSON.stringify(built)});
+      const { viaBrightspacePool } = await import(${JSON.stringify(pathToFileURL(built).href)});
       const server = net.createServer((socket) => {
         socket.on("data", () => socket.write("HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\n\\r\\n{}"));
         socket.on("error", () => {});
