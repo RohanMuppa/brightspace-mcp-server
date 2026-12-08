@@ -52,7 +52,7 @@ describe("D2LApiClient throttling", () => {
     return c;
   }
 
-  it("keeps at most 8 requests on the wire, and still completes every one", async () => {
+  it("keeps at most 12 requests on the wire, and still completes every one", async () => {
     const c = await client();
     let inFlight = 0;
     let peak = 0;
@@ -71,7 +71,7 @@ describe("D2LApiClient throttling", () => {
     expect(results).toHaveLength(40);
     expect(results.every((r) => r.ok)).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(40);
-    expect(peak).toBe(8);
+    expect(peak).toBe(12);
   });
 
   it("honours a smaller maxConcurrent", async () => {

@@ -121,8 +121,14 @@ function touchOnProgress(response: Response, idle: ReturnType<typeof idleTimeout
   });
 }
 
-/** Requests on the wire at once. Brightspace is a shared service: a browser page load holds about this many. */
-const MAX_IN_FLIGHT = 8;
+/**
+ * Requests on the wire at once. Brightspace is a shared service, so this stays
+ * modest. **Why 12:** measured on 2026-12-07 against a real 13-course account
+ * (median of 5, fresh runtime, all 200s), 8 to 12 cut `get_assignments` from
+ * 2.6 s to 1.7 s and `get_course_content` from 0.95 s to 0.62 s, because a
+ * 13-course fan-out no longer waits in a second wave. 16 was no faster.
+ */
+const MAX_IN_FLIGHT = 12;
 
 /** Settles with `promise`, or rejects with the signal's reason the moment it aborts. */
 function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {

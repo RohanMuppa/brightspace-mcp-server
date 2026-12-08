@@ -115,12 +115,18 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/api/errors.ts` | API error taxonomy |
 | `src/api/types.ts` | D2L response types |
 
-**How requests are paced.** Every request the client sends takes one token from the bucket (capacity 100, 40 per second) and one of 8 in-flight slots. Two rules follow.
+**How requests are paced.** Every request the client sends takes one token from the bucket (capacity 100, 40 per second) and one of 12 in-flight slots. Three rules follow.
 
-- **A tool fans out with plain `Promise.all`.** The client starts at most 8 requests at a time and queues the rest, so a tool needs no pool of its own and must not add one.
+- **A tool fans out with plain `Promise.all`.** The client starts at most 12 requests at a time and queues the rest, so a tool needs no pool of its own and must not add one.
 - **A 429 pauses every request that has not started** for its `Retry-After` (1 s when it names none, nothing when it is longer than the retry layer waits). The 429 request itself is retried by `src/api/retry.ts`. A request already waiting out a pause looks again when its sleep ends, so a longer pause set meanwhile by another 429 is waited out too.
 - **A caller that aborts stops waiting at once,** whether it is queued for a slot or sitting out a pause: it leaves the queue, never takes a slot and sends nothing. **Why:** both waits ignored the abort, so a cancelled call kept waiting for the pause (reproduced 2026-12-07: aborted at 100 ms, still waiting at 1.6 s; found in review of #524).
-- **Why:** the bucket alone used to be 20 tokens at 8 per second. It paced the 82 requests of `get_upcoming_due_dates` to 7.9 s although each took about 90 ms, and `get_assignments` to 17.9 s. The cap on requests in flight is what keeps a burst polite, as a browser page load is. Measured on 2026-12-07, real Purdue account, fresh runtime: `get_upcoming_due_dates` 7.9 s to 1.1 s, `get_assignments` 17.9 s to 5.1 s, all 200s.
+- **Why:** the bucket alone used to be 20 tokens at 8 per second. It paced the 82 requests of `get_upcoming_due_dates` to 7.9 s although each took about 90 ms, and `get_assignments` to 17.9 s. The cap on requests in flight is what keeps a burst polite. Measured on 2026-12-07, real Purdue account (13 courses), fresh runtime, first question 1.5 s after the server started, median of 5: `get_upcoming_due_dates` 7.9 s to 1.0 s, `get_assignments` 17.9 s to 1.8 s, all 200s.
+- **Why 12 and not 8 or 16:** with 8, a fan-out over 13 courses ran in two waves. Raising the cap to 12 cut `get_assignments` from 2.6 s to 1.7 s and `get_course_content` from 0.95 s to 0.62 s (median of 5); 16 was no faster on those two, and on `get_my_grades` and `get_announcements` it differed from 12 by less than the run-to-run spread (about 50 ms). A course list of 12 or fewer runs in one wave at 12.
+- **What bounds a first question** after the server starts, from per-request traces on that account:
+  - A token read (about 15 ms), then `myenrollments` (about 100 ms, the one request nothing can start before).
+  - Then every course's reads at once, which end when the slowest of them does (150 to 400 ms; one request took 1.2 s in one run). That is why `get_my_grades` takes about 0.5 s and `get_announcements` about 0.45 s, not pacing.
+  - Version discovery and the TLS connection it opens (about 150 ms) start when the runtime is listening, so they are done before an AI app's first call. A call sent within 100 ms of `initialize` waits out what is left.
+  - Opening more connections in advance was measured and dropped: it changed the first question by less than the spread, and slowed `get_my_courses` by 40 to 70 ms when the call came right after `initialize`.
 
 ### `src/tools/` and `src/prompts/`: what the AI app can call
 
