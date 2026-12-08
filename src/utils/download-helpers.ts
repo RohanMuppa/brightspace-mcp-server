@@ -208,8 +208,22 @@ export async function secureStreamDownload(options: {
 }): Promise<{ path: string; size: number; mime: string }> {
   const { targetDir, filename, originalFilename, body, maxBytes, expectedBytes, replaceExisting, replaceGuard, signal, verbatimName, nameDecoded } = options;
 
-  await assertAllowedDestination(targetDir);
-  const safeFilename = verbatimName ? verbatimComponent(targetDir, filename) : path.basename(validateDownloadPath(targetDir, filename, !nameDecoded));
+  // Take hold of the body before the first wait. fetch cancels a body nobody has started reading
+  // once its Response is garbage collected, and a cancelled body reads as a clean, empty end: a
+  // collection during the checks below would save an empty file with no error (or "File is empty").
+  // Locking the stream is what protects it.
+  const source = Readable.fromWeb(body as WebReadableStream<Uint8Array>);
+  // A connection cut during those checks errors the stream before pipeline() is listening; the
+  // pipeline below still receives that error from the stream, so this only stops it being unhandled.
+  source.on("error", () => {});
+  let safeFilename: string;
+  try {
+    await assertAllowedDestination(targetDir);
+    safeFilename = verbatimName ? verbatimComponent(targetDir, filename) : path.basename(validateDownloadPath(targetDir, filename, !nameDecoded));
+  } catch (error) {
+    source.destroy();
+    throw error;
+  }
   const partialPath = path.join(targetDir, `.download-${randomUUID()}.part`);
 
   let size = 0;
@@ -230,7 +244,7 @@ export async function secureStreamDownload(options: {
   try {
     try {
       await pipeline(
-        Readable.fromWeb(body as WebReadableStream<Uint8Array>),
+        source,
         limit,
         createWriteStream(partialPath, { flags: "wx" }),
         ...(signal ? [{ signal }] : [])
