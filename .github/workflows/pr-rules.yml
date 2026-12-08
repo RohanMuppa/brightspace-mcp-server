@@ -1,0 +1,39 @@
+name: PR rules
+
+# Checks the PR's own text and diff against AGENTS.md (rule:conventional-commits,
+# rule:no-ai-attribution, rule:version-bump, rule:read-before-change). It runs on
+# `pull_request`, never `pull_request_target`: it executes the PR's own checkout,
+# so it must have no secrets and a read-only token. PR text reaches the script
+# through env vars only, never through ${{ }} inside a shell command.
+# docs/internals/releasing.md explains each check and how to change a rule.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+# An edit to the title or description starts a new run: only the newest counts.
+concurrency:
+  group: pr-rules-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the PR against AGENTS.md
+        run: node .github/scripts/check-pr.mjs
+        env:
+          BASE_REF: origin/${{ github.event.pull_request.base.ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}

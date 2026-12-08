@@ -1,0 +1,25 @@
+{
+  "about": "One entry per rule in AGENTS.md: the check that enforces it, or why only a reviewer can. tests/docs/contributing-rules.test.ts fails when a rule is added, changed or removed without this file changing with it. How to edit: docs/internals/releasing.md.",
+  "rules": [
+    { "id": "read-before-change", "heading": "Read before you change", "summary": "The table that maps an area of the code to the doc to update. check-pr.mjs reads the table itself.", "enforcedBy": [".github/scripts/check-pr.mjs"] },
+    { "id": "doc-homes", "heading": "Where each fact lives", "summary": "Each kind of doc has a reader and one page per fact.", "enforcedBy": ["tests/docs/doc-structure.test.ts"], "note": "Checks the reader line, the llms.txt listing and source paths on student pages. Which doc holds a fact is review-only." },
+
+    { "id": "page-to-reader", "hash": "b53a0d3f", "summary": "Keep each page to its reader.", "enforcedBy": ["tests/docs/doc-structure.test.ts"], "note": "Source paths on student pages and the reader line are checked. Whether the content suits the reader is review-only." },
+    { "id": "why-lines", "hash": "5b2b8d89", "summary": "Write the reason next to the rule.", "reviewOnly": "Whether a failure behind a rule is explained is a judgment about wording." },
+    { "id": "delete-stale", "hash": "1c10c508", "summary": "Delete what stopped being true in the same PR.", "reviewOnly": "A statement that is no longer true cannot be found by a script. Dead links and paths are caught by tests/docs/doc-structure.test.ts." },
+    { "id": "misleading-doc", "hash": "577d73c8", "summary": "A doc that misled you is a bug.", "reviewOnly": "Only the person who was misled knows." },
+    { "id": "short-pages", "hash": "55b95b50", "summary": "LLMs.md and AGENTS.md stay short.", "enforcedBy": ["tests/docs/doc-structure.test.ts"] },
+
+    { "id": "additive-only", "hash": "c4721e6e", "summary": "Additive only for everything in STABILITY.md.", "enforcedBy": ["tests/contract/mcp-surface.test.ts"], "note": "Snapshots freeze tool names and response shapes. Flags, settings and files on disk are review-only." },
+    { "id": "unknown-is-not-empty", "hash": "f986f7d2", "summary": "Could not read it is never there is none.", "reviewOnly": "Whether a failure path returns an empty list is a property of each tool's code." },
+    { "id": "agent-sees-tool-text", "hash": "d9c59dd8", "summary": "Guidance an agent needs belongs in the tool text.", "reviewOnly": "Whether guidance is in the right place is a judgment." },
+
+    { "id": "build-and-tests", "hash": "acbe2096", "summary": "npm run build and npm run test:run pass.", "enforcedBy": [".github/workflows/ci.yml"] },
+    { "id": "docs-updated", "hash": "1bc90091", "summary": "Docs updated, or the PR says it is not user-visible.", "enforcedBy": [".github/scripts/check-pr.mjs"], "note": "A warning, not a failure: whether a user would notice is a judgment, so the check only asks." },
+    { "id": "version-bump", "hash": "cbf3b05b", "summary": "A shipping change bumps the version everywhere and adds a CHANGELOG line.", "enforcedBy": [".github/scripts/check-pr.mjs", "tests/docs/doc-structure.test.ts", "tests/release/server-json.test.ts"], "note": "check-pr.mjs checks the bump against main. The tests check the files agree and the entry exists." },
+    { "id": "conventional-commits", "hash": "131e74f0", "summary": "Commit subjects are conventional commits.", "enforcedBy": [".github/scripts/check-pr.mjs"], "note": "Checks the PR title and every commit subject." },
+    { "id": "no-ai-attribution", "hash": "78215316", "summary": "No AI attribution anywhere.", "enforcedBy": [".github/scripts/check-pr.mjs"], "note": "Checks commits, the PR title and the PR description. Code comments and docs are review-only." },
+    { "id": "browser-tests-opt-in", "hash": "7de14c8f", "summary": "Browser tests are opt-in behind BRIGHTSPACE_TEST_BROWSER=1.", "enforcedBy": ["tests/release/browser-tests-opt-in.test.ts", ".github/workflows/ci.yml"] },
+    { "id": "fresh-user", "hash": "740fde98", "summary": "The human runs fresh-user, never an agent.", "reviewOnly": "It is a rule about who runs a command on a real machine." }
+  ]
+}

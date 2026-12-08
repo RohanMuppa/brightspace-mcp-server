@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
  * server.json is the MCP registry manifest. Registry entries are pinned to
  * a version, so a manifest that lags package.json advertises a stale
  * package. Keep the two in lockstep; bump both in the same commit.
+ * The lockfile too (rule:version-bump in AGENTS.md).
  */
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -24,6 +25,12 @@ describe("server.json", () => {
     expect(manifest.packages).toHaveLength(1);
     expect(manifest.packages[0].identifier).toBe(pkg.name);
     expect(manifest.packages[0].version).toBe(pkg.version);
+  });
+
+  it("matches package-lock.json in both of its version fields", () => {
+    const lock = read("package-lock.json");
+    expect(lock.version).toBe(pkg.version);
+    expect(lock.packages[""].version).toBe(pkg.version);
   });
 
   it("declares the environment variables the server reads", () => {

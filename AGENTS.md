@@ -2,7 +2,7 @@
 
 For people and AI agents changing this repository. `CLAUDE.md` imports this file, so every agent reads the same rules. Installing the server for someone instead? Follow [LLMs.md](LLMs.md). Using it as a student? Start at [README.md](README.md).
 
-The server lets an AI app read a student's Brightspace courses. It signs in through a headless Playwright browser, so sign-in is what users run into most and what breaks most often.
+The server lets an AI app read a student's Brightspace courses. It signs in through a headless Playwright browser, and sign-in is what breaks most often.
 
 ## Read before you change
 
@@ -70,6 +70,9 @@ Every fact has one home, and everywhere else links to it. Do not paste a fact in
 - a doc names a `src/` or `tests/` path that does not exist, or a student page or `LLMs.md` names one at all;
 - a page under `docs/`, or `STABILITY.md`, does not name its reader in its first paragraph, or a student or reference page is missing from `llms.txt`;
 - `LLMs.md` or `AGENTS.md` grows past its word limit, or `CHANGELOG.md` has no entry for the version in `package.json`;
-- a name the code defines is missing from its doc: an `AuthFailureKind` (`docs/sign-in.md` or `docs/troubleshooting.md`), a `D2L_*` variable (`docs/reference/settings.md` and `.env.example`), a school preset (`README.md` and `LLMs.md`), or a tool (`README.md` and `docs/reference/tools.md`).
+- a name the code defines is missing from its doc: an `AuthFailureKind` (`docs/sign-in.md` or `docs/troubleshooting.md`), a `D2L_*` variable (`docs/reference/settings.md` and `.env.example`), a school preset (`README.md` and `LLMs.md`), or a tool (`README.md` and `docs/reference/tools.md`);
+- a rule above has no entry in `.github/contributing-rules.json`, or its text changed and its entry did not (an entry names the check, or why only a reviewer can).
+
+`pr-rules.yml` checks each PR: conventional title and commits, no AI attribution, a version bump for anything that ships, and a warning when a table area changed with no doc (answer it with `Not user-visible: <why>` in the PR text).
 
 These check names and links, not wording. Whether the text is right is still a review job.

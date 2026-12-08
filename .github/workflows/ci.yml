@@ -29,6 +29,8 @@ jobs:
       # default test suite launches a browser. Real-browser fixtures run opt-in.
       - run: npm ci --ignore-scripts
 
+      # rule:build-and-tests
+      # rule:browser-tests-opt-in: no Chromium here, and the browser opt-in is never switched on
       - name: Type check
         run: npm run build
 

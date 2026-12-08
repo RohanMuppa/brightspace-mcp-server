@@ -131,3 +131,35 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 ## CI
 
 `.github/workflows/ci.yml` runs the build and `npm run test:run` on macOS, Ubuntu and Windows with Node 22 and 24. It installs with `npm ci --ignore-scripts`, so no Chromium is downloaded and no test in the default suite may need a browser. Browser tests run only with `BRIGHTSPACE_TEST_BROWSER=1`.
+
+## Pull request checks
+
+`.github/workflows/pr-rules.yml` runs `.github/scripts/check-pr.mjs` on every pull request (opened, edited, pushed to, reopened). The PR title, description and author reach the script through environment variables, never through `${{ }}` inside a shell command. The workflow uses `pull_request`, not `pull_request_target`, with a read-only token and no secrets, because it runs the PR's own copy of the script.
+
+| Rule | Fails when |
+|------|-----------|
+| `rule:conventional-commits` | the PR title or any commit subject is not `type: subject` or `type(scope): subject`. Merge commits are not read. A commit (never the title) may be a GitHub `Revert "..."` or start with `fixup!`. A dependency bot's PR is exempt. Squash merge makes the title the commit on `main`. |
+| `rule:no-ai-attribution` | a commit message, the title or the description has a `Co-Authored-By` trailer naming an AI tool (a bare first name like Devin is not enough), or "Generated with" followed by one. |
+| `rule:version-bump` | the PR changes `src/`, `README.md` or `package.json` and its `version` is not newer than the one on the base branch. A dependency bot's PR is exempt. |
+| `rule:docs-updated` | a warning only: a file in the "Read before you change" table changed, and none of the docs on its row did. A line `Not user-visible: <why>` in the description silences it. |
+
+- **The script never passes by not looking.** A shallow clone, a missing base ref, no changed files, no commits of its own, an unset `PR_TITLE` or `BASE_REF`, or a table it cannot read ends with exit code 2 and an error, not a green check.
+- **The output is safe to print.** PR text reaches the log inside `::error` annotations, so `%`, `\r` and `\n` are escaped and a title cannot start a workflow command. Commits are read with `git log -z`, so no message can hide the commits after it. Renames are read as a delete and an add, so moving a file out of `src/` still counts. A new run replaces an older one for the same PR (`concurrency`), and the job stops after 5 minutes.
+- **The table is data.** The script reads the "Read before you change" table in `AGENTS.md` itself, and a file goes to its most specific row, so a new row needs no other edit. `tests/docs/contributing-rules.test.ts` fails if the table stops parsing.
+- **The version files agreeing** (`package.json`, `package-lock.json`, `server.json`) and **the changelog entry** are checked by `tests/release/server-json.test.ts` and `tests/docs/doc-structure.test.ts`, which run in CI like any test.
+- Run it by hand: `BASE_REF=origin/main PR_TITLE="fix: x" PR_BODY="" node .github/scripts/check-pr.mjs`. `tests/release/pr-rules.test.ts` runs it against a throwaway git repository.
+
+## Changing a rule
+
+`.github/contributing-rules.json` has one entry per rule in `AGENTS.md`: an id, a hash of the rule's text, and either `enforcedBy` (files that must contain `rule:<id>`) or `reviewOnly` (why a script cannot judge it).
+
+1. Edit the rule in `AGENTS.md`.
+2. `npm run test:run` fails in `tests/docs/contributing-rules.test.ts`, naming the rule, its enforcer and the new hash.
+3. Open the enforcer, change the check to match, and put the new hash in the entry. A new rule needs a new entry with its check, or with a `reviewOnly` reason.
+4. Removing a rule removes its entry and its check. A check that names a rule with no entry fails the same test.
+
+The test confirms that every rule has an entry and every enforcer names the rule. It cannot confirm that the check does what the rule says: that stays a review job.
+
+Add `PR rules` to the required status checks of `main` in the repository settings, so a failing check blocks the merge. That setting is not in this repository.
+
+**Why:** the rules in `AGENTS.md` and the checks in CI were two separate edits with nothing to say when they disagreed (2026-12-08). Only the version bump and the changelog entry were checked, and only after merge, by the publish workflow.
