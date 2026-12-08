@@ -6,7 +6,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_CACHE_TTLS } from "../../src/api/types.js";
-import { enrollmentsToPrefetch, myEnrollmentsPath } from "../../src/api/enrollments.js";
+import { courseNewsPath, enrollmentsToPrefetch, myEnrollmentsPath } from "../../src/api/enrollments.js";
 import { registerGetMyCourses } from "../../src/tools/get-my-courses.js";
 import { registerGetMyGrades } from "../../src/tools/get-my-grades.js";
 import { registerGetAnnouncements } from "../../src/tools/get-announcements.js";
@@ -114,8 +114,31 @@ describe("the grade reads that warm-up makes once the course list is in", () => 
 
     const planned = enrollmentsToPrefetch(fakeClient, { activeOnly: false })[0].then!(page);
 
-    expect(planned.map(({ path, ttl }) => ({ path, ttl }))).toEqual(asked);
-    expect(planned).toHaveLength(3);
+    const grades = planned.filter((read) => read.path.includes("/grades/"));
+    expect(grades.map(({ path, ttl }) => ({ path, ttl }))).toEqual(asked);
+    expect(grades).toHaveLength(3);
+  });
+
+  it("are followed by the announcement reads get_announcements makes for each course, same path and TTL", async () => {
+    const asked: Array<{ path: string; ttl?: number }> = [];
+    const client = {
+      ...fakeClient,
+      get: vi.fn(async (path: string, options?: { ttl?: number }) => {
+        if (path.includes("/enrollments/")) return page;
+        asked.push({ path, ttl: options?.ttl });
+        return [];
+      }),
+    };
+    let handler!: (args: unknown) => Promise<unknown>;
+    registerGetAnnouncements({ registerTool: (_n: string, _m: unknown, fn: typeof handler) => { handler = fn; } } as any, client as any, config(false));
+    await handler({});
+
+    const planned = enrollmentsToPrefetch(fakeClient, { activeOnly: false })[0].then!(page);
+
+    expect(planned.slice(3).map(({ path, ttl }) => ({ path, ttl }))).toEqual(asked);
+    expect(planned.slice(0, 3).every((read) => read.path.includes("/grades/"))).toBe(true);
+    expect(asked[0].path).toBe(courseNewsPath(fakeClient, 101));
+    expect(asked[0].ttl).toBe(DEFAULT_CACHE_TTLS.announcements);
   });
 
   it("skip a course the course filter hides, and one the enrollment list does not carry", () => {
@@ -125,8 +148,13 @@ describe("the grade reads that warm-up makes once the course list is in", () => 
     expect(planned({ activeOnly: true })).toEqual([
       "/d2l/api/le/1.0/101/grades/values/myGradeValues/",
       "/d2l/api/le/1.0/202/grades/values/myGradeValues/",
+      "/d2l/api/le/1.0/101/news/",
+      "/d2l/api/le/1.0/202/news/",
     ]);
-    expect(planned({ activeOnly: true, excludeCourseIds: [202] })).toEqual(["/d2l/api/le/1.0/101/grades/values/myGradeValues/"]);
+    expect(planned({ activeOnly: true, excludeCourseIds: [202] })).toEqual([
+      "/d2l/api/le/1.0/101/grades/values/myGradeValues/",
+      "/d2l/api/le/1.0/101/news/",
+    ]);
     expect(enrollmentsToPrefetch(fakeClient, { activeOnly: true })[0].then!({})).toEqual([]);
     expect(enrollmentsToPrefetch(fakeClient, { activeOnly: true })[0].then!(null)).toEqual([]);
   });

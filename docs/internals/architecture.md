@@ -41,6 +41,7 @@ AI app ──stdio──▶ relay (src/runtime-relay.ts)
   - **Once the course list is in, it reads each visible course's grade rows too** (`WarmUpRead.then`, built by `enrollmentsToPrefetch` in `src/api/enrollments.ts`).
     - It is one `myGradeValues` request per course the course filter keeps, cached under the grades TTL (2 minutes) at the path `get_my_grades` uses (`myGradeValuesPath`).
     - For a 13-course account that is 13 requests at startup, behind the same 12-in-flight cap as everything else.
+    - **Then it reads each visible course's announcements** (`/news/`, one request per course), cached under the announcements TTL (5 minutes) at the path `get_announcements` and `search_course` use (`courseNewsPath`, shared with `fetchCourseNews`). They are queued after every grade read, so the grade rows still go first; another 13 requests on that account, 26 in all, under the same cap of 12.
     - The quiz lists are not read ahead: they are the short reads, and a first `get_my_grades` sent within 2 minutes of startup finds the long ones done.
     - A course the list does not show on its first page is read normally by the tool.
   - **It never goes through the sign-in path.** Each prefetch is one `makeRequest` with the token as read, not `get()`, so a 401, a failure or a 429 is dropped and logged and can never reach `onAuthExpired` (`tests/api/warm-up-prefetch.test.ts` fails if warm-up calls `getToken`, the mint or the auth runner). A failed course list read makes none of the grade reads.

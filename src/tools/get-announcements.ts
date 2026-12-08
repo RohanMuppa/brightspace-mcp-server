@@ -7,7 +7,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems } from "../api/paginate.js";
-import { myEnrollmentsPath } from "../api/enrollments.js";
+import { myEnrollmentsPath, courseNewsPath } from "../api/enrollments.js";
 import {
   GetAnnouncementsSchema,
 } from "./schemas.js";
@@ -147,7 +147,7 @@ export async function fetchCourseNews(
   apiClient: D2LApiClient,
   courseId: number
 ): Promise<NewsItem[]> {
-  return apiClient.get<NewsItem[]>(apiClient.le(courseId, "/news/"), {
+  return apiClient.get<NewsItem[]>(courseNewsPath(apiClient, courseId), {
     ttl: DEFAULT_CACHE_TTLS.announcements,
   });
 }

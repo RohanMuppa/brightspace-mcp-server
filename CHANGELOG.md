@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 6.0.5 (2026-12-08)
+
+6.0.5 changes no tool name, argument, setting or answer.
+
+- perf: the first `get_announcements` after the server starts is faster. When you are already signed in and the saved sign-in is still valid, the server now also reads each course's announcements in the background, right after the grades. That is one more request per course at startup (13 on the account measured), sent no more than 12 at a time like every other request. It never signs you in, never refreshes the sign-in and never asks for approval on your phone, and a refused or failed read is dropped. The announcements are kept for 5 minutes, as before, so a question asked later than that reads them again. Measured on a real 13-course Purdue account, median of 7 runs, each on a freshly started server, first question 2 s after the server started: 0.25 s on 6.0.4, 0.07 s now (5.14.2: 0.47 s). A question sent within a fraction of a second of the server starting is no faster. `get_my_grades` is unchanged in speed. The answers are identical.
+
 ## 6.0.4 (2026-12-08)
 
 6.0.4 changes no tool name, argument, setting or answer.
