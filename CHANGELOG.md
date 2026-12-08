@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 6.0.8 (2026-12-08)
+
+6.0.8 changes no tool name, argument, setting or answer.
+
+- fix: a file saved to disk could come out empty, or be refused as "File is empty (0 bytes)", with no error about the connection. It happened rarely, mostly on Windows, when the system cleared memory just as a download began. The download now takes hold of the file's data before it does anything else, so the whole file is saved.
+
 ## 6.0.7 (2026-12-08)
 
 6.0.7 changes no tool name, argument, setting or answer.

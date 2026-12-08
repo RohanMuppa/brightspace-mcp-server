@@ -73,6 +73,8 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 - Listed sizes are checked before any fetch for submission, attachment and announcement files. A size over the cap is refused with `tooLarge`.
 - A Content-Length over 2 GB is refused before the body is read.
 - The body streams into a hidden temporary file, `.download-<uuid>.part`, in the target folder. It is type-checked there. Then it is published under its final name.
+- `secureStreamDownload` locks the body (`Readable.fromWeb`) on its first line, before the destination check or any other wait.
+  **Why:** fetch cancels a body nobody has started reading once its `Response` is garbage collected, and a cancelled body reads as a clean, empty end. A collection during the destination check saved an empty file, which the validator then refused as "File is empty (0 bytes)". A slow disk, such as Windows with a scanner, widens that window (2026-12-03 and 2026-12-08 on Windows with Node 24; covered by `tests/utils/download-body-gc.test.ts`).
 - Publishing:
   - A replacement, which only the sync makes (`replaceExisting`), uses `rename`.
   - Otherwise the file gets its name with `link`. `link` fails if the name exists, so nothing is overwritten.
