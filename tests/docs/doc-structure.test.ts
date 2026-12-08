@@ -39,7 +39,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const WORD_LIMITS: Record<string, number> = {
   "LLMs.md": 1400,
   "AGENTS.md": 1100,
-  "README.md": 2800,
+  "README.md": 1200,
 };
 
 /** The longest line allowed where pages are meant to be scanned. Characters. */

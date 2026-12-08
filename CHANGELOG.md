@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 6.0.2 (2026-12-08)
+
+- docs: the README is rewritten to be short and simple.
+
 ## 6.0.1 (2026-12-08)
 
 6.0.1 changes no tool name, argument, setting or answer.
