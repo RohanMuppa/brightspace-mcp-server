@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 6.0.7 (2026-12-08)
+
+6.0.7 changes no tool name, argument, setting or answer.
+
+- The README adds an example for making a crib sheet from lecture videos and slides.
+
 ## 6.0.6 (2026-12-08)
 
 6.0.6 changes no tool name, argument, setting or answer.

@@ -11,7 +11,7 @@ It only reads Brightspace. It never submits, edits, or deletes anything there.
 - **Plan your week.** "What's due in the next 7 days across all my classes? Put the biggest ones first."
 - **Know where you stand.** "I have a 78 in ECE 264. What do I need on the final to get an A?"
 - **Learn from your mistakes.** "Why did I lose points on Lab 3? Check my feedback against the rubric."
-- **Study from lectures.** "Read the Week 5 lecture video and quiz me on it."
+- **Make study material.** "Make a one-page crib sheet for Exam 2 from the lecture videos and slides." Or: "Quiz me on Week 5."
 - **Find anything fast.** "Where does the syllabus say how late work is graded?"
 - **Download a whole course** to a folder on your computer. Run it again later and it only fetches what's new.
 - **Sign in once.** It stays signed in for you.
