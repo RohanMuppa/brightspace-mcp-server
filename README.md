@@ -8,10 +8,12 @@ Ask your AI about your classes. It reads Brightspace for you. Never open Brights
 
 It only reads Brightspace. It never submits, edits, or deletes anything there.
 
-- **Ask in plain words.** "What's due this week?" "Am I passing all my classes?" "Summarize today's announcements."
-- **See grades, due dates, and announcements** for every course in one answer.
-- **Read your files.** Slides, syllabi, rubrics, and lecture video transcripts.
-- **Download a whole course** to a folder on your computer.
+- **Plan your week.** "What's due in the next 7 days across all my classes? Put the biggest ones first."
+- **Know where you stand.** "I have a 78 in ECE 264. What do I need on the final to get an A?"
+- **Learn from your mistakes.** "Why did I lose points on Lab 3? Check my feedback against the rubric."
+- **Study from lectures.** "Read the Week 5 lecture video and quiz me on it."
+- **Find anything fast.** "Where does the syllabus say how late work is graded?"
+- **Download a whole course** to a folder on your computer. Run it again later and it only fetches what's new.
 - **Sign in once.** It stays signed in for you.
 
 It works with Claude Desktop, Claude Code, Cursor, ChatGPT Desktop, Windsurf, and any app that supports [MCP](https://modelcontextprotocol.io) (a standard way for AI apps to use tools).
@@ -161,6 +163,6 @@ Still stuck? Read [docs/troubleshooting.md](docs/troubleshooting.md), or [open a
 
 - [Run one server for all your chats](docs/shared-server.md)
 - [Privacy: what is stored where](docs/sign-in.md#whats-stored-where)
-- [Changing the code](AGENTS.md), [what will not break](STABILITY.md), [what changed](CHANGELOG.md)
+- [Contribute](CONTRIBUTING.md), [what will not break](STABILITY.md), [what changed](CHANGELOG.md)
 
 MIT license. By [Rohan Muppa](https://github.com/rohanmuppa).
