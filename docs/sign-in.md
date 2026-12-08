@@ -103,6 +103,8 @@ npx -y brightspace-mcp-server@latest auth
 
 Run it from your home folder. On a Mac, `npx` fails with `EPERM` elsewhere ([fix](troubleshooting.md#common-problems)).
 
+**On a Mac,** a one-time **Allow** at the Keychain prompt can make later sign-ins from your AI app or another terminal fail or hang. Pick **Always Allow** instead. That permission only lets the local Brightspace server read its own saved sign-in password, nothing else in your Keychain.
+
 Each message you might see is explained in [What each sign-in message means](troubleshooting.md#what-each-sign-in-message-means). Pressing Ctrl-C during `auth` has a known problem: it records the automatic cooldown. See [Stopping `auth` with Ctrl-C](troubleshooting.md#stopping-auth-with-ctrl-c-known-issue).
 
 ## Signing out early

@@ -104,7 +104,7 @@ When a sign-in can't finish in the chat, the assistant gets one of the kinds bel
 
 **What is happening:** the sign-in stops before it types the password. The saved session is not changed.
 
-**What to do:** unlock your keychain or keyring (on a Mac, log in or unlock Keychain Access). Then try again. On a Mac, choose **Always Allow** when Keychain asks.
+**What to do:** unlock your keychain or keyring (on a Mac, log in or unlock Keychain Access). Then run `npx -y brightspace-mcp-server@latest auth` again (or `setup` if that still fails). On a Mac, choose **Always Allow** when Keychain asks.
 
 ### `transport`
 
