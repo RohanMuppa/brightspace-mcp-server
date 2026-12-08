@@ -79,7 +79,8 @@ describe("warm-up prefetch", () => {
       retry: { maxAttempts: 1 },
     });
 
-  const prefetch = (client: D2LApiClient) => enrollmentsToPrefetch(client, true);
+  /** The course-list read alone: the tests below are about that one request. The follow-up grade reads have their own tests at the end. */
+  const prefetch = (client: D2LApiClient) => enrollmentsToPrefetch(client, { activeOnly: true }).map(({ then: _then, ...read }) => read);
 
   /** Let every warm-up promise settle. */
   const settle = async () => {
@@ -329,5 +330,141 @@ describe("warm-up prefetch", () => {
 
     expect(enrollmentFetches).toBe(0);
     expect(manager.getToken).not.toHaveBeenCalled();
+  });
+
+  describe("reads chosen from the course list", () => {
+    const gradesUrl = (id: number) => `${BASE_URL}/d2l/api/le/1.91/${id}/grades/values/myGradeValues/`;
+    const courses = (ids: number[]) => ({
+      Items: ids.map((id) => ({
+        OrgUnit: { Id: id, Name: `Course ${id}`, Code: `c${id}` },
+        Access: { ClasslistRoleName: "Student", IsActive: true, LastAccessed: null, StartDate: null, EndDate: null },
+      })),
+      PagingInfo: { HasMoreItems: false },
+    });
+    const GRADES = [{ GradeObjectName: "Exam" }];
+    const chained = (client: D2LApiClient) => enrollmentsToPrefetch(client, { activeOnly: true });
+
+    it("fetches each course's grade rows once the course list is in, and answers the tool's read from them", async () => {
+      const fetched: string[] = [];
+      respond = async (url) => {
+        if (url === VERSIONS_URL) return versionsResponse();
+        fetched.push(url);
+        return jsonResponse(url === ENROLLMENTS_URL ? courses([11, 12, 13]) : GRADES);
+      };
+      const client = makeClient(tokenManager(token()));
+
+      client.warmUp({ prefetch: chained(client) });
+      await settle();
+      expect(fetched.sort()).toEqual([ENROLLMENTS_URL, gradesUrl(11), gradesUrl(12), gradesUrl(13)].sort());
+
+      const answer = await client.get(client.le(12, "/grades/values/myGradeValues/"), { ttl: DEFAULT_CACHE_TTLS.grades });
+
+      expect(answer).toEqual(GRADES);
+      expect(fetched).toHaveLength(4);
+    });
+
+    it("sends the saved token, and never signs in, when a grade read is refused", async () => {
+      const manager = tokenManager(token());
+      const signIn = vi.fn(async () => true);
+      const seen: string[] = [];
+      global.fetch = vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
+        if (url.includes("/grades/")) seen.push(JSON.stringify(init?.headers ?? {}));
+        if (url.includes("/grades/")) return statusResponse(401);
+        return respond(url);
+      }) as unknown as typeof global.fetch;
+      respond = async (url) => (url === VERSIONS_URL ? versionsResponse() : jsonResponse(courses([11, 12])));
+      const client = makeClient(manager, signIn);
+
+      client.warmUp({ prefetch: chained(client) });
+      await settle();
+
+      expect(seen).toHaveLength(2);
+      expect(seen.every((headers) => headers.includes("saved-token-12345678"))).toBe(true);
+      expect(signIn).not.toHaveBeenCalled();
+      expect(manager.getToken).not.toHaveBeenCalled();
+      expect(client.cacheSize).toBe(1);
+    });
+
+    it("makes none of them when the course list read fails or no session is saved", async () => {
+      for (const scenario of ["no session", "course list fails"]) {
+        const fetched: string[] = [];
+        respond = async (url) => {
+          if (url === VERSIONS_URL) return versionsResponse();
+          fetched.push(url);
+          return statusResponse(500);
+        };
+        const client = makeClient(tokenManager(scenario === "no session" ? null : token()));
+
+        client.warmUp({ prefetch: chained(client) });
+        await settle();
+
+        expect(fetched.filter((url) => url.includes("/grades/")), scenario).toEqual([]);
+      }
+    });
+
+    it("keeps the cap on requests in flight, however many courses there are", async () => {
+      let inFlight = 0;
+      let peak = 0;
+      respond = async (url) => {
+        if (url === VERSIONS_URL) return versionsResponse();
+        if (url === ENROLLMENTS_URL) return jsonResponse(courses(Array.from({ length: 40 }, (_, i) => 100 + i)));
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight--;
+        return jsonResponse(GRADES);
+      };
+      const client = makeClient(tokenManager(token()));
+
+      client.warmUp({ prefetch: chained(client) });
+      for (let i = 0; i < 60; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+
+      expect(peak).toBe(12);
+      expect(client.cacheSize).toBe(41);
+    });
+
+    it("a grade read that arrives while its warm-up read is on its way joins it", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const fetched: string[] = [];
+      respond = async (url) => {
+        if (url === VERSIONS_URL) return versionsResponse();
+        fetched.push(url);
+        if (url === ENROLLMENTS_URL) return jsonResponse(courses([11]));
+        await gate;
+        return jsonResponse(GRADES);
+      };
+      const client = makeClient(tokenManager(token()));
+
+      client.warmUp({ prefetch: chained(client) });
+      const enrollments = await client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
+      const grades = client.get(client.le(11, "/grades/values/myGradeValues/"), { ttl: DEFAULT_CACHE_TTLS.grades });
+      await settle();
+      release();
+
+      expect(enrollments).toEqual(courses([11]));
+      expect(await grades).toEqual(GRADES);
+      expect(fetched.filter((url) => url === gradesUrl(11))).toHaveLength(1);
+    });
+
+    it("does not cache grade rows that arrive after the cache was cleared (sign-out)", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      respond = async (url) => {
+        if (url === VERSIONS_URL) return versionsResponse();
+        if (url === ENROLLMENTS_URL) return jsonResponse(courses([11]));
+        await gate;
+        return jsonResponse(GRADES);
+      };
+      const client = makeClient(tokenManager(token()));
+
+      client.warmUp({ prefetch: chained(client) });
+      await settle();
+      client.clearCache();
+      release();
+      await settle();
+
+      expect(client.cacheSize).toBe(0);
+    });
   });
 });

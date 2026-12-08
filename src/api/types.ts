@@ -72,6 +72,8 @@ export type { TokenData };
 export interface WarmUpRead {
   path: string;
   ttl: number;
+  /** Reads worth making once this one's answer is in, chosen from that answer. Dropped with it if this read fails. */
+  then?: (data: unknown) => ReadonlyArray<WarmUpRead>;
 }
 
 export interface WarmUpOptions {
