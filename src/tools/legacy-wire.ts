@@ -80,7 +80,7 @@ export function toolCallAnswer(
 
 /**
  * Keep what a client sees from this server exactly as it was on MCP SDK v1.
- * Call it before registering any tool or prompt. Pinned by tests/contract/.
+ * Call it before registering any tool. Pinned by tests/contract/.
  *
  * SDK v2 differs from v1 in places a client can see, and this puts each back
  * (**Why:** STABILITY.md: what an installed client gets does not change, and a
@@ -93,8 +93,7 @@ export function toolCallAnswer(
  *   fails validation, is an error result reading `MCP error -32602: ...` with
  *   v1's wording of the issue (v2: a protocol error, or other wording).
  * - Any other error a handler throws carries the prefix `MCP error <code>: `
- *   in its message, as v1's McpError did (v2 leaves it off). That covers an
- *   unknown prompt and a prompt argument that fails validation, worded as v1.
+ *   in its message, as v1's McpError did (v2 leaves it off).
  * - A request whose own shape is invalid (a tools/call with no `name`, say) is
  *   a -32603 error whose message is the validator's JSON, as in v1 (v2: -32602
  *   and "Invalid <method> request: " in front).
@@ -110,7 +109,6 @@ export function keepLegacyWire(server: McpServer): void {
   if (wired.has(server)) return;
   wired.add(server);
   const toolSchemas = new Map<string, unknown>();
-  const promptSchemas = new Map<string, unknown>();
 
   const registerTool = server.registerTool.bind(server) as (name: string, config: any, callback: unknown) => any;
   (server as { registerTool: unknown }).registerTool = (name: string, config: any, callback: unknown) => {
@@ -124,12 +122,6 @@ export function keepLegacyWire(server: McpServer): void {
     return tool;
   };
 
-  const registerPrompt = server.registerPrompt.bind(server) as (name: string, config: any, callback: unknown) => any;
-  (server as { registerPrompt: unknown }).registerPrompt = (name: string, config: any, callback: unknown) => {
-    promptSchemas.set(name, config?.argsSchema);
-    return registerPrompt(name, config, callback);
-  };
-
   const lowLevel = server.server as unknown as {
     setRequestHandler: (...args: any[]) => void;
     _requestHandlers: Map<string, RequestHandler>;
@@ -140,20 +132,20 @@ export function keepLegacyWire(server: McpServer): void {
     // Wrap what the SDK stored (its own validation included), so an error it
     // raises before our handler runs is reworded too.
     const stored = lowLevel._requestHandlers.get(method);
-    if (stored) lowLevel._requestHandlers.set(method, answeringLikeV1(method, stored, { toolSchemas, promptSchemas }));
+    if (stored) lowLevel._requestHandlers.set(method, answeringLikeV1(method, stored, toolSchemas));
   };
 }
 
 function answeringLikeV1(
   method: string,
   handler: RequestHandler,
-  schemas: { toolSchemas: Map<string, unknown>; promptSchemas: Map<string, unknown> },
+  toolSchemas: Map<string, unknown>,
 ): RequestHandler {
   return async (request, ctx) => {
     try {
       const result = await handler(request, ctx);
       return method === "tools/call"
-        ? toolCallAnswer(request.params?.name, request.params?.arguments, schemas.toolSchemas.get(request.params?.name), result)
+        ? toolCallAnswer(request.params?.name, request.params?.arguments, toolSchemas.get(request.params?.name), result)
         : result;
     } catch (error) {
       if (!ProtocolError.isInstance(error)) throw error;
@@ -163,15 +155,6 @@ function answeringLikeV1(
       if (shape) throw rpcError(INTERNAL_ERROR, shape[1]);
       if (method === "tools/call" && code === INVALID_PARAMS && /^Tool .+ (not found|disabled)$/.test(message)) {
         return asToolError(`MCP error ${code}: ${message}`);
-      }
-      const name: unknown = request.params?.name;
-      const promptPrefix = `Invalid arguments for prompt ${String(name)}: `;
-      if (method === "prompts/get" && message.startsWith(promptPrefix)) {
-        const schema = schemas.promptSchemas.get(String(name));
-        const parsed = canParse(schema) ? schema.safeParse(request.params?.arguments ?? {}) : undefined;
-        if (parsed && !parsed.success) {
-          throw rpcError(code, `MCP error ${code}: ${promptPrefix}${v1ValidationMessage(parsed.error.issues)}`);
-        }
       }
       throw rpcError(code, `MCP error ${code}: ${message}`);
     }

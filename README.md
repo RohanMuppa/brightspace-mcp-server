@@ -115,7 +115,7 @@ Your AI picks the right tool. You never call them yourself. Every argument is in
 | `sign_out` | Signs you out |
 | `get_server_info` | Shows the version and status |
 
-Some apps also offer skills and one-click prompts. They are listed in [docs/reference/tools.md](docs/reference/tools.md#skills).
+Some apps also offer skills. They are listed in [docs/reference/tools.md](docs/reference/tools.md#skills).
 
 ## Download a whole course
 

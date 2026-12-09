@@ -50,12 +50,6 @@ import {
   type RelayMfaOptions,
 } from "./tools/index.js";
 import { attachTaskMethods, type TaskStore } from "./tools/tasks.js";
-import {
-  registerWeeklyBriefingPrompt,
-  registerGradeAuditPrompt,
-  registerStudyPlannerPrompt,
-  registerCourseSummaryPrompt,
-} from "./prompts/index.js";
 
 export { createRuntime } from "./runtime.js";
 
@@ -102,7 +96,7 @@ export const LEGACY_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26
 export const SERVED_PROTOCOL_VERSIONS = ["2026-07-28", ...LEGACY_PROTOCOL_VERSIONS];
 
 /**
- * An MCP server with every tool and prompt registered against the shared
+ * An MCP server with every tool registered against the shared
  * runtime. stdio builds one; the HTTP server builds one per request, which is
  * cheap (registration only) and is what the SDK's stateless transport
  * requires. All state worth keeping lives in the runtime, not here.
@@ -191,16 +185,6 @@ export function createMcpServer(
   registerGetRubricsForObject(server, apiClient);
   registerDownloadDropboxSubmissionFile(server, apiClient);
   log("DEBUG", "MCP tools registered");
-
-  // Register MCP prompts — surfaced in clients (e.g. Claude Desktop) as a
-  // picker, distinct from tools. Each one is a canned user message that
-  // names our own tools by name, so a client with no idea what to ask
-  // for still gets a one-click starting point.
-  registerWeeklyBriefingPrompt(server);
-  registerGradeAuditPrompt(server);
-  registerStudyPlannerPrompt(server);
-  registerCourseSummaryPrompt(server);
-  log("DEBUG", "MCP prompts registered (4 prompts)");
 
   // Skills (SEP-2640) are served only on 2026-07-28. Attaching adds `resources`
   // and the skills extension to the server's capabilities, which a client that

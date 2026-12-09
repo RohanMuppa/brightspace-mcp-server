@@ -4,9 +4,6 @@
   ],
   "capabilities": {
     "logging": {},
-    "prompts": {
-      "listChanged": true
-    },
     "tools": {
       "listChanged": true
     }

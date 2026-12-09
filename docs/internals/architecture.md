@@ -179,7 +179,7 @@ Read [sign-in.md](sign-in.md) before changing anything here.
   - **Why it is not halved:** the only way to answer `initialize` in half the time is for the relay to answer it itself and let the runtime catch up. That moves the wait to the next request (`tools/list` or the first tool call), so what a student waits for does not change, and the answer could drift from the runtime's. It was not done.
   - **Tried and dropped:** Node's compile cache (13 to 40 ms of CPU, and a cache folder to manage per Node version); sending a request from the relay while it waits for the runtime to warm the connection (no gain); loading the skills later (15 ms or less); opening connections in advance (above); bundling the build into one file (more risk in the published package than the gain).
 
-### `src/tools/` and `src/prompts/`: what the AI app can call
+### `src/tools/`: what the AI app can call
 
 What each tool takes and returns is in [docs/reference/tools.md](../reference/tools.md).
 
@@ -202,7 +202,6 @@ What each tool takes and returns is in [docs/reference/tools.md](../reference/to
 | `src/tools/content-availability.ts` | Shared release-window logic (hidden, locked, not yet open, ended) |
 | `src/tools/topic-availability.ts` | Explains a `download_file` failure using topic and table-of-contents availability data |
 | `src/tools/legacy-wire.ts` | Keeps `tools/list` and the error answers for an unknown tool or a bad argument as clients saw them on SDK v1 (see "The MCP SDK") |
-| `src/prompts/index.ts` | Prompt registry; one file per prompt beside it |
 
 ### `src/sync/`: whole-course download
 
@@ -281,7 +280,7 @@ The server uses the v2 TypeScript SDK: `@modelcontextprotocol/server` for `McpSe
 - **The SDK versions are pinned exactly** (`docs/internals/releasing.md`), and `src/server.ts` passes `supportedProtocolVersions` itself, so a newer SDK cannot enable 2026-07-28 by default.
 - **`src/runtime-relay.ts` imports the SDK for types only.** The relay runs once per chat window and must not load it. It repeats the two `_meta` key names it reads, and `tests/http/protocol-versions.test.ts` checks them against the SDK's constants.
 - **The relay passes a 2026-07-28 request through untouched, and adds only what stdio has no place for.**
-  - HTTP requires the `MCP-Protocol-Version` and `Mcp-Method` headers on every request, and refuses a request whose headers and body disagree. `tools/call`, `prompts/get` and `resources/read` also need `Mcp-Name` (the tool, prompt or resource), and `tasks/get`, `tasks/update` and `tasks/cancel` need it too (the `taskId`).
+  - HTTP requires the `MCP-Protocol-Version` and `Mcp-Method` headers on every request, and refuses a request whose headers and body disagree. `tools/call` and `resources/read` also need `Mcp-Name` (the tool or resource), and `tasks/get`, `tasks/update` and `tasks/cancel` need it too (the `taskId`).
   - A stdio client sends none, so the relay writes them from the body (`modernHeaders()`), with the `=?base64?...?=` form for a name that is not plain ASCII. No tool declares an `Mcp-Param-*` argument.
   - It sends the elicitation header from that request's own `_meta`, never from an earlier `initialize`.
   - **Why:** without the headers the runtime answers every 2026-07-28 request from a stdio client with a header-mismatch error (-32020), which is what the first version of this change did.
@@ -335,12 +334,11 @@ The `skills/` folder at the repository root holds the skills the server serves (
 - **What is frozen:**
   - The `initialize` answer for a 2025-11-25 and a 2025-06-18 client.
   - Every tool's name, title, description, schemas and annotations.
-  - Every prompt with its `prompts/get` text.
   - A handful of `tools/call` answers: a validation error, an unknown tool, a call with no `arguments`, and `sign_in` while signed out.
-  - The errors from `tests/contract/mcp-errors.test.ts`: an unknown prompt, a bad or missing prompt argument, a request with an invalid shape, an unknown method, `resources/*`, a bad `logging/setLevel`, a disabled tool, and invalid JSON-RPC over HTTP. They are v1's real output.
-- **A second pair of snapshots freezes the 2026-07-28 era.** `tests/contract/mcp-surface-2026-07-28.test.ts` connects a pinned 2026-07-28 client to the real HTTP server and writes `discover-2026-07-28.json` and `tools-call-2026-07-28.json`. It never writes or updates the older snapshots: it reads `tools-list.json`, `prompts.json` and `tools-call.json` and requires the same tools, prompts and answer content.
+  - The errors from `tests/contract/mcp-errors.test.ts`: a request with an invalid shape, an unknown method, `resources/*`, a bad `logging/setLevel`, a disabled tool, and invalid JSON-RPC over HTTP. They are v1's real output, except `prompts/list` and `prompts/get`, which are "Method not found" since the prompts were removed in 7.0.0 (through the stdio relay the same refusal arrives wrapped as a relay error).
+- **A second pair of snapshots freezes the 2026-07-28 era.** `tests/contract/mcp-surface-2026-07-28.test.ts` connects a pinned 2026-07-28 client to the real HTTP server and writes `discover-2026-07-28.json` and `tools-call-2026-07-28.json`. It never writes or updates the older snapshots: it reads `tools-list.json` and `tools-call.json` and requires the same tools and answer content.
 - **A diff means the public surface changed.** Updating it with `npx vitest run -u tests/contract` is a deliberate API change that [STABILITY.md](../../STABILITY.md) governs: additions are fine, a removal or rename is not.
-- **Adding a tool or a prompt changes the snapshot.** Update it in the same PR.
+- **Adding a tool changes the snapshot.** Update it in the same PR.
 - **Only values that differ per machine are rewritten** (version, Node and OS, paths, time zone). Each is listed at the top of the test file.
 
 ## Adding a tool

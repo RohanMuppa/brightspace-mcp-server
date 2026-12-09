@@ -40,7 +40,6 @@ describe("starting a runtime", () => {
       console.log(JSON.stringify({
         sdk: loaded.filter((url) => url.includes("/@modelcontextprotocol/")),
         tools: loaded.filter((url) => url.includes("/build/tools/")),
-        prompts: loaded.filter((url) => url.includes("/build/prompts/")),
         client: loaded.some((url) => url.endsWith("/build/api/client.js")),
       }));
     `;
@@ -49,7 +48,7 @@ describe("starting a runtime", () => {
     child.stdout.on("data", (chunk) => { out += chunk; });
     await new Promise((resolve) => child.once("exit", resolve));
 
-    expect(JSON.parse(out.trim())).toEqual({ sdk: [], tools: [], prompts: [], client: true });
+    expect(JSON.parse(out.trim())).toEqual({ sdk: [], tools: [], client: true });
   }, 30_000);
 
   it("is the same createRuntime that server.ts exports", () => {

@@ -10,9 +10,6 @@
     "logging": {},
     "tools": {
       "listChanged": true
-    },
-    "prompts": {
-      "listChanged": true
     }
   },
   "instructions": null
