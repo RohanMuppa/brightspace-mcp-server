@@ -29,6 +29,17 @@ export const GetUpcomingDueDatesSchema = z.object({
   courseId: z.coerce.number().int().positive().optional().describe("Filter to a specific course ID"),
 });
 
+export const ExportDueDatesCalendarSchema = z.object({
+  daysAhead: z.coerce.number().int().min(1).max(365).default(30)
+    .describe("How many days ahead to include, 1-365 (default 30)."),
+  courseId: z.coerce.number().int().positive().optional()
+    .describe("Only this course. If omitted, every enrolled course the server's course settings allow."),
+  reminderMinutesBefore: z.coerce.number().int().min(0).max(40320).optional()
+    .describe("Add an alert this many minutes before each deadline (0 alerts at the due time, at most 40320 = 4 weeks). Omit for no alerts."),
+  downloadPath: z.string().min(1).optional()
+    .describe("Absolute path of an existing folder to save the .ics file in. If omitted, the file goes in ~/Documents/Brightspace, which is created if missing."),
+});
+
 export const GetCalendarEventsSchema = z.object({
   courseId: z.coerce.number().int().positive().optional()
     .describe("Course ID to get calendar events for. If omitted, returns events across all enrolled courses."),
@@ -310,7 +321,7 @@ export const DownloadDropboxSubmissionFileSchema = z.object({
     .describe("Custom filename for the downloaded file (include extension). If omitted, uses the original submission filename."),
 });
 
-export const GetUnsavedCourseFilesSchema = z.object({
+export const GetWhatsNewSchema = z.object({
   courseId: z.coerce.number().int().positive()
     .describe("Course ID to compare against what has been saved."),
   moduleId: z.coerce.number().int().positive().optional()
@@ -324,7 +335,7 @@ export const MarkCourseFilesSavedSchema = z.object({
     .describe("Course ID the topics belong to."),
   topics: z.array(z.object({
     topicId: z.coerce.number().int().positive()
-      .describe("Content topic ID, from get_unsaved_course_files."),
+      .describe("Content topic ID, from get_whats_new."),
     path: z.string().min(1).max(4096).optional()
       .describe("Absolute path of the student's own copy, when known. It must exist now. Omit it when the student has the file but you do not know where."),
   })).min(1).max(1000).optional()

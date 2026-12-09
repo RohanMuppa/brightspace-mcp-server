@@ -49,7 +49,7 @@ Never report something that could not be read as if there were none.
 
 ## What is new since last time
 
-When a student asks "what don't I have yet?", call `get_unsaved_course_files` with the course id. It checks the Content area only.
+When a student asks "what's new?", "what did the instructor release?" or "what don't I have yet?", call `get_whats_new` with the course id. It checks the Content area only.
 
 - An empty `unsaved` list means "nothing new" only when `complete` is true. If `complete` is false, something could not be read and the answer is unknown.
 - It does not cover submissions, assignment or announcement files, or the syllabus. Its `notCovered` list says so.

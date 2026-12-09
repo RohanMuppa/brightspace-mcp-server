@@ -69,6 +69,8 @@ How each school signs in is in [docs/sign-in.md](docs/sign-in.md#per-school-note
 ## What you can ask
 
 - "What's due in the next 48 hours?"
+- "Put everything I still have to turn in this month on my calendar, with a reminder an hour before."
+- "What's new in ECE 264?"
 - "Why did I lose points on the analysis part of the lab?"
 - "Find the midterm review slides."
 - "What did the professor say about the exam in Tuesday's lecture video?"
@@ -86,6 +88,7 @@ Your AI picks the right tool. You never call them yourself. Every argument is in
 | `get_my_courses` | Lists your courses |
 | `get_my_grades` | Shows your grades |
 | `get_upcoming_due_dates` | Shows what is due soon |
+| `export_due_dates_calendar` | Saves your unfinished deadlines as a calendar file for Apple Calendar, Google Calendar or Outlook |
 | `get_calendar_events` | Shows calendar events |
 | `get_assignments` | Shows assignments and your submissions |
 | `get_assignment_rubric` | Shows how an assignment is graded |
@@ -100,7 +103,7 @@ Your AI picks the right tool. You never call them yourself. Every argument is in
 | `get_video_transcript` | Reads what was said in a lecture video |
 | `download_file` | Saves one file |
 | `download_course_files` | Saves many files from a course |
-| `get_unsaved_course_files` | Lists files you have not saved yet |
+| `get_whats_new` | Shows what your instructor released that you have not saved yet |
 | `mark_course_files_saved` | Marks files you already have |
 | `get_roster` | Lists the people in a course |
 | `get_classlist_emails` | Gets class email addresses |

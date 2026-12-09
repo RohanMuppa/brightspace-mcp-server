@@ -15,7 +15,7 @@ import { validateContentId } from "../utils/file-validator.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
 import { planFiles, type Plan } from "../sync/course-sync.js";
 import { ledgerFailureReason, markTopics, unmarkTopics, type LedgerWriteOptions, type MarkItem } from "../sync/saved-topics.js";
-import { diffCourse } from "./get-unsaved-course-files.js";
+import { diffCourse } from "./get-whats-new.js";
 
 /** Why a path cannot be recorded, or the size of the file if it can. Network and device paths are refused before any file call. */
 async function checkPath(file: string): Promise<{ size: number } | { reason: string }> {
@@ -51,7 +51,7 @@ export function registerMarkCourseFilesSaved(server: McpServer, apiClient: D2LAp
       // Not read-only: it writes the server's own record of what the student has. It never writes a course file.
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       description:
-        "Record that the student already has some of a course's files, without downloading them, so get_unsaved_course_files stops listing them. This writes only the server's own record (a small file in the server's settings folder); it never writes, moves or deletes a course file. Use it only when the student says they already have those files. Ask the student which ones before marking; ask the student before marking everything (allUnsaved), and never mark files as saved to make a list shorter or because a download is slow. Give topics: a list of { topicId, path? } with ids from get_unsaved_course_files; add the absolute path of the student's copy when known (it must exist now, must not be a network path starting with \\\\ or //, and later a missing file is reported like any saved file). A topic marked without a path counts as saved but the server never checks a file for it (markedSavedCount, markedTopicIds). allUnsaved: true marks every topic that is unsaved right now, and is refused if the saved records or the course's table of contents could not be read in full. unmarkTopicIds forgets the record for topics (including a download's record, reported per topic) and never deletes a file. Name exactly one of topics, allUnsaved or unmarkTopicIds. Each item is checked against the course's current file topics and refused with a reason if it is not one, or if its path is bad; the others still go through. If the answer says marking failed, nothing was recorded: tell the student, do not pretend it worked.",
+        "Record that the student already has some of a course's files, without downloading them, so get_whats_new stops listing them. This writes only the server's own record (a small file in the server's settings folder); it never writes, moves or deletes a course file. Use it only when the student says they already have those files. Ask the student which ones before marking; ask the student before marking everything (allUnsaved), and never mark files as saved to make a list shorter or because a download is slow. Give topics: a list of { topicId, path? } with ids from get_whats_new; add the absolute path of the student's copy when known (it must exist now, must not be a network path starting with \\\\ or //, and later a missing file is reported like any saved file). A topic marked without a path counts as saved but the server never checks a file for it (markedSavedCount, markedTopicIds). allUnsaved: true marks every topic that is unsaved right now, and is refused if the saved records or the course's table of contents could not be read in full. unmarkTopicIds forgets the record for topics (including a download's record, reported per topic) and never deletes a file. Name exactly one of topics, allUnsaved or unmarkTopicIds. Each item is checked against the course's current file topics and refused with a reason if it is not one, or if its path is bad; the others still go through. If the answer says marking failed, nothing was recorded: tell the student, do not pretend it worked.",
       inputSchema: MarkCourseFilesSavedSchema,
     },
     async (args: any) => {
@@ -91,7 +91,7 @@ export function registerMarkCourseFilesSaved(server: McpServer, apiClient: D2LAp
           const reasons = [...tableCaveat(plan), ...(diff.state.unreadable.length > 0 ? ["the saved records could not be read"] : [])];
           if (reasons.length > 0) {
             return errorResponse(
-              `Refused: ${reasons.join(", and ")}, so which topics are unsaved is not known. Nothing was marked. Run get_unsaved_course_files to see why, or mark specific topics with topics.`,
+              `Refused: ${reasons.join(", and ")}, so which topics are unsaved is not known. Nothing was marked. Run get_whats_new to see why, or mark specific topics with topics.`,
             );
           }
           candidates = diff.unsaved.map((entry) => ({ topicId: entry.topicId }));
@@ -150,7 +150,7 @@ export function registerMarkCourseFilesSaved(server: McpServer, apiClient: D2LAp
           ...(caveat.length > 0
             ? { notice: `The table of contents was not read in full (${caveat.join(", and ")}), so a topic refused as not found may exist past that.` }
             : {}),
-          note: "Marked topics count as saved in get_unsaved_course_files. A topic marked without a path was never checked against a file. Use unmarkTopicIds to undo.",
+          note: "Marked topics count as saved in get_whats_new. A topic marked without a path was never checked against a file. Use unmarkTopicIds to undo.",
         });
       } catch (error) {
         // Reading the course failing (sign-in and the like) goes through the usual handling.

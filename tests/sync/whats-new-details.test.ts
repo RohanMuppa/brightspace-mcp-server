@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { registerDownloadFile, settleSavedTopicRecords } from "../../src/tools/download-file.js";
 import { registerDownloadCourseFiles } from "../../src/tools/download-course-files.js";
-import { registerGetUnsavedCourseFiles } from "../../src/tools/get-unsaved-course-files.js";
+import { registerGetWhatsNew } from "../../src/tools/get-whats-new.js";
 import { useLedgerFile } from "../../src/sync/saved-topics.js";
 import { fakeBrightspace, fileTopic, module_, pdf, tempRoot, type Fake } from "./harness.js";
 
@@ -50,7 +50,7 @@ describe("every topic in the table of contents lands in exactly one counter", ()
 
   it("reports a total the agent can check against the counters, and a per-type breakdown", async () => {
     fake = await fakeBrightspace(toc, {});
-    const result = json(await tool(registerGetUnsavedCourseFiles as never)({ courseId: COURSE }));
+    const result = json(await tool(registerGetWhatsNew as never)({ courseId: COURSE }));
     const counted = result.fileTopicCount + Object.values(result.nonFileCounts as Record<string, number>).reduce((a, b) => a + b, 0);
     expect(result.tableOfContents.topics).toBe(8);
     expect(counted).toBe(8);
@@ -64,7 +64,7 @@ describe("every topic in the table of contents lands in exactly one counter", ()
   it("counts an entry it could not read, and says the answer is incomplete", async () => {
     const odd = { Modules: [module_(1, "M", [fileTopic(10, "/content/enforced/42-C/a.pdf"), "stray", null, 7])] };
     fake = await fakeBrightspace(odd, {});
-    const result = json(await tool(registerGetUnsavedCourseFiles as never)({ courseId: COURSE }));
+    const result = json(await tool(registerGetWhatsNew as never)({ courseId: COURSE }));
     expect(result.tableOfContents.unreadEntries).toBe(3);
     expect(result.complete).toBe(false);
     expect(result.notice).toMatch(/could not be read as topics/i);
@@ -89,7 +89,7 @@ describe("entries carry the topic title and lastModified", () => {
 
   it("adds title and lastModified (when the table has it) to unsaved entries", async () => {
     fake = await fakeBrightspace(toc, {});
-    const result = json(await tool(registerGetUnsavedCourseFiles as never)({ courseId: COURSE }));
+    const result = json(await tool(registerGetWhatsNew as never)({ courseId: COURSE }));
     expect(result.unsaved[0]).toMatchObject({ topicId: 10, title: "ECE2k2_HW11", lastModified: "2026-02-01T10:00:00.000Z" });
     expect(result.unsaved[1]).toMatchObject({ topicId: 12, title: "ECE2k2_HW12" });
     expect(result.unsaved[1]).not.toHaveProperty("lastModified");
@@ -106,7 +106,7 @@ describe("entries carry the topic title and lastModified", () => {
     await save(12, "usb/gone");
     await fs.rm(first);
     await fs.rm(path.join(dir, "usb"), { recursive: true });
-    const result = json(await tool(registerGetUnsavedCourseFiles as never)({ courseId: COURSE }));
+    const result = json(await tool(registerGetWhatsNew as never)({ courseId: COURSE }));
     expect(result.savedFileMissing[0]).toMatchObject({ topicId: 10, title: "ECE2k2_HW11", lastModified: "2026-02-01T10:00:00.000Z" });
     expect(result.couldNotCheck[0]).toMatchObject({ topicId: 12, title: "ECE2k2_HW12" });
   });
@@ -122,10 +122,10 @@ describe("the table-of-contents note and counters stay honest", () => {
 
   it("says the counts are for that module when moduleId is set", async () => {
     fake = await fakeBrightspace(toc, {});
-    const whole = json(await tool(registerGetUnsavedCourseFiles as never)({ courseId: COURSE }));
+    const whole = json(await tool(registerGetWhatsNew as never)({ courseId: COURSE }));
     expect(whole.tableOfContents.topics).toBe(3);
     expect(whole.tableOfContents.note).toMatch(/does not include them/i);
-    const one = json(await tool(registerGetUnsavedCourseFiles as never)({ courseId: COURSE, moduleId: 2 }));
+    const one = json(await tool(registerGetWhatsNew as never)({ courseId: COURSE, moduleId: 2 }));
     expect(one.tableOfContents.topics).toBe(2);
     expect(one.tableOfContents.note).toMatch(/module 2/i);
     expect(one.tableOfContents.note).toMatch(/not the whole course/i);
@@ -141,7 +141,7 @@ describe("the table-of-contents note and counters stay honest", () => {
       { TopicId: 5, Title: "e", TypeIdentifier: "", TopicType: 2 },
     ];
     fake = await fakeBrightspace({ Modules: [module_(1, "M", topics)] }, {});
-    const result = json(await tool(registerGetUnsavedCourseFiles as never)({ courseId: COURSE }));
+    const result = json(await tool(registerGetWhatsNew as never)({ courseId: COURSE }));
     expect(result.tableOfContents.topicTypes).toEqual({ File: 1, Link: 1, "unknown/5": 1, unknown: 1, "unknown/2": 1 });
     expect(JSON.stringify(result.tableOfContents)).not.toContain("?");
     expect(result.tableOfContents.note).toMatch(/TypeIdentifier/);
@@ -155,7 +155,7 @@ describe("the table-of-contents note and counters stay honest", () => {
       ...Array.from({ length: 200 }, (_, i) => ({ TopicId: 100 + i, Title: `t${i}`, TypeIdentifier: `Type${i}`, TopicType: 9 })),
     ];
     fake = await fakeBrightspace({ Modules: [module_(1, "M", odd)] }, {});
-    const types = json(await tool(registerGetUnsavedCourseFiles as never)({ courseId: COURSE })).tableOfContents.topicTypes as Record<string, number>;
+    const types = json(await tool(registerGetWhatsNew as never)({ courseId: COURSE })).tableOfContents.topicTypes as Record<string, number>;
     const keys = Object.keys(types);
     expect(keys.length).toBeLessThanOrEqual(51);
     expect(keys).toContain("other");

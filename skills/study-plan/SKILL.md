@@ -5,7 +5,7 @@ description: Use when a student asks for a study plan, schedule, or help decidin
 
 # Building a study plan
 
-Reads only. The plan is advice built from what Brightspace lists. Brightspace holds no study hours, so do not invent how long things take: ask the student, or label a time as your guess.
+Reads Brightspace only. The plan is advice built from what Brightspace lists. Brightspace holds no study hours, so do not invent how long things take: ask the student, or label a time as your guess.
 
 ## Steps
 
@@ -21,6 +21,16 @@ Reads only. The plan is advice built from what Brightspace lists. Brightspace ho
 - Call out any day with more due than looks reasonable, and suggest moving work earlier.
 - Skip items already submitted, and say you did.
 - Ask about anything the student must fit in that Brightspace cannot show, such as work or travel, before fixing the plan.
+
+## Putting the deadlines on a calendar
+
+Only when the student asks (or after you offer and they say yes), call `export_due_dates_calendar`. It saves their unfinished assignments, quizzes and discussion deadlines as one `.ics` file on this computer, which Apple Calendar, Google Calendar and Outlook can import. It changes nothing in Brightspace.
+
+- Use the window from step 1 as `daysAhead`. Add `reminderMinutesBefore` if they want an alert. Give `downloadPath` if they named a folder, and tell them where the file went (`path` in the answer).
+- Already-submitted assignments and quizzes with a finished attempt are left out. Discussion topics are always kept, because Brightspace does not say how many posts one needs, so say that.
+- `complete: false` means a course or source could not be read: the file is named `brightspace-due-dates-partial.ics`. Name the courses in `unreadCourses` or `unavailableCourseIds` and never call it the whole calendar. `exported: false` with `complete: false` is not "nothing due".
+- Items in `statusUnknown` are in the file but may already be done. Say so.
+- Importing a newer export again updates the events already in the calendar.
 
 ## Say what could not be read
 

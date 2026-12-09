@@ -15,6 +15,7 @@ import { ENV_COOKIE_REJECTED } from "./utils/commands.js";
 import {
   registerGetMyCourses,
   registerGetUpcomingDueDates,
+  registerExportDueDatesCalendar,
   registerGetCalendarEvents,
   registerGetMyGrades,
   registerGetAnnouncements,
@@ -26,7 +27,7 @@ import {
   registerDownloadFile,
   COURSE_FILE_NEEDS_COOKIE,
   registerDownloadCourseFiles,
-  registerGetUnsavedCourseFiles,
+  registerGetWhatsNew,
   registerMarkCourseFilesSaved,
   registerGetClasslistEmails,
   registerGetRoster,
@@ -138,6 +139,7 @@ export function createMcpServer(
   trackToolActivity(server);
   registerGetMyCourses(server, apiClient, config);
   registerGetUpcomingDueDates(server, apiClient, config);
+  registerExportDueDatesCalendar(server, apiClient, config);
   registerGetCalendarEvents(server, apiClient, config);
   registerGetMyGrades(server, apiClient, config);
   registerGetAnnouncements(server, apiClient, config);
@@ -164,7 +166,7 @@ export function createMcpServer(
       return false;
     }
   });
-  registerGetUnsavedCourseFiles(server, apiClient);
+  registerGetWhatsNew(server, apiClient);
   registerMarkCourseFilesSaved(server, apiClient);
   registerGetClasslistEmails(server, apiClient);
   registerGetRoster(server, apiClient);

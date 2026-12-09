@@ -4,7 +4,7 @@ import path from "node:path";
 import { registerDownloadFile, settleSavedTopicRecords } from "../../src/tools/download-file.js";
 import { registerDownloadCourseFiles } from "../../src/tools/download-course-files.js";
 import { registerGetCourseContent } from "../../src/tools/get-course-content.js";
-import { registerGetUnsavedCourseFiles } from "../../src/tools/get-unsaved-course-files.js";
+import { registerGetWhatsNew } from "../../src/tools/get-whats-new.js";
 import { FIND_NEW_FILES_GUIDANCE } from "../../src/tools/tool-helpers.js";
 import { readSavedState, recordSyncRoot, useLedgerFile } from "../../src/sync/saved-topics.js";
 import { SyncManifest } from "../../src/sync/manifest.js";
@@ -62,7 +62,7 @@ function tool(register: (server: never, client: never) => void) {
   };
 }
 const downloadFile = () => tool(registerDownloadFile as never);
-const unsaved = () => tool(registerGetUnsavedCourseFiles as never);
+const unsaved = () => tool(registerGetWhatsNew as never);
 const json = (response: any) => JSON.parse(response.content[0].text);
 
 /** Saves a topic the way the student does: into their own layout, under their own name. */
@@ -109,7 +109,7 @@ describe("download_file records the topic it saves", () => {
   });
 });
 
-describe("get_unsaved_course_files", () => {
+describe("get_whats_new", () => {
   it("is read-only, and its description sends the agent here instead of to modifiedSince", async () => {
     fake = await fakeBrightspace(toc, bodies);
     const { config } = unsaved();
@@ -233,7 +233,7 @@ describe("agent-facing descriptions", () => {
   it("tell the agent to diff by topic id and never to infer absence from modifiedSince", async () => {
     fake = await fakeBrightspace(toc, bodies);
     for (const config of [tool(registerGetCourseContent as never).config, downloadFile().config, tool(registerDownloadCourseFiles as never).config]) {
-      expect(config.description).toContain("get_unsaved_course_files");
+      expect(config.description).toContain("get_whats_new");
       expect(config.description).toMatch(/never conclude a file is absent/i);
     }
   });

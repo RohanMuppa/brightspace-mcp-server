@@ -118,7 +118,7 @@ describe("2026-07-28 through the relay", { timeout: 30_000 }, () => {
   it("serves a client that never sends an initialize: discover, the listing and a call", async () => {
     const { client } = await modernChat({});
     expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
-    expect((await client.listTools()).tools).toHaveLength(31);
+    expect((await client.listTools()).tools).toHaveLength(32);
     const info = await client.callTool({ name: "get_server_info", arguments: {} });
     expect(JSON.stringify(info.content)).toContain("version");
     expect(posted.map((p) => (JSON.parse(p.body) as { method?: string }).method)).not.toContain("initialize");

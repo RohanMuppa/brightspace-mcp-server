@@ -6,6 +6,13 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.0.0 (2026-12-09)
+
+8.0.0 renames one tool and adds one. It changes no setting, no flag and no other tool.
+
+- **Changed behaviour:** the tool `get_unsaved_course_files` is now `get_whats_new`, at the maintainer's instruction. The old name is gone: there is no alias, so a client or saved prompt that calls `get_unsaved_course_files` gets "unknown tool" and must call `get_whats_new`. Its arguments (`courseId`, `moduleId`, `syncFolder`) and every field of its answer (`unsaved`, `unsavedNote`, `savedFileMissing`, `complete` and the rest) are unchanged, and `mark_course_files_saved` keeps its name. It was renamed because "what's new in this course" is what students ask. The text your AI reads now says what is new and what the instructor released.
+- feat: ask your AI to put your deadlines in your calendar. The new tool `export_due_dates_calendar` saves your unfinished assignments, quizzes and graded discussion topics for the next 30 days (up to 365) as an `.ics` file you can open or import into Apple Calendar, Google Calendar or Outlook, one event each with the course, the due time and a link back to Brightspace. `reminderMinutesBefore` adds an alert and `courseId` limits it to one course. Assignments you submitted and quizzes you finished are left out. Discussion topics are always kept, because Brightspace does not say how many posts one needs. An item whose submission state could not be read is kept and named. Importing a newer export updates the events already in your calendar instead of duplicating them. The file goes in `~/Documents/Brightspace` (created if missing) or the folder you name, under the same rules as downloads. If a course or source could not be read, the answer says so and the file is named `brightspace-due-dates-partial.ics`, so a partial calendar is never passed off as complete. It changes nothing in Brightspace.
+
 ## 7.0.0 (2026-12-09)
 
 7.0.0 changes no tool name, argument, setting or answer.

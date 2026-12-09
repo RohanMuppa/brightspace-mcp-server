@@ -138,7 +138,7 @@ describe("time from the approval number existing to the number in a tool answer"
   }
 
   const announcements = { name: "get_announcements", arguments: {} };
-  const unsaved = { name: "get_unsaved_course_files", arguments: { courseId: 1 } };
+  const unsaved = { name: "get_whats_new", arguments: { courseId: 1 } };
 
   it.each<Kind>(["legacy", "legacy+elicitation", "2026-07-28+elicitation"])("a single call from a %s client", async (kind) => {
     const [only] = await batch(kind, [unsaved]);

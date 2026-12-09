@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { registerDownloadFile, settleSavedTopicRecords } from "../../src/tools/download-file.js";
-import { registerGetUnsavedCourseFiles } from "../../src/tools/get-unsaved-course-files.js";
+import { registerGetWhatsNew } from "../../src/tools/get-whats-new.js";
 import { registerMarkCourseFilesSaved } from "../../src/tools/mark-course-files-saved.js";
 import { readSavedState, useLedgerFile } from "../../src/sync/saved-topics.js";
 import { isNetworkOrDevicePath } from "../../src/utils/sensitive-paths.js";
@@ -53,7 +53,7 @@ function tool(register: (server: never, client: never, options?: never) => void,
   return { config, call: (args: Record<string, unknown>) => settled(handler(args)) };
 }
 const mark = (options?: { lockWaitMs?: number }) => tool(registerMarkCourseFilesSaved as never, options);
-const unsaved = () => tool(registerGetUnsavedCourseFiles as never);
+const unsaved = () => tool(registerGetWhatsNew as never);
 const json = (response: any) => JSON.parse(response.content[0].text);
 const unsavedIds = async () => json(await unsaved().call({ courseId: COURSE })).unsaved.map((t: any) => t.topicId);
 
@@ -224,7 +224,7 @@ describe("how the tools describe themselves", () => {
     expect(config.description).toMatch(/never mark files as saved to make a list shorter/i);
   });
 
-  it("points get_unsaved_course_files at it for files the student already has", async () => {
+  it("points get_whats_new at it for files the student already has", async () => {
     fake = await fakeBrightspace(toc, bodies);
     expect(unsaved().config.description).toContain("mark_course_files_saved");
     expect(json(await unsaved().call({ courseId: COURSE })).unsavedNote).toContain("mark_course_files_saved");

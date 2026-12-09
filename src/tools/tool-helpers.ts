@@ -29,7 +29,7 @@ import { tagErrorKind, withErrorKind, type ErrorKind } from "../utils/error-kind
  * lastModified, so a modifiedSince filter missed a homework PDF.
  */
 export const FIND_NEW_FILES_GUIDANCE =
-  "To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_unsaved_course_files: it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.";
+  "To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_whats_new (what the instructor released that the student has not saved): it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.";
 
 /**
  * Append an available-update notice to an already-built content array and
