@@ -12,6 +12,9 @@ import { D2LApiClient } from "../../src/api/client.js";
 import { fileVersionCache, versionCacheFileName, VERSION_CACHE_TTL_MS } from "../../src/api/version-cache.js";
 import type { TokenManager } from "../../src/auth/token-manager.js";
 
+// The test setup replaces the file cache with an in-memory one; this file tests the real one.
+vi.unmock("../../src/api/version-cache.js");
+
 /**
  * A new runtime may reuse the API versions the last one found, so it skips a
  * request. The saved answer only ever stands in for a request that would have
@@ -135,15 +138,22 @@ describe("a client with saved API versions", () => {
     text: async () => JSON.stringify(body),
   });
 
-  const client = () => new D2LApiClient({
+  // The client saves in the background; the folder must outlive that write, or the delete fails with ENOTEMPTY.
+  let clients: D2LApiClient[];
+  const track = (made: D2LApiClient) => {
+    clients.push(made);
+    return made;
+  };
+  const client = () => track(new D2LApiClient({
     baseUrl: BASE_URL,
     tokenManager,
     retry: { maxAttempts: 1 },
     versionCache: fileVersionCache(dir, BASE_URL, now),
-  });
+  }));
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "bs-version-client-"));
+    clients = [];
     fetched = [];
     otherAnswer = undefined;
     versionsAnswer = () => json([{ ProductCode: "lp", LatestVersion: "1.70" }, { ProductCode: "le", LatestVersion: "1.110" }]);
@@ -153,8 +163,9 @@ describe("a client with saved API versions", () => {
       return url === VERSIONS_URL ? versionsAnswer() : (otherAnswer?.(url) ?? json({ ok: true }));
     }) as unknown as typeof global.fetch;
   });
-  afterEach(() => {
+  afterEach(async () => {
     global.fetch = originalFetch;
+    await Promise.all(clients.map((made) => made.versionCacheSettled()));
     rmSync(dir, { recursive: true, force: true });
   });
 
