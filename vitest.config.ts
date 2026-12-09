@@ -6,7 +6,7 @@ export default defineConfig({
     // No test may put a real notification on screen; notify tests pass their own env.
     env: { D2L_NOTIFY: "0" },
     environment: "node",
-    setupFiles: ["tests/setup/ledger-isolation.ts"],
+    setupFiles: ["tests/setup/ledger-isolation.ts", "tests/setup/memory-version-cache.ts"],
     include: ["tests/**/*.test.ts"],
     coverage: {
       provider: "v8",

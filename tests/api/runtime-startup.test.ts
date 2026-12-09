@@ -16,6 +16,9 @@ import { createRuntime as createRuntimeFromServer } from "../../src/server.js";
 import { versionCacheFileName } from "../../src/api/version-cache.js";
 import type { AppConfig } from "../../src/types/index.js";
 
+// The test setup replaces the file cache with an in-memory one; the last describe tests the real one.
+vi.unmock("../../src/api/version-cache.js");
+
 /**
  * The runtime starts reading from Brightspace (warm-up) before the tools and
  * the MCP SDK have loaded, which only works while src/runtime.ts imports the
@@ -56,6 +59,7 @@ describe("starting a runtime", () => {
   describe("when Brightspace refuses the saved token", () => {
     let sessionDir: string;
     let originalFetch: typeof global.fetch;
+    let runtime: ReturnType<typeof createRuntime> | undefined;
 
     beforeEach(() => {
       sessionDir = mkdtempSync(join(tmpdir(), "bs-runtime-401-"));
@@ -64,13 +68,15 @@ describe("starting a runtime", () => {
         ? { ok: true, status: 200, json: async () => [{ ProductCode: "lp", LatestVersion: "1.64" }, { ProductCode: "le", LatestVersion: "1.100" }] }
         : { ok: false, status: 401, headers: new Headers(), text: async () => "" }) as unknown as typeof global.fetch;
     });
-    afterEach(() => {
+    afterEach(async () => {
       global.fetch = originalFetch;
+      await runtime?.apiClient.versionCacheSettled();
+      runtime = undefined;
       rmSync(sessionDir, { recursive: true, force: true });
     });
 
     it("starts the sign-in through the runtime's AuthRunner, loading the prompt code on first use", async () => {
-      const runtime = createRuntime({ baseUrl: BASE_URL, sessionDir, tokenTtl: 3600, headless: true, courseFilter: { activeOnly: true } }, "test");
+      runtime = createRuntime({ baseUrl: BASE_URL, sessionDir, tokenTtl: 3600, headless: true, courseFilter: { activeOnly: true } }, "test");
       const token = { accessToken: "t", capturedAt: Date.now(), expiresAt: Date.now() + 3_600_000, source: "browser" as const };
       vi.spyOn(runtime.tokenManager, "getToken").mockResolvedValue(token);
       const signIn = vi.spyOn(runtime.authRunner!, "run").mockResolvedValue(false);
@@ -86,12 +92,20 @@ describe("a runtime's saved API versions", () => {
   let sessionDir: string;
   let originalFetch: typeof global.fetch;
   let versionRequests: number;
+  // The runtime saves in the background; the folder must outlive that write, or the delete fails with ENOTEMPTY.
+  let runtimes: ReturnType<typeof createRuntime>[];
+  const start = (override: Partial<AppConfig> = {}) => {
+    const runtime = createRuntime({ ...config(), ...override }, "test");
+    runtimes.push(runtime);
+    return runtime;
+  };
 
   const config = (): AppConfig => ({ baseUrl: BASE_URL, sessionDir, tokenTtl: 3600, headless: true, courseFilter: { activeOnly: true } });
 
   beforeEach(() => {
     sessionDir = mkdtempSync(join(tmpdir(), "bs-runtime-start-"));
     versionRequests = 0;
+    runtimes = [];
     originalFetch = global.fetch;
     global.fetch = vi.fn(async (url: string) => {
       if (url !== VERSIONS_URL) throw new Error(`unexpected request to ${url}`);
@@ -103,27 +117,28 @@ describe("a runtime's saved API versions", () => {
       };
     }) as unknown as typeof global.fetch;
   });
-  afterEach(() => {
+  afterEach(async () => {
     global.fetch = originalFetch;
+    await Promise.all(runtimes.map((runtime) => runtime.apiClient.versionCacheSettled()));
     rmSync(sessionDir, { recursive: true, force: true });
   });
 
   it("are kept in the account's session directory, so the next runtime does not ask Brightspace", async () => {
-    await createRuntime(config(), "test").apiClient.ensureVersions();
+    await start().apiClient.ensureVersions();
     expect(versionRequests).toBe(1);
     await vi.waitFor(() => expect(JSON.parse(readFileSync(join(sessionDir, versionCacheFileName(BASE_URL)), "utf-8"))).toMatchObject({ origin: BASE_URL, lp: "1.64", le: "1.100" }));
 
-    const next = createRuntime(config(), "test");
+    const next = start();
 
     await expect(next.apiClient.ensureVersions()).resolves.toEqual({ lp: "1.64", le: "1.100" });
     expect(versionRequests).toBe(1);
   });
 
   it("are not shared with a runtime for another school", async () => {
-    await createRuntime(config(), "test").apiClient.ensureVersions();
+    await start().apiClient.ensureVersions();
     await vi.waitFor(() => expect(existsSync(join(sessionDir, versionCacheFileName(BASE_URL)))).toBe(true));
 
-    await createRuntime({ ...config(), baseUrl: "https://elsewhere.brightspace.com" }, "test").apiClient.ensureVersions().catch(() => {});
+    await start({ baseUrl: "https://elsewhere.brightspace.com" }).apiClient.ensureVersions().catch(() => {});
 
     expect(versionRequests).toBe(1);
     expect(vi.mocked(global.fetch)).toHaveBeenCalledWith(

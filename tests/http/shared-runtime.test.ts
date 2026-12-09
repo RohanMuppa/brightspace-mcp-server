@@ -82,8 +82,6 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
   let served: SharedRuntime[];
   let starts: number;
   let makeRuntime: () => ServerRuntime;
-  /** Every runtime `makeRuntime` built by default, so the test can wait for its background writes. */
-  let created: ServerRuntime[];
   /** Test seams for how the runtime publishes its address. */
   let publishSeams: { renameImpl?: (from: string, to: string) => Promise<void>; sleep?: (ms: number) => Promise<void> };
   const clients: Client[] = [];
@@ -94,12 +92,7 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
     starts = 0;
     publishSeams = {};
     idleMs = 60_000;
-    created = [];
-    makeRuntime = () => {
-      const runtime = createRuntime(baseConfig(sessionDir), "test");
-      created.push(runtime);
-      return runtime;
-    };
+    makeRuntime = () => createRuntime(baseConfig(sessionDir), "test");
     sessionDir = mkdtempSync(join(tmpdir(), "bs-shared-"));
     dir = runtimeDirectory(baseConfig(sessionDir), "test");
     enrollments = async () => json({ Items: [enrollment(1), enrollment(2)], PagingInfo: { HasMoreItems: false, Bookmark: null } });
@@ -118,9 +111,6 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close().catch(() => {})));
     await Promise.all(served.splice(0).map((runtime) => runtime.stop()));
-    // The runtime saves the API versions it found in the background; let that
-    // write land before the folder goes, or it can arrive mid-delete (ENOTEMPTY).
-    await Promise.all(created.map((runtime) => runtime.apiClient.versionCacheSettled()));
     vi.unstubAllGlobals();
     rmSync(sessionDir, { recursive: true, force: true });
   });
