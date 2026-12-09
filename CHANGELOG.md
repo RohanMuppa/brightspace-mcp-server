@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 7.0.0 (2026-12-09)
+
+7.0.0 changes no tool name, argument, setting or answer.
+
+- **Changed behaviour:** the four MCP prompts `weekly_briefing`, `grade_audit`, `study_planner` and `course_summary` are removed, which 5.8.0 deprecated and said would go in a later major version. A client that listed them in a picker no longer sees them, the server no longer declares a `prompts` capability, and `prompts/list` and `prompts/get` fail as any unknown method does. The skills `weekly-briefing`, `grade-check`, `study-plan` and `course-summary` do the same jobs, but only a client on MCP 2026-07-28 is served skills; ask the assistant for the same thing in plain words otherwise.
+
 ## 6.0.9 (2026-12-08)
 
 6.0.9 changes no tool name, argument, setting or answer.

@@ -7,12 +7,12 @@ import { registerGetServerInfo } from "../../src/tools/get-server-info.js";
 import { registerSignOut } from "../../src/tools/sign-out.js";
 
 /**
- * MCP lets a client leave `arguments` off a tools/call (and a prompts/get)
- * entirely. SDK v1.26 through v1.31 rejected that for every tool whose inputs
- * are all optional (get_server_info, sign_out, get_my_courses, ...), and this
- * server patched it. SDK v2 reads a missing value as `{}` itself, so nothing
- * here patches anything: these tests pin that the behaviour survives, and
- * fail if a later SDK stops doing it.
+ * MCP lets a client leave `arguments` off a tools/call entirely. SDK v1.26
+ * through v1.31 rejected that for every tool whose inputs are all optional
+ * (get_server_info, sign_out, get_my_courses, ...), and this server patched it.
+ * SDK v2 reads a missing value as `{}` itself, so nothing here patches
+ * anything: these tests pin that the behaviour survives, and fail if a later
+ * SDK stops doing it.
  */
 
 let client: Client | undefined;
@@ -91,19 +91,5 @@ describe("a call with no arguments", () => {
     );
     expect(outcome).toMatch(/word/);
     expect(outcome).not.toBe("accepted");
-  });
-
-  it("serves a prompt with declared optional arguments when the client omits them", async () => {
-    const c = await connect((s) =>
-      s.registerPrompt(
-        "planner",
-        { argsSchema: { days: z.coerce.number().optional() } },
-        async (args) => ({
-          messages: [{ role: "user" as const, content: { type: "text" as const, text: `days=${args?.days ?? 7}` } }],
-        }),
-      ),
-    );
-    const result = await c.getPrompt({ name: "planner" });
-    expect((result.messages[0].content as { text: string }).text).toBe("days=7");
   });
 });

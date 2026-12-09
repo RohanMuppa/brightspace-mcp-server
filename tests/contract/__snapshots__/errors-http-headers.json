@@ -1,15 +1,15 @@
 {
   "initialize_header_2026_07_28": {
     "status": 200,
-    "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"prompts\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"brightspace\",\"version\":\"0.0.0-contract\",\"description\":\"Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+    "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"brightspace\",\"version\":\"0.0.0-contract\",\"description\":\"Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
   },
   "initialize_header_9999": {
     "status": 200,
-    "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"prompts\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"brightspace\",\"version\":\"0.0.0-contract\",\"description\":\"Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+    "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"brightspace\",\"version\":\"0.0.0-contract\",\"description\":\"Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
   },
   "initialize_header_2026_07_28_with_method": {
     "status": 200,
-    "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"prompts\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"brightspace\",\"version\":\"0.0.0-contract\",\"description\":\"Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+    "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"brightspace\",\"version\":\"0.0.0-contract\",\"description\":\"Brightspace MCP Server — by Rohan Muppa (github.com/rohanmuppa/brightspace-mcp-server)\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
   },
   "tools_list_header_2026_07_28": {
     "status": 400,

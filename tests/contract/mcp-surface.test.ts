@@ -9,7 +9,7 @@ import { NOW, SNAPSHOTS, answer, render, runtime, sessionDir, settle, sortedByNa
 
 /**
  * Freezes what an MCP client sees from this server: the initialize answer,
- * tools/list, prompts/list, prompts/get, and a handful of tools/call answers.
+ * tools/list, and a handful of tools/call answers.
  * It enforces rule:additive-only for tool names and response shapes.
  * It exists so the move to the v2 MCP SDK (#498) cannot change what older
  * clients get without a reviewer seeing the diff. The snapshots are committed
@@ -122,26 +122,6 @@ describe("MCP surface", () => {
     const { tools } = await client.listTools();
     // Sorted by name so registration order is not part of the contract.
     await expect(render(sortedByName(tools))).toMatchFileSnapshot(join(SNAPSHOTS, "tools-list.json"));
-  });
-
-  it("prompts/list and prompts/get", async () => {
-    const client = await connectClient();
-    const { prompts } = await client.listPrompts();
-    const args: Record<string, Record<string, string>> = {
-      weekly_briefing: {},
-      grade_audit: { courseId: "1001" },
-      study_planner: { daysAhead: "14" },
-      course_summary: { courseId: "1001" },
-    };
-    const fetched: Record<string, unknown> = {};
-    for (const prompt of sortedByName(prompts)) {
-      fetched[prompt.name] = await client.getPrompt({ name: prompt.name, arguments: args[prompt.name] });
-    }
-    // Every listed prompt must have fixed arguments here, so a new one cannot slip in unfrozen.
-    expect(Object.keys(fetched).sort()).toEqual(Object.keys(args).sort());
-    await expect(render({ list: sortedByName(prompts), get: fetched })).toMatchFileSnapshot(
-      join(SNAPSHOTS, "prompts.json"),
-    );
   });
 
   it("tools/call answers", async () => {

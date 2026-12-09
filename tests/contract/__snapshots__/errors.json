@@ -1,38 +1,14 @@
 {
-  "prompts_get_unknown_name": {
+  "prompts_list_removed": {
     "error": {
-      "code": -32602,
-      "message": "MCP error -32602: Prompt nope not found"
+      "code": -32601,
+      "message": "Method not found"
     }
   },
-  "prompts_get_missing_name": {
+  "prompts_get_removed": {
     "error": {
-      "code": -32603,
-      "message": "[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"name\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  }\n]"
-    }
-  },
-  "prompts_get_argument_wrong_type": {
-    "error": {
-      "code": -32602,
-      "message": "MCP error -32602: Invalid arguments for prompt course_summary: Invalid input: expected number, received NaN at courseId"
-    }
-  },
-  "prompts_get_required_argument_missing": {
-    "error": {
-      "code": -32602,
-      "message": "MCP error -32602: Invalid arguments for prompt course_summary: Invalid input: expected number, received NaN at courseId"
-    }
-  },
-  "prompts_get_argument_out_of_range": {
-    "error": {
-      "code": -32602,
-      "message": "MCP error -32602: Invalid arguments for prompt grade_audit: Too small: expected number to be >0 at courseId"
-    }
-  },
-  "prompts_get_optional_argument_wrong_type": {
-    "error": {
-      "code": -32602,
-      "message": "MCP error -32602: Invalid arguments for prompt study_planner: Invalid input: expected number, received NaN at daysAhead"
+      "code": -32601,
+      "message": "Method not found"
     }
   },
   "resources_list": {

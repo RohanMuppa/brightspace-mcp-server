@@ -75,12 +75,6 @@ describe("MCP surface on 2026-07-28", () => {
     expect(tools).toHaveLength(31);
   });
 
-  it("lists exactly the prompts an older client is listed", async () => {
-    const client = await connectModern();
-    const { prompts } = await client.listPrompts();
-    expect(sortedByName(prompts)).toEqual(older("prompts.json").list);
-  });
-
   it("answers tools/call with the same content as an older client gets", async () => {
     const client = await connectModern();
     const calls = {

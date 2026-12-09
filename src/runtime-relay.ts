@@ -203,7 +203,7 @@ function requestEnvelope(message: JSONRPCMessage): Record<string, unknown> | und
  * The headers the HTTP binding of 2026-07-28 puts on every request POST,
  * which a stdio client does not send because stdio has no headers: the
  * revision, the method, and for the three methods that name something
- * (`tools/call` and `prompts/get` by `name`, `resources/read` by `uri`, and the
+ * (`tools/call` by `name`, `resources/read` by `uri`, and the
  * Tasks methods `tasks/get`, `tasks/update` and `tasks/cancel` by `taskId`) its
  * name. The runtime refuses a request whose headers and body disagree, so
  * these are read from the body and never invented. A notification needs none.
@@ -219,7 +219,7 @@ function modernHeaders(message: JSONRPCMessage, envelope: Record<string, unknown
   const version = envelope[PROTOCOL_VERSION_KEY];
   if (typeof version === "string" && PLAIN_HEADER.test(version)) headers["mcp-protocol-version"] = version;
   const params = message.params as Record<string, unknown> | undefined;
-  const field = message.method === "tools/call" || message.method === "prompts/get" ? "name"
+  const field = message.method === "tools/call" ? "name"
     : message.method === "resources/read" ? "uri"
     // The Tasks extension names the task: the runtime refuses a tasks/get whose Mcp-Name does not mirror taskId.
     : message.method === "tasks/get" || message.method === "tasks/update" || message.method === "tasks/cancel" ? "taskId"

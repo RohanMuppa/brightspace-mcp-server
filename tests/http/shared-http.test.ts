@@ -106,7 +106,7 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
     Accept: "application/json, text/event-stream",
   });
 
-  it("lists exactly the tools and prompts the stdio server does, to every client, without touching Brightspace", async () => {
+  it("lists exactly the tools the stdio server does, to every client, without touching Brightspace", async () => {
     const runtime = createRuntime(config, "test");
     const { url } = await listen(runtime);
 
@@ -116,14 +116,11 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
     await Promise.all([stdio.connect(a), createMcpServer(runtime).connect(b)]);
     clients.push(stdio);
     const expectedTools = (await stdio.listTools()).tools;
-    const expectedPrompts = (await stdio.listPrompts()).prompts;
     expect(expectedTools).toHaveLength(31);
-    expect(expectedPrompts).toHaveLength(4);
 
     const chats = await Promise.all([connect(url), connect(url), connect(url)]);
     for (const chat of chats) {
       expect((await chat.listTools()).tools).toEqual(expectedTools);
-      expect((await chat.listPrompts()).prompts).toEqual(expectedPrompts);
       expect(chat.getServerVersion()).toMatchObject({ name: "brightspace", version: "test" });
     }
     expect(expectedTools.find((tool) => tool.name === "get_my_courses")?.annotations?.readOnlyHint).toBe(true);

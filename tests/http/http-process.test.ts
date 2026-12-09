@@ -83,7 +83,6 @@ describe.skipIf(!existsSync(entry))("brightspace-mcp-server http (real process)"
     }))));
     for (const chat of chats) {
       expect((await chat.listTools()).tools).toHaveLength(31);
-      expect((await chat.listPrompts()).prompts).toHaveLength(4);
     }
     await Promise.all(chats.map((chat) => chat.close()));
 

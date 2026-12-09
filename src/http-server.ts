@@ -116,8 +116,8 @@ function claimsModern(body: unknown): boolean {
 
 /**
  * `subscriptions/listen` opens a stream that stays open for as long as the
- * client likes. This server never has a change to announce (its tools and
- * prompts are fixed), and an open stream would hold a closing server open, so
+ * client likes. This server never has a change to announce (its tools
+ * are fixed), and an open stream would hold a closing server open, so
  * it is answered "method not found" before the SDK sees it.
  */
 function isSubscriptionsListen(body: unknown): body is { id?: unknown } {

@@ -841,26 +841,6 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 - Applies to: every tool.
 - An available-update notice, when there is one, rides along as a second text block on the first successful result.
 
-## Prompts
-
-**Deprecated.** The four prompts are replaced by the skills `weekly-briefing`, `grade-check`, `study-plan` and `course-summary` ([Skills](#skills)). They still work and are unchanged. They stay at least until 6.0.0. See [STABILITY.md](../../STABILITY.md#prompts).
-
-The server registers these prompts in `src/prompts/index.ts`. Each prompt has its own file in `src/prompts/`, with the same shape as the files in `src/tools/`.
-
-Clients that show server prompts in a picker (for example Claude Desktop) show these as one-click starting points. Each prompt renders one user message. The message names the tools above by their real names.
-
-| Prompt | Arguments | What it does |
-|--------|-----------|--------------|
-| `weekly_briefing` | none | 7-day briefing of due dates, new announcements, and grade changes across all courses |
-| `grade_audit` | `courseId` (optional) | Analyzes grades for one course, or all of them, flagging missing or low items |
-| `study_planner` | `daysAhead` (optional, default 7) | Plans study time from upcoming due dates and calendar events |
-| `course_summary` | `courseId` (required) | Syllabus, content outline, assignments, and grades for one course |
-
-Registration and files:
-
-- `src/prompts/index.ts` registers the prompts.
-- `src/prompts/weekly-briefing.ts`, `src/prompts/grade-audit.ts`, `src/prompts/study-planner.ts` and `src/prompts/course-summary.ts` each define one prompt.
-
 ## Skills
 
 The server serves six skills over MCP, using the Skills extension (SEP-2640, extension id `io.modelcontextprotocol/skills`). A skill is a Markdown file that tells an assistant when and how to do something. They are loaded by name, not called like a tool.
