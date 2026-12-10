@@ -95,24 +95,29 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `downloadPath` (optional). An absolute path to a folder that exists. Without it the file goes in `~/Documents/Brightspace`, which the tool creates when it has something to write. This is the one place a tool creates a folder for the student.
 - Which items: assignments, quizzes and graded discussion topics, read by the same code as [`get_upcoming_due_dates`](#get_upcoming_due_dates) (`readUpcomingItems`), minus calendar events.
   - An assignment with a submission is left out. A quiz with a completed attempt is left out. Both are listed in `skippedAlreadyDone`.
-  - An item whose submission list or attempts could not be read is kept, with `done: "unknown"`, and listed in `statusUnknown`. "Could not read it" is never "done".
+  - An item whose submission list or attempts could not be read is kept, with `done: "unknown"`, and listed in `statusUnknown`. "Could not read it" is never "done". That includes a submissions entry with no submission date and no files (a wrapper whose submission list is missing), an attempts answer that is not a list, and a later page of attempts that failed. Every page of attempts is read, and neither check is answered from the cache.
   - Once a course's first quiz answers 403 for its attempts (some schools refuse students), the course's other quizzes are not asked and are kept as `unknown`.
   - A discussion topic is never left out, and no posts are read. Its `done` is `notChecked`. How many posts a topic needs is not in the data, so one post would not prove it is finished. `discussionsNotChecked` counts them.
 - One `VEVENT` per item:
   - `UID` is `<type>-<courseId>-<itemId>@<school host>`. It does not change between exports, so importing a newer file updates the event instead of adding a second one. `DTSTAMP` is the export time.
-  - `DTSTART` and `DTEND` are the due time in UTC. A deadline has no length.
+  - `DTSTART` is the due time in UTC. There is no `DTEND`: a deadline has no length, and RFC 5545 requires an end to be later than the start.
+  - An item Brightspace lists twice gets one event, at its earliest date.
   - `SUMMARY` is `<title> (<course name>)`. `DESCRIPTION` names the course and the link. `URL` is the Brightspace link of the item ([Links into Brightspace](#links-into-brightspace)).
   - `TRANSP:TRANSPARENT`, so a deadline does not mark the student busy.
   - Text is escaped and lines are folded at 75 octets. A title with a line break cannot start another property.
 - Where it writes: the folder is judged by the same rules as every download, before anything is read from Brightspace. A protected folder is refused with error kind `destination`. See [Writing to disk](#writing-to-disk).
   - The file is `brightspace-due-dates.ics`, or `brightspace-due-dates-course-<id>.ics` with `courseId`. It is written atomically.
-  - A rerun replaces the tool's own earlier file. A file with that name that the tool did not write (no `PRODID` of this server) is never overwritten: the new file is named `brightspace-due-dates(1).ics`.
+  - A rerun replaces the tool's own earlier file. A file with that name that the tool did not write (no `PRODID` of this server) is never overwritten: the new file is named `brightspace-due-dates(1).ics`, and later runs replace that one.
 - Fields in the answer: `exported`, `complete`, `eventCount`, `path`, `folder`, `fileName`, `window`, `courseId`, `reminderMinutesBefore`, `items` (`type`, `courseId`, `courseName`, `title`, `dueDate`, `url`, `done`), `skippedAlreadyDone`, `statusUnknown`, `discussionsNotChecked`. `content[1]` is a notice with what the agent must tell the student.
 - When something could not be read, the answer says so, and no partial file passes as complete:
-  - `complete` is `false` when any course had a source that failed with anything but a 403, or its sign-in is still pending. Failed sources are in `unreadCourses` (`[{ courseId, sources }]`). Pending courses are in `unavailableCourseIds`, with `authPending: true`.
-  - A partial calendar is still written, so the readable deadlines are not lost, but as `brightspace-due-dates-partial.ics` (with `-course-<id>`), and with `X-BRIGHTSPACE-COMPLETE:FALSE` inside. A complete export is never replaced by it.
-  - With nothing to write, no file is made (RFC 5545 has no empty calendar). `exported: false` with `complete: true` means nothing unfinished is due. With `complete: false` it means nothing could be read, and the notice says never to tell the student nothing is due.
-  - `hiddenCourseIds` names courses `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed. They do not make the file partial, since the student set that. A notice names them.
+  - `complete` is `false` when anything was not read:
+    - a source of a course failed with anything but a 403 (`unreadCourses`, `[{ courseId, sources }]`);
+    - a course refused (403) its assignments, quizzes and discussions, so nothing about it is known (`refusedCourseIds`). One refused source among readable ones is a tool that is switched off, and misses nothing;
+    - a sign-in is still pending, while reading due dates or while checking what is done (`authPending: true`, `unavailableCourseIds`);
+    - `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed courses (`hiddenCourseIds`);
+    - an item has a due date that is not a date, so it is in no window (`unreadableDueDates`).
+  - A partial calendar is still written, so the readable deadlines are not lost, but its file name ends in `-partial`, its calendar name in `(incomplete)`, and it holds `X-BRIGHTSPACE-COMPLETE:FALSE`. A complete export is never replaced by it.
+  - With nothing to write, no file is made (RFC 5545 has no empty calendar). `exported: false` with `complete: true` means nothing unfinished is due. With `complete: false` the notice never says that, and tells the agent not to say the student has nothing due.
 - **Why:** added on the maintainer's request (2026-12-09). A student imports a calendar without checking it again, so a course or source that could not be read is reported, and a partial file is named as one.
 
 ### get_calendar_events

@@ -71,10 +71,24 @@ export interface UpcomingItem {
 /** The sources one course's upcoming items are read from. */
 export type DueSource = "assignments" | "quizzes" | "discussions" | "calendar";
 
+/** An item left out of a window because its due date is not a date. */
+export interface UnreadableDueDate {
+  type: "assignment" | "quiz" | "discussion";
+  courseId: number;
+  courseName: string | null;
+  title: string;
+  dueDate: string;
+}
+
+const unparseable = (date: string): boolean => !Number.isFinite(new Date(date).getTime());
+
 /** One course's upcoming items, and the sources that could not be read. */
 interface CourseDueItems {
   items: UpcomingItem[];
   unavailable: DueSource[];
+  /** Assignments, quizzes and discussions were all refused (403), so nothing about the course is known. */
+  refused: boolean;
+  unreadableDates: UnreadableDueDate[];
 }
 
 /**
@@ -213,6 +227,12 @@ async function fetchCourseDueItems(
 
   const items: UpcomingItem[] = [];
   const unavailable: DueSource[] = [];
+  const unreadableDates: UnreadableDueDate[] = [];
+  const unreadable = (type: UnreadableDueDate["type"], title: string, dueDate: string) =>
+    unreadableDates.push({ type, courseId: course.id, courseName: course.name, title, dueDate });
+  const refused = [dropboxResult, quizResult, discussionResult].every(
+    (result) => result.status === "rejected" && !isReportableFailure(result.reason)
+  );
   const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, course.id);
 
   if (dropboxResult.status === "fulfilled") {
@@ -230,6 +250,7 @@ async function fetchCourseDueItems(
       // Check the window before resolving the link: a group folder's link
       // costs group-membership requests, wasted on an item the handler's
       // window filter would drop anyway (issue #230).
+      if (unparseable(dueDate)) unreadable("assignment", folder.Name, dueDate);
       const due = new Date(dueDate).getTime();
       if (!Number.isFinite(due) || due < from || due > to) continue;
       dated.push({ folder, dueDate, endDate });
@@ -266,6 +287,7 @@ async function fetchCourseDueItems(
       // Many instructors set only an End Date, which is the effective deadline.
       const dueDate = quiz.DueDate ?? quiz.EndDate;
       if (!dueDate) continue;
+      if (unparseable(dueDate)) unreadable("quiz", quiz.Name, dueDate);
 
       items.push({
         type: "quiz",
@@ -290,6 +312,7 @@ async function fetchCourseDueItems(
     for (const topic of discussionResult.value.topics) {
       if (topic.IsHidden === true) continue;
       if (!topic.DueDate) continue;
+      if (unparseable(topic.DueDate)) unreadable("discussion", topic.Name, topic.DueDate);
 
       items.push({
         type: "discussion",
@@ -316,7 +339,7 @@ async function fetchCourseDueItems(
     log("DEBUG", `get_upcoming_due_dates: failed to fetch calendar events for course ${course.id}`, calendarResult.reason);
   }
 
-  return { items, unavailable };
+  return { items, unavailable, refused, unreadableDates };
 }
 
 /** What one read of the upcoming items across courses found, and what it could not read. */
@@ -330,6 +353,9 @@ export interface UpcomingRead {
   firstAuthError: unknown;
   /** Courses where some or all sources failed, with the sources that did. */
   failedCourses: Array<{ courseId: number; sources: DueSource[] }>;
+  /** Courses that refused (403) their assignments, quizzes and discussions. */
+  refusedCourseIds: number[];
+  unreadableDates: UnreadableDueDate[];
 }
 
 /**
@@ -373,8 +399,12 @@ export async function readUpcomingItems(
   // "nothing due" (#383).
   const failedCourses: Array<{ courseId: number; sources: DueSource[] }> = [];
   let firstAuthError: unknown = null;
+  const refusedCourseIds: number[] = [];
+  const unreadableDates: UnreadableDueDate[] = [];
   const items = results.flatMap((result, i) => {
     if (result.status === "fulfilled") {
+      if (result.value.refused) refusedCourseIds.push(courses[i].id);
+      unreadableDates.push(...result.value.unreadableDates);
       if (result.value.unavailable.length > 0) {
         failedCourses.push({ courseId: courses[i].id, sources: result.value.unavailable });
       }
@@ -410,7 +440,7 @@ export async function readUpcomingItems(
       (a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()
     );
 
-  return { items: upcoming, courses, hidden, pendingCourseIds, firstAuthError, failedCourses };
+  return { items: upcoming, courses, hidden, pendingCourseIds, firstAuthError, failedCourses, refusedCourseIds, unreadableDates };
 }
 
 /**

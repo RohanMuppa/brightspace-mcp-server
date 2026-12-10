@@ -113,8 +113,8 @@ function eventLines(event: IcsEvent, stamp: string): string[] {
     "BEGIN:VEVENT",
     `UID:${event.uid}`,
     `DTSTAMP:${stamp}`,
+    // No DTEND: it must be later than DTSTART, and without one the event ends when it starts.
     `DTSTART:${start}`,
-    `DTEND:${start}`,
     `SUMMARY:${escapeIcsText(event.summary)}`,
   ];
   if (event.description) lines.push(`DESCRIPTION:${escapeIcsText(event.description)}`);

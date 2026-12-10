@@ -98,7 +98,8 @@ describe("buildIcs", () => {
     expect(lines).toContain("UID:quiz-101-4@brightspace.example.edu");
     expect(lines).toContain("DTSTAMP:20260902T120000Z");
     expect(lines).toContain("DTSTART:20260905T035900Z");
-    expect(lines).toContain("DTEND:20260905T035900Z");
+    // RFC 5545 requires DTEND to be later than DTSTART; with none, the event ends when it starts.
+    expect(lines.some((line) => line.startsWith("DTEND"))).toBe(false);
     expect(lines).toContain("SUMMARY:Homework 1 (CS 180)");
     expect(lines).toContain("URL:https://brightspace.example.edu/d2l/lms/dropbox/user/folder_submit_files.d2l?db=9&grpid=0&ou=101");
     expect(lines).toContain("TRANSP:TRANSPARENT");

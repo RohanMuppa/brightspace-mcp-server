@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { registerExportDueDatesCalendar } from "../../src/tools/export-due-dates-calendar.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
+import { ApiError } from "../../src/api/errors.js";
 import type { AppConfig } from "../../src/types/index.js";
 
 const BASE = "https://brightspace.example.edu";
@@ -58,7 +59,10 @@ function setup(data: Record<number, CourseData>, options: { courses?: Array<type
       return resolve(course.submissions?.[Number(m[1])], []);
     }
     if (rest.startsWith("/dropbox/folders/")) return resolve(course.folders, []);
-    if ((m = /^\/quizzes\/(\d+)\/attempts\/$/.exec(rest))) return resolve(course.attempts?.[Number(m[1])], { Objects: [] });
+    if ((m = /^\/quizzes\/(\d+)\/attempts\/(?:\?bookmark=(\w+))?$/.exec(rest))) {
+      const value = course.attempts?.[Number(m[1])];
+      return resolve(typeof value === "function" ? value(m[2]) : value, { Objects: [] });
+    }
     if (rest.startsWith("/quizzes/")) return resolve(course.quizzes, { Objects: [] });
     if ((m = /^\/discussions\/forums\/(\d+)\/topics\/$/.exec(rest))) return resolve(course.topics?.[Number(m[1])], []);
     if (rest.startsWith("/discussions/forums/")) return resolve(course.forums, []);
@@ -416,7 +420,7 @@ describe("export_due_dates_calendar: what could not be read", () => {
     expect(answer.unavailableCourseIds).toEqual([202]);
   });
 
-  it("says when course settings hid courses, without calling the file partial", async () => {
+  it("calls the calendar incomplete when course settings hid courses", async () => {
     const hiddenConfig = { ...config, courseFilter: { activeOnly: true, excludeCourseIds: [202] } } as AppConfig;
     requested = [];
     const apiClient = {
@@ -435,7 +439,9 @@ describe("export_due_dates_calendar: what could not be read", () => {
     const result = await handler({ downloadPath: dir, daysAhead: 7 });
     const answer = body(result);
     expect(answer.hiddenCourseIds).toEqual([202]);
-    expect(answer.complete).toBe(true);
+    expect(answer.complete).toBe(false);
+    expect(path.basename(answer.path)).toBe("brightspace-due-dates-partial.ics");
+    expect(unfold(await read(answer.path))).toContain("X-WR-CALNAME:Brightspace due dates (incomplete)");
     expect(text(result)).toMatch(/hidden by this server's course settings/);
   });
 });
@@ -459,5 +465,162 @@ describe("export_due_dates_calendar: the tool itself", () => {
     const { call } = setup({});
     await expect(call({ reminderMinutesBefore: -1 })).resolves.toMatchObject({ isError: true });
     await expect(call({ daysAhead: 400 })).resolves.toMatchObject({ isError: true });
+  });
+});
+
+const nothingDueClaim = /nothing unfinished is due/i;
+const doNotClaim = /do not tell the student they have nothing due/i;
+
+describe("export_due_dates_calendar: submission shapes", () => {
+  it("keeps an assignment whose entry has no submissions in it", async () => {
+    const entity = { EntityId: 5, EntityType: "User" };
+    const { call } = setup({
+      101: {
+        folders: [folder(9, "Null list", 3), folder(10, "No list", 3), folder(11, "Nested submission", 3), folder(12, "Empty list", 3)],
+        submissions: {
+          9: [{ Entity: entity, Status: 0, Feedback: null, Submissions: null }],
+          10: [{ Entity: entity, Status: 3, Feedback: { Score: 0, Feedback: null } }],
+          11: [{ Entity: entity, Status: 1, Submissions: [{ Id: 1, SubmissionDate: daysFromNow(-1), Files: [] }] }],
+          12: [{ Entity: entity, Status: 0, Submissions: [] }],
+        },
+      },
+    });
+    const answer = body(await call({ daysAhead: 7 }));
+    expect(answer.items.map((i: any) => [i.title, i.done])).toEqual([
+      ["Null list", "unknown"],
+      ["No list", "unknown"],
+      ["Empty list", "notDone"],
+    ]);
+    expect(answer.skippedAlreadyDone.map((i: any) => i.title)).toEqual(["Nested submission"]);
+  });
+});
+
+describe("export_due_dates_calendar: never complete when something was left unread", () => {
+  it("does not say nothing is due when course settings hid courses", async () => {
+    const hiddenConfig = { ...config, courseFilter: { activeOnly: true, excludeCourseIds: [202] } } as AppConfig;
+    const apiClient = {
+      lp: (p: string) => `/d2l/api/lp/1.0${p}`,
+      le: (id: number, p: string) => `/d2l/api/le/1.0/${id}${p}`,
+      leGlobal: (p: string) => p,
+      get: vi.fn(async (p: string) => (p.includes("/enrollments/") ? enrollments(COURSE_A, COURSE_B) : [])),
+    };
+    let handler: any;
+    registerExportDueDatesCalendar({ registerTool: (_n: string, _m: unknown, fn: any) => { handler = fn; } } as any, apiClient as any, hiddenConfig, { defaultFolder: dir });
+    const result = await handler({ downloadPath: dir, daysAhead: 7 });
+    expect(body(result)).toMatchObject({ exported: false, complete: false, hiddenCourseIds: [202] });
+    expect(text(result)).not.toMatch(nothingDueClaim);
+    expect(result.content[1].text).toMatch(/^No file was written/);
+    expect(text(result)).toMatch(doNotClaim);
+  });
+
+  it.each([
+    ["every enrolled course", {}],
+    ["the course asked for", { courseId: 101 }],
+  ])("reports a course that refused every source (403): %s", async (_what, args) => {
+    const { call } = setup({ 101: { folders: forbidden(), quizzes: forbidden(), forums: forbidden() } });
+    const result = await call({ daysAhead: 7, ...args });
+    expect(body(result)).toMatchObject({ exported: false, complete: false, refusedCourseIds: [101] });
+    expect(text(result)).not.toMatch(nothingDueClaim);
+    expect(text(result)).toMatch(doNotClaim);
+    expect(text(result)).toMatch(/101/);
+  });
+
+  it("does not say nothing is due for a course id that cannot be read", async () => {
+    const gone = () => notFound();
+    const { call } = setup({ 999: { folders: gone(), quizzes: gone(), forums: gone() } });
+    const result = await call({ daysAhead: 7, courseId: 999 });
+    expect(body(result)).toMatchObject({ exported: false, complete: false });
+    expect(text(result)).not.toMatch(nothingDueClaim);
+    expect(text(result)).toMatch(doNotClaim);
+  });
+
+  it("reports due dates it could not parse instead of dropping them quietly", async () => {
+    const { call } = setup({
+      101: {
+        folders: [{ Id: 1, Name: "Bad assignment", DueDate: "soon", IsHidden: false }, folder(2, "Good", 2)],
+        quizzes: { Objects: [{ ...quiz(3, "Bad quiz", 1), DueDate: "13/45/2026" }] },
+        forums: [{ ForumId: 1, Name: "F", IsHidden: false }],
+        topics: { 1: [{ TopicId: 4, Name: "Bad topic", DueDate: "later", IsHidden: false }] },
+      },
+    });
+    const result = await call({ daysAhead: 7 });
+    const answer = body(result);
+    expect(answer).toMatchObject({ exported: true, complete: false, eventCount: 1 });
+    expect(answer.unreadableDueDates.map((i: any) => i.title).sort()).toEqual(["Bad assignment", "Bad quiz", "Bad topic"]);
+    expect(text(result)).toMatch(/Bad quiz/);
+    expect(path.basename(answer.path)).toBe("brightspace-due-dates-partial.ics");
+    expect(unfold(await read(answer.path))).toContain("X-WR-CALNAME:Brightspace due dates (incomplete)");
+  });
+
+  it("names a complete calendar without the incomplete mark", async () => {
+    const { call } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    expect(unfold(await read(body(await call({ daysAhead: 7 })).path))).toContain("X-WR-CALNAME:Brightspace due dates");
+  });
+});
+
+describe("export_due_dates_calendar: one event per item", () => {
+  it("writes an item listed twice once, at its earliest date", async () => {
+    const { call } = setup({ 101: { quizzes: { Objects: [quiz(4, "Quiz", 5), quiz(4, "Quiz", 2)] } } });
+    const answer = body(await call({ daysAhead: 7 }));
+    expect(answer.eventCount).toBe(1);
+    expect(answer.items[0].dueDate).toBe(daysFromNow(2));
+    expect(events(await read(answer.path))).toHaveLength(1);
+  });
+});
+
+describe("export_due_dates_calendar: quiz attempts", () => {
+  const attempt = (IsCompleted: boolean) => ({ AttemptId: 1, AttemptNumber: 1, IsCompleted });
+
+  it("finds a completed attempt on a later page", async () => {
+    const { call } = setup({
+      101: {
+        quizzes: { Objects: [quiz(4, "Paged quiz", 2)] },
+        attempts: { 4: (bookmark?: string) => (bookmark ? { Objects: [attempt(true)], Next: null } : { Objects: [attempt(false)], Next: "p2" }) },
+      },
+    });
+    const answer = body(await call({ daysAhead: 7 }));
+    expect(answer.skippedAlreadyDone.map((i: any) => i.title)).toEqual(["Paged quiz"]);
+  });
+
+  it.each([
+    ["a later page fails", (bookmark?: string) => (bookmark ? serverError() : { Objects: [attempt(false)], Next: "p2" })],
+    ["a later page is gone", (bookmark?: string) => (bookmark ? notFound() : { Objects: [attempt(false)], Next: "p2" })],
+    ["the answer has an unreadable shape", () => ({ Message: "something else" })],
+    ["the answer is empty text", () => ""],
+  ])("keeps a quiz as unknown when %s", async (_what, respond) => {
+    const { call } = setup({ 101: { quizzes: { Objects: [quiz(4, "Quiz", 2)] }, attempts: { 4: respond } } });
+    expect(body(await call({ daysAhead: 7 })).items.map((i: any) => i.done)).toEqual(["unknown"]);
+  });
+});
+
+describe("export_due_dates_calendar: sign-in lost while checking what is done", () => {
+  const pending = () => new AuthProcessError("mfaPending", "MFA approval pending");
+  const unauthorized = () => new ApiError(401, "/x", "Unauthorized");
+
+  it.each([
+    ["submissions, sign-in pending", { folders: [folder(9, "Homework", 3)], submissions: { 9: pending() } }],
+    ["submissions, 401", { folders: [folder(9, "Homework", 3)], submissions: { 9: unauthorized() } }],
+    ["quiz attempts, sign-in pending", { quizzes: { Objects: [quiz(4, "Quiz", 3)] }, attempts: { 4: pending() } }],
+    ["quiz attempts, 401", { quizzes: { Objects: [quiz(4, "Quiz", 3)] }, attempts: { 4: unauthorized() } }],
+  ])("says so and keeps the item: %s", async (_what, data) => {
+    const { call } = setup({ 101: data });
+    const result = await call({ daysAhead: 7 });
+    const answer = body(result);
+    expect(answer).toMatchObject({ exported: true, eventCount: 1, authPending: true, complete: false, unavailableCourseIds: [101] });
+    expect(text(result)).toMatch(/sign-in/i);
+    expect(text(result)).toMatch(/call export_due_dates_calendar again/i);
+  });
+});
+
+describe("export_due_dates_calendar: someone else's file with the same name", () => {
+  it("keeps replacing its own numbered file instead of adding one per run", async () => {
+    const foreign = path.join(dir, "brightspace-due-dates.ics");
+    await fs.writeFile(foreign, "BEGIN:VCALENDAR\r\nPRODID:-//someone else//EN\r\nEND:VCALENDAR\r\n");
+    const { call } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const paths: string[] = [];
+    for (let run = 0; run < 3; run++) paths.push(body(await call({ daysAhead: 7 })).path);
+    expect(new Set(paths)).toEqual(new Set([path.join(dir, "brightspace-due-dates(1).ics")]));
+    expect((await fs.readdir(dir)).sort()).toEqual(["brightspace-due-dates(1).ics", "brightspace-due-dates.ics"]);
+    expect(await read(foreign)).toContain("someone else");
   });
 });

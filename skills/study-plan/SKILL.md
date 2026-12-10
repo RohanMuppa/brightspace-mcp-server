@@ -28,7 +28,7 @@ Only when the student asks (or after you offer and they say yes), call `export_d
 
 - Use the window from step 1 as `daysAhead`. Add `reminderMinutesBefore` if they want an alert. Give `downloadPath` if they named a folder, and tell them where the file went (`path` in the answer).
 - Already-submitted assignments and quizzes with a finished attempt are left out. Discussion topics are always kept, because Brightspace does not say how many posts one needs, so say that.
-- `complete: false` means a course or source could not be read: the file is named `brightspace-due-dates-partial.ics`. Name the courses in `unreadCourses` or `unavailableCourseIds` and never call it the whole calendar. `exported: false` with `complete: false` is not "nothing due".
+- `complete: false` means something was not read, so the file name ends in `-partial`. Say what is missing (`unreadCourses`, `refusedCourseIds`, `unavailableCourseIds`, `hiddenCourseIds`, `unreadableDueDates`) and never call it the whole calendar. `exported: false` with `complete: false` is not "nothing due".
 - Items in `statusUnknown` are in the file but may already be done. Say so.
 - Importing a newer export again updates the events already in the calendar.
 
