@@ -16,7 +16,7 @@ import { quizUrl, discussionUrl } from "../utils/deep-links.js";
 import { assignmentLinkResolver } from "./assignment-links.js";
 import { dueIn } from "../utils/due-in.js";
 import type { AppConfig } from "../types/index.js";
-import { resolveCoursesWithHidden, type CourseRef } from "./resolve-courses.js";
+import { resolveCoursesWithHidden, type CourseRef, type ResolvedCourses } from "./resolve-courses.js";
 import { fetchCalendarEventsByCourse, eventEndsAt, type CalendarEvent } from "./calendar-events.js";
 
 interface DropboxFolder {
@@ -51,7 +51,7 @@ interface DiscussionTopic {
   IsHidden: boolean;
 }
 
-interface UpcomingItem {
+export interface UpcomingItem {
   type: "assignment" | "quiz" | "discussion" | "event";
   id: number;
   title: string;
@@ -69,12 +69,26 @@ interface UpcomingItem {
 }
 
 /** The sources one course's upcoming items are read from. */
-type DueSource = "assignments" | "quizzes" | "discussions" | "calendar";
+export type DueSource = "assignments" | "quizzes" | "discussions" | "calendar";
+
+/** An item left out of a window because its due date is not a date. */
+export interface UnreadableDueDate {
+  type: "assignment" | "quiz" | "discussion";
+  courseId: number;
+  courseName: string | null;
+  title: string;
+  dueDate: string;
+}
+
+const unparseable = (date: string): boolean => !Number.isFinite(new Date(date).getTime());
 
 /** One course's upcoming items, and the sources that could not be read. */
 interface CourseDueItems {
   items: UpcomingItem[];
   unavailable: DueSource[];
+  /** Assignments, quizzes and discussions were all refused (403), so nothing about the course is known. */
+  refused: boolean;
+  unreadableDates: UnreadableDueDate[];
 }
 
 /**
@@ -213,6 +227,12 @@ async function fetchCourseDueItems(
 
   const items: UpcomingItem[] = [];
   const unavailable: DueSource[] = [];
+  const unreadableDates: UnreadableDueDate[] = [];
+  const unreadable = (type: UnreadableDueDate["type"], title: string, dueDate: string) =>
+    unreadableDates.push({ type, courseId: course.id, courseName: course.name, title, dueDate });
+  const refused = [dropboxResult, quizResult, discussionResult].every(
+    (result) => result.status === "rejected" && !isReportableFailure(result.reason)
+  );
   const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, course.id);
 
   if (dropboxResult.status === "fulfilled") {
@@ -230,6 +250,7 @@ async function fetchCourseDueItems(
       // Check the window before resolving the link: a group folder's link
       // costs group-membership requests, wasted on an item the handler's
       // window filter would drop anyway (issue #230).
+      if (unparseable(dueDate)) unreadable("assignment", folder.Name, dueDate);
       const due = new Date(dueDate).getTime();
       if (!Number.isFinite(due) || due < from || due > to) continue;
       dated.push({ folder, dueDate, endDate });
@@ -266,6 +287,7 @@ async function fetchCourseDueItems(
       // Many instructors set only an End Date, which is the effective deadline.
       const dueDate = quiz.DueDate ?? quiz.EndDate;
       if (!dueDate) continue;
+      if (unparseable(dueDate)) unreadable("quiz", quiz.Name, dueDate);
 
       items.push({
         type: "quiz",
@@ -290,6 +312,7 @@ async function fetchCourseDueItems(
     for (const topic of discussionResult.value.topics) {
       if (topic.IsHidden === true) continue;
       if (!topic.DueDate) continue;
+      if (unparseable(topic.DueDate)) unreadable("discussion", topic.Name, topic.DueDate);
 
       items.push({
         type: "discussion",
@@ -316,7 +339,108 @@ async function fetchCourseDueItems(
     log("DEBUG", `get_upcoming_due_dates: failed to fetch calendar events for course ${course.id}`, calendarResult.reason);
   }
 
-  return { items, unavailable };
+  return { items, unavailable, refused, unreadableDates };
+}
+
+/** What one read of the upcoming items across courses found, and what it could not read. */
+export interface UpcomingRead {
+  /** Inside the window, soonest first. */
+  items: UpcomingItem[];
+  courses: CourseRef[];
+  hidden: ResolvedCourses["hidden"];
+  /** Courses whose routes never answered because sign-in is still in progress. */
+  pendingCourseIds: number[];
+  firstAuthError: unknown;
+  /** Courses where some or all sources failed, with the sources that did. */
+  failedCourses: Array<{ courseId: number; sources: DueSource[] }>;
+  /** Courses that refused (403) their assignments, quizzes and discussions. */
+  refusedCourseIds: number[];
+  unreadableDates: UnreadableDueDate[];
+}
+
+/**
+ * Every dated assignment, quiz and graded discussion topic (and, with
+ * `includeEvents`, calendar event) due from now to `daysAhead` days out, across
+ * the enrolled courses or just `courseId`. A source that could not be read is
+ * reported in the result, never dropped, so no caller reads it as "nothing due".
+ */
+export async function readUpcomingItems(
+  apiClient: D2LApiClient,
+  config: AppConfig,
+  { daysAhead, courseId, includeEvents = true }: { daysAhead: number; courseId?: number; includeEvents?: boolean }
+): Promise<UpcomingRead> {
+  // Build time window
+  const now = Date.now();
+  const windowEnd = now + daysAhead * 24 * 60 * 60 * 1000;
+
+  const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config, courseId);
+  log("DEBUG", `get_upcoming_due_dates: querying ${courses.length} course(s), window=${daysAhead} days`);
+
+  // One calendar request covers many courses; each course still gets
+  // its own answer, or its own failure, to report.
+  const calendars = includeEvents
+    ? fetchCalendarEventsByCourse(apiClient, config.baseUrl, courses, now, windowEnd)
+    : null;
+
+  // Fetch every course in parallel; the API client rate limits itself
+  const results = await Promise.allSettled(
+    courses.map((course) =>
+      fetchCourseDueItems(apiClient, config.baseUrl, course, now, windowEnd, calendars?.get(course.id) ?? Promise.resolve([]))
+    )
+  );
+
+  // A pending sign-in only means that course's routes never answered -
+  // it says nothing about the other courses, whose requests may already
+  // have gone out independently. Collect it rather than failing the
+  // whole call and losing every course that *did* answer.
+  const pendingCourseIds: number[] = [];
+  // Anything else that failed still must not make items vanish: an
+  // assignment missing from a list that looks complete reads as
+  // "nothing due" (#383).
+  const failedCourses: Array<{ courseId: number; sources: DueSource[] }> = [];
+  let firstAuthError: unknown = null;
+  const refusedCourseIds: number[] = [];
+  const unreadableDates: UnreadableDueDate[] = [];
+  const items = results.flatMap((result, i) => {
+    if (result.status === "fulfilled") {
+      if (result.value.refused) refusedCourseIds.push(courses[i].id);
+      unreadableDates.push(...result.value.unreadableDates);
+      if (result.value.unavailable.length > 0) {
+        failedCourses.push({ courseId: courses[i].id, sources: result.value.unavailable });
+      }
+      return result.value.items;
+    }
+    if (isAuthUnavailable(result.reason)) {
+      pendingCourseIds.push(courses[i].id);
+      firstAuthError ??= result.reason;
+      log("DEBUG", `get_upcoming_due_dates: sign-in pending for course ${courses[i].id}`, result.reason);
+      return [];
+    }
+    failedCourses.push({
+      courseId: courses[i].id,
+      sources: includeEvents
+        ? ["assignments", "quizzes", "discussions", "calendar"]
+        : ["assignments", "quizzes", "discussions"],
+    });
+    log("DEBUG", "get_upcoming_due_dates: skipping course after fetch failure", result.reason);
+    return [];
+  });
+
+  // Keep what falls inside the window, soonest first. An all-day
+  // event counts until its last day ends, not just until its midnight start.
+  const upcoming = items
+    .filter((item) => {
+      const due = new Date(item.dueDate).getTime();
+      const until = item.allDay
+        ? eventEndsAt({ start: item.dueDate, end: item.endDate ?? undefined, allDay: true })
+        : due;
+      return Number.isFinite(due) && until >= now && due <= windowEnd;
+    })
+    .sort(
+      (a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()
+    );
+
+  return { items: upcoming, courses, hidden, pendingCourseIds, firstAuthError, failedCourses, refusedCourseIds, unreadableDates };
 }
 
 /**
@@ -343,68 +467,8 @@ export function registerGetUpcomingDueDates(
         // Parse and validate input
         const { daysAhead, courseId } = GetUpcomingDueDatesSchema.parse(args);
 
-        // Build time window
-        const now = Date.now();
-        const windowEnd = now + daysAhead * 24 * 60 * 60 * 1000;
-
-        const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config, courseId);
-        log("DEBUG", `get_upcoming_due_dates: querying ${courses.length} course(s), window=${daysAhead} days`);
-
-        // One calendar request covers many courses; each course still gets
-        // its own answer, or its own failure, to report.
-        const calendars = fetchCalendarEventsByCourse(apiClient, config.baseUrl, courses, now, windowEnd);
-
-        // Fetch every course in parallel; the API client rate limits itself
-        const results = await Promise.allSettled(
-          courses.map((course) =>
-            fetchCourseDueItems(apiClient, config.baseUrl, course, now, windowEnd, calendars.get(course.id)!)
-          )
-        );
-
-        // A pending sign-in only means that course's routes never answered —
-        // it says nothing about the other courses, whose requests may already
-        // have gone out independently. Collect it rather than failing the
-        // whole call and losing every course that *did* answer.
-        const pendingCourseIds: number[] = [];
-        // Anything else that failed still must not make items vanish: an
-        // assignment missing from a list that looks complete reads as
-        // "nothing due" (#383).
-        const failedCourses: Array<{ courseId: number; sources: DueSource[] }> = [];
-        let firstAuthError: unknown = null;
-        const items = results.flatMap((result, i) => {
-          if (result.status === "fulfilled") {
-            if (result.value.unavailable.length > 0) {
-              failedCourses.push({ courseId: courses[i].id, sources: result.value.unavailable });
-            }
-            return result.value.items;
-          }
-          if (isAuthUnavailable(result.reason)) {
-            pendingCourseIds.push(courses[i].id);
-            firstAuthError ??= result.reason;
-            log("DEBUG", `get_upcoming_due_dates: sign-in pending for course ${courses[i].id}`, result.reason);
-            return [];
-          }
-          failedCourses.push({
-            courseId: courses[i].id,
-            sources: ["assignments", "quizzes", "discussions", "calendar"],
-          });
-          log("DEBUG", "get_upcoming_due_dates: skipping course after fetch failure", result.reason);
-          return [];
-        });
-
-        // Keep what falls inside the window, soonest first. An all-day
-        // event counts until its last day ends, not just until its midnight start.
-        const upcoming = items
-          .filter((item) => {
-            const due = new Date(item.dueDate).getTime();
-            const until = item.allDay
-              ? eventEndsAt({ start: item.dueDate, end: item.endDate ?? undefined, allDay: true })
-              : due;
-            return Number.isFinite(due) && until >= now && due <= windowEnd;
-          })
-          .sort(
-            (a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()
-          );
+        const { items: upcoming, courses, hidden, pendingCourseIds, firstAuthError, failedCourses } =
+          await readUpcomingItems(apiClient, config, { daysAhead, courseId });
 
         log(
           "INFO",

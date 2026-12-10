@@ -8,7 +8,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
-import { GetUnsavedCourseFilesSchema } from "./schemas.js";
+import { GetWhatsNewSchema } from "./schemas.js";
 import { errorResponse, sanitizeError, toolResponse, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
 import { validateContentId } from "../utils/file-validator.js";
@@ -130,23 +130,23 @@ function tocNote(moduleId: number | undefined): string {
 }
 
 /**
- * Register get_unsaved_course_files tool
+ * Register get_whats_new tool
  */
-export function registerGetUnsavedCourseFiles(server: McpServer, apiClient: D2LApiClient): void {
+export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient): void {
   server.registerTool(
-    "get_unsaved_course_files",
+    "get_whats_new",
     {
-      title: "Get Unsaved Course Files",
+      title: "Get What's New",
       annotations: { readOnlyHint: true },
       description:
-        "List the file topics in a course's Content area that the student has not saved yet, by comparing topic ids with what download_file (when it saved to disk) and download_course_files saved. Use this whenever the user asks what is new, what they are missing, or to pull or sync a course. It checks the Content area only: " + CONTENT_ONLY_SCOPE + " An empty unsaved list does not mean the whole course is saved. It reads the course's current table of contents fresh, so it also finds a file that was uploaded long ago and only released now. IMPORTANT: unsaved means the server has no record of saving it. A file the student already has from before this version, or saved another way (browser download, manual copy), appears as unsaved, so ask the user before downloading everything again; for files they already have, use mark_course_files_saved to record them without downloading (ask first, and never mark files as saved just to shorten this list). A listed topic may not be open yet (locked, hidden or outside its release dates); download_file explains why when it can. A saved file that has since been deleted is listed in savedFileMissing and needs downloading again. markedSavedCount counts topics the student marked saved: the server never checked a file for them. Each listed topic has downloadArgs for download_file, plus its title and lastModified when known; ask the user where to save before downloading, and never guess a folder. If complete is false, or there is a notice, something could not be read: say so, and never tell the user there is nothing new. syncFolder is read for this call only (it is not remembered): pass it again on every call. " +
+        "Say what is new in a course: the file topics in its Content area that the student has not saved yet, found by comparing topic ids with what download_file (when it saved to disk) and download_course_files saved. Use this whenever the user asks what is new, what the instructor released, what they are missing, or to pull or sync a course. It checks the Content area only: " + CONTENT_ONLY_SCOPE + " An empty unsaved list does not mean the whole course is saved. It reads the course's current table of contents fresh, so it also finds a file that was uploaded long ago and only released now. IMPORTANT: unsaved means the server has no record of saving it. A file the student already has from before this version, or saved another way (browser download, manual copy), appears as unsaved, so ask the user before downloading everything again; for files they already have, use mark_course_files_saved to record them without downloading (ask first, and never mark files as saved just to shorten this list). A listed topic may not be open yet (locked, hidden or outside its release dates); download_file explains why when it can. A saved file that has since been deleted is listed in savedFileMissing and needs downloading again. markedSavedCount counts topics the student marked saved: the server never checked a file for them. Each listed topic has downloadArgs for download_file, plus its title and lastModified when known; ask the user where to save before downloading, and never guess a folder. If complete is false, or there is a notice, something could not be read: say so, and never tell the user there is nothing new. syncFolder is read for this call only (it is not remembered): pass it again on every call. " +
         FIND_NEW_FILES_GUIDANCE,
-      inputSchema: GetUnsavedCourseFilesSchema,
+      inputSchema: GetWhatsNewSchema,
     },
     async (args: any) => {
       try {
-        log("DEBUG", "get_unsaved_course_files tool called", { args });
-        const { courseId, moduleId, syncFolder } = GetUnsavedCourseFilesSchema.parse(args);
+        log("DEBUG", "get_whats_new tool called", { args });
+        const { courseId, moduleId, syncFolder } = GetWhatsNewSchema.parse(args);
         validateContentId(courseId);
         if (syncFolder !== undefined) {
           if (isNetworkOrDevicePath(syncFolder)) return errorResponse("syncFolder is a network or device path (starting with \\\\ or //), which is never opened. Use a local folder or a mapped drive letter.", "invalidInput");
@@ -200,7 +200,7 @@ export function registerGetUnsavedCourseFiles(server: McpServer, apiClient: D2LA
         }
         const complete = state.unreadable.length === 0 && couldNotCheck.length === 0 && !plan.truncated && plan.unreadEntries === 0;
 
-        log("INFO", `get_unsaved_course_files: course ${courseId}: ${unsaved.length} unsaved, ${savedFileMissing.length} saved but missing, ${savedCount} saved${complete ? "" : " (incomplete)"}`);
+        log("INFO", `get_whats_new: course ${courseId}: ${unsaved.length} unsaved, ${savedFileMissing.length} saved but missing, ${savedCount} saved${complete ? "" : " (incomplete)"}`);
 
         // `unavailable` is left out of the counts: this tool does not read each topic's release state, so it would always be 0.
         const { unavailable: _notRead, ...nonFileCounts } = plan.nonFiles;

@@ -7,6 +7,7 @@ For anyone who needs the exact behaviour of a tool: each tool the server registe
 | [`get_my_courses`](#get_my_courses) | Enrolled courses, with enrollment start and end dates |
 | [`get_my_grades`](#get_my_grades) | Grades for one course or all courses |
 | [`get_upcoming_due_dates`](#get_upcoming_due_dates) | Due dates across courses in a window |
+| [`export_due_dates_calendar`](#export_due_dates_calendar) | Save unfinished deadlines as a calendar (.ics) file |
 | [`get_calendar_events`](#get_calendar_events) | Course calendar events in a window |
 | [`get_assignments`](#get_assignments) | Assignments and quizzes with due dates and submission status |
 | [`get_assignment_rubric`](#get_assignment_rubric) | Rubric for a dropbox assignment, with your outcome per criterion |
@@ -21,7 +22,7 @@ For anyone who needs the exact behaviour of a tool: each tool the server registe
 | [`get_video_transcript`](#get_video_transcript) | Transcript of an embedded video, with timestamps |
 | [`download_file`](#download_file) | Get one file, inline or saved to disk |
 | [`download_course_files`](#download_course_files) | Download every file of a course into a folder |
-| [`get_unsaved_course_files`](#get_unsaved_course_files) | Which file topics of a course are not saved yet, by topic id |
+| [`get_whats_new`](#get_whats_new) | What is new in a course: the file topics not saved yet, by topic id |
 | [`mark_course_files_saved`](#mark_course_files_saved) | Record files the student already has, without downloading them |
 | [`get_roster`](#get_roster) | Classlist for a course |
 | [`get_my_groups`](#get_my_groups) | Your project and discussion groups, with members |
@@ -82,6 +83,42 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - The notice appears only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`.
   - **Why:** the agent never sees the settings, so a hidden course read as one with nothing due (#492).
 - If a course's data is still loading in the background, see [Background sign-in](#background-sign-in).
+
+### export_due_dates_calendar
+
+- Code: `src/tools/export-due-dates-calendar.ts`, with the file format in `src/utils/ics.ts`. Since 8.0.0.
+- It reads Brightspace, then writes one `.ics` file (RFC 5545) on the computer the server runs on. It changes nothing in Brightspace. `readOnlyHint` is false, `destructiveHint` is false, `idempotentHint` is true, and `openWorldHint` is true.
+- Arguments:
+  - `daysAhead` (1 to 365, default 30).
+  - `courseId` (optional, one course only).
+  - `reminderMinutesBefore` (optional, 0 to 40320). Adds a display alert before each deadline. 0 alerts at the due time. Omitted, there is no alert.
+  - `downloadPath` (optional). An absolute path to a folder that exists. Without it the file goes in `~/Documents/Brightspace`, which the tool creates when it has something to write. This is the one place a tool creates a folder for the student.
+- Which items: assignments, quizzes and graded discussion topics, read by the same code as [`get_upcoming_due_dates`](#get_upcoming_due_dates) (`readUpcomingItems`), minus calendar events.
+  - An assignment with a submission is left out. A quiz with a completed attempt is left out. Both are listed in `skippedAlreadyDone`.
+  - An item whose submission list or attempts could not be read is kept, with `done: "unknown"`, and listed in `statusUnknown`. "Could not read it" is never "done". That includes a submissions entry with no submission date and no files (a wrapper whose submission list is missing), an attempts answer that is not a list, and a later page of attempts that failed. Every page of attempts is read, and neither check is answered from the cache.
+  - Once a course's first quiz answers 403 for its attempts (some schools refuse students), the course's other quizzes are not asked and are kept as `unknown`.
+  - A discussion topic is never left out, and no posts are read. Its `done` is `notChecked`. How many posts a topic needs is not in the data, so one post would not prove it is finished. `discussionsNotChecked` counts them.
+- One `VEVENT` per item:
+  - `UID` is `<type>-<courseId>-<itemId>@<school host>`. It does not change between exports, so importing a newer file updates the event instead of adding a second one. `DTSTAMP` is the export time.
+  - `DTSTART` is the due time in UTC. There is no `DTEND`: a deadline has no length, and RFC 5545 requires an end to be later than the start.
+  - An item Brightspace lists twice gets one event, at its earliest date.
+  - `SUMMARY` is `<title> (<course name>)`. `DESCRIPTION` names the course and the link. `URL` is the Brightspace link of the item ([Links into Brightspace](#links-into-brightspace)).
+  - `TRANSP:TRANSPARENT`, so a deadline does not mark the student busy.
+  - Text is escaped and lines are folded at 75 octets. A title with a line break cannot start another property.
+- Where it writes: the folder is judged by the same rules as every download, before anything is read from Brightspace. A protected folder is refused with error kind `destination`. See [Writing to disk](#writing-to-disk).
+  - The file is `brightspace-due-dates.ics`, or `brightspace-due-dates-course-<id>.ics` with `courseId`. It is written atomically.
+  - A rerun replaces the tool's own earlier file. A file with that name that the tool did not write (no `PRODID` of this server) is never overwritten: the new file is named `brightspace-due-dates(1).ics`, and later runs replace that one.
+- Fields in the answer: `exported`, `complete`, `eventCount`, `path`, `folder`, `fileName`, `window`, `courseId`, `reminderMinutesBefore`, `items` (`type`, `courseId`, `courseName`, `title`, `dueDate`, `url`, `done`), `skippedAlreadyDone`, `statusUnknown`, `discussionsNotChecked`. `content[1]` is a notice with what the agent must tell the student.
+- When something could not be read, the answer says so, and no partial file passes as complete:
+  - `complete` is `false` when anything was not read:
+    - a source of a course failed with anything but a 403 (`unreadCourses`, `[{ courseId, sources }]`);
+    - a course refused (403) its assignments, quizzes and discussions, so nothing about it is known (`refusedCourseIds`). One refused source among readable ones is a tool that is switched off, and misses nothing;
+    - a sign-in is still pending, while reading due dates or while checking what is done (`authPending: true`, `unavailableCourseIds`);
+    - `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed courses (`hiddenCourseIds`);
+    - an item has a due date that is not a date, so it is in no window (`unreadableDueDates`).
+  - A partial calendar is still written, so the readable deadlines are not lost, but its file name ends in `-partial`, its calendar name in `(incomplete)`, and it holds `X-BRIGHTSPACE-COMPLETE:FALSE`. A complete export is never replaced by it.
+  - With nothing to write, no file is made (RFC 5545 has no empty calendar). `exported: false` with `complete: true` means nothing unfinished is due. With `complete: false` the notice never says that, and tells the agent not to say the student has nothing due.
+- **Why:** added on the maintainer's request (2026-12-09). A student imports a calendar without checking it again, so a course or source that could not be read is reported, and a partial file is named as one.
 
 ### get_calendar_events
 
@@ -424,7 +461,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - Limits: 10MB of file and 400,000 characters of extracted text. Each limit has an explicit truncation or oversize message. The message names `downloadPath` as the way to get the full file.
 - Disk result: a streamed download, up to 2GB.
 - A content file that answers 403 or 404 is checked against the topic's metadata and the course table of contents. A confirmed restriction returns `{ success: false, available: false, reason, message, startDate, endDate }`, so the caller can say when the content opens or why it closed. An unexplained 404, and a server or network failure, keep their original errors.
-- A content topic (`topicId`) saved to disk is recorded by topic id, with its absolute path, in the saved-topic ledger, wherever `downloadPath` and `customFilename` put it. [`get_unsaved_course_files`](#get_unsaved_course_files) reads it. Recording never fails the download. Inline results, and every other target (`coursePath`, dropbox, announcements), record nothing.
+- A content topic (`topicId`) saved to disk is recorded by topic id, with its absolute path, in the saved-topic ledger, wherever `downloadPath` and `customFilename` put it. [`get_whats_new`](#get_whats_new) reads it. Recording never fails the download. Inline results, and every other target (`coursePath`, dropbox, announcements), record nothing.
 - Instructor handouts (`source: "assignmentAttachment"`):
   - Use `courseId`, `folderId`, `fileId` and `source: "assignmentAttachment"`.
   - `get_assignment_files` gives these arguments as `downloadArgs` on each attachment.
@@ -510,15 +547,15 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - Only a 404 or a known ungraded state is `notSubmitted` or "not graded yet". The text answer says the course is not fully saved whenever anything is unknown.
   - A file whose download failed is in `failed`, by path. `unknown` with `what: "feedbackFiles"` is only for a feedback attachment list that could not be read. `feedback.md` says how many listed files could not be saved, per kind.
   - Feedback attachments are read from the feedback record's `Files`, only for released feedback, and fetched from the documented route. That route is not confirmed on a live school, so any trouble there is `unknown`.
-- With an option on, the closing scope line says what the run covered and lists only what it still did not look at. `get_unsaved_course_files`, `mark_course_files_saved` and the saved-topics ledger stay Content-only.
+- With an option on, the closing scope line says what the run covered and lists only what it still did not look at. `get_whats_new`, `mark_course_files_saved` and the saved-topics ledger stay Content-only.
 - A 0-byte file is counted as `emptyOnBrightspace`, not as a failure.
 - No `readOnlyHint` annotation is set. The tool writes files.
-- A real run (not `dryRun`) that saved files, or whose folder already has a manifest for the course, remembers the folder when it ends, so `get_unsaved_course_files` reads its manifest.
+- A real run (not `dryRun`) that saved files, or whose folder already has a manifest for the course, remembers the folder when it ends, so `get_whats_new` reads its manifest.
 
-### get_unsaved_course_files
+### get_whats_new
 
-- Code: `src/tools/get-unsaved-course-files.ts`. How the saved state is kept: [downloads.md](../internals/downloads.md#what-is-already-saved).
-- Use it for "what's new", "what am I missing" and "pull from Brightspace". It compares by topic id, not by date, so it finds a file the instructor uploaded weeks before releasing it. `get_course_content`'s `modifiedSince` cannot: releasing a topic does not change its `lastModified`.
+- Code: `src/tools/get-whats-new.ts`. How the saved state is kept: [downloads.md](../internals/downloads.md#what-is-already-saved).
+- Use it for "what's new", "what did the instructor release", "what am I missing" and "pull from Brightspace". It was called `get_unsaved_course_files` before 8.0.0; the answer's field names (`unsaved`, `unsavedNote`) did not change. It compares by topic id, not by date, so it finds a file the instructor uploaded weeks before releasing it. `get_course_content`'s `modifiedSince` cannot: releasing a topic does not change its `lastModified`.
 - Arguments:
   - `courseId` (required).
   - `moduleId` (optional). Only that module and the modules inside it.
@@ -554,7 +591,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 ### mark_course_files_saved
 
 - Code: `src/tools/mark-course-files-saved.ts`. Ledger format and rules: [downloads.md](../internals/downloads.md#what-is-already-saved).
-- Use it when the student already has files that `get_unsaved_course_files` lists as unsaved (saved before this version, in a browser, or by hand), so they stop being listed without a download.
+- Use it when the student already has files that `get_whats_new` lists as unsaved (saved before this version, in a browser, or by hand), so they stop being listed without a download.
 - **It writes, but only the server's own record** (`saved-topics.json`). It never writes, moves or deletes a course file, and takes no download folder. So it is not read-only (`readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`).
 - Arguments (`courseId` required, then exactly one of these; naming none, or more than one, is an `invalidInput` error and writes nothing):
   - `topics`: a list of `{ topicId, path? }`, 1 to 1000.
@@ -826,8 +863,8 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 
 ### Writing to disk
 
-- Applies to: `download_file` (disk mode), `download_course_files`, `download_dropbox_submission_file`, `get_syllabus` (when `downloadPath` is given).
-- `downloadPath` must be an absolute path to a directory that already exists. The server does not create it. Create the folder first if needed.
+- Applies to: `download_file` (disk mode), `download_course_files`, `download_dropbox_submission_file`, `get_syllabus` (when `downloadPath` is given), `export_due_dates_calendar`.
+- `downloadPath` must be an absolute path to a directory that already exists. The server does not create it. Create the folder first if needed. The one exception is `export_due_dates_calendar` with no `downloadPath`, which creates `~/Documents/Brightspace`.
 - Every tool that writes to disk applies the destination rules. The rules, the manifest, name cleaning and the implementation are in [downloads.md](../internals/downloads.md).
 
 ### HTML converted to Markdown

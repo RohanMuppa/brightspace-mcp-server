@@ -60,6 +60,7 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 
 - `assertAllowedDestination` in `src/utils/download-helpers.ts` runs first in `secureDownload` and in `secureStreamDownload`.
   **Why:** every write to disk starts there, so the rule is enforced once for all tools.
+- `export_due_dates_calendar` (the `.ics` file) does not go through these helpers. It calls `sensitiveDestination` before it reads Brightspace and again before it writes, and writes with `writeFileAtomic`. Its text is not a course file, but its folder is chosen through the AI client, so the same rule applies.
 - Tools that write through these helpers: `download_file`, `download_dropbox_submission_file` and `download_course_files`. The `sync` command also writes through them. `get_syllabus` uses `secureDownload`. The others use `secureStreamDownload`.
 - The sync checks the destination before it takes the lock or creates any folder.
 
@@ -322,7 +323,7 @@ Nothing from a response body or header is echoed into the message.
 The answer is text. Its first line reads "Course N saved to D: X downloaded, Y already on disk, Z failed, W not attempted."
 
 - Not-file counts are listed separately: web links, embedded video and media, broken items, other non-file items, empty files, and files that are locked or not yet released. The answer says these Content items are not files, so they are not missing from the Content sync.
-- The answer always ends with a scope line (`CONTENT_ONLY_SCOPE` in `src/sync/summary.ts`): the sync covers the Content area only, and it names the tool for each thing it skipped (`NOT_COVERED`). `download_course_files`, `get_unsaved_course_files` and the `sync` command all carry it; `get_unsaved_course_files` also returns `NOT_COVERED` as `notCovered`.
+- The answer always ends with a scope line (`CONTENT_ONLY_SCOPE` in `src/sync/summary.ts`): the sync covers the Content area only, and it names the tool for each thing it skipped (`NOT_COVERED`). `download_course_files`, `get_whats_new` and the `sync` command all carry it; `get_whats_new` also returns `NOT_COVERED` as `notCovered`.
   **Why:** reported 2026-11-19 from a live course (PR #467). An agent asked to "pull everything" read "These are not missing from the sync" as "the course is saved" and never downloaded the student's own submissions, which this tool does not look at.
 - A 0-byte file is counted as empty. This happens when the response has no body or a Content-Length of 0, and also when the body turns out to be 0 bytes. Empty files are not written, and they are not failures.
 - Names in the answer are JSON-quoted. The answer says once that they come from the course. Each list shows at most 20 names.
@@ -360,7 +361,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
   - `files` keys are `sub:<submissionId>:<fileId>`, `asg:<fileId>`, `fb:<fileId>`, and the attachment id for an announcement.
   - On load, a root must be one folder name, a record's `dir` must be exactly `<root>/<one folder>` for its kind, and every file and feedback path must sit inside that `dir`. Anything else is dropped as not ours, with the other validation of ids, keys and relative paths.
   - A manifest with an `extras` of the wrong type, or records of the wrong type, loads as extras that hold nothing; the Content entries still load.
-  - `entries(courseId)` stays Content-only, so `get_unsaved_course_files` and the ledger never see these files.
+  - `entries(courseId)` stays Content-only, so `get_whats_new` and the ledger never see these files.
   - The key is written only when it holds something.
   **Why:** a manifest is read back from disk and says which files the sync may overwrite. A hand-edited or foreign path must never point at Content files or outside the destination.
   **Why:** an older server rewrites the manifest without `extras`. The files are then on disk with no record, which the sync reads as the student's own, so nothing is overwritten.
@@ -397,7 +398,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 
 ## What is already saved
 
-`get_unsaved_course_files` (`src/tools/get-unsaved-course-files.ts`) answers "which content topics do I not have yet?" by topic id. Its state comes from two places, joined in `readSavedState` (`src/sync/saved-topics.ts`).
+`get_whats_new` (`src/tools/get-whats-new.ts`) answers "which content topics do I not have yet?" by topic id. Its state comes from two places, joined in `readSavedState` (`src/sync/saved-topics.ts`).
 
 **The ledger** is `saved-topics.json` next to `config.json`, in `~/.brightspace-mcp/`. It is written atomically with mode `0600`.
 
@@ -417,13 +418,13 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 - **Why not version 2:** the version guard makes an older server report the whole ledger as unreadable and refuse to record anything, which would break every download record on a machine where an older server also runs (an `npx` copy that has not updated). Bumping would punish the common case to protect a rare one.
 - **The cost:** a ledger entry's `path` is now optional. An older server (5.2.15 or 5.2.16) that rewrites the ledger drops path-less marks, and strips the `marked` flag from pathed ones, so those read as ordinary saves afterwards. The student marks them again. Newer servers keep what they read.
 - `markTopics` and `unmarkTopics` use the same lock as every other write, but report a failure to the caller instead of logging it (`enqueueStrict`).
-- `allUnsaved` is computed from the same diff as `get_unsaved_course_files` (`diffCourse`) and is refused when that diff is incomplete: a damaged ledger, an unreadable manifest, a cut-off table. Marking "everything unsaved" on partial knowledge would hide topics the student does not have.
+- `allUnsaved` is computed from the same diff as `get_whats_new` (`diffCourse`) and is refused when that diff is incomplete: a damaged ledger, an unreadable manifest, a cut-off table. Marking "everything unsaved" on partial knowledge would hide topics the student does not have.
 - A mark without a path never replaces an entry that has one. A mark with a path does not replace a `download_file` record whose file is still there (reported as `alreadyRecorded`), and a replaced record keeps its `lastModified`.
 - A call that would record nothing does not lock or write. `unmarkTopics` reads the ledger first, and returns without the lock when none of the topics is recorded, so a damaged ledger is never moved aside by a no-op.
 - The lock wait is an option passed in (`LedgerWriteOptions.lockWaitMs`), not module state. Tests pass it through `registerMarkCourseFilesSaved`.
 - **Network and device paths.** `isNetworkOrDevicePath` (`src/utils/sensitive-paths.ts`) is a string test for a leading `\\` or `//`, so it covers UNC and `\\?\`/`\\.\` paths on every platform.
   - It is applied to a mark's `path`, to the `syncFolder` argument, and to ledger entries and remembered sync folders when the ledger is loaded (the entry is dropped).
-  - **Why:** the ledger paths are statted on every `get_unsaved_course_files` call, and statting a UNC path on Windows makes the machine authenticate to that host.
+  - **Why:** the ledger paths are statted on every `get_whats_new` call, and statting a UNC path on Windows makes the machine authenticate to that host.
   - A mapped drive letter is allowed: the string cannot tell it from a local drive, and the person mapped it.
 
 **Why a per-user ledger, and not the nearest `.brightspace-sync.json`:**
@@ -453,9 +454,9 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 - **Keys are untrusted.** The ledger and the manifest are read from disk, and the manifest from a caller-supplied folder. A course or topic key must be digits (`/^\d+$/`), and the maps have no prototype, so `__proto__` cannot reach `Object.prototype`.
 - **The skip limit.** With `existing: skip`, a file already at the planned path that no manifest entry claims counts as present and is skipped (see [Existing files](#existing-files-existing)).
   - The sync writes no entry for it. Recording it would claim a file the sync does not know came from this topic, and an entry in the manifest would let `replace` overwrite it.
-  - So `get_unsaved_course_files` lists that topic as unsaved until it is downloaded once under a recorded save.
+  - So `get_whats_new` lists that topic as unsaved until it is downloaded once under a recorded save.
   - The tool text says unsaved means "no record of saving", and tells the agent to ask before downloading everything again.
-- **Counters add up.** `planFiles` counts every module and topic it reads (`modulesSeen`, `topicsSeen`), every entry that was not an object (`unreadEntries`) and topics by `TypeIdentifier/TopicType` (`typeCounts`). Each topic seen is a file in the plan or one of `link`, `media`, `broken`, `other`, so `topicsSeen` = files + those four. `get_unsaved_course_files` returns them as `tableOfContents`, and the sync summary prints the total.
+- **Counters add up.** `planFiles` counts every module and topic it reads (`modulesSeen`, `topicsSeen`), every entry that was not an object (`unreadEntries`) and topics by `TypeIdentifier/TopicType` (`typeCounts`). Each topic seen is a file in the plan or one of `link`, `media`, `broken`, `other`, so `topicsSeen` = files + those four. `get_whats_new` returns them as `tableOfContents`, and the sync summary prints the total.
   - A live course (5.2.16) reported 138 files and 4 links for a table that `get_course_content` counted as 153 topics, with 12 quiz quickLinks in one module. Every topic the walk reads lands in a counter, so the missing topics were not in the `/content/toc` response, or were in a shape the walk does not read. The code and the fake cannot say which, or why. `tableOfContents` lets the next live run show it: `topicTypes` names what the table holds, and `unreadEntries` counts what it could not read.
   - The note in the answer says that a topic missing from the table is in none of the lists. It does not claim a cause. With `moduleId` the counters cover that module only, and the note says so.
   - `topicTypes` keys are `TypeIdentifier/TopicType`, or just `TypeIdentifier` when the table has no `TopicType` (/content/toc often omits it), or `unknown` when it has no identifier. The sync summary does not print these keys.

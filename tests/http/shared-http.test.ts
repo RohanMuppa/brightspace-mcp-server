@@ -116,7 +116,7 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
     await Promise.all([stdio.connect(a), createMcpServer(runtime).connect(b)]);
     clients.push(stdio);
     const expectedTools = (await stdio.listTools()).tools;
-    expect(expectedTools).toHaveLength(31);
+    expect(expectedTools).toHaveLength(32);
 
     const chats = await Promise.all([connect(url), connect(url), connect(url)]);
     for (const chat of chats) {

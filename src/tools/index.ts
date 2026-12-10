@@ -6,6 +6,7 @@
 
 // Tool registration functions - barrel export
 export { registerGetMyCourses } from "./get-my-courses.js";
+export { registerExportDueDatesCalendar } from "./export-due-dates-calendar.js";
 export { registerGetUpcomingDueDates } from "./get-upcoming-due-dates.js";
 export { registerGetCalendarEvents } from "./get-calendar-events.js";
 export { registerGetMyGrades } from "./get-my-grades.js";
@@ -17,7 +18,7 @@ export { registerGetAnnouncementFiles } from "./get-announcement-files.js";
 export { registerGetCourseContent } from "./get-course-content.js";
 export { registerDownloadFile, COURSE_FILE_NEEDS_COOKIE } from "./download-file.js";
 export { registerDownloadCourseFiles } from "./download-course-files.js";
-export { registerGetUnsavedCourseFiles } from "./get-unsaved-course-files.js";
+export { registerGetWhatsNew } from "./get-whats-new.js";
 export { registerMarkCourseFilesSaved } from "./mark-course-files-saved.js";
 export { registerGetClasslistEmails } from "./get-classlist-emails.js";
 export { registerGetRoster } from "./get-roster.js";

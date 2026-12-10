@@ -2,7 +2,7 @@
   {
     "name": "download_course_files",
     "title": "Download Course Files",
-    "description": "Download a course's files to a folder on the host computer. By default this saves the Content area only, in sub-folders named after the modules. This covers the Content area only, not the whole course. It did not look at: the student's own assignment submissions and instructor feedback (get_assignments, then download_file with folderId and fileId); assignment attachments (get_assignment_files); announcement attachments (get_announcement_files); the syllabus (get_syllabus). TO SAVE MORE IN THE SAME CALL, set everything: true: use it whenever the user asks for the whole course or for everything. It also saves, under the same limits, the student's own assignment submissions, a feedback.md per assignment (score, instructor comments, rubric), the feedback attachments Brightspace lists, the instructor's assignment attachments and announcement attachments. includeSubmissions, includeAssignmentFiles and includeAnnouncementFiles pick them one by one; they cover the whole course even with moduleId. With any of them on, the answer lists only what it still did not look at. The syllabus is never saved by this tool: use get_syllabus for it. Layout: Assignments/<assignment>/feedback.md, my files/ (group assignments: submission files/, naming who submitted), assignment files/, feedback files/ (saved when Brightspace lists them), and Announcements/<date title>/. Existing Content is never moved; a module that would share the extras folder's name is saved under the next free name (\"Assignments (2)\"), and the answer names the folder used. A rerun skips files already on disk and never overwrites the user's annotated copies. feedback.md is rewritten in place on a rerun when the feedback changed (after grading, say) and the user has not edited it. If they edited it, skip and replace leave it alone and report it; keep_both writes the new text to feedback (2).md and updates that copy from then on (if that copy is edited too, it is left alone and reported). A deleted feedback.md is written again. Use this when the user wants a course (or one module) saved, not download_file once per file. Ask where to save before calling; never guess a directory. Use dryRun first on a large course. The answer counts what was downloaded, skipped, failed and not attempted, and what was not a file (links, embedded videos, broken or locked items): do not report those as missing. If the run stopped (time limit, size limit, file cap, cancel or an expired session) the extra phases may be incomplete or not have run at all, and the answer says so: call it again to continue. If the answer lists anything as unknown or says the course is not fully saved, Brightspace did not answer for it: tell the user exactly which, and never report it as none, empty or not submitted. This tool saves in a folder layout that mirrors the modules; if the student keeps their own layout (they saved with download_file and customFilename), do not use it to pull what is new. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_unsaved_course_files: it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
+    "description": "Download a course's files to a folder on the host computer. By default this saves the Content area only, in sub-folders named after the modules. This covers the Content area only, not the whole course. It did not look at: the student's own assignment submissions and instructor feedback (get_assignments, then download_file with folderId and fileId); assignment attachments (get_assignment_files); announcement attachments (get_announcement_files); the syllabus (get_syllabus). TO SAVE MORE IN THE SAME CALL, set everything: true: use it whenever the user asks for the whole course or for everything. It also saves, under the same limits, the student's own assignment submissions, a feedback.md per assignment (score, instructor comments, rubric), the feedback attachments Brightspace lists, the instructor's assignment attachments and announcement attachments. includeSubmissions, includeAssignmentFiles and includeAnnouncementFiles pick them one by one; they cover the whole course even with moduleId. With any of them on, the answer lists only what it still did not look at. The syllabus is never saved by this tool: use get_syllabus for it. Layout: Assignments/<assignment>/feedback.md, my files/ (group assignments: submission files/, naming who submitted), assignment files/, feedback files/ (saved when Brightspace lists them), and Announcements/<date title>/. Existing Content is never moved; a module that would share the extras folder's name is saved under the next free name (\"Assignments (2)\"), and the answer names the folder used. A rerun skips files already on disk and never overwrites the user's annotated copies. feedback.md is rewritten in place on a rerun when the feedback changed (after grading, say) and the user has not edited it. If they edited it, skip and replace leave it alone and report it; keep_both writes the new text to feedback (2).md and updates that copy from then on (if that copy is edited too, it is left alone and reported). A deleted feedback.md is written again. Use this when the user wants a course (or one module) saved, not download_file once per file. Ask where to save before calling; never guess a directory. Use dryRun first on a large course. The answer counts what was downloaded, skipped, failed and not attempted, and what was not a file (links, embedded videos, broken or locked items): do not report those as missing. If the run stopped (time limit, size limit, file cap, cancel or an expired session) the extra phases may be incomplete or not have run at all, and the answer says so: call it again to continue. If the answer lists anything as unknown or says the course is not fully saved, Brightspace did not answer for it: tell the user exactly which, and never report it as none, empty or not submitted. This tool saves in a folder layout that mirrors the modules; if the student keeps their own layout (they saved with download_file and customFilename), do not use it to pull what is new. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_whats_new (what the instructor released that the student has not saved): it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -148,7 +148,7 @@
   {
     "name": "download_file",
     "title": "Download File",
-    "description": "Download a file from course content, files linked by path inside a module description (coursePath, from get_course_content's quickLink URLs with type=coursefile), instructor assignment attachments (source: assignmentAttachment with folderId + fileId), assignment submissions, or an announcement's attachments. Use this when the user wants a file from Brightspace course content, dropbox submissions, or an announcement (newsId + fileId, from get_announcements). Two response modes: (1) INLINE (default — omit downloadPath): the file comes back directly in the tool response — extracted text for PDFs and Office documents, an image block for jpeg/png/gif/webp, or a short description for anything else — so it can be read immediately without touching any filesystem. This is the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see a file the MCP server writes to its own host filesystem. (2) DISK (set downloadPath to an absolute path on the HOST filesystem the MCP server runs on): the file is saved there. The directory must already exist; it is not created for you. Ask the user where to save it before using disk mode — never guess a directory. After identifying the file, suggest a clean readable filename (e.g., 'Lecture 7 - Memory Management.pdf' instead of 'L07_CS251_2026SP_v2.pdf') and pass it as customFilename, or omit it to keep the original. If a content-topic download fails because the file isn't released yet, the response explains why when Brightspace's module/topic metadata supports it (not yet open, ended, locked, or hidden). A content topic saved with downloadPath is remembered by topic id (wherever you put it and whatever you name it), so get_unsaved_course_files can later tell what is not saved yet. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_unsaved_course_files: it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
+    "description": "Download a file from course content, files linked by path inside a module description (coursePath, from get_course_content's quickLink URLs with type=coursefile), instructor assignment attachments (source: assignmentAttachment with folderId + fileId), assignment submissions, or an announcement's attachments. Use this when the user wants a file from Brightspace course content, dropbox submissions, or an announcement (newsId + fileId, from get_announcements). Two response modes: (1) INLINE (default — omit downloadPath): the file comes back directly in the tool response — extracted text for PDFs and Office documents, an image block for jpeg/png/gif/webp, or a short description for anything else — so it can be read immediately without touching any filesystem. This is the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see a file the MCP server writes to its own host filesystem. (2) DISK (set downloadPath to an absolute path on the HOST filesystem the MCP server runs on): the file is saved there. The directory must already exist; it is not created for you. Ask the user where to save it before using disk mode — never guess a directory. After identifying the file, suggest a clean readable filename (e.g., 'Lecture 7 - Memory Management.pdf' instead of 'L07_CS251_2026SP_v2.pdf') and pass it as customFilename, or omit it to keep the original. If a content-topic download fails because the file isn't released yet, the response explains why when Brightspace's module/topic metadata supports it (not yet open, ended, locked, or hidden). A content topic saved with downloadPath is remembered by topic id (wherever you put it and whatever you name it), so get_whats_new can later tell what is not saved yet. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_whats_new (what the instructor released that the student has not saved): it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -211,6 +211,50 @@
         "courseId"
       ],
       "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "export_due_dates_calendar",
+    "title": "Export Due Dates Calendar",
+    "description": "Save the student's unfinished upcoming deadlines (assignments, quizzes and graded discussion topics, read the same way as get_upcoming_due_dates) as a standard .ics calendar file on this computer, one event per item with the course, the due time and a link back to Brightspace, ready to open or import into Apple Calendar, Google Calendar or Outlook. It never changes anything in Brightspace: it reads, then writes one local file. Use it when the student asks to put their deadlines in a calendar. Assignments already submitted and quizzes with a completed attempt are left out (skippedAlreadyDone). A discussion topic is never left out, because Brightspace does not say how many posts one needs, so one post does not prove it is done (discussionsNotChecked). An item whose submission state could not be read is kept and listed in statusUnknown: tell the student, and do not call it unfinished for certain. Every event has a stable id, so importing a newer export updates the events already in the calendar instead of adding duplicates. reminderMinutesBefore adds an alert before each deadline, courseId limits it to one course, and daysAhead sets the window (default 30, up to 365). downloadPath is an existing absolute folder. Without it the file goes in ~/Documents/Brightspace, which is created if missing; if the student cares where it goes, ask first. The home folder itself, hidden folders and system folders are refused. If complete is false, deadlines may be missing: a course or source could not be read (unreadCourses), a course refused every request (refusedCourseIds), sign-in is still pending (unavailableCourseIds), the course settings hid courses (hiddenCourseIds), or a due date could not be read (unreadableDueDates). The file name then ends in -partial and the calendar name in (incomplete); tell the student what is missing and never present it as the whole calendar. exported false with complete true means nothing unfinished is due; exported false with complete false does not, so never tell the student nothing is due. Running it again replaces this tool's own earlier file; a different file with the same name is never overwritten, the tool uses a numbered name such as (1) and replaces that one from then on.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "daysAhead": {
+          "default": 30,
+          "description": "How many days ahead to include, 1-365 (default 30).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        },
+        "courseId": {
+          "description": "Only this course. If omitted, every enrolled course the server's course settings allow.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reminderMinutesBefore": {
+          "description": "Add an alert this many minutes before each deadline (0 alerts at the due time, at most 40320 = 4 weeks). Omit for no alerts.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 40320
+        },
+        "downloadPath": {
+          "description": "Absolute path of an existing folder to save the .ics file in. If omitted, the file goes in ~/Documents/Brightspace, which is created if missing.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
     },
     "execution": {
       "taskSupport": "forbidden"
@@ -512,7 +556,7 @@
   {
     "name": "get_course_content",
     "title": "Get Course Content",
-    "description": "Fetch the content tree for a course showing modules, topics, files, and links. Use this when the user asks about course materials, lecture slides, uploaded files, content structure, or what's in a course module. Use moduleTitle to filter to a specific module at any depth (e.g. 'Labs', 'Staff', 'HW12') instead of fetching the entire tree. Do not use modifiedSince to decide whether a file exists: it filters on when the instructor last edited an item, so early-uploaded files are missed (see its description). Use maxDepth to limit recursion depth for a table-of-contents view. A module or topic that isn't currently available carries isAvailable/availabilityStatus/availabilityMessage (and startDate/endDate when known) explaining why; absence of these fields means it's available now. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_unsaved_course_files: it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
+    "description": "Fetch the content tree for a course showing modules, topics, files, and links. Use this when the user asks about course materials, lecture slides, uploaded files, content structure, or what's in a course module. Use moduleTitle to filter to a specific module at any depth (e.g. 'Labs', 'Staff', 'HW12') instead of fetching the entire tree. Do not use modifiedSince to decide whether a file exists: it filters on when the instructor last edited an item, so early-uploaded files are missed (see its description). Use maxDepth to limit recursion depth for a table-of-contents view. A module or topic that isn't currently available carries isAvailable/availabilityStatus/availabilityMessage (and startDate/endDate when known) explaining why; absence of these fields means it's available now. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_whats_new (what the instructor released that the student has not saved): it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -960,43 +1004,6 @@
     }
   },
   {
-    "name": "get_unsaved_course_files",
-    "title": "Get Unsaved Course Files",
-    "description": "List the file topics in a course's Content area that the student has not saved yet, by comparing topic ids with what download_file (when it saved to disk) and download_course_files saved. Use this whenever the user asks what is new, what they are missing, or to pull or sync a course. It checks the Content area only: This covers the Content area only, not the whole course. It did not look at: the student's own assignment submissions and instructor feedback (get_assignments, then download_file with folderId and fileId); assignment attachments (get_assignment_files); announcement attachments (get_announcement_files); the syllabus (get_syllabus). An empty unsaved list does not mean the whole course is saved. It reads the course's current table of contents fresh, so it also finds a file that was uploaded long ago and only released now. IMPORTANT: unsaved means the server has no record of saving it. A file the student already has from before this version, or saved another way (browser download, manual copy), appears as unsaved, so ask the user before downloading everything again; for files they already have, use mark_course_files_saved to record them without downloading (ask first, and never mark files as saved just to shorten this list). A listed topic may not be open yet (locked, hidden or outside its release dates); download_file explains why when it can. A saved file that has since been deleted is listed in savedFileMissing and needs downloading again. markedSavedCount counts topics the student marked saved: the server never checked a file for them. Each listed topic has downloadArgs for download_file, plus its title and lastModified when known; ask the user where to save before downloading, and never guess a folder. If complete is false, or there is a notice, something could not be read: say so, and never tell the user there is nothing new. syncFolder is read for this call only (it is not remembered): pass it again on every call. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_unsaved_course_files: it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "courseId": {
-          "type": "integer",
-          "exclusiveMinimum": 0,
-          "maximum": 9007199254740991,
-          "description": "Course ID to compare against what has been saved."
-        },
-        "moduleId": {
-          "description": "Only compare this module and the modules inside it. Use a module id from get_course_content.",
-          "type": "integer",
-          "exclusiveMinimum": 0,
-          "maximum": 9007199254740991
-        },
-        "syncFolder": {
-          "description": "Absolute path of a folder the student ran download_course_files (or the sync command) into, that the server has not synced into itself: only that folder's .brightspace-sync.json is read, for this call only. It is not remembered, so pass it again on every call. It must exist. Not needed for files saved with download_file, or for folders the server synced into itself.",
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "courseId"
-      ],
-      "$schema": "http://json-schema.org/draft-07/schema#"
-    },
-    "annotations": {
-      "readOnlyHint": true
-    },
-    "execution": {
-      "taskSupport": "forbidden"
-    }
-  },
-  {
     "name": "get_upcoming_due_dates",
     "title": "Get Upcoming Due Dates",
     "description": "Fetch upcoming due dates across all your courses, derived from the due dates on assignments (dropbox folders), quizzes, and graded discussion topics themselves, plus course calendar events such as exams and labs (type: event). Use this when the user asks about deadlines, what's due, upcoming work, or what they need to do this week.",
@@ -1075,9 +1082,46 @@
     }
   },
   {
+    "name": "get_whats_new",
+    "title": "Get What's New",
+    "description": "Say what is new in a course: the file topics in its Content area that the student has not saved yet, found by comparing topic ids with what download_file (when it saved to disk) and download_course_files saved. Use this whenever the user asks what is new, what the instructor released, what they are missing, or to pull or sync a course. It checks the Content area only: This covers the Content area only, not the whole course. It did not look at: the student's own assignment submissions and instructor feedback (get_assignments, then download_file with folderId and fileId); assignment attachments (get_assignment_files); announcement attachments (get_announcement_files); the syllabus (get_syllabus). An empty unsaved list does not mean the whole course is saved. It reads the course's current table of contents fresh, so it also finds a file that was uploaded long ago and only released now. IMPORTANT: unsaved means the server has no record of saving it. A file the student already has from before this version, or saved another way (browser download, manual copy), appears as unsaved, so ask the user before downloading everything again; for files they already have, use mark_course_files_saved to record them without downloading (ask first, and never mark files as saved just to shorten this list). A listed topic may not be open yet (locked, hidden or outside its release dates); download_file explains why when it can. A saved file that has since been deleted is listed in savedFileMissing and needs downloading again. markedSavedCount counts topics the student marked saved: the server never checked a file for them. Each listed topic has downloadArgs for download_file, plus its title and lastModified when known; ask the user where to save before downloading, and never guess a folder. If complete is false, or there is a notice, something could not be read: say so, and never tell the user there is nothing new. syncFolder is read for this call only (it is not remembered): pass it again on every call. To find what is new or missing from the student's saved files (\"pull from Brightspace\", \"what don't I have yet\"), call get_whats_new (what the instructor released that the student has not saved): it compares the course's content topics by topic id with what download_file and download_course_files saved, then download each listed topic with download_file (topicId). Never conclude a file is absent or not new from get_course_content's modifiedSince: an instructor can upload a file weeks before releasing it, and releasing it does not change its lastModified.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Course ID to compare against what has been saved."
+        },
+        "moduleId": {
+          "description": "Only compare this module and the modules inside it. Use a module id from get_course_content.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "syncFolder": {
+          "description": "Absolute path of a folder the student ran download_course_files (or the sync command) into, that the server has not synced into itself: only that folder's .brightspace-sync.json is read, for this call only. It is not remembered, so pass it again on every call. It must exist. Not needed for files saved with download_file, or for folders the server synced into itself.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "courseId"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
     "name": "mark_course_files_saved",
     "title": "Mark Course Files Saved",
-    "description": "Record that the student already has some of a course's files, without downloading them, so get_unsaved_course_files stops listing them. This writes only the server's own record (a small file in the server's settings folder); it never writes, moves or deletes a course file. Use it only when the student says they already have those files. Ask the student which ones before marking; ask the student before marking everything (allUnsaved), and never mark files as saved to make a list shorter or because a download is slow. Give topics: a list of { topicId, path? } with ids from get_unsaved_course_files; add the absolute path of the student's copy when known (it must exist now, must not be a network path starting with \\\\ or //, and later a missing file is reported like any saved file). A topic marked without a path counts as saved but the server never checks a file for it (markedSavedCount, markedTopicIds). allUnsaved: true marks every topic that is unsaved right now, and is refused if the saved records or the course's table of contents could not be read in full. unmarkTopicIds forgets the record for topics (including a download's record, reported per topic) and never deletes a file. Name exactly one of topics, allUnsaved or unmarkTopicIds. Each item is checked against the course's current file topics and refused with a reason if it is not one, or if its path is bad; the others still go through. If the answer says marking failed, nothing was recorded: tell the student, do not pretend it worked.",
+    "description": "Record that the student already has some of a course's files, without downloading them, so get_whats_new stops listing them. This writes only the server's own record (a small file in the server's settings folder); it never writes, moves or deletes a course file. Use it only when the student says they already have those files. Ask the student which ones before marking; ask the student before marking everything (allUnsaved), and never mark files as saved to make a list shorter or because a download is slow. Give topics: a list of { topicId, path? } with ids from get_whats_new; add the absolute path of the student's copy when known (it must exist now, must not be a network path starting with \\\\ or //, and later a missing file is reported like any saved file). A topic marked without a path counts as saved but the server never checks a file for it (markedSavedCount, markedTopicIds). allUnsaved: true marks every topic that is unsaved right now, and is refused if the saved records or the course's table of contents could not be read in full. unmarkTopicIds forgets the record for topics (including a download's record, reported per topic) and never deletes a file. Name exactly one of topics, allUnsaved or unmarkTopicIds. Each item is checked against the course's current file topics and refused with a reason if it is not one, or if its path is bad; the others still go through. If the answer says marking failed, nothing was recorded: tell the student, do not pretend it worked.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1099,7 +1143,7 @@
                 "type": "integer",
                 "exclusiveMinimum": 0,
                 "maximum": 9007199254740991,
-                "description": "Content topic ID, from get_unsaved_course_files."
+                "description": "Content topic ID, from get_whats_new."
               },
               "path": {
                 "description": "Absolute path of the student's own copy, when known. It must exist now. Omit it when the student has the file but you do not know where.",

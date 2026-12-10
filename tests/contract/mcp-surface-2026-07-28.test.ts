@@ -72,7 +72,7 @@ describe("MCP surface on 2026-07-28", () => {
     const legacy = older("tools-list.json") as Array<{ execution?: unknown }>;
     expect(legacy.every((tool) => JSON.stringify(tool.execution) === '{"taskSupport":"forbidden"}')).toBe(true);
     expect(sortedByName(tools)).toEqual(legacy.map(({ execution: _execution, ...tool }) => tool));
-    expect(tools).toHaveLength(31);
+    expect(tools).toHaveLength(32);
   });
 
   it("answers tools/call with the same content as an older client gets", async () => {
