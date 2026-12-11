@@ -29,6 +29,16 @@ export function assignmentUrl(
   return `${trimBaseUrl(baseUrl)}/d2l/lms/dropbox/user/folder_submit_files.d2l?db=${folderId}&grpid=${groupId}&ou=${courseId}`;
 }
 
+/** Link to the page listing everything submitted to a dropbox folder. */
+export function submissionHistoryUrl(
+  baseUrl: string,
+  courseId: number,
+  folderId: number,
+  groupId: number = 0
+): string {
+  return `${trimBaseUrl(baseUrl)}/d2l/lms/dropbox/user/folders_history.d2l?db=${folderId}&grpid=${groupId}&isprv=0&bp=0&ou=${courseId}`;
+}
+
 /** Link to the summary page of a quiz. */
 export function quizUrl(
   baseUrl: string,

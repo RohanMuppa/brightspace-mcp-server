@@ -162,12 +162,17 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - The `Feedback` D2L embeds in `submissions/mysubmissions/` (EntityDropbox, "Existing feedback will also be included if published").
   - `feedback/user/{id}`, for individual folders.
 - Draft feedback (`IsGraded: false`) is ignored.
+- When more than one `mysubmissions` entry carries released feedback, the one with the latest submission date is used.
 - `feedbackSource` says which route answered: `myFeedback`, `submission` or `user`.
 - Status fields and feedback links are in [Feedback fields](#feedback-fields).
 
 **Submissions and attempts**
 
 - `submissionStatus` is `"submitted"`, `"not_submitted"` or `"unknown"`. `submissionStatusNote` is set only when it is `"unknown"`.
+- `submission` is the latest submission by submission date, or `null`. **Why:** Brightspace promises no order, so a resubmitted assignment could show an old attempt.
+- `submissions` lists every submission, newest first, each with `submittedDate`, `files` (`name`, `size`, `fileId`), `comment` and `submittedBy` (the submitter's name, or `null` when Brightspace gives none; in a group folder it tells members apart). `submissionCount` is its length.
+- `submissions: []` and `submissionCount: 0` mean Brightspace answered that there are none. Both are `null` when the list was not read, including an entry with no submission date and no files.
+- `submissionHistoryUrl` is the Brightspace page of the student's submissions to the folder. It is `null` for a group folder whose group could not be identified.
 - `"unknown"` covers any non-404 failure on the submission lookup (403, 5xx and so on). It also covers a `ContentMetadataOnly` quiz, whose attempts route is never called. It means Brightspace did not return the data. It does not mean nothing was submitted.
 - When the submission lookup is refused for one assignment, the student's feedback page (`folder_user_view_feedback.d2l`) is read with the stored session cookie.
   - If the page lists a submission ID, the row says `"submitted"` with `submissionSource: "feedbackPage"`. `submission` stays `null`, because the page gives no file details.

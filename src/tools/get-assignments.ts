@@ -4,7 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { readMyFeedback, readMySubmissions } from "../utils/dropbox-submissions.js";
+import { isSubmission, newestFirst, readMyFeedback, readMySubmissions, type DropboxSubmission } from "../utils/dropbox-submissions.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems, fetchAllObjects } from "../api/paginate.js";
@@ -14,7 +14,7 @@ import { toolResponse, sanitizeError, isAuthUnavailable, authPendingNotice, thro
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
 import { log } from "../utils/logger.js";
 import { applyCourseFilter, coursesHiddenBySettings } from "../utils/course-filter.js";
-import { contentTopicUrl, gradebookUrl, quizUrl } from "../utils/deep-links.js";
+import { contentTopicUrl, gradebookUrl, quizUrl, submissionHistoryUrl } from "../utils/deep-links.js";
 import { assignmentLinkResolver } from "./assignment-links.js";
 import { dueIn } from "../utils/due-in.js";
 import { feedbackText, FEEDBACK_UNAVAILABLE_NOTE } from "../utils/feedback.js";
@@ -119,6 +119,14 @@ interface QuizAttemptData {
   Score: number | null;
   IsCompleted: boolean;
   CompletedDate: string | null;
+}
+
+function toOutputSubmission(submission: DropboxSubmission) {
+  return {
+    submittedDate: submission.SubmissionDate,
+    files: submission.Files?.map((f) => ({ name: f.FileName, size: f.Size, fileId: f.FileId })) ?? [],
+    comment: submission.Comment?.Text ?? null,
+  };
 }
 
 /** The highest Score among attempts D2L has scored, or null when none has one. */
@@ -731,6 +739,10 @@ async function fetchCourseInventory(
         .filter((l): l is DropboxLinkAttachment & { Href: string } => Boolean(l.Href))
         .map((l) => ({ name: l.LinkName ?? l.Title ?? l.Href ?? null, url: l.Href }));
 
+      const ordered = newestFirst(submissions);
+      const allListed = submissionsKnown && submissions.every(isSubmission);
+      const history = await assignmentLink(folder, submissionHistoryUrl);
+
       // Build assignment object
       const overallFeedback = feedbackText(feedback?.Feedback);
       const rubricAssessments = (feedback?.RubricAssessments ?? []).map((assessment) => {
@@ -787,17 +799,13 @@ async function fetchCourseInventory(
             "Brightspace did not return this assignment's submission list, so whether it was submitted " +
             "is unknown. Do not report it as missing or unsubmitted - tell the user to check Brightspace directly.",
         }),
-        submission: submissions.length > 0
-          ? {
-              submittedDate: submissions[0].SubmissionDate,
-              files: submissions[0].Files?.map((f) => ({
-                name: f.FileName,
-                size: f.Size,
-                fileId: f.FileId,
-              })) ?? [],
-              comment: submissions[0].Comment?.Text ?? null,
-            }
+        submission: ordered.length > 0 ? toOutputSubmission(ordered[0]) : null,
+        // null, never [] or 0, when the list was not read.
+        submissionCount: allListed ? ordered.length : null,
+        submissions: allListed
+          ? ordered.map((s) => ({ ...toOutputSubmission(s), submittedBy: s.SubmittedBy?.DisplayName ?? null }))
           : null,
+        submissionHistoryUrl: history.urlKind === "assignment" ? history.url : null,
         feedback: feedback
           ? {
               score: feedback.Score,
@@ -1145,6 +1153,7 @@ export function registerGetAssignments(
       annotations: { readOnlyHint: true },
       description:
         "Fetch assignments and quizzes for a specific course or all enrolled courses. Shows dropbox submissions and quizzes with due dates, status, and rubric info. Use this when the user asks about assignments, homework, what to submit, quizzes, or assignment details and rubrics. " +
+        "On an assignment, submission is only the latest one by date. submissions lists every one, newest first, submissionCount says how many, and submissionHistoryUrl is the Brightspace page showing them. When there is more than one, say so. A null submissionCount or submissions means the list could not be read, not that there are none. " +
         "Read submissionStatus/attemptStatus, not just submission/attemptsUsed, to decide whether something was turned in: some tenants deny students access to submission or attempt data, in which case the status is \"unknown\" even though submission is null or attemptsUsed is 0. Never report an \"unknown\" item as missing, unsubmitted, or not attempted - say it could not be verified and point the user to Brightspace. " +
         "Quizzes come from the quiz list, the course content, and the gradebook; each quiz row says which in source. A quiz with id null was found only as a content topic. " +
         "A quiz row with detailsStatus \"unavailable\" was shown in the course content but Brightspace would not return its details (it may be closed, not yet open, or limited to certain students), so its dates and attempts may be missing: point the user to its link. " +
