@@ -10,12 +10,12 @@ export function assignmentLinkResolver(apiClient: D2LApiClient, baseUrl: string 
   // "unread" means the membership request was refused or failed, so whether
   // the learner has a group is unknown, not "no group" (#451).
   const groups = new Map<number, Promise<number | null | "unread">>();
-  return async (folder: FolderLinkData) => {
+  return async (folder: FolderLinkData, pageUrl: typeof assignmentUrl = assignmentUrl) => {
     if (!baseUrl) return { url: null };
     // D2L defines both missing and null GroupTypeId as individual folders:
     // https://docs.valence.desire2learn.com/res/dropbox.html#Dropbox.DropboxFolder
     if (folder.GroupTypeId === null || folder.GroupTypeId === undefined) {
-      return { url: assignmentUrl(baseUrl, courseId, folder.Id), urlKind: "assignment" };
+      return { url: pageUrl(baseUrl, courseId, folder.Id), urlKind: "assignment" };
     }
 
     const categoryId = folder.GroupTypeId;
@@ -47,7 +47,7 @@ export function assignmentLinkResolver(apiClient: D2LApiClient, baseUrl: string 
           "your group's folder. This does not mean you have no group. Open Assignments from the course home to select the folder.",
       };
     }
-    if (groupId !== null) return { url: assignmentUrl(baseUrl, courseId, folder.Id, groupId), urlKind: "assignment" };
+    if (groupId !== null) return { url: pageUrl(baseUrl, courseId, folder.Id, groupId), urlKind: "assignment" };
     return {
       url: courseHome,
       urlKind: "course-home",

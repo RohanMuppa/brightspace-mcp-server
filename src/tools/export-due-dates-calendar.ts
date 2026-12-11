@@ -19,7 +19,7 @@ import {
   throwIfCredentialRejected,
 } from "./tool-helpers.js";
 import { readUpcomingItems, type UpcomingItem } from "./get-upcoming-due-dates.js";
-import { readMySubmissions, type DropboxSubmission } from "../utils/dropbox-submissions.js";
+import { isSubmission, readMySubmissions } from "../utils/dropbox-submissions.js";
 import { fetchAllObjects } from "../api/paginate.js";
 import { buildIcs, icsUid, ICS_PRODID, type IcsEvent } from "../utils/ics.js";
 import { writeFileAtomic } from "../utils/atomic-write.js";
@@ -48,16 +48,6 @@ const TYPE_LABEL = { assignment: "Assignment", quiz: "Quiz", discussion: "Discus
 type ExportedType = keyof typeof TYPE_LABEL;
 
 const isExportedType = (type: UpcomingItem["type"]): type is ExportedType => type !== "event";
-
-/**
- * Whether an entry is a submission. An EntityDropbox wrapper with no
- * Submissions array comes through flattening as if it were one, and it carries
- * neither a submission date nor files.
- */
-function isSubmission(entry: Partial<DropboxSubmission> | null | undefined): boolean {
-  return (typeof entry?.SubmissionDate === "string" && entry.SubmissionDate !== "") ||
-    (Array.isArray(entry?.Files) && entry.Files.length > 0);
-}
 
 /**
  * Every attempt on every page. Throws on an answer that is not a list, and on a

@@ -50,6 +50,37 @@ export function flattenDropboxSubmissions<T extends object>(
   });
 }
 
+/**
+ * Whether an entry is a submission. An EntityDropbox wrapper with no
+ * Submissions array comes through flattening as if it were one, and it carries
+ * neither a submission date nor files.
+ */
+export function isSubmission(entry: Partial<DropboxSubmission> | null | undefined): boolean {
+  return (typeof entry?.SubmissionDate === "string" && entry.SubmissionDate !== "") ||
+    (Array.isArray(entry?.Files) && entry.Files.length > 0);
+}
+
+function submittedAt(entry: Partial<DropboxSubmission>): number {
+  const time = Date.parse(String(entry.SubmissionDate));
+  return Number.isNaN(time) ? 0 : time;
+}
+
+/**
+ * Latest submission date first; an entry without a readable date goes last.
+ * **Why:** D2L promises no order, so the first entry may be an old attempt.
+ */
+export function newestFirst<T extends Partial<DropboxSubmission>>(submissions: T[]): T[] {
+  return [...submissions].sort((a, b) => submittedAt(b) - submittedAt(a));
+}
+
+/** The released feedback of the entry with the latest submission. */
+function latestReleasedFeedback(entries: DropboxSubmission[]): DropboxFeedback | null {
+  const latest = (entry: DropboxSubmission) => Math.max(0, ...flattenDropboxSubmissions([entry]).map(submittedAt));
+  return entries
+    .filter((e) => e?.Feedback && e.Feedback.IsGraded !== false)
+    .sort((a, b) => latest(b) - latest(a))[0]?.Feedback ?? null;
+}
+
 export interface MySubmissionsRead {
   /** False when Brightspace did not answer the list, so "none" is not known. A 404 is known. */
   known: boolean;
@@ -82,7 +113,7 @@ export async function readMySubmissions(
     return {
       known: true,
       submissions: flattenDropboxSubmissions(entries),
-      embeddedFeedback: entries.find((e) => e?.Feedback)?.Feedback ?? null,
+      embeddedFeedback: latestReleasedFeedback(entries),
     };
   } catch (error: any) {
     if (isAuthUnavailable(error)) throw error;

@@ -6,6 +6,13 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.1.0 (2026-12-10)
+
+8.1.0 changes no tool name, argument or setting. `get_assignments` adds fields.
+
+- fix: if you submitted an assignment more than once, `submission` is now your latest one. It could be an older one. Each assignment also lists every submission (`submissions`, newest first, with who submitted) and how many there are (`submissionCount`), and links to your submission history page (`submissionHistoryUrl`). When the list cannot be read, the count and list are `null`, never zero.
+- fix: when Brightspace attaches released feedback to more than one of your submissions, you get the one on the latest.
+
 ## 8.0.0 (2026-12-09)
 
 8.0.0 renames one tool and adds one. It changes no setting, no flag and no other tool.
