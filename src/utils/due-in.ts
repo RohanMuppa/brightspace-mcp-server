@@ -9,15 +9,15 @@ const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 const WEEK_MS = 7 * DAY_MS;
 
+const SHORT_UNITS = [
+  ["minute", MINUTE_MS, 60],
+  ["hour", HOUR_MS, 24],
+  ["day", DAY_MS, 7],
+] as const;
+
 // Built on first use: loading the locale data costs about 15 ms, which every
 // runtime start paid although most never format a date.
 let formatter: Intl.RelativeTimeFormat | undefined;
-const relativeTimeFormat = {
-  format(value: number, unit: Intl.RelativeTimeFormatUnit): string {
-    formatter ??= new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-    return formatter.format(value, unit);
-  },
-};
 
 /**
  * Render a due date as a short relative phrase ("in 3 days", "yesterday",
@@ -37,20 +37,13 @@ export function dueIn(dueDate: string | null | undefined, now: number = Date.now
   if (!Number.isFinite(due)) return null;
 
   const diffMs = due - now;
+  formatter ??= new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
   // Pick the unit from the rounded count, not the raw distance: 23.6 hours
   // rounds to 24, which reads as "tomorrow", not "in 24 hours".
-  const minutes = Math.round(diffMs / MINUTE_MS);
-  if (Math.abs(minutes) < 60) {
-    return relativeTimeFormat.format(minutes, "minute");
+  for (const [unit, scale, limit] of SHORT_UNITS) {
+    const count = Math.round(diffMs / scale);
+    if (Math.abs(count) < limit) return formatter.format(count, unit);
   }
-  const hours = Math.round(diffMs / HOUR_MS);
-  if (Math.abs(hours) < 24) {
-    return relativeTimeFormat.format(hours, "hour");
-  }
-  const days = Math.round(diffMs / DAY_MS);
-  if (Math.abs(days) < 7) {
-    return relativeTimeFormat.format(days, "day");
-  }
-  return relativeTimeFormat.format(Math.round(diffMs / WEEK_MS), "week");
+  return formatter.format(Math.round(diffMs / WEEK_MS), "week");
 }

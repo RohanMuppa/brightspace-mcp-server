@@ -20,39 +20,37 @@ export interface TranscriptCue {
 
 export type CaptionFormat = "vtt" | "srt" | "timedtext";
 
-/** "01:02:03.456" or "01:02:03,456" or the hours-omitted "02:03.456". */
-function parseTimestamp(raw: string): number {
-  const match = raw.trim().match(/^(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})$/);
+function clockMillis(match: RegExpExecArray | null): number {
   if (!match) return NaN;
-  const [, hours, minutes, seconds, millis] = match;
-  return (
-    (Number(hours ?? 0) * 3600 + Number(minutes) * 60 + Number(seconds)) * 1000 +
-    Number(millis)
-  );
+  const [, hours = "0", minutes, seconds, fraction = ""] = match;
+  const totalSeconds = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+  return totalSeconds * 1000 + Number(fraction.padEnd(3, "0"));
+}
+
+/** VTT and SRT require three fractional digits. Ignore any trailing cue settings. */
+function parseTimestamp(raw: string): number {
+  const [timestamp] = raw.trim().split(/\s+/, 1);
+  return clockMillis(/^(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})$/.exec(timestamp));
 }
 
 const ENTITIES: Record<string, string> = {
-  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", "#39": "'", "#34": '"',
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0",
 };
 
 /**
  * Decode the XML/HTML entities caption payloads carry. YouTube's tracks are
  * full of `&#39;` and `&amp;`, which used to reach the user verbatim.
  */
-function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body: string) => {
+function cueText(text: string): string {
+  const decoded = text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body: string) => {
     const key = body.toLowerCase();
-    if (ENTITIES[key] !== undefined) return ENTITIES[key];
-    if (key.startsWith("#x")) {
-      const code = Number.parseInt(key.slice(2), 16);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-    }
-    if (key.startsWith("#")) {
-      const code = Number.parseInt(key.slice(1), 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-    }
-    return whole;
+    if (!key.startsWith("#")) return ENTITIES[key] ?? whole;
+    const code = key.startsWith("#x")
+      ? Number.parseInt(key.slice(2), 16)
+      : Number.parseInt(key.slice(1), 10);
+    return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
   });
+  return decoded.replace(/\s+/g, " ").trim();
 }
 
 /*
@@ -63,10 +61,6 @@ function decodeEntities(text: string): string {
  */
 const CAPTION_TAG = /<\/?(?:[0-9:.]+|c(?:\.[^>\s]*)?|v(?:\s[^>]*)?|b|i|u|ruby|rt|lang(?:\s[^>]*)?)>/gi;
 
-function stripCaptionTags(text: string): string {
-  return text.replace(CAPTION_TAG, "");
-}
-
 /**
  * YouTube's auto-generated tracks roll: each cue repeats the tail of the one
  * before it, so a naive join says every line two or three times. Drop a cue
@@ -76,8 +70,8 @@ function dropRollingRepeats(cues: TranscriptCue[]): TranscriptCue[] {
   const out: TranscriptCue[] = [];
   for (const cue of cues) {
     const previous = out[out.length - 1];
-    if (previous && (previous.text === cue.text || previous.text.endsWith(cue.text))) continue;
-    if (previous && cue.text.startsWith(previous.text) && cue.text.length > previous.text.length) {
+    if (previous?.text.endsWith(cue.text)) continue;
+    if (previous && cue.text.startsWith(previous.text)) {
       out[out.length - 1] = { ...previous, endMs: cue.endMs, text: cue.text };
       continue;
     }
@@ -99,11 +93,7 @@ function parseTimeExpression(raw: string): number {
     const scale = unit === "h" ? 3600_000 : unit === "min" || unit === "m" ? 60_000 : unit === "ms" ? 1 : 1000;
     return Math.round(n * scale);
   }
-  const clock = /^(?:(\d+):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?$/.exec(value);
-  if (!clock) return NaN;
-  const [, h, m, sec, frac] = clock;
-  const millis = frac ? Number(frac.padEnd(3, "0")) : 0;
-  return (Number(h ?? 0) * 3600 + Number(m) * 60 + Number(sec)) * 1000 + millis;
+  return clockMillis(/^(?:(\d+):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?$/.exec(value));
 }
 
 /**
@@ -133,15 +123,15 @@ function parseTimedText(xml: string): TranscriptCue[] {
         : ttmlDur !== undefined ? parseTimeExpression(ttmlDur) : 0;
     } else if (numericStart !== undefined) {
       // srv3 counts milliseconds, srv1 counts fractional seconds.
-      const seconds = match[1] === "text";
-      startMs = Math.round(Number(numericStart) * (seconds ? 1000 : 1));
-      durMs = numericDur === undefined ? 0 : Math.round(Number(numericDur) * (seconds ? 1000 : 1));
+      const scale = match[1] === "text" ? 1000 : 1;
+      startMs = Math.round(Number(numericStart) * scale);
+      durMs = Math.round(Number(numericDur ?? 0) * scale);
     } else {
       continue;
     }
     if (!Number.isFinite(startMs) || !Number.isFinite(durMs)) continue;
     // <s> word segments inside a <p> carry the words for ASR tracks.
-    const text = decodeEntities(match[3].replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+    const text = cueText(match[3].replace(/<[^>]*>/g, " "));
     if (text) cues.push({ startMs, endMs: startMs + Math.max(0, durMs), text });
   }
   return cues;
@@ -167,14 +157,10 @@ export function parseCaptions(raw: string): { format: CaptionFormat; cues: Trans
     const timingIndex = lines.findIndex((l) => l.includes("-->"));
     if (timingIndex === -1) continue;
 
-    const [startRaw, endRaw] = lines[timingIndex].split("-->");
-    const startMs = parseTimestamp(startRaw.trim().split(/\s+/)[0] ?? "");
-    const endMs = parseTimestamp((endRaw ?? "").trim().split(/\s+/)[0] ?? "");
+    const [startMs, endMs] = lines[timingIndex].split("-->", 2).map(parseTimestamp);
     if (Number.isNaN(startMs) || Number.isNaN(endMs)) continue;
 
-    const text = decodeEntities(stripCaptionTags(lines.slice(timingIndex + 1).join(" ")))
-      .replace(/\s+/g, " ")
-      .trim();
+    const text = cueText(lines.slice(timingIndex + 1).join(" ").replace(CAPTION_TAG, ""));
     if (text) cues.push({ startMs, endMs, text });
   }
 
