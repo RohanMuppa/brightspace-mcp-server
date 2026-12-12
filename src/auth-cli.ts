@@ -10,7 +10,8 @@ import { loadConfig } from "./utils/config.js";
 import { BrowserAuth, TokenManager } from "./auth/index.js";
 import { MfaApprovalError } from "./auth/sso-flow.js";
 import { retireLegacyProfile } from "./auth/legacy-profile.js";
-import { formatPhaseMarker, type AuthPhase } from "./auth/auth-phases.js";
+import type { BrowserAuthOptions } from "./auth/browser-auth.js";
+import { formatPhaseMarker } from "./auth/auth-phases.js";
 import { AuthenticationInProgressError } from "./auth/auth-lock.js";
 import { AUTOMATIC_PENDING_MARKER, MFA_HELD_MARKER, challengeMarker, relayedLockLines } from "./auth/mfa-challenge.js";
 import { chooseLogoutScope, LogoutUsageError, runLogout } from "./auth/logout.js";
@@ -97,27 +98,15 @@ async function main(): Promise<void> {
       tokenTtl: config.tokenTtl,
     });
     const codePrompt = config.headless && !automatic && process.stdin.isTTY ? requestMfaCode : undefined;
-    // In automatic mode, tell the parent (AuthRunner) about an MFA challenge
-    // the moment it appears, so a blocked tool call can answer within
-    // seconds instead of waiting out the whole approval window. Stdout only
-    // — the parent parses stdout for structured markers, never stderr.
-    const onMfaChallenge = automatic
-      ? (number: string | null) => console.log(challengeMarker(number))
-      : undefined;
-    // Stage timings for the server's dev activity log, same stdout channel.
-    const onPhase = automatic
-      ? (phase: AuthPhase, elapsedMs: number) => console.log(formatPhaseMarker(phase, elapsedMs))
-      : undefined;
-    // No digits and nothing to approve: just "this sign-in is answering its
-    // own verification code", so the parent can say so instead of sending the
-    // user to their phone.
-    const onAutomaticPending = automatic
-      ? () => console.log(AUTOMATIC_PENDING_MARKER)
-      : undefined;
-    // Microsoft refused a new prompt until an earlier one expires: the parent
-    // says so instead of "still starting". A terminal run reads the log line.
-    const onMfaHeld = automatic ? () => console.log(MFA_HELD_MARKER) : undefined;
-    await new BrowserAuth(config, { requestMfaCode: codePrompt, onMfaChallenge, onPhase, onAutomaticPending, onMfaHeld }).authenticate({
+    // AuthRunner reads structured markers only from stdout. Report each
+    // status immediately so the caller can answer while sign-in continues.
+    const progress: BrowserAuthOptions = automatic ? {
+      onMfaChallenge: (number) => console.log(challengeMarker(number)),
+      onPhase: (phase, elapsedMs) => console.log(formatPhaseMarker(phase, elapsedMs)),
+      onAutomaticPending: () => console.log(AUTOMATIC_PENDING_MARKER),
+      onMfaHeld: () => console.log(MFA_HELD_MARKER),
+    } : {};
+    await new BrowserAuth(config, { requestMfaCode: codePrompt, ...progress }).authenticate({
       automatic,
       onAuthenticated: async (token) => {
         await tokenManager.setToken(token);
