@@ -16,7 +16,7 @@ import { DownloadError } from "../utils/download-errors.js";
 import { MAX_FILE_SIZE } from "../utils/file-validator.js";
 import { extractPdfText } from "../utils/pdf-extractor.js";
 import { contentDispositionName } from "./download-file.js";
-import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
+import { folderProblem } from "./download-folder.js";
 import { log } from "../utils/logger.js";
 import {
   readSimpleSyllabus,
@@ -24,8 +24,6 @@ import {
   type CourseIdentity,
   type SimpleSyllabusResult,
 } from "../utils/simple-syllabus.js";
-import path from "node:path";
-import fs from "node:fs/promises";
 
 // D2L Overview API response shape
 interface CourseOverview {
@@ -308,30 +306,8 @@ export function registerGetSyllabus(
 
         // Validate downloadPath if provided
         if (downloadPath !== undefined) {
-          if (!path.isAbsolute(downloadPath)) {
-            return errorResponse(
-              "Download path must be an absolute path (e.g., /Users/username/Downloads on Mac or C:\\Users\\username\\Downloads on Windows)", "invalidInput"
-            );
-          }
-          try {
-            const stats = await fs.stat(downloadPath);
-            if (!stats.isDirectory()) {
-              return errorResponse(
-                `Download path is not a directory: ${downloadPath}`, "destination"
-              );
-            }
-          } catch (error: any) {
-            if (error?.code === "ENOENT") {
-              return errorResponse(
-                `Download directory does not exist: ${downloadPath}. Create it, then retry, or choose an existing directory.`, "destination"
-              );
-            }
-            throw error;
-          }
-          const protectedReason = await sensitiveDestination(downloadPath);
-          if (protectedReason) {
-            return errorResponse(sensitiveDestinationMessage(downloadPath, protectedReason), "destination");
-          }
+          const refused = await folderProblem(downloadPath, "download");
+          if (refused) return refused;
         }
 
         // Fetch overview text

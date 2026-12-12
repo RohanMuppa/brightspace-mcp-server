@@ -26,13 +26,12 @@ import {
 } from "../utils/file-validator.js";
 import { secureStreamDownload, readBodyCapped, expectedLength } from "../utils/download-helpers.js";
 import { DownloadError } from "../utils/download-errors.js";
-import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
+import { folderProblem } from "./download-folder.js";
 import { AUTH_COMMAND } from "../utils/commands.js";
 import { parseCoursePath, QUICKLINK_PATH } from "../utils/course-files.js";
 import { notebookText } from "../utils/notebook-text.js";
 import { extractPdfText } from "../utils/pdf-extractor.js";
 import { officeDocumentText } from "../utils/zip-extract.js";
-import fs from "node:fs/promises";
 import path from "node:path";
 
 /** How long an answer waits for the saved-topic ledger before it goes out without it. */
@@ -404,33 +403,8 @@ export function registerDownloadFile(
         // inline" (see respondInline), so there is nothing on the host
         // filesystem to validate in that case.
         if (downloadPath !== undefined) {
-          // Validate download path is absolute
-          if (!path.isAbsolute(downloadPath)) {
-            return errorResponse(
-              "Download path must be an absolute path (e.g., /Users/username/Downloads on Mac or C:\\Users\\username\\Downloads on Windows)", "invalidInput"
-            );
-          }
-
-          // Validate download directory exists and is a directory
-          try {
-            const stats = await fs.stat(downloadPath);
-            if (!stats.isDirectory()) {
-              return errorResponse(
-                `Download path is not a directory: ${downloadPath}`, "destination"
-              );
-            }
-          } catch (error: any) {
-            if (error?.code === "ENOENT") {
-              return errorResponse(
-                `Download directory does not exist: ${downloadPath}. Create it, then retry, or choose an existing directory.`, "destination"
-              );
-            }
-            throw error;
-          }
-          const protectedReason = await sensitiveDestination(downloadPath);
-          if (protectedReason) {
-            return errorResponse(sensitiveDestinationMessage(downloadPath, protectedReason), "destination");
-          }
+          const refused = await folderProblem(downloadPath, "download");
+          if (refused) return refused;
         }
 
         // Determine download source

@@ -18,13 +18,11 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
 import { DownloadDropboxSubmissionFileSchema } from "./schemas.js";
 import { toolResponse, sanitizeError, errorResponse } from "./tool-helpers.js";
-import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
+import { folderProblem } from "./download-folder.js";
 import { log } from "../utils/logger.js";
 import { validateContentId, DISK_MAX_FILE_SIZE } from "../utils/file-validator.js";
 import { secureStreamDownload, expectedLength } from "../utils/download-helpers.js";
 import { DownloadError } from "../utils/download-errors.js";
-import path from "node:path";
-import fs from "node:fs/promises";
 
 /** The refusal for a file over the disk download cap. */
 function tooLargeResponse(bytes: number) {
@@ -66,27 +64,8 @@ export function registerDownloadDropboxSubmissionFile(
         validateContentId(submissionId);
         validateContentId(fileId);
 
-        if (!path.isAbsolute(downloadPath)) {
-          return errorResponse(
-            "downloadPath must be an absolute path (e.g., /Users/username/Downloads or C:\\Users\\username\\Downloads)", "invalidInput"
-          );
-        }
-
-        try {
-          const stats = await fs.stat(downloadPath);
-          if (!stats.isDirectory()) {
-            return errorResponse(`downloadPath is not a directory: ${downloadPath}`, "destination");
-          }
-        } catch (error: any) {
-          if (error?.code === "ENOENT") {
-            return errorResponse(`Download directory does not exist: ${downloadPath}. Create it, then retry, or choose an existing directory.`, "destination");
-          }
-          throw error;
-        }
-        const protectedReason = await sensitiveDestination(downloadPath);
-        if (protectedReason) {
-          return errorResponse(sensitiveDestinationMessage(downloadPath, protectedReason), "destination");
-        }
+        const refused = await folderProblem(downloadPath, "submission");
+        if (refused) return refused;
 
         // Fetch submission metadata to get the file list and validate fileId.
         const submissionsPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/submissions/`);
