@@ -12,9 +12,9 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 - **Changed behaviour**. When checking or marking saved files, use the original file and folder paths. These checks now skip symbolic links (#541).
 - `get_course_content` starts reading modules while completion data loads. A shorter outline marks skipped modules and warns that its counts are partial. Course search also warns if it reaches the depth limit (#542).
 - `get_my_grades` preserves zero scores and links to each gradebook to check for rows Brightspace can omit, even when category totals include them. Repeated feedback takes less time to display (#543).
-- `repair` lets slow Chromium downloads continue while they make progress. It reports the reason if installation stops, including a timeout (#547).
+- `repair` lets slow Chromium downloads finish, even during quiet gaps between files. It reports the reason if installation stops, including a timeout (#547).
 
-<!-- 2026-12-12, fix/elliot-course-tools through 76fee40, unreleased. Saved-file records keep optional file identities in version 1. Course reads and browser installation share work only within the current operation or process. -->
+<!-- 2026-12-12, fix/elliot-course-tools through d6b2ba0, unreleased. Saved-file records keep optional file identities in version 1. Browser installation checks the temporary folder between downloads. -->
 
 ## 8.1.1 (2026-12-12)
 
