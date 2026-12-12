@@ -44,6 +44,14 @@ interface QuizListItem {
   GradeItemId?: number | null;
 }
 
+const GRADE_COVERAGE = {
+  gradeCoverage: "apiOnly",
+  gradeCoverageNote:
+    "Brightspace's API can omit rows you see in the gradebook, including zeros, even when it returns " +
+    "category totals or an empty list. Open each gradeUrl in a browser to verify. A missing row does " +
+    "not mean the item is absent. Neither a missing row nor a zero proves a missed submission.",
+};
+
 /**
  * The quiz a grade row is scored from can hold feedback the gradebook does
  * not, and the student API cannot read it: quiz attempts are refused to
@@ -77,18 +85,20 @@ async function fetchQuizzes(apiClient: D2LApiClient, courseId: number): Promise<
  * Normalize public comments and report their retrieval status. Quiz-linked
  * rows keep the quiz source URL and note; other rows link to the gradebook.
  */
-function toGradeItems(
+function courseGrades(
   gradeValues: GradeValue[],
   quizzes: QuizListItem[] | null,
   baseUrl: string,
   courseId: number
 ) {
-  const quizByGradeItem = new Map(
-    (quizzes ?? [])
-      .filter((q) => q.GradeItemId != null)
-      .map((q) => [String(q.GradeItemId), q.QuizId])
-  );
-  return gradeValues.map((gv) => {
+  const gradeUrl = gradebookUrl(baseUrl, courseId);
+  const quizByGradeItem = new Map<string, number>();
+  if (gradeValues.length > 0 && quizzes) {
+    for (const { GradeItemId, QuizId } of quizzes) {
+      if (GradeItemId != null) quizByGradeItem.set(String(GradeItemId), QuizId);
+    }
+  }
+  const grades = gradeValues.map((gv) => {
     const comments = feedbackText(gv.Comments);
     const quizId = quizByGradeItem.get(String(gv.GradeObjectIdentifier));
     return {
@@ -101,12 +111,13 @@ function toGradeItems(
       gradeObjectId: gv.GradeObjectIdentifier,
       comments,
       feedbackStatus: comments ? "retrieved" : "unavailable",
-      feedbackUrl: quizId === undefined ? gradebookUrl(baseUrl, courseId) : quizUrl(baseUrl, courseId, quizId),
+      feedbackUrl: quizId === undefined ? gradeUrl : quizUrl(baseUrl, courseId, quizId),
       ...(comments ? {} : { feedbackStatusNote: FEEDBACK_UNAVAILABLE_NOTE }),
       lastModified: gv.LastModified,
       ...(quizId !== undefined && !comments ? { feedbackNote: QUIZ_FEEDBACK_NOTE } : {}),
     };
   });
+  return { gradeUrl, grades, ...(quizzes === null ? { quizzesUnavailable: true } : {}) };
 }
 
 function quizzesUnavailableNotice(courseIds: number[]): string {
@@ -131,7 +142,8 @@ export function registerGetMyGrades(
       title: "Get My Grades",
       annotations: { readOnlyHint: true },
       description:
-        "Fetch your grade breakdown for a specific course or all enrolled courses. Shows grade items with points, percentages, and comments. Use this when the user asks about grades, scores, marks, GPA, academic performance, or how they're doing in a class.",
+        "Fetch your grade breakdown for a specific course or all enrolled courses. Shows grade items with points, percentages, and comments. Use this when the user asks about grades, scores, marks, GPA, academic performance, or how they're doing in a class. " +
+        "For a missing-credit check, relay gradeCoverageNote and share each gradeUrl. The API can omit zeros.",
       inputSchema: GetMyGradesSchema,
     },
     async (args: any) => {
@@ -187,20 +199,15 @@ export function registerGetMyGrades(
             throw error;
           }
 
-          // Map to clean objects
           const quizzes = await quizzesPromise;
-          const grades = toGradeItems(gradeValues, quizzes, config.baseUrl, courseId);
-
-          log("INFO", `get_my_grades: Retrieved ${grades.length} grade items for course ${courseId}`);
-          if (quizzes === null) {
-            return toolResponse({
-              courseId,
-              grades,
-              quizzesUnavailable: true,
-              notice: quizzesUnavailableNotice([courseId]),
-            });
-          }
-          return toolResponse({ courseId, grades });
+          const course = courseGrades(gradeValues, quizzes, config.baseUrl, courseId);
+          log("INFO", `get_my_grades: Retrieved ${course.grades.length} grade items for course ${courseId}`);
+          return toolResponse({
+            courseId,
+            ...GRADE_COVERAGE,
+            ...course,
+            ...(course.quizzesUnavailable ? { notice: quizzesUnavailableNotice([courseId]) } : {}),
+          });
         }
 
         // All courses case
@@ -247,14 +254,10 @@ export function registerGetMyGrades(
             // first made every course a two-step chain.
             const [gradeValues, quizzes] = await Promise.all([gradeReads[index], quizReads[index]]);
 
-            const grades = toGradeItems(gradeValues, quizzes, config.baseUrl, item.OrgUnit.Id);
-
             return {
-              restricted: false as const,
               courseId: item.OrgUnit.Id,
               courseName: item.OrgUnit.Name,
-              grades,
-              ...(quizzes === null ? { quizzesUnavailable: true as const } : {}),
+              ...courseGrades(gradeValues, quizzes, config.baseUrl, item.OrgUnit.Id),
             };
           } catch (error: any) {
             // A 403 means the tenant restricts the grade API for this course
@@ -320,14 +323,7 @@ export function registerGetMyGrades(
         const failedCourses = settled
           .filter((c) => c.failed)
           .map(({ failed: _failed, ...rest }) => rest);
-        const courses = settled
-          .filter((c) => !c.authPending && !c.restricted && !c.failed)
-          .map(({ courseId, courseName, grades, quizzesUnavailable }) => ({
-            courseId,
-            courseName,
-            grades,
-            ...(quizzesUnavailable ? { quizzesUnavailable } : {}),
-          }));
+        const courses = settled.filter((c) => !c.authPending && !c.restricted && !c.failed);
 
         log(
           "INFO",
@@ -342,6 +338,7 @@ export function registerGetMyGrades(
         // unchecked rather than empty. `restrictedCourses` is always present
         // (even empty) so callers can rely on the field existing.
         const response: Record<string, unknown> = {
+          ...(courses.length ? GRADE_COVERAGE : {}),
           courses: [
             ...courses,
             ...pending.map(({ courseId, courseName }) => ({
