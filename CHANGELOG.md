@@ -10,7 +10,7 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 - Maintenance release. Your tools, saved settings, sign-in and downloads work the same way. No setup changes are needed.
 
-<!-- refactor/reduce-mcp-code through 5e02222, unreleased. Shared HTTP handling, course reads, sign-in messages, download checks and test fixtures remove duplication. -->
+<!-- refactor/reduce-mcp-code through 03ddcdb, unreleased. Shared HTTP handling, course reads, sign-in messages, download checks and test fixtures remove duplication. -->
 
 ## 8.2.0 (2026-12-12)
 
