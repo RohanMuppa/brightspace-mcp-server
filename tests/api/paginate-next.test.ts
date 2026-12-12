@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 vi.mock("../../src/utils/logger.js", () => ({ log: vi.fn() }));
 
 import { log } from "../../src/utils/logger.js";
+import type { D2LApiClient } from "../../src/api/client.js";
 import { fetchAllObjects } from "../../src/api/paginate.js";
 
 /**
@@ -11,87 +12,44 @@ import { fetchAllObjects } from "../../src/api/paginate.js";
  * if it were a bookmark, which asks for a page that does not exist.
  */
 
-function client(respond: (path: string) => unknown) {
+const first = "/d2l/api/lp/1.0/1/classlist/paged/";
+
+async function follow(next: string, isSecond: (path: string) => boolean = () => false) {
   const requested: string[] = [];
-  return {
-    requested,
-    apiClient: {
-      get: vi.fn(async (path: string) => {
-        requested.push(path);
-        return respond(path);
-      }),
-    } as any,
-  };
+  const get = vi.fn(async (path: string) => {
+    requested.push(path);
+    return isSecond(path) ? { Objects: ["b"], Next: null } : { Objects: ["a"], Next: next };
+  });
+  const all = await fetchAllObjects<string>({ get } as unknown as D2LApiClient, first);
+  return { all, requested };
 }
 
 describe("fetchAllObjects Next shapes", () => {
   it("follows a server-relative Next as a path, not a bookmark", async () => {
-    const { apiClient, requested } = client((path) =>
-      path === "/d2l/api/lp/1.0/1/classlist/paged/?page=2"
-        ? { Objects: ["b"], Next: null }
-        : { Objects: ["a"], Next: "/d2l/api/lp/1.0/1/classlist/paged/?page=2" }
-    );
-
-    const all = await fetchAllObjects<string>(
-      apiClient,
-      "/d2l/api/lp/1.0/1/classlist/paged/"
-    );
-
+    const second = first + "?page=2";
+    const { all, requested } = await follow(second, path => path === second);
     expect(all).toEqual(["a", "b"]);
-    expect(requested[1]).toBe("/d2l/api/lp/1.0/1/classlist/paged/?page=2");
+    expect(requested[1]).toBe(second);
     expect(requested[1]).not.toContain("bookmark=");
   });
 
   it("still treats a bare token as a bookmark", async () => {
-    const { apiClient, requested } = client((path) =>
-      path.includes("bookmark=tok2")
-        ? { Objects: ["b"], Next: null }
-        : { Objects: ["a"], Next: "tok2" }
-    );
-
-    const all = await fetchAllObjects<string>(apiClient, "/d2l/api/lp/1.0/1/classlist/paged/");
-
+    const { all, requested } = await follow("tok2", path => path.includes("bookmark=tok2"));
     expect(all).toEqual(["a", "b"]);
     expect(requested[1]).toContain("bookmark=tok2");
   });
 
-  it("does not follow a server-relative Next outside /d2l/api/", async () => {
-    const { apiClient, requested } = client(() => ({
-      Objects: ["a"],
-      Next: "/d2l/lp/home",
-    }));
-
-    const all = await fetchAllObjects<string>(
-      apiClient,
-      "/d2l/api/lp/1.0/1/classlist/paged/"
-    );
-
+  it.each([
+    ["a server-relative", "/d2l/lp/home"],
+    ["an absolute", "https://tenant.example/d2l/lp/home?bookmark=tok2"],
+  ])("does not follow %s Next outside /d2l/api/", async (_, next) => {
+    const { all, requested } = await follow(next);
     expect(all).toEqual(["a"]);
-    expect(requested).toEqual(["/d2l/api/lp/1.0/1/classlist/paged/"]);
-  });
-
-  it("does not follow an absolute Next outside /d2l/api/", async () => {
-    const { apiClient, requested } = client(() => ({
-      Objects: ["a"],
-      Next: "https://tenant.example/d2l/lp/home?bookmark=tok2",
-    }));
-
-    const all = await fetchAllObjects<string>(
-      apiClient,
-      "/d2l/api/lp/1.0/1/classlist/paged/"
-    );
-
-    expect(all).toEqual(["a"]);
-    expect(requested).toEqual(["/d2l/api/lp/1.0/1/classlist/paged/"]);
+    expect(requested).toEqual([first]);
   });
 
   it("never logs the query string of a rejected server-relative Next link", async () => {
-    const { apiClient } = client(() => ({
-      Objects: ["a"],
-      Next: "/d2l/lp/home?d2lSessionVal=SECRET123",
-    }));
-
-    await fetchAllObjects<string>(apiClient, "/d2l/api/lp/1.0/1/classlist/paged/");
+    await follow("/d2l/lp/home?d2lSessionVal=SECRET123");
 
     expect(vi.mocked(log)).toHaveBeenCalled();
     for (const call of vi.mocked(log).mock.calls) {
@@ -108,15 +66,9 @@ describe("fetchAllObjects Next shapes", () => {
       "https://bad host/d2l/api/lp/1.0/1/classlist/paged/?d2lSessionVal=SECRET123",
     ]) {
       vi.mocked(log).mockClear();
-      const { apiClient, requested } = client(() => ({ Objects: ["a"], Next: next }));
-
-      const all = await fetchAllObjects<string>(
-        apiClient,
-        "/d2l/api/lp/1.0/1/classlist/paged/"
-      );
-
+      const { all, requested } = await follow(next);
       expect(all).toEqual(["a"]);
-      expect(requested).toEqual(["/d2l/api/lp/1.0/1/classlist/paged/"]);
+      expect(requested).toEqual([first]);
       expect(vi.mocked(log)).toHaveBeenCalled();
       for (const call of vi.mocked(log).mock.calls) {
         expect(JSON.stringify(call)).not.toContain("d2lSessionVal");
@@ -125,21 +77,9 @@ describe("fetchAllObjects Next shapes", () => {
   });
 
   it("still follows a normal /d2l/api/... Next", async () => {
-    const { apiClient, requested } = client((path) =>
-      path === "/d2l/api/lp/1.0/1/classlist/paged/?bookmark=tok2"
-        ? { Objects: ["b"], Next: null }
-        : {
-            Objects: ["a"],
-            Next: "https://tenant.example/d2l/api/lp/1.0/1/classlist/paged/?bookmark=tok2",
-          }
-    );
-
-    const all = await fetchAllObjects<string>(
-      apiClient,
-      "/d2l/api/lp/1.0/1/classlist/paged/"
-    );
-
+    const second = first + "?bookmark=tok2";
+    const { all, requested } = await follow("https://tenant.example" + second, path => path === second);
     expect(all).toEqual(["a", "b"]);
-    expect(requested[1]).toBe("/d2l/api/lp/1.0/1/classlist/paged/?bookmark=tok2");
+    expect(requested[1]).toBe(second);
   });
 });

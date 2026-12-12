@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { D2LApiClient } from "../../src/api/client.js";
 import type { TokenManager } from "../../src/auth/token-manager.js";
-import type { TokenData } from "../../src/types/index.js";
+import { BASE_URL, reply, token, versions } from "./fixtures.js";
 
 /**
  * A fan-out is limited by how many requests are on the wire, not by a clock:
@@ -9,26 +9,8 @@ import type { TokenData } from "../../src/types/index.js";
  * ones that have not started.
  */
 
-const VERSIONS = JSON.stringify([
-  { ProductCode: "lp", LatestVersion: "1.62" },
-  { ProductCode: "le", LatestVersion: "1.96" },
-]);
-
-const token: TokenData = {
-  accessToken: "bearer-jwt",
-  capturedAt: Date.now(),
-  expiresAt: Date.now() + 3_600_000,
-  source: "browser",
-};
-const tokenManager = { async getToken() { return token; } } as unknown as TokenManager;
-
-const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) => ({
-  ok: status < 400,
-  status,
-  headers: new Headers(headers),
-  text: async () => JSON.stringify(body),
-  json: async () => body,
-});
+const bearer = token("bearer-jwt");
+const tokenManager = { getToken: async () => bearer } as unknown as TokenManager;
 
 describe("D2LApiClient throttling", () => {
   let originalFetch: typeof global.fetch;
@@ -45,25 +27,29 @@ describe("D2LApiClient throttling", () => {
   });
 
   async function client(options: Partial<ConstructorParameters<typeof D2LApiClient>[0]> = {}) {
-    const c = new D2LApiClient({ baseUrl: "https://purdue.brightspace.com", tokenManager, ...options });
-    fetchMock.mockResolvedValueOnce(reply(JSON.parse(VERSIONS)));
+    const c = new D2LApiClient({ baseUrl: BASE_URL, tokenManager, ...options });
+    fetchMock.mockResolvedValueOnce(reply(versions()));
     await c.initialize();
     fetchMock.mockClear();
     return c;
   }
 
-  it("keeps at most 12 requests on the wire, and still completes every one", async () => {
-    const c = await client();
+  function trackConcurrency(delay: number, body: unknown) {
     let inFlight = 0;
     let peak = 0;
     fetchMock.mockImplementation(async () => {
       inFlight++;
       peak = Math.max(peak, inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise((resolve) => setTimeout(resolve, delay));
       inFlight--;
-      return reply({ ok: true });
+      return reply(body);
     });
+    return () => peak;
+  }
 
+  it("keeps at most 12 requests on the wire, and still completes every one", async () => {
+    const c = await client();
+    const peak = trackConcurrency(5, { ok: true });
     const results = await Promise.all(
       Array.from({ length: 40 }, (_, i) => c.get<{ ok: boolean }>(`/d2l/api/lp/1.62/users/${i}`)),
     );
@@ -71,22 +57,14 @@ describe("D2LApiClient throttling", () => {
     expect(results).toHaveLength(40);
     expect(results.every((r) => r.ok)).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(40);
-    expect(peak).toBe(12);
+    expect(peak()).toBe(12);
   });
 
   it("honours a smaller maxConcurrent", async () => {
     const c = await client({ maxConcurrent: 2 });
-    let inFlight = 0;
-    let peak = 0;
-    fetchMock.mockImplementation(async () => {
-      inFlight++;
-      peak = Math.max(peak, inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 2));
-      inFlight--;
-      return reply({});
-    });
+    const peak = trackConcurrency(2, {});
     await Promise.all(Array.from({ length: 10 }, (_, i) => c.get(`/d2l/api/lp/1.62/users/${i}`)));
-    expect(peak).toBe(2);
+    expect(peak()).toBe(2);
   });
 
   it("does not pace a normal fan-out by the clock", async () => {
@@ -99,7 +77,7 @@ describe("D2LApiClient throttling", () => {
   });
 
   it("retries a 429 after its Retry-After and answers with the retried body", async () => {
-    const sleep = vi.fn(async () => {});
+    const sleep = vi.fn(async (_ms: number) => {});
     const c = await client({ retry: { sleep, jitter: () => 0 } });
     fetchMock
       .mockResolvedValueOnce(reply({}, 429, { "Retry-After": "2" }))
@@ -111,7 +89,7 @@ describe("D2LApiClient throttling", () => {
   });
 
   it("holds back requests that had not started when another got a 429", async () => {
-    const sleep = vi.fn(async () => {});
+    const sleep = vi.fn(async (_ms: number) => {});
     const c = await client({ maxConcurrent: 1, retry: { sleep, jitter: () => 0 } });
     const started: string[] = [];
     fetchMock.mockImplementation(async (url: string) => {
@@ -166,18 +144,7 @@ describe("D2LApiClient throttling", () => {
       expect(sentAt.get("b")).toBeGreaterThanOrEqual(5400);
     });
 
-    it("lets a caller that aborts while a pause is in force stop waiting at once", async () => {
-      const c = await client({ maxConcurrent: 1, retry: { jitter: () => 0 } });
-      let first = true;
-      fetchMock.mockImplementation(async () => {
-        if (first) {
-          first = false;
-          return reply({}, 429, { "Retry-After": "3" });
-        }
-        return reply({ ok: true });
-      });
-      void c.get("/d2l/api/lp/1.62/users/a").catch(() => {});
-      await vi.advanceTimersByTimeAsync(50);
+    async function abortQueuedRequest(c: D2LApiClient) {
       const controller = new AbortController();
       let outcome = "waiting";
       c.get("/d2l/api/lp/1.62/users/b", { signal: controller.signal }).then(
@@ -190,6 +157,21 @@ describe("D2LApiClient throttling", () => {
       await vi.advanceTimersByTimeAsync(10);
 
       expect(outcome).toBe("rejected: user cancelled");
+    }
+
+    it("lets a caller that aborts while a pause is in force stop waiting at once", async () => {
+      const c = await client({ maxConcurrent: 1, retry: { jitter: () => 0 } });
+      let first = true;
+      fetchMock.mockImplementation(async () => {
+        if (first) {
+          first = false;
+          return reply({}, 429, { "Retry-After": "3" });
+        }
+        return reply({ ok: true });
+      });
+      void c.get("/d2l/api/lp/1.62/users/a").catch(() => {});
+      await vi.advanceTimersByTimeAsync(50);
+      await abortQueuedRequest(c);
       expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/users/b"))).toBe(false);
       await vi.advanceTimersByTimeAsync(10_000);
     });
@@ -203,18 +185,7 @@ describe("D2LApiClient throttling", () => {
       });
       const slow = c.get("/d2l/api/lp/1.62/users/a");
       await vi.advanceTimersByTimeAsync(10);
-      const controller = new AbortController();
-      let outcome = "waiting";
-      c.get("/d2l/api/lp/1.62/users/b", { signal: controller.signal }).then(
-        () => { outcome = "resolved"; },
-        (error) => { outcome = `rejected: ${error.message}`; },
-      );
-      await vi.advanceTimersByTimeAsync(100);
-
-      controller.abort(new Error("user cancelled"));
-      await vi.advanceTimersByTimeAsync(10);
-
-      expect(outcome).toBe("rejected: user cancelled");
+      await abortQueuedRequest(c);
       await vi.advanceTimersByTimeAsync(60_000);
       await slow;
       expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/users/b"))).toBe(false);
@@ -222,7 +193,7 @@ describe("D2LApiClient throttling", () => {
   });
 
   it("does not hold other requests for a Retry-After too long to wait out", async () => {
-    const sleep = vi.fn(async () => {});
+    const sleep = vi.fn(async (_ms: number) => {});
     const c = await client({ maxConcurrent: 1, retry: { sleep, jitter: () => 0 } });
     fetchMock
       .mockResolvedValueOnce(reply({}, 429, { "Retry-After": "3600" }))

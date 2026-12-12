@@ -1,346 +1,151 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { D2LApiClient } from "../../src/api/client.js";
 import { ApiError, RateLimitError, NetworkError } from "../../src/api/errors.js";
-import { TokenManager as RealTokenManager } from "../../src/auth/token-manager.js";
-import type { TokenManager } from "../../src/auth/token-manager.js";
+import { TokenManager } from "../../src/auth/token-manager.js";
 import type { TokenData } from "../../src/types/index.js";
+import { BASE_URL, token, tokenManager, versions } from "./fixtures.js";
 
-// Mock TokenManager
-const createMockTokenManager = (): TokenManager => {
-  let storedToken: TokenData | null = null;
-
-  return {
-    async getToken() {
-      return storedToken;
-    },
-    async setToken(token: TokenData) {
-      storedToken = token;
-    },
-    async clearToken() {
-      storedToken = null;
-    },
-    isValid(token: TokenData) {
-      return token.expiresAt > Date.now();
-    },
-    async needsRefresh() {
-      return storedToken === null;
-    },
-  } as TokenManager;
-};
-
-// Mock token data
-const createMockToken = (prefix: string = ""): TokenData => ({
-  accessToken: `${prefix}test-token-12345678`,
-  capturedAt: Date.now(),
-  expiresAt: Date.now() + 3600000,
-  source: "browser" as const,
+const whoami = "/d2l/api/lp/1.56/users/whoami";
+const success = (body: unknown, headers?: Headers) => ({
+  ok: true, status: 200, ...(headers && { headers }),
+  json: async () => body, text: async () => JSON.stringify(body),
+});
+const failure = (status: number, body: string, headers = new Headers()) => ({
+  ok: false, status, headers, text: async () => body,
 });
 
 describe("D2LApiClient", () => {
   let mockFetch: ReturnType<typeof vi.fn>;
   let mockTokenManager: TokenManager;
-  let originalFetch: typeof global.fetch;
 
   beforeEach(() => {
-    // Save original fetch
-    originalFetch = global.fetch;
-
-    // Create mock fetch. A real Response carries both json() and text(); the
-    // mocks below only define json(), so text() is filled in from it. Without
-    // this every mock would need editing to exercise a client that reads the
-    // body as text before parsing.
     mockFetch = vi.fn();
-    global.fetch = (async (...args: unknown[]) => {
-      const response: any = await (mockFetch as any)(...args);
-      if (response && typeof response.text !== "function" && typeof response.json === "function") {
-        response.text = async () => JSON.stringify(await response.json());
-      }
-      return response;
-    }) as unknown as typeof global.fetch;
-
-    // Create fresh token manager for each test
-    mockTokenManager = createMockTokenManager();
+    vi.stubGlobal("fetch", mockFetch);
+    mockTokenManager = tokenManager();
   });
 
   afterEach(() => {
-    // Restore original fetch
-    global.fetch = originalFetch;
+    vi.unstubAllGlobals();
     vi.clearAllMocks();
   });
 
+  const build = (baseUrl = BASE_URL) => new D2LApiClient({ baseUrl, tokenManager: mockTokenManager });
+  const respond = (body: unknown, headers?: Headers) => mockFetch.mockResolvedValueOnce(success(body, headers));
+
+  async function initialized({ headers, retry, accessToken }: {
+    headers?: Headers;
+    retry?: { maxAttempts: number };
+    accessToken?: string;
+  } = {}) {
+    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: mockTokenManager, retry });
+    respond(versions("1.56", "1.91"), headers);
+    await client.initialize();
+    const stored = token(accessToken);
+    await mockTokenManager.setToken(stored);
+    return { client, stored };
+  }
+
+  const singleAttempt = () => initialized({ headers: new Headers(), retry: { maxAttempts: 1 } });
+
+  async function retryAfter401() {
+    const { client, stored } = await initialized({ headers: new Headers() });
+    vi.spyOn(mockTokenManager, "getToken").mockResolvedValueOnce(stored).mockResolvedValue(token("fresh-token-87654321"));
+    mockFetch.mockResolvedValueOnce(failure(401, "Unauthorized"));
+    respond({ success: true }, new Headers());
+    return client;
+  }
+
+  const expectHeaders = (path: string, headers: Record<string, unknown>) =>
+    expect(mockFetch).toHaveBeenCalledWith(
+      BASE_URL + path,
+      expect.objectContaining({ headers: expect.objectContaining(headers) }),
+    );
+
   describe("HTTPS enforcement", () => {
     it("should throw error for HTTP URLs", () => {
-      expect(() => {
-        new D2LApiClient({
-          baseUrl: "http://purdue.brightspace.com",
-          tokenManager: mockTokenManager,
-        });
-      }).toThrow("HTTPS is required");
+      expect(() => build("http://purdue.brightspace.com")).toThrow("HTTPS is required");
     });
 
     it("should accept HTTPS URLs", () => {
-      expect(() => {
-        new D2LApiClient({
-          baseUrl: "https://purdue.brightspace.com",
-          tokenManager: mockTokenManager,
-        });
-      }).not.toThrow();
+      expect(() => build()).not.toThrow();
     });
   });
 
   describe("initialize() - version discovery", () => {
     it("should discover LP and LE versions", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
-
-      // Mock version discovery response
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-          { ProductCode: "other", LatestVersion: "1.0" },
-        ],
-      });
-
+      const client = build();
+      respond([...versions("1.56", "1.91"), { ProductCode: "other", LatestVersion: "1.0" }]);
       await client.initialize();
 
-      expect(mockFetch).toHaveBeenCalledWith(
-        "https://purdue.brightspace.com/d2l/api/versions/",
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            "User-Agent": expect.stringContaining("Mozilla"),
-          }),
-        }),
-      );
-
-      expect(client.apiVersions).toEqual({
-        lp: "1.56",
-        le: "1.91",
-      });
+      expectHeaders("/d2l/api/versions/", { "User-Agent": expect.stringContaining("Mozilla") });
+      expect(client.apiVersions).toEqual({ lp: "1.56", le: "1.91" });
     });
 
     it("should throw if read before any request has discovered them", () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
-
+      const client = build();
       expect(() => client.apiVersions).toThrow("have not been discovered yet");
     });
   });
 
   describe("get() - Bearer authentication", () => {
     it("should send Bearer token in Authorization header", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
+      const { client, stored } = await initialized();
 
-      // Initialize with versions
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-      });
-      await client.initialize();
+      respond({ Items: [] });
+      await client.get(whoami);
 
-      // Set Bearer token
-      const token = createMockToken();
-      await mockTokenManager.setToken(token);
-
-      // Mock API response
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ Items: [] }),
-      });
-
-      await client.get("/d2l/api/lp/1.56/users/whoami");
-
-      // Verify Authorization header
-      expect(mockFetch).toHaveBeenCalledWith(
-        "https://purdue.brightspace.com/d2l/api/lp/1.56/users/whoami",
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            Authorization: `Bearer ${token.accessToken}`,
-          }),
-        }),
-      );
+      expectHeaders(whoami, { Authorization: `Bearer ${stored.accessToken}` });
     });
   });
 
   describe("get() - Cookie authentication", () => {
     it("should send cookie in Cookie header when token has cookie: prefix", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
+      const { client } = await initialized({ accessToken: "cookie:test-token-12345678" });
 
-      // Initialize with versions
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-      });
-      await client.initialize();
+      respond({ Items: [] });
+      await client.get(whoami);
 
-      // Set cookie-based token
-      const cookieToken = createMockToken("cookie:");
-      await mockTokenManager.setToken(cookieToken);
+      expectHeaders(whoami, { Cookie: "test-token-12345678" });
 
-      // Mock API response
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ Items: [] }),
-      });
-
-      await client.get("/d2l/api/lp/1.56/users/whoami");
-
-      // Verify Cookie header (without prefix)
-      expect(mockFetch).toHaveBeenCalledWith(
-        "https://purdue.brightspace.com/d2l/api/lp/1.56/users/whoami",
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            Cookie: "test-token-12345678",
-          }),
-        }),
-      );
-
-      // Verify Authorization header NOT present
-      const lastCall = mockFetch.mock.calls[mockFetch.mock.calls.length - 1];
-      expect(lastCall[1].headers).not.toHaveProperty("Authorization");
+      expect(mockFetch.mock.calls.at(-1)![1].headers).not.toHaveProperty("Authorization");
     });
   });
 
   describe("get() - User-Agent header", () => {
     it("should identify BrightspaceMCP in authenticated requests", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
+      const { client } = await initialized();
 
-      // Initialize
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-      });
-      await client.initialize();
+      respond({ Items: [] });
+      await client.get(whoami);
 
-      // Set token
-      await mockTokenManager.setToken(createMockToken());
-
-      // Mock API response
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ Items: [] }),
-      });
-
-      await client.get("/d2l/api/lp/1.56/users/whoami");
-
-      // Verify User-Agent
-      expect(mockFetch).toHaveBeenCalledWith(
-        "https://purdue.brightspace.com/d2l/api/lp/1.56/users/whoami",
-        expect.objectContaining({
-          headers: expect.objectContaining({
-            "User-Agent": expect.stringContaining("BrightspaceMCP"),
-          }),
-        }),
-      );
+      expectHeaders(whoami, { "User-Agent": expect.stringContaining("BrightspaceMCP") });
     });
   });
 
   describe("get() - caching", () => {
     it("should cache responses with TTL and return cached value on second call", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
+      const { client } = await initialized();
 
-      // Initialize
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-      });
-      await client.initialize();
-
-      // Set token
-      await mockTokenManager.setToken(createMockToken());
-
-      // Mock API response
       const responseData = { Items: [{ id: 1 }] };
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => responseData,
-      });
+      respond(responseData);
 
-      // First call - should fetch
-      const path = "/d2l/api/lp/1.56/users/whoami";
-      const result1 = await client.get(path, { ttl: 60000 });
-
-      expect(result1).toEqual(responseData);
-      expect(mockFetch).toHaveBeenCalledTimes(2); // 1 for init, 1 for API call
-
-      // Second call - should use cache
-      const result2 = await client.get(path, { ttl: 60000 });
-
-      expect(result2).toEqual(responseData);
-      expect(mockFetch).toHaveBeenCalledTimes(2); // No new fetch
+      for (const attempt of ["fetch", "cache hit"]) {
+        expect(await client.get(whoami, { ttl: 60000 }), attempt).toEqual(responseData);
+        expect(mockFetch, attempt).toHaveBeenCalledTimes(2); // discovery and one API call
+      }
     });
 
     it("refetches for a caller whose TTL is shorter than the entry's age", async () => {
       vi.useFakeTimers();
       try {
-        const client = new D2LApiClient({
-          baseUrl: "https://purdue.brightspace.com",
-          tokenManager: mockTokenManager,
-        });
-
-        mockFetch.mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          json: async () => [
-            { ProductCode: "lp", LatestVersion: "1.56" },
-            { ProductCode: "le", LatestVersion: "1.91" },
-          ],
-        });
-        await client.initialize();
-        await mockTokenManager.setToken(createMockToken());
+        const { client } = await initialized();
 
         // Two tools read this same path under two different TTLs: the forum
         // list is 30 minutes of course content to get_discussions and 10
         // minutes of due dates to get_upcoming_due_dates.
         const path = "/d2l/api/le/1.91/123456/discussions/forums/";
-        mockFetch.mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          json: async () => [{ ForumId: 1 }],
-        });
-        mockFetch.mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          json: async () => [{ ForumId: 2 }],
-        });
+        respond([{ ForumId: 1 }]);
+        respond([{ ForumId: 2 }]);
 
         expect(await client.get(path, { ttl: 1_800_000 })).toEqual([{ ForumId: 1 }]);
 
@@ -359,144 +164,33 @@ describe("D2LApiClient", () => {
     });
 
     it("should not cache when ttl not specified", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
+      const { client } = await initialized();
 
-      // Initialize
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-      });
-      await client.initialize();
+      respond({ Items: [{ id: 1 }] });
+      respond({ Items: [{ id: 2 }] });
 
-      // Set token
-      await mockTokenManager.setToken(createMockToken());
-
-      // Mock two different responses
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ Items: [{ id: 1 }] }),
-      });
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ Items: [{ id: 2 }] }),
-      });
-
-      // First call - no TTL
-      const path = "/d2l/api/lp/1.56/users/whoami";
-      const result1 = await client.get(path);
-      expect(result1).toEqual({ Items: [{ id: 1 }] });
-
-      // Second call - should fetch again
-      const result2 = await client.get(path);
-      expect(result2).toEqual({ Items: [{ id: 2 }] });
-
+      expect(await client.get(whoami)).toEqual({ Items: [{ id: 1 }] });
+      expect(await client.get(whoami)).toEqual({ Items: [{ id: 2 }] });
       expect(mockFetch).toHaveBeenCalledTimes(3); // 1 init + 2 API calls
     });
   });
 
   describe("get() - 401 retry logic", () => {
     it("should retry once with fresh token on 401, then succeed", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
-
-      // Initialize
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-        headers: new Headers(),
-      });
-      await client.initialize();
-
-      // Set initial token
-      const staleToken = createMockToken();
-      await mockTokenManager.setToken(staleToken);
-
-      // Create a fresh token that will be returned on retry
-      const freshToken = createMockToken();
-      freshToken.accessToken = "fresh-token-87654321";
-
-      // Mock getToken to return fresh token on second call
-      let tokenCallCount = 0;
-      const originalGetToken = mockTokenManager.getToken.bind(mockTokenManager);
-      vi.spyOn(mockTokenManager, 'getToken').mockImplementation(async () => {
-        tokenCallCount++;
-        if (tokenCallCount === 1) {
-          return staleToken;
-        }
-        return freshToken;
-      });
-
-      // First request returns 401
-      mockFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 401,
-        text: async () => "Unauthorized",
-        headers: new Headers(),
-      });
-
-      // Second request succeeds
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ success: true }),
-        headers: new Headers(),
-      });
-
-      // Make request - should retry and succeed
-      const result = await client.get("/d2l/api/lp/1.56/users/whoami");
+      const client = await retryAfter401();
+      const result = await client.get(whoami);
 
       expect(result).toEqual({ success: true });
       expect(mockFetch).toHaveBeenCalledTimes(3); // 1 init + 1 fail + 1 success
     });
 
     it("should preserve session material when the API rejects a token", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
-
-      // Initialize
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-        headers: new Headers(),
-      });
-      await client.initialize();
-
-      // Set token
-      await mockTokenManager.setToken(createMockToken());
+      const { client } = await initialized({ headers: new Headers() });
 
       // Both requests return 401
-      mockFetch.mockResolvedValue({
-        ok: false,
-        status: 401,
-        text: async () => "Unauthorized",
-        headers: new Headers(),
-      });
+      mockFetch.mockResolvedValue(failure(401, "Unauthorized"));
 
-      // Should throw after retry
-      await expect(
-        client.get("/d2l/api/lp/1.56/users/whoami"),
-      ).rejects.toThrow(ApiError);
+      await expect(client.get(whoami)).rejects.toThrow(ApiError);
 
       // The mint endpoint, not an individual resource, decides cookie expiry.
       expect(await mockTokenManager.getToken()).not.toBeNull();
@@ -507,39 +201,11 @@ describe("D2LApiClient", () => {
     it("should throw RateLimitError with Retry-After header", async () => {
       // Retries are covered in client-resilience.test.ts; here a single
       // attempt keeps the test from honoring the 60 second Retry-After.
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-        retry: { maxAttempts: 1 },
-      });
+      const { client } = await singleAttempt();
 
-      // Initialize
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-        headers: new Headers(),
-      });
-      await client.initialize();
+      mockFetch.mockResolvedValueOnce(failure(429, "Rate limited", new Headers({ "Retry-After": "60" })));
 
-      // Set token
-      await mockTokenManager.setToken(createMockToken());
-
-      // Mock 429 response
-      mockFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 429,
-        headers: new Headers({ "Retry-After": "60" }),
-        text: async () => "Rate limited",
-      });
-
-      // Should throw RateLimitError
-      await expect(
-        client.get("/d2l/api/lp/1.56/users/whoami"),
-      ).rejects.toThrow(RateLimitError);
+      await expect(client.get(whoami)).rejects.toThrow(RateLimitError);
     });
   });
 
@@ -547,35 +213,11 @@ describe("D2LApiClient", () => {
     it("should wrap fetch errors in NetworkError", async () => {
       // A network error is retryable; a single attempt keeps this test
       // about the wrapping, not the backoff.
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-        retry: { maxAttempts: 1 },
-      });
+      const { client } = await singleAttempt();
 
-      // Initialize
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-        headers: new Headers(),
-      });
-      await client.initialize();
+      mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
-      // Set token
-      await mockTokenManager.setToken(createMockToken());
-
-      // Mock network error
-      const networkError = new TypeError("Failed to fetch");
-      mockFetch.mockRejectedValueOnce(networkError);
-
-      // Should throw NetworkError with cause
-      await expect(
-        client.get("/d2l/api/lp/1.56/users/whoami"),
-      ).rejects.toThrow(NetworkError);
+      await expect(client.get(whoami)).rejects.toThrow(NetworkError);
     });
   });
 
@@ -584,30 +226,20 @@ describe("D2LApiClient", () => {
   // version. Substitution is a property of a request, and is covered against
   // the URL actually fetched in tests/api/lazy-init.test.ts.
   describe("path helpers", () => {
-    const builderClient = () =>
-      new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
-
     it("should build LP paths with a version placeholder", () => {
-      expect(builderClient().lp("/users/whoami")).toBe("/d2l/api/lp/{lp}/users/whoami");
+      expect(build().lp("/users/whoami")).toBe("/d2l/api/lp/{lp}/users/whoami");
     });
 
     it("should build LE paths with a version placeholder", () => {
-      expect(builderClient().le(123456, "/content/root/")).toBe(
-        "/d2l/api/le/{le}/123456/content/root/",
-      );
+      expect(build().le(123456, "/content/root/")).toBe("/d2l/api/le/{le}/123456/content/root/");
     });
 
     it("should build global LE paths with a version placeholder", () => {
-      expect(builderClient().leGlobal("/enrollments/myenrollments/")).toBe(
-        "/d2l/api/le/{le}/enrollments/myenrollments/",
-      );
+      expect(build().leGlobal("/enrollments/myenrollments/")).toBe("/d2l/api/le/{le}/enrollments/myenrollments/");
     });
 
     it("should not reach the network to build a path", () => {
-      const client = builderClient();
+      const client = build();
       client.lp("/users/whoami");
       client.le(123456, "/content/root/");
       client.leGlobal("/enrollments/myenrollments/");
@@ -617,24 +249,7 @@ describe("D2LApiClient", () => {
 
   describe("raw response passthrough", () => {
     it("should return JSON response as-is without transformation", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
-
-      // Initialize
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-      });
-      await client.initialize();
-
-      // Set token
-      await mockTokenManager.setToken(createMockToken());
+      const { client } = await initialized();
 
       // Mock response with various data types
       const rawResponse = {
@@ -649,15 +264,10 @@ describe("D2LApiClient", () => {
         ],
       };
 
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => rawResponse,
-      });
+      respond(rawResponse);
 
       const result = await client.get("/d2l/api/lp/1.56/test");
 
-      // Response should be identical to what API returned
       expect(result).toEqual(rawResponse);
       expect(result).toHaveProperty("Items");
     });
@@ -665,31 +275,10 @@ describe("D2LApiClient", () => {
 
   describe("cache management", () => {
     it("should clear all cached entries with clearCache()", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
-
-      // Initialize
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-      });
-      await client.initialize();
-
-      // Set token
-      await mockTokenManager.setToken(createMockToken());
+      const { client } = await initialized();
 
       // Cache some responses
-      mockFetch.mockResolvedValue({
-        ok: true,
-        status: 200,
-        json: async () => ({ data: "test" }),
-      });
+      mockFetch.mockResolvedValue(success({ data: "test" }));
 
       await client.get("/path1", { ttl: 60000 });
       await client.get("/path2", { ttl: 60000 });
@@ -707,32 +296,13 @@ describe("D2LApiClient", () => {
   // caller should join the first's in-flight request rather than issue its
   // own, and the cache write should happen exactly once.
   describe("get() - request coalescing", () => {
-    const initVersions = () =>
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-        headers: new Headers(),
-      });
-
     it("joins two concurrent GETs for the same path into one fetch, both resolving with the same data", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
-
-      initVersions();
-      await client.initialize();
-      await mockTokenManager.setToken(createMockToken());
+      const { client } = await initialized({ headers: new Headers() });
 
       const responseData = { Items: [{ id: 1 }] };
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => responseData, headers: new Headers() });
+      respond(responseData, new Headers());
 
-      const path = "/d2l/api/lp/1.56/users/whoami";
-      const [a, b] = await Promise.all([client.get(path), client.get(path)]);
+      const [a, b] = await Promise.all([client.get(whoami), client.get(whoami)]);
 
       expect(a).toEqual(responseData);
       expect(b).toEqual(responseData);
@@ -740,21 +310,11 @@ describe("D2LApiClient", () => {
     });
 
     it("issues separate fetches for two different concurrent paths", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
+      const { client } = await initialized({ headers: new Headers() });
 
-      initVersions();
-      await client.initialize();
-      await mockTokenManager.setToken(createMockToken());
-
-      mockFetch.mockImplementation(async (url: string) => ({
-        ok: true,
-        status: 200,
-        json: async () => (url.endsWith("/pathA") ? { a: 1 } : { b: 2 }),
-        headers: new Headers(),
-      }));
+      mockFetch.mockImplementation(async (url: string) =>
+        success(url.endsWith("/pathA") ? { a: 1 } : { b: 2 }, new Headers()),
+      );
 
       const [a, b] = await Promise.all([client.get("/pathA"), client.get("/pathB")]);
 
@@ -764,49 +324,32 @@ describe("D2LApiClient", () => {
     });
 
     it("fetches again for a later call once the earlier in-flight one has completed", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
+      const { client } = await initialized({ headers: new Headers() });
 
-      initVersions();
-      await client.initialize();
-      await mockTokenManager.setToken(createMockToken());
+      respond({ v: 1 }, new Headers());
+      expect(await client.get(whoami)).toEqual({ v: 1 });
 
-      const path = "/d2l/api/lp/1.56/users/whoami";
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ v: 1 }), headers: new Headers() });
-      expect(await client.get(path)).toEqual({ v: 1 });
-
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ v: 2 }), headers: new Headers() });
-      expect(await client.get(path)).toEqual({ v: 2 });
+      respond({ v: 2 }, new Headers());
+      expect(await client.get(whoami)).toEqual({ v: 2 });
 
       expect(mockFetch).toHaveBeenCalledTimes(3); // 1 init + 2 separate API calls
     });
 
     it("rejects every joined caller when the in-flight request fails, and caches nothing", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-        retry: { maxAttempts: 1 },
-      });
+      const { client } = await singleAttempt();
 
-      initVersions();
-      await client.initialize();
-      await mockTokenManager.setToken(createMockToken());
-
-      const path = "/d2l/api/lp/1.56/users/whoami";
       mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
-      const callA = client.get(path, { ttl: 60000 });
-      const callB = client.get(path, { ttl: 60000 });
+      const callA = client.get(whoami, { ttl: 60000 });
+      const callB = client.get(whoami, { ttl: 60000 });
 
       await expect(callA).rejects.toThrow(NetworkError);
       await expect(callB).rejects.toThrow(NetworkError);
       expect(client.cacheSize).toBe(0);
 
       // A later call retries instead of reusing a cached rejection.
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ ok: true }), headers: new Headers() });
-      expect(await client.get(path, { ttl: 60000 })).toEqual({ ok: true });
+      respond({ ok: true }, new Headers());
+      expect(await client.get(whoami, { ttl: 60000 })).toEqual({ ok: true });
     });
   });
 
@@ -820,81 +363,36 @@ describe("D2LApiClient", () => {
       tokenRefreshes: 0,
     };
 
-    const initVersions = () =>
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-        headers: new Headers(),
-      });
-
     it("starts at zero and never carries a URL, username, or token", () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
+      const client = build();
 
       expect(client.stats()).toEqual(zeroStats);
     });
 
     it("counts responses by status class", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-        retry: { maxAttempts: 1 },
-      });
+      const { client } = await singleAttempt();
 
-      initVersions();
-      await client.initialize();
-      await mockTokenManager.setToken(createMockToken());
-
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}), headers: new Headers() });
+      respond({}, new Headers());
       await client.get("/path-2xx");
 
-      mockFetch.mockResolvedValueOnce({ ok: false, status: 401, text: async () => "no", headers: new Headers() });
-      await expect(client.get("/path-401")).rejects.toThrow(ApiError);
+      for (const [status, body] of [[401, "no"], [403, "forbidden"], [404, "missing"]] as const) {
+        mockFetch.mockResolvedValueOnce(failure(status, body));
+        await expect(client.get("/path-" + status)).rejects.toThrow(ApiError);
+      }
 
-      mockFetch.mockResolvedValueOnce({ ok: false, status: 403, text: async () => "forbidden", headers: new Headers() });
-      await expect(client.get("/path-403")).rejects.toThrow(ApiError);
-
-      mockFetch.mockResolvedValueOnce({ ok: false, status: 404, text: async () => "missing", headers: new Headers() });
-      await expect(client.get("/path-404")).rejects.toThrow(ApiError);
-
-      mockFetch.mockResolvedValueOnce({
-        ok: false,
-        status: 429,
-        headers: new Headers({ "Retry-After": "1" }),
-        text: async () => "rate limited",
-      });
+      mockFetch.mockResolvedValueOnce(failure(429, "rate limited", new Headers({ "Retry-After": "1" })));
       await expect(client.get("/path-429")).rejects.toThrow(RateLimitError);
 
-      mockFetch.mockResolvedValueOnce({ ok: false, status: 500, text: async () => "boom", headers: new Headers() });
+      mockFetch.mockResolvedValueOnce(failure(500, "boom"));
       await expect(client.get("/path-5xx")).rejects.toThrow(ApiError);
 
       expect(client.stats().statusClasses).toEqual({
-        "2xx": 1,
-        "401": 1,
-        "403": 1,
-        "404": 1,
-        "429": 1,
-        "5xx": 1,
-        other: 0,
+        "2xx": 1, "401": 1, "403": 1, "404": 1, "429": 1, "5xx": 1, other: 0,
       });
     });
 
     it("counts a network error separately from HTTP status classes", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-        retry: { maxAttempts: 1 },
-      });
-
-      initVersions();
-      await client.initialize();
-      await mockTokenManager.setToken(createMockToken());
+      const { client } = await singleAttempt();
 
       mockFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
       await expect(client.get("/flaky")).rejects.toThrow(NetworkError);
@@ -904,17 +402,10 @@ describe("D2LApiClient", () => {
     });
 
     it("counts cache hits and misses", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
-
-      initVersions();
-      await client.initialize();
-      await mockTokenManager.setToken(createMockToken());
+      const { client } = await initialized({ headers: new Headers() });
 
       const path = "/cached-path";
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ v: 1 }), headers: new Headers() });
+      respond({ v: 1 }, new Headers());
       await client.get(path, { ttl: 60000 }); // miss
       await client.get(path, { ttl: 60000 }); // hit
 
@@ -923,17 +414,10 @@ describe("D2LApiClient", () => {
     });
 
     it("counts a coalesced join once per joiner, not per originator", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
-
-      initVersions();
-      await client.initialize();
-      await mockTokenManager.setToken(createMockToken());
+      const { client } = await initialized({ headers: new Headers() });
 
       const path = "/coalesced-path";
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ v: 1 }), headers: new Headers() });
+      respond({ v: 1 }, new Headers());
       await Promise.all([client.get(path), client.get(path), client.get(path)]);
 
       expect(client.stats().coalescedJoins).toBe(2);
@@ -941,29 +425,8 @@ describe("D2LApiClient", () => {
     });
 
     it("counts a token refresh when a 401 is recovered with a fresh token", async () => {
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: mockTokenManager,
-      });
-
-      initVersions();
-      await client.initialize();
-
-      const staleToken = createMockToken();
-      await mockTokenManager.setToken(staleToken);
-      const freshToken = createMockToken();
-      freshToken.accessToken = "fresh-token-87654321";
-
-      let tokenCallCount = 0;
-      vi.spyOn(mockTokenManager, "getToken").mockImplementation(async () => {
-        tokenCallCount++;
-        return tokenCallCount === 1 ? staleToken : freshToken;
-      });
-
-      mockFetch.mockResolvedValueOnce({ ok: false, status: 401, text: async () => "Unauthorized", headers: new Headers() });
-      mockFetch.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ success: true }), headers: new Headers() });
-
-      await client.get("/d2l/api/lp/1.56/users/whoami");
+      const client = await retryAfter401();
+      await client.get(whoami);
 
       expect(client.stats().tokenRefreshes).toBe(1);
     });
@@ -976,75 +439,44 @@ describe("D2LApiClient", () => {
   // mint two tokens.
   describe("get() - concurrent 401s share one token mint (regression)", () => {
     it("joins concurrent 401 recoveries onto a single in-flight mint", async () => {
-      let storedToken: TokenData | null = null;
+      let saved: TokenData | null = null;
+      function update(expected: TokenData, next: TokenData | null) {
+        if (JSON.stringify(saved) !== JSON.stringify(expected)) return false;
+        saved = next;
+        return true;
+      }
       const sessionStore = {
-        async load() {
-          return storedToken;
-        },
-        async save(token: TokenData) {
-          storedToken = token;
-        },
-        async clear() {
-          storedToken = null;
-        },
-        async saveIfCurrent(token: TokenData, expected: TokenData) {
-          if (JSON.stringify(storedToken) !== JSON.stringify(expected)) return false;
-          storedToken = token;
-          return true;
-        },
-        async clearIfCurrent(expected: TokenData) {
-          if (JSON.stringify(storedToken) !== JSON.stringify(expected)) return false;
-          storedToken = null;
-          return true;
-        },
+        load: async () => saved,
+        async save(next: TokenData) { saved = next; },
+        async clear() { saved = null; },
+        saveIfCurrent: async (next: TokenData, expected: TokenData) => update(expected, next),
+        clearIfCurrent: async (expected: TokenData) => update(expected, null),
       };
 
-      let resolveMint: (value: { ok: true; accessToken: string }) => void = () => {};
-      const mint = vi.fn(
-        () =>
-          new Promise<{ ok: true; accessToken: string }>((resolve) => {
-            resolveMint = resolve;
-          }),
-      );
+      let resolveMint!: (value: { ok: true; accessToken: string }) => void;
+      const mint = vi.fn(() => new Promise<{ ok: true; accessToken: string }>((resolve) => {
+        resolveMint = resolve;
+      }));
 
-      const realTokenManager = new RealTokenManager({
-        sessionStore,
-        baseUrl: "https://purdue.brightspace.com",
-        mint: mint as any,
-      });
+      const realTokenManager = new TokenManager({ sessionStore, baseUrl: BASE_URL, mint });
 
       const staleToken: TokenData = {
-        accessToken: "stale-jwt",
-        capturedAt: Date.now(),
-        expiresAt: Date.now() + 3600000,
-        source: "browser",
-        tenantOrigin: "https://purdue.brightspace.com",
+        ...token("stale-jwt"), tenantOrigin: BASE_URL,
         cookieHeader: "d2lSessionVal=abc",
         csrfToken: "xsrf-token",
       };
       await realTokenManager.setToken(staleToken);
 
-      const client = new D2LApiClient({
-        baseUrl: "https://purdue.brightspace.com",
-        tokenManager: realTokenManager,
-      });
+      const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: realTokenManager });
 
-      mockFetch.mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => [
-          { ProductCode: "lp", LatestVersion: "1.56" },
-          { ProductCode: "le", LatestVersion: "1.91" },
-        ],
-        headers: new Headers(),
-      });
+      respond(versions("1.56", "1.91"), new Headers());
       await client.initialize();
 
       mockFetch.mockImplementation(async (_url: string, init: { headers: Record<string, string> }) => {
         if (init.headers["Authorization"] === `Bearer ${staleToken.accessToken}`) {
-          return { ok: false, status: 401, text: async () => "Unauthorized", headers: new Headers() };
+          return failure(401, "Unauthorized");
         }
-        return { ok: true, status: 200, json: async () => ({ ok: true }), headers: new Headers() };
+        return success({ ok: true }, new Headers());
       });
 
       // Two different paths, so request coalescing above never applies here —

@@ -10,6 +10,7 @@ import { DEFAULT_CACHE_TTLS } from "../../src/api/types.js";
 import { courseNewsPath, enrollmentsToPrefetch, myEnrollmentsPath } from "../../src/api/enrollments.js";
 import { TokenManager } from "../../src/auth/token-manager.js";
 import type { TokenData } from "../../src/types/index.js";
+import { BASE_URL, VERSIONS_URL, token as makeToken, versionsResponse } from "./fixtures.js";
 
 /**
  * Warm-up reads the course list ahead of the first call, and only when a valid
@@ -17,26 +18,10 @@ import type { TokenData } from "../../src/types/index.js";
  * sign-in: a sign-in pushes an approval to the student's phone.
  */
 
-const BASE_URL = "https://purdue.brightspace.com";
-const VERSIONS_URL = `${BASE_URL}/d2l/api/versions/`;
 const ENROLLMENTS_URL = `${BASE_URL}/d2l/api/lp/1.56/enrollments/myenrollments/?orgUnitTypeId=3&isActive=true`;
 const ENROLLMENTS = { Items: [{ OrgUnit: { Id: 7, Name: "Course", Code: "C" } }], PagingInfo: { HasMoreItems: false } };
 
-const token = (): TokenData => ({
-  accessToken: "saved-token-12345678",
-  capturedAt: Date.now(),
-  expiresAt: Date.now() + 3_600_000,
-  source: "browser",
-});
-
-const versionsResponse = () => ({
-  ok: true,
-  status: 200,
-  json: async () => [
-    { ProductCode: "lp", LatestVersion: "1.56" },
-    { ProductCode: "le", LatestVersion: "1.91" },
-  ],
-});
+const token = () => makeToken("saved-token-12345678");
 
 const jsonResponse = (body: unknown) => ({
   ok: true,
@@ -52,13 +37,7 @@ const statusResponse = (status: number) => ({
   text: async () => "",
 });
 
-interface FakeTokenManager {
-  peekToken: ReturnType<typeof vi.fn>;
-  getToken: ReturnType<typeof vi.fn>;
-  sessionChanged: ReturnType<typeof vi.fn>;
-}
-
-function tokenManager(saved: TokenData | null): FakeTokenManager {
+function tokenManager(saved: TokenData | null = token()) {
   return {
     peekToken: vi.fn(async () => saved),
     getToken: vi.fn(async () => saved),
@@ -67,11 +46,13 @@ function tokenManager(saved: TokenData | null): FakeTokenManager {
 }
 
 describe("warm-up prefetch", () => {
+  let fetched: string[];
   let enrollmentFetches: number;
   let respond: (url: string) => Promise<unknown>;
   let originalFetch: typeof global.fetch;
 
-  const makeClient = (manager: FakeTokenManager, onAuthExpired?: () => Promise<boolean>) =>
+  type Manager = ReturnType<typeof tokenManager> | TokenManager;
+  const makeClient = (manager: Manager = tokenManager(), onAuthExpired?: () => Promise<boolean>) =>
     new D2LApiClient({
       baseUrl: BASE_URL,
       tokenManager: manager as unknown as TokenManager,
@@ -82,15 +63,41 @@ describe("warm-up prefetch", () => {
   /** The course-list read alone: the tests below are about that one request. The follow-up grade reads have their own tests at the end. */
   const prefetch = (client: D2LApiClient) => enrollmentsToPrefetch(client, { activeOnly: true }).map(({ then: _then, ...read }) => read);
 
+  const readEnrollments = (client: D2LApiClient) =>
+    client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
+
   /** Let every warm-up promise settle. */
   const settle = async () => {
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
   };
 
+  const sessionStore = (saved: TokenData) => ({
+    load: vi.fn(async () => saved),
+    peek: vi.fn(async () => saved),
+    save: vi.fn(async () => {}),
+    clear: vi.fn(async () => {}),
+    saveIfCurrent: vi.fn(async () => true),
+    clearIfCurrent: vi.fn(async () => true),
+    fingerprint: vi.fn(async () => "fp" as string | null | undefined),
+  });
+
+  async function warmed(manager?: Manager, signIn?: () => Promise<boolean>) {
+    const client = makeClient(manager, signIn);
+    client.warmUp({ prefetch: prefetch(client) });
+    await settle();
+    return client;
+  }
+
+  const route = async (url: string) => {
+    if (url === VERSIONS_URL) return versionsResponse();
+    fetched.push(url);
+    return respond(url);
+  };
+
   beforeEach(() => {
+    fetched = [];
     enrollmentFetches = 0;
     respond = async (url) => {
-      if (url === VERSIONS_URL) return versionsResponse();
       if (url === ENROLLMENTS_URL) {
         enrollmentFetches++;
         return jsonResponse(ENROLLMENTS);
@@ -98,7 +105,7 @@ describe("warm-up prefetch", () => {
       return jsonResponse({});
     };
     originalFetch = global.fetch;
-    global.fetch = vi.fn(async (url: string) => respond(url)) as unknown as typeof global.fetch;
+    global.fetch = vi.fn(route) as unknown as typeof global.fetch;
   });
 
   afterEach(() => {
@@ -107,13 +114,10 @@ describe("warm-up prefetch", () => {
   });
 
   it("answers the first course-list read from the warm-up's read when a valid session is saved", async () => {
-    const client = makeClient(tokenManager(token()));
-
-    client.warmUp({ prefetch: prefetch(client) });
-    await settle();
+    const client = await warmed();
     expect(enrollmentFetches).toBe(1);
 
-    const answer = await client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
+    const answer = await readEnrollments(client);
 
     expect(answer).toEqual(ENROLLMENTS);
     expect(enrollmentFetches).toBe(1);
@@ -124,12 +128,9 @@ describe("warm-up prefetch", () => {
     const seen: Array<Record<string, string>> = [];
     global.fetch = vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
       if (url === ENROLLMENTS_URL) seen.push(init?.headers ?? {});
-      return respond(url);
+      return route(url);
     }) as unknown as typeof global.fetch;
-    const client = makeClient(tokenManager(token()));
-
-    client.warmUp({ prefetch: prefetch(client) });
-    await settle();
+    await warmed();
 
     expect(seen).toHaveLength(1);
     expect(JSON.stringify(seen[0])).toContain("saved-token-12345678");
@@ -137,10 +138,7 @@ describe("warm-up prefetch", () => {
 
   it("makes no prefetch without a valid saved session, and asks nothing else of the token manager", async () => {
     const manager = tokenManager(null);
-    const client = makeClient(manager);
-
-    client.warmUp({ prefetch: prefetch(client) });
-    await settle();
+    const client = await warmed(manager);
 
     expect(enrollmentFetches).toBe(0);
     expect(manager.peekToken).toHaveBeenCalledTimes(1);
@@ -152,16 +150,12 @@ describe("warm-up prefetch", () => {
     for (const scenario of ["no session", "token refused", "server error", "network down"]) {
       const manager = tokenManager(scenario === "no session" ? null : token());
       const signIn = vi.fn(async () => true);
-      respond = async (url) => {
-        if (url === VERSIONS_URL) return versionsResponse();
+      respond = async () => {
         if (scenario === "token refused") return statusResponse(401);
         if (scenario === "server error") return statusResponse(500);
         throw new Error("network down");
       };
-      const client = makeClient(manager, signIn);
-
-      client.warmUp({ prefetch: prefetch(client) });
-      await settle();
+      const client = await warmed(manager, signIn);
 
       expect(signIn, scenario).not.toHaveBeenCalled();
       // getToken() is the call that can mint a token or delete a session; warm-up never makes it.
@@ -172,19 +166,15 @@ describe("warm-up prefetch", () => {
 
   it("a refused warm-up read does not poison the first real call, which still takes the normal path", async () => {
     let refuse = true;
-    respond = async (url) => {
-      if (url === VERSIONS_URL) return versionsResponse();
+    respond = async () => {
       if (refuse) return statusResponse(401);
       return jsonResponse(ENROLLMENTS);
     };
-    const manager = tokenManager(token());
-    const client = makeClient(manager);
-
-    client.warmUp({ prefetch: prefetch(client) });
-    await settle();
+    const manager = tokenManager();
+    const client = await warmed(manager);
     refuse = false;
 
-    const answer = await client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
+    const answer = await readEnrollments(client);
 
     expect(answer).toEqual(ENROLLMENTS);
     expect(manager.getToken).toHaveBeenCalledTimes(1);
@@ -193,17 +183,13 @@ describe("warm-up prefetch", () => {
   it("a call that arrives while the warm-up read is on its way joins it instead of sending a second request", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    respond = async (url) => {
-      if (url === VERSIONS_URL) return versionsResponse();
+    respond = async () => {
       enrollmentFetches++;
       await gate;
       return jsonResponse(ENROLLMENTS);
     };
-    const client = makeClient(tokenManager(token()));
-
-    client.warmUp({ prefetch: prefetch(client) });
-    await settle();
-    const first = client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
+    const client = await warmed();
+    const first = readEnrollments(client);
     await settle();
     release();
 
@@ -212,13 +198,8 @@ describe("warm-up prefetch", () => {
   });
 
   it("a caller whose signal aborts stops waiting for the warm-up read", async () => {
-    respond = async (url) => {
-      if (url === VERSIONS_URL) return versionsResponse();
-      return new Promise(() => {});
-    };
-    const client = makeClient(tokenManager(token()));
-    client.warmUp({ prefetch: prefetch(client) });
-    await settle();
+    respond = async () => new Promise(() => {});
+    const client = await warmed();
 
     const controller = new AbortController();
     const waiting = client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments, signal: controller.signal });
@@ -228,7 +209,7 @@ describe("warm-up prefetch", () => {
   });
 
   it("never serves a prefetched answer older than the caller's TTL", async () => {
-    const client = makeClient(tokenManager(token()));
+    const client = makeClient();
     client.warmUp({ prefetch: [{ path: myEnrollmentsPath(client, true), ttl: 10_000 }] });
     await settle();
     expect(enrollmentFetches).toBe(1);
@@ -242,15 +223,11 @@ describe("warm-up prefetch", () => {
   it("does not cache a warm-up read that finishes after the cache was cleared (sign-out)", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    respond = async (url) => {
-      if (url === VERSIONS_URL) return versionsResponse();
+    respond = async () => {
       await gate;
       return jsonResponse(ENROLLMENTS);
     };
-    const client = makeClient(tokenManager(token()));
-
-    client.warmUp({ prefetch: prefetch(client) });
-    await settle();
+    const client = await warmed();
     client.clearCache();
     release();
     await settle();
@@ -260,22 +237,11 @@ describe("warm-up prefetch", () => {
 
   it("with the real token manager, an expired saved token is left alone: no mint, no write, no sign-in", async () => {
     const stale: TokenData = { ...token(), expiresAt: Date.now() + 60_000, cookieHeader: "d2lSessionVal=abc", csrfToken: "xsrf", tenantOrigin: BASE_URL };
-    const store = {
-      load: vi.fn(async () => stale),
-      peek: vi.fn(async () => stale),
-      save: vi.fn(async () => {}),
-      clear: vi.fn(async () => {}),
-      saveIfCurrent: vi.fn(async () => true),
-      clearIfCurrent: vi.fn(async () => true),
-      fingerprint: vi.fn(async () => "fp" as string | null | undefined),
-    };
+    const store = sessionStore(stale);
     const mint = vi.fn(async () => ({ ok: true as const, accessToken: "minted-token-12345678" }));
     const signIn = vi.fn(async () => true);
     const manager = new TokenManager({ baseUrl: BASE_URL, sessionStore: store, mint });
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: manager, onAuthExpired: signIn, retry: { maxAttempts: 1 } });
-
-    client.warmUp({ prefetch: prefetch(client) });
-    await settle();
+    await warmed(manager, signIn);
 
     expect(enrollmentFetches).toBe(0);
     expect(mint).not.toHaveBeenCalled();
@@ -286,22 +252,11 @@ describe("warm-up prefetch", () => {
 
   it("with the real token manager, a valid saved token is read once and sent, without a write", async () => {
     const valid: TokenData = { ...token(), tenantOrigin: BASE_URL };
-    const store = {
-      load: vi.fn(async () => valid),
-      peek: vi.fn(async () => valid),
-      save: vi.fn(async () => {}),
-      clear: vi.fn(async () => {}),
-      saveIfCurrent: vi.fn(async () => true),
-      clearIfCurrent: vi.fn(async () => true),
-      fingerprint: vi.fn(async () => "fp" as string | null | undefined),
-    };
+    const store = sessionStore(valid);
     const signIn = vi.fn(async () => true);
     const manager = new TokenManager({ baseUrl: BASE_URL, sessionStore: store });
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: manager, onAuthExpired: signIn, retry: { maxAttempts: 1 } });
-
-    client.warmUp({ prefetch: prefetch(client) });
-    await settle();
-    await client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
+    const client = await warmed(manager, signIn);
+    await readEnrollments(client);
 
     expect(enrollmentFetches).toBe(1);
     expect(store.peek).toHaveBeenCalledTimes(1);
@@ -311,7 +266,7 @@ describe("warm-up prefetch", () => {
   });
 
   it("does nothing extra when no prefetch is asked for", async () => {
-    const manager = tokenManager(token());
+    const manager = tokenManager();
     const client = makeClient(manager);
 
     client.warmUp();
@@ -323,10 +278,7 @@ describe("warm-up prefetch", () => {
 
   it("works with a token manager that cannot peek", async () => {
     const manager = { getToken: vi.fn(async () => token()) } as unknown as TokenManager;
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: manager, retry: { maxAttempts: 1 } });
-
-    client.warmUp({ prefetch: prefetch(client) });
-    await settle();
+    await warmed(manager);
 
     expect(enrollmentFetches).toBe(0);
     expect(manager.getToken).not.toHaveBeenCalled();
@@ -344,25 +296,37 @@ describe("warm-up prefetch", () => {
     const newsUrl = (id: number) => `${BASE_URL}/d2l/api/le/1.91/${id}/news/`;
     const GRADES = [{ GradeObjectName: "Exam" }];
     const NEWS = [{ Id: 1, Title: "Welcome" }];
-    const chained = (client: D2LApiClient) => enrollmentsToPrefetch(client, { activeOnly: true });
+    const readNews = (client: D2LApiClient, id: number) =>
+      client.get(courseNewsPath(client, id), { ttl: DEFAULT_CACHE_TTLS.announcements });
+    const readGrades = (client: D2LApiClient, id: number) =>
+      client.get(client.le(id, "/grades/values/myGradeValues/"), { ttl: DEFAULT_CACHE_TTLS.grades });
+
+    function startPrefetch(client = makeClient()) {
+      client.warmUp({ prefetch: enrollmentsToPrefetch(client, { activeOnly: true }) });
+      return client;
+    }
+
+    function holdCourseReads(answer: (url: string) => unknown) {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      respond = async url => {
+        if (url === ENROLLMENTS_URL) return jsonResponse(courses([11]));
+        await gate;
+        return jsonResponse(answer(url));
+      };
+      return { client: startPrefetch(), release };
+    }
 
     it("fetches each course's grade rows once the course list is in, and answers the tool's read from them", async () => {
-      const fetched: string[] = [];
-      respond = async (url) => {
-        if (url === VERSIONS_URL) return versionsResponse();
-        fetched.push(url);
-        return jsonResponse(url === ENROLLMENTS_URL ? courses([11, 12, 13]) : url.includes("/news/") ? NEWS : GRADES);
-      };
-      const client = makeClient(tokenManager(token()));
-
-      client.warmUp({ prefetch: chained(client) });
+      respond = async url => jsonResponse(url === ENROLLMENTS_URL ? courses([11, 12, 13]) : url.includes("/news/") ? NEWS : GRADES);
+      const client = startPrefetch();
       await settle();
       expect(fetched.sort()).toEqual([
         ENROLLMENTS_URL, gradesUrl(11), gradesUrl(12), gradesUrl(13), newsUrl(11), newsUrl(12), newsUrl(13),
       ].sort());
 
-      const answer = await client.get(client.le(12, "/grades/values/myGradeValues/"), { ttl: DEFAULT_CACHE_TTLS.grades });
-      const news = await client.get(courseNewsPath(client, 12), { ttl: DEFAULT_CACHE_TTLS.announcements });
+      const answer = await readGrades(client, 12);
+      const news = await readNews(client, 12);
 
       expect(answer).toEqual(GRADES);
       expect(news).toEqual(NEWS);
@@ -370,15 +334,8 @@ describe("warm-up prefetch", () => {
     });
 
     it("starts every grade read before any announcement read", async () => {
-      const fetched: string[] = [];
-      respond = async (url) => {
-        if (url === VERSIONS_URL) return versionsResponse();
-        fetched.push(url);
-        return jsonResponse(url === ENROLLMENTS_URL ? courses([11, 12, 13]) : []);
-      };
-      const client = makeClient(tokenManager(token()));
-
-      client.warmUp({ prefetch: chained(client) });
+      respond = async url => jsonResponse(url === ENROLLMENTS_URL ? courses([11, 12, 13]) : []);
+      startPrefetch();
       await settle();
 
       const kinds = fetched.slice(1).map((url) => (url.includes("/grades/") ? "grades" : "news"));
@@ -388,26 +345,23 @@ describe("warm-up prefetch", () => {
     it("starts a read a caller waits on before the warm-up reads nobody has asked for", async () => {
       let release!: () => void;
       const gate = new Promise<void>((resolve) => { release = resolve; });
-      const fetched: string[] = [];
       respond = async (url) => {
-        if (url === VERSIONS_URL) return versionsResponse();
-        fetched.push(url);
         if (url === ENROLLMENTS_URL) return jsonResponse(courses([11, 12, 13]));
         if (url === gradesUrl(11)) await gate;
         return jsonResponse(url.includes("/news/") ? NEWS : GRADES);
       };
       const client = new D2LApiClient({
         baseUrl: BASE_URL,
-        tokenManager: tokenManager(token()) as unknown as TokenManager,
+        tokenManager: tokenManager() as unknown as TokenManager,
         maxConcurrent: 1,
         retry: { maxAttempts: 1 },
       });
 
-      client.warmUp({ prefetch: chained(client) });
-      await client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
+      startPrefetch(client);
+      await readEnrollments(client);
       await settle();
       expect(fetched).toEqual([ENROLLMENTS_URL, gradesUrl(11)]);
-      const news = client.get(courseNewsPath(client, 13), { ttl: DEFAULT_CACHE_TTLS.announcements });
+      const news = readNews(client, 13);
       await settle();
       release();
 
@@ -418,21 +372,9 @@ describe("warm-up prefetch", () => {
     });
 
     it("answers an announcement read that arrives while its warm-up read is on its way from that read", async () => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => { release = resolve; });
-      const fetched: string[] = [];
-      respond = async (url) => {
-        if (url === VERSIONS_URL) return versionsResponse();
-        fetched.push(url);
-        if (url === ENROLLMENTS_URL) return jsonResponse(courses([11]));
-        await gate;
-        return jsonResponse(url.includes("/news/") ? NEWS : GRADES);
-      };
-      const client = makeClient(tokenManager(token()));
-
-      client.warmUp({ prefetch: chained(client) });
-      await client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
-      const news = client.get(courseNewsPath(client, 11), { ttl: DEFAULT_CACHE_TTLS.announcements });
+      const { client, release } = holdCourseReads(url => url.includes("/news/") ? NEWS : GRADES);
+      await readEnrollments(client);
+      const news = readNews(client, 11);
       await settle();
       release();
 
@@ -441,7 +383,7 @@ describe("warm-up prefetch", () => {
     });
 
     it("sends the saved token, and never signs in, when a grade read is refused", async () => {
-      const manager = tokenManager(token());
+      const manager = tokenManager();
       const signIn = vi.fn(async () => true);
       const seen: string[] = [];
       let newsRefused = 0;
@@ -449,12 +391,10 @@ describe("warm-up prefetch", () => {
         if (url.includes("/grades/")) seen.push(JSON.stringify(init?.headers ?? {}));
         if (url.includes("/news/")) newsRefused++;
         if (url.includes("/grades/") || url.includes("/news/")) return statusResponse(401);
-        return respond(url);
+        return route(url);
       }) as unknown as typeof global.fetch;
-      respond = async (url) => (url === VERSIONS_URL ? versionsResponse() : jsonResponse(courses([11, 12])));
-      const client = makeClient(manager, signIn);
-
-      client.warmUp({ prefetch: chained(client) });
+      respond = async () => jsonResponse(courses([11, 12]));
+      const client = startPrefetch(makeClient(manager, signIn));
       await settle();
 
       expect(seen).toHaveLength(2);
@@ -467,15 +407,11 @@ describe("warm-up prefetch", () => {
 
     it("makes none of them when the course list read fails or no session is saved", async () => {
       for (const scenario of ["no session", "course list fails"]) {
-        const fetched: string[] = [];
-        respond = async (url) => {
-          if (url === VERSIONS_URL) return versionsResponse();
-          fetched.push(url);
-          return statusResponse(500);
-        };
+        fetched.length = 0;
+        respond = async () => statusResponse(500);
         const client = makeClient(tokenManager(scenario === "no session" ? null : token()));
 
-        client.warmUp({ prefetch: chained(client) });
+        startPrefetch(client);
         await settle();
 
         expect(fetched.filter((url) => url.includes("/grades/")), scenario).toEqual([]);
@@ -486,7 +422,6 @@ describe("warm-up prefetch", () => {
       let inFlight = 0;
       let peak = 0;
       respond = async (url) => {
-        if (url === VERSIONS_URL) return versionsResponse();
         if (url === ENROLLMENTS_URL) return jsonResponse(courses(Array.from({ length: 40 }, (_, i) => 100 + i)));
         inFlight++;
         peak = Math.max(peak, inFlight);
@@ -494,9 +429,7 @@ describe("warm-up prefetch", () => {
         inFlight--;
         return jsonResponse(GRADES);
       };
-      const client = makeClient(tokenManager(token()));
-
-      client.warmUp({ prefetch: chained(client) });
+      const client = startPrefetch();
       for (let i = 0; i < 60; i++) await new Promise((resolve) => setTimeout(resolve, 5));
 
       expect(peak).toBe(12);
@@ -504,21 +437,9 @@ describe("warm-up prefetch", () => {
     });
 
     it("a grade read that arrives while its warm-up read is on its way joins it", async () => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => { release = resolve; });
-      const fetched: string[] = [];
-      respond = async (url) => {
-        if (url === VERSIONS_URL) return versionsResponse();
-        fetched.push(url);
-        if (url === ENROLLMENTS_URL) return jsonResponse(courses([11]));
-        await gate;
-        return jsonResponse(GRADES);
-      };
-      const client = makeClient(tokenManager(token()));
-
-      client.warmUp({ prefetch: chained(client) });
-      const enrollments = await client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
-      const grades = client.get(client.le(11, "/grades/values/myGradeValues/"), { ttl: DEFAULT_CACHE_TTLS.grades });
+      const { client, release } = holdCourseReads(() => GRADES);
+      const enrollments = await readEnrollments(client);
+      const grades = readGrades(client, 11);
       await settle();
       release();
 
@@ -528,17 +449,7 @@ describe("warm-up prefetch", () => {
     });
 
     it("does not cache grade rows that arrive after the cache was cleared (sign-out)", async () => {
-      let release!: () => void;
-      const gate = new Promise<void>((resolve) => { release = resolve; });
-      respond = async (url) => {
-        if (url === VERSIONS_URL) return versionsResponse();
-        if (url === ENROLLMENTS_URL) return jsonResponse(courses([11]));
-        await gate;
-        return jsonResponse(GRADES);
-      };
-      const client = makeClient(tokenManager(token()));
-
-      client.warmUp({ prefetch: chained(client) });
+      const { client, release } = holdCourseReads(() => GRADES);
       await settle();
       client.clearCache();
       release();
