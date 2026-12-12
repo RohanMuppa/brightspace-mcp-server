@@ -6,10 +6,16 @@ export interface FeedbackText {
   Html?: string | null;
 }
 
-export function feedbackText(value?: FeedbackText | null): string | null {
+export function feedbackText(value?: FeedbackText | null, renderedHtml?: Map<string, string>): string | null {
   if (!value) return null;
-  const markdown = value.Html ? convertHtmlToMarkdown(value.Html).markdown : null;
-  if (markdown?.trim()) return markdown;
+  if (value.Html) {
+    let markdown = renderedHtml?.get(value.Html);
+    if (markdown === undefined) {
+      markdown = convertHtmlToMarkdown(value.Html).markdown;
+      renderedHtml?.set(value.Html, markdown);
+    }
+    if (markdown.trim()) return markdown;
+  }
   return value.Text?.trim() ? value.Text : null;
 }
 

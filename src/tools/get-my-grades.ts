@@ -98,8 +98,9 @@ function courseGrades(
       if (GradeItemId != null) quizByGradeItem.set(String(GradeItemId), QuizId);
     }
   }
+  const renderedHtml = new Map<string, string>();
   const grades = gradeValues.map((gv) => {
-    const comments = feedbackText(gv.Comments);
+    const comments = feedbackText(gv.Comments, renderedHtml);
     const quizId = quizByGradeItem.get(String(gv.GradeObjectIdentifier));
     return {
       name: gv.GradeObjectName,

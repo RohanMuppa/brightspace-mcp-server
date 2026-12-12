@@ -48,6 +48,8 @@ interface ContentProgress {
   DateCompleted: string | null;
 }
 
+type ProgressMap = Map<number, ContentProgress> | null;
+
 // Topic type mapping
 const TOPIC_TYPE_MAP: Record<number, string> = {
   1: 'file',
@@ -167,7 +169,7 @@ function availabilityFields(availability: ContentAvailability): Record<string, u
 async function readProgress(
   apiClient: D2LApiClient,
   courseId: number
-): Promise<Map<number, ContentProgress> | null> {
+): Promise<ProgressMap> {
   const progressMap = new Map<number, ContentProgress>();
   try {
     const progressArray = await apiClient.get<ContentProgress[]>(
@@ -194,7 +196,7 @@ export async function buildContentTree(
   apiClient: D2LApiClient,
   courseId: number,
   modules: ContentObject[],
-  progressMap: Map<number, ContentProgress> | null,
+  progress: ProgressMap | Promise<ProgressMap>,
   typeFilter: string,
   maxDepth?: number,
   currentDepth: number = 0,
@@ -214,9 +216,9 @@ export async function buildContentTree(
       let processedChildren: any[] = [];
       let childrenUnavailable: ChildrenUnavailable | undefined;
 
-      const truncated = currentDepth >= depthLimit &&
-        (!Array.isArray(item.Structure) || item.Structure.length > 0);
-      if (currentDepth < depthLimit) {
+      // An empty embedded Structure can still have topics on the module route (#542).
+      const truncated = currentDepth >= depthLimit;
+      if (!truncated) {
         // The parent listing already embeds this module's immediate children
         // in Structure. The dedicated endpoint is still asked first because it
         // is the authoritative copy, but a module whose structure call fails —
@@ -240,7 +242,7 @@ export async function buildContentTree(
 
         if (children) {
           processedChildren = await buildContentTree(
-            apiClient, courseId, children, progressMap, typeFilter, maxDepth, currentDepth + 1, availability, now
+            apiClient, courseId, children, progress, typeFilter, maxDepth, currentDepth + 1, availability, now
           );
         }
       } else if (currentDepth >= MAX_CONTENT_DEPTH) {
@@ -279,6 +281,7 @@ export async function buildContentTree(
 
       // A null map means progress couldn't be read: completion is unknown,
       // not false, so a failed read can't pass for "nothing completed".
+      const progressMap = await progress;
       const topicProgress = progressMap?.get(item.Id);
 
       const topic: any = {
@@ -466,7 +469,7 @@ export function registerGetCourseContent(
       title: "Get Course Content",
       annotations: { readOnlyHint: true },
       description:
-        "Fetch the content tree for a course showing modules, topics, files, and links. Use this when the user asks about course materials, lecture slides, uploaded files, content structure, or what's in a course module. Use moduleTitle to filter to a specific module at any depth (e.g. 'Labs', 'Staff', 'HW12') instead of fetching the entire tree. Do not use modifiedSince to decide whether a file exists: it filters on when the instructor last edited an item, so early-uploaded files are missed (see its description). Use maxDepth to limit recursion depth for a table-of-contents view. A module or topic that isn't currently available carries isAvailable/availabilityStatus/availabilityMessage (and startDate/endDate when known) explaining why; absence of these fields means it's available now. " + FIND_NEW_FILES_GUIDANCE,
+        "Fetch the content tree for a course showing modules, topics, files, and links. Use this when the user asks about course materials, lecture slides, uploaded files, content structure, or what's in a course module. Use moduleTitle to filter to a specific module at any depth (e.g. 'Labs', 'Staff', 'HW12') instead of fetching the entire tree. Do not use modifiedSince to decide whether a file exists: it filters on when the instructor last edited an item, so early-uploaded files are missed (see its description). Use maxDepth for a shorter outline. A module marked truncated was not expanded. Retry without maxDepth before reporting it empty. A module or topic that isn't currently available carries isAvailable/availabilityStatus/availabilityMessage (and startDate/endDate when known) explaining why; absence of these fields means it's available now. " + FIND_NEW_FILES_GUIDANCE,
       inputSchema: GetCourseContentSchema,
     },
     async (args: any) => {
@@ -476,22 +479,12 @@ export function registerGetCourseContent(
         // Parse and validate input
         const { courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince } = GetCourseContentSchema.parse(args);
 
-        // Progress and the root listing are independent reads, so both go out
-        // at once. Progress is only consulted per topic, once the tree is built.
+        // Only topics need progress. Module requests can start as soon as the root arrives.
         const progressRead = readProgress(apiClient, courseId);
-        progressRead.catch(() => {});
-        const rootModules = await fetchRootContent(apiClient, courseId);
-        const progressMap = await progressRead;
-
-        // Recursively build content tree
-        let contentTree = await buildContentTree(
-          apiClient,
-          courseId,
-          rootModules,
-          progressMap,
-          typeFilter,
-          maxDepth
+        const treeRead = fetchRootContent(apiClient, courseId).then(roots =>
+          buildContentTree(apiClient, courseId, roots, progressRead, typeFilter, maxDepth)
         );
+        let [contentTree, progressMap] = await Promise.all([treeRead, progressRead]);
 
         // moduleTitle matches at any depth, so it needs the tree below the
         // root modules. It reads the tree just built (the same fetches, and
