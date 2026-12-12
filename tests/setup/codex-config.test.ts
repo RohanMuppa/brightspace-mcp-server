@@ -35,144 +35,93 @@ describe("codex config.toml", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  const inspect = () => inspectCodexConfig(file, "darwin");
+  const configure = () => configureCodexConfig(file, "darwin");
+  const read = () => fs.readFileSync(file, "utf-8");
+  function replace(...lines: string[]) {
+    fs.writeFileSync(file, lines.join("\n") + "\n");
+    expect(configure()).toBe(true);
+    return read();
+  }
+
   describe("an entry written in a form setup cannot rewrite", () => {
-    const forms: Record<string, string> = {
-      "dotted keys under [mcp_servers]": [
-        "[mcp_servers]",
-        'brightspace.command = "npx"',
-        'brightspace.args = ["-y", "brightspace-mcp-server@latest"]',
-        'other.command = "foo"',
-        "",
-      ].join("\n"),
-      "dotted keys at the top of the file": [
-        'mcp_servers.brightspace.command = "node"',
-        'mcp_servers.brightspace.args = ["/old.js"]',
-        "",
-      ].join("\n"),
-      "an inline mcp_servers table": [
-        'mcp_servers = { brightspace = { command = "node", args = ["/old.js"] }, other = { command = "foo" } }',
-        "",
-      ].join("\n"),
-      "an inline entry under [mcp_servers]": [
-        "[mcp_servers]",
-        'brightspace = { command = "node", args = ["/old.js"] }',
-        "",
-      ].join("\n"),
-      "a quoted key": ["[mcp_servers]", '"brightspace" = { command = "node" }', ""].join("\n"),
-      "an array of tables": ["[[mcp_servers.brightspace]]", 'command = "node"', ""].join("\n"),
-    };
-
-    for (const [name, original] of Object.entries(forms)) {
-      it(`sees ${name} and leaves the file untouched`, () => {
-        fs.writeFileSync(file, original);
-
-        expect(inspectCodexConfig(file, "darwin")).toEqual({
-          state: "different",
-          current: "(an entry setup could not read)",
-        });
-        expect(() => configureCodexConfig(file, "darwin")).toThrow(/cannot edit safely/);
-        expect(fs.readFileSync(file, "utf-8")).toBe(original);
-      });
+    function expectRefusal(original: string, expected: { state: string; current?: string }) {
+      fs.writeFileSync(file, original);
+      expect(inspect()).toEqual(expected);
+      expect(configure).toThrow(/cannot edit safely/);
+      expect(read()).toBe(original);
     }
 
-    it("refuses an inline mcp_servers table that has no brightspace entry, since a table cannot be added after it", () => {
-      const original = 'mcp_servers = { other = { command = "foo" } }\n';
-      fs.writeFileSync(file, original);
+    it.each([
+      ["dotted keys under [mcp_servers]", '[mcp_servers]\nbrightspace.command = "npx"\nbrightspace.args = ["-y", "brightspace-mcp-server@latest"]\nother.command = "foo"'],
+      ["dotted keys at the top of the file", 'mcp_servers.brightspace.command = "node"\nmcp_servers.brightspace.args = ["/old.js"]'],
+      ["an inline mcp_servers table", 'mcp_servers = { brightspace = { command = "node", args = ["/old.js"] }, other = { command = "foo" } }'],
+      ["an inline entry under [mcp_servers]", '[mcp_servers]\nbrightspace = { command = "node", args = ["/old.js"] }'],
+      ["a quoted key", '[mcp_servers]\n"brightspace" = { command = "node" }'],
+      ["an array of tables", '[[mcp_servers.brightspace]]\ncommand = "node"'],
+    ])("sees %s and leaves the file untouched", (_, original) => {
+      expectRefusal(original + "\n", { state: "different", current: "(an entry setup could not read)" });
+    });
 
-      expect(inspectCodexConfig(file, "darwin")).toEqual({ state: "missing" });
-      expect(() => configureCodexConfig(file, "darwin")).toThrow(/cannot edit safely/);
-      expect(fs.readFileSync(file, "utf-8")).toBe(original);
+    it("refuses an inline mcp_servers table that has no brightspace entry, since a table cannot be added after it", () => {
+      expectRefusal('mcp_servers = { other = { command = "foo" } }\n', { state: "missing" });
     });
 
     it("does not mistake another server's dotted keys for brightspace", () => {
       fs.writeFileSync(file, '[mcp_servers]\nother.command = "foo"\n\n[mcp_servers.x]\nbrightspace.y = 1\n');
 
-      expect(inspectCodexConfig(file, "darwin")).toEqual({ state: "missing" });
-      expect(configureCodexConfig(file, "darwin")).toBe(true);
+      expect(inspect()).toEqual({ state: "missing" });
+      expect(configure()).toBe(true);
       expectValidToml(file);
-      expect(inspectCodexConfig(file, "darwin")).toEqual({ state: "current" });
+      expect(inspect()).toEqual({ state: "current" });
     });
 
     it("writes beside another server declared with dotted keys at the top of the file", () => {
       fs.writeFileSync(file, 'mcp_servers.other.command = "foo"\n');
 
-      expect(configureCodexConfig(file, "darwin")).toBe(true);
+      expect(configure()).toBe(true);
       expectValidToml(file);
-      expect(inspectCodexConfig(file, "darwin")).toEqual({ state: "current" });
+      expect(inspect()).toEqual({ state: "current" });
     });
   });
 
   describe("replacing [mcp_servers.brightspace]", () => {
     it("keeps comments that sit above the next table", () => {
-      fs.writeFileSync(
-        file,
-        [
-          'model = "gpt-5"',
-          "",
-          "[mcp_servers.brightspace]",
-          'command = "node"',
-          'args = ["/old/index.js"]',
-          "",
-          "[mcp_servers.brightspace.env]",
-          'D2L_BASE_URL = "https://x.edu"',
-          "",
-          "# --- my other server, keep this comment ---",
-          "[mcp_servers.other]",
-          'command = "foo"',
-          "",
-        ].join("\n"),
+      const updated = replace(
+        'model = "gpt-5"', "",
+        "[mcp_servers.brightspace]", 'command = "node"', 'args = ["/old/index.js"]', "",
+        "[mcp_servers.brightspace.env]", 'D2L_BASE_URL = "https://x.edu"', "",
+        "# --- my other server, keep this comment ---", "[mcp_servers.other]", 'command = "foo"',
       );
-
-      expect(configureCodexConfig(file, "darwin")).toBe(true);
-
-      const updated = fs.readFileSync(file, "utf-8");
       expect(updated).toContain('model = "gpt-5"');
       expect(updated).toContain("# --- my other server, keep this comment ---\n[mcp_servers.other]\ncommand = \"foo\"");
       expect(updated).not.toContain("/old/index.js");
       expect(updated).not.toContain("D2L_BASE_URL");
       expect(count(updated, "[mcp_servers.brightspace]")).toBe(1);
       expectValidToml(file);
-      expect(inspectCodexConfig(file, "darwin")).toEqual({ state: "current" });
+      expect(inspect()).toEqual({ state: "current" });
     });
 
     it("drops a comment that belongs to a removed subtable", () => {
-      fs.writeFileSync(
-        file,
-        [
-          "[mcp_servers.brightspace]",
-          'command = "node"',
-          "",
-          "# secrets for brightspace",
-          "[mcp_servers.brightspace.env]",
-          'TOKEN = "x"',
-          "",
-        ].join("\n"),
+      const updated = replace(
+        "[mcp_servers.brightspace]", 'command = "node"', "",
+        "# secrets for brightspace", "[mcp_servers.brightspace.env]", 'TOKEN = "x"',
       );
-
-      expect(configureCodexConfig(file, "darwin")).toBe(true);
-      const updated = fs.readFileSync(file, "utf-8");
       expect(updated).not.toContain("secrets for brightspace");
       expect(updated).not.toContain("TOKEN");
     });
 
     it("keeps a subtable when there is no entry table to replace", () => {
-      fs.writeFileSync(file, '[mcp_servers.brightspace.env]\nD2L_BASE_URL = "https://x.edu"\n');
-
-      expect(configureCodexConfig(file, "darwin")).toBe(true);
-      const updated = fs.readFileSync(file, "utf-8");
+      const updated = replace("[mcp_servers.brightspace.env]", 'D2L_BASE_URL = "https://x.edu"');
       expect(updated).toContain('D2L_BASE_URL = "https://x.edu"');
       expect(count(updated, "[mcp_servers.brightspace]")).toBe(1);
       expectValidToml(file);
     });
 
     it("is not fooled by an array of arrays whose rows look like table headers", () => {
-      fs.writeFileSync(
-        file,
-        ["[tool]", "matrix = [", '  ["a"],', '  ["b"]', "]", "", "[mcp_servers.brightspace]", 'command = "x"', ""].join("\n"),
+      const updated = replace(
+        "[tool]", "matrix = [", '  ["a"],', '  ["b"]', "]", "", "[mcp_servers.brightspace]", 'command = "x"',
       );
-
-      expect(configureCodexConfig(file, "darwin")).toBe(true);
-      const updated = fs.readFileSync(file, "utf-8");
       expect(updated).toContain('  ["b"]\n]');
       expect(updated).not.toContain('command = "x"');
       expectValidToml(file);
@@ -181,12 +130,12 @@ describe("codex config.toml", () => {
     it("keeps Windows line endings and a byte order mark", () => {
       fs.writeFileSync(file, "﻿# c\r\n[mcp_servers.brightspace]\r\ncommand = \"node\"\r\n");
 
-      expect(inspectCodexConfig(file, "darwin")).toMatchObject({ state: "different" });
-      expect(configureCodexConfig(file, "darwin")).toBe(true);
-      const updated = fs.readFileSync(file, "utf-8");
+      expect(inspect()).toMatchObject({ state: "different" });
+      expect(configure()).toBe(true);
+      const updated = read();
       expect(updated.startsWith("﻿# c\r\n")).toBe(true);
       expect(updated.replace(/\r\n/g, "")).not.toContain("\n");
-      expect(inspectCodexConfig(file, "darwin")).toEqual({ state: "current" });
+      expect(inspect()).toEqual({ state: "current" });
     });
   });
 
@@ -199,20 +148,20 @@ describe("codex config.toml", () => {
       fs.writeFileSync(real, "[x]\na = 1\n", { mode: 0o640 });
       fs.symlinkSync(real, file);
 
-      expect(configureCodexConfig(file, "darwin")).toBe(true);
+      expect(configure()).toBe(true);
 
       expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
       expect(fs.readFileSync(real, "utf-8")).toContain("[mcp_servers.brightspace]");
       expect(fs.readFileSync(real, "utf-8")).toContain("[x]\na = 1");
       expect(fs.statSync(real).mode & 0o777).toBe(0o640);
-      expect(inspectCodexConfig(file, "darwin")).toEqual({ state: "current" });
+      expect(inspect()).toEqual({ state: "current" });
       expect(fs.readdirSync(path.dirname(real))).toEqual(["codex.toml"]);
     });
 
     it.skipIf(!canLink)("refuses a link that points nowhere instead of replacing it", () => {
       fs.symlinkSync(path.join(dir, "missing.toml"), file);
 
-      expect(() => configureCodexConfig(file, "darwin")).toThrow(/link to a file that does not exist/);
+      expect(configure).toThrow(/link to a file that does not exist/);
       expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
     });
   });

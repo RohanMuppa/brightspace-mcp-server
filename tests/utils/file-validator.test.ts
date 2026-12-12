@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs/promises";
+import { cfbBuffer, pdfBuffer } from "./download-fixtures.js";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -21,56 +22,35 @@ import { DownloadError } from "../../src/utils/download-errors.js";
  * occurred."
  */
 
-/** The first eight bytes of any CFB file, which is how a real .doc begins. */
-function cfbBuffer(): Buffer {
-  const buf = Buffer.alloc(2048);
-  Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(buf, 0);
-  return buf;
-}
-
-function pdfBuffer(): Buffer {
-  return Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(512)]);
-}
-
 describe("validateFileType: legacy Office containers", () => {
+  const office = (name: string, original?: string) => validateFileType(cfbBuffer(), undefined, name, original);
+
   it("accepts a .doc and reports it as msword", async () => {
-    await expect(
-      validateFileType(cfbBuffer(), undefined, "Essay.doc")
-    ).resolves.toMatchObject({ mime: "application/msword", ext: "doc" });
+    await expect(office("Essay.doc")).resolves.toMatchObject({ mime: "application/msword", ext: "doc" });
   });
 
   it("accepts .xls and .ppt the same way", async () => {
-    await expect(
-      validateFileType(cfbBuffer(), undefined, "Grades.xls")
-    ).resolves.toMatchObject({ mime: "application/vnd.ms-excel" });
-    await expect(
-      validateFileType(cfbBuffer(), undefined, "Deck.ppt")
-    ).resolves.toMatchObject({ mime: "application/vnd.ms-powerpoint" });
+    await expect(office("Grades.xls")).resolves.toMatchObject({ mime: "application/vnd.ms-excel" });
+    await expect(office("Deck.ppt")).resolves.toMatchObject({ mime: "application/vnd.ms-powerpoint" });
   });
 
   it("is case insensitive about the extension", async () => {
-    await expect(
-      validateFileType(cfbBuffer(), undefined, "ESSAY.DOC")
-    ).resolves.toMatchObject({ mime: "application/msword" });
+    await expect(office("ESSAY.DOC")).resolves.toMatchObject({ mime: "application/msword" });
   });
 
   it("still refuses an installer wearing the same container", async () => {
     // .msi is also CFB. Allowing application/x-cfb outright would have let
     // this through, which is the whole reason the allowlist exists.
-    await expect(
-      validateFileType(cfbBuffer(), undefined, "setup.msi")
-    ).rejects.toBeInstanceOf(DownloadError);
+    await expect(office("setup.msi")).rejects.toBeInstanceOf(DownloadError);
   });
 
   it("refuses a CFB with no extension to reconcile against", async () => {
-    await expect(
-      validateFileType(cfbBuffer(), undefined, "mystery")
-    ).rejects.toBeInstanceOf(DownloadError);
+    await expect(office("mystery")).rejects.toBeInstanceOf(DownloadError);
     await expect(validateFileType(cfbBuffer())).rejects.toBeInstanceOf(DownloadError);
   });
 
   it("throws a typed error carrying the detected type", async () => {
-    const error = await validateFileType(cfbBuffer(), undefined, "setup.msi").catch((e) => e);
+    const error = await office("setup.msi").catch((e) => e);
     expect(error).toBeInstanceOf(DownloadError);
     expect(error.kind).toBe("unsupportedType");
     expect(error.detail).toBe("application/x-cfb");
@@ -79,18 +59,12 @@ describe("validateFileType: legacy Office containers", () => {
   it("reconciles against the original name when the caller's name is not a legacy Office one (#280)", async () => {
     // A caller asking for "Grades.xlsx" does not make a legacy .xls OOXML;
     // Brightspace's own name still says what the file is.
-    await expect(
-      validateFileType(cfbBuffer(), undefined, "Grades.xlsx", "grades_2009.xls")
-    ).resolves.toMatchObject({ mime: "application/vnd.ms-excel", ext: "xls" });
+    await expect(office("Grades.xlsx", "grades_2009.xls")).resolves.toMatchObject({ mime: "application/vnd.ms-excel", ext: "xls" });
   });
 
   it("still refuses an installer whatever the caller names it (#280)", async () => {
-    await expect(
-      validateFileType(cfbBuffer(), undefined, "Grades.xls", "setup.msi")
-    ).resolves.toMatchObject({ mime: "application/vnd.ms-excel" });
-    await expect(
-      validateFileType(cfbBuffer(), undefined, "Grades.xlsx", "setup.msi")
-    ).rejects.toBeInstanceOf(DownloadError);
+    await expect(office("Grades.xls", "setup.msi")).resolves.toMatchObject({ mime: "application/vnd.ms-excel" });
+    await expect(office("Grades.xlsx", "setup.msi")).rejects.toBeInstanceOf(DownloadError);
   });
 
   it("leaves ordinary detection alone", async () => {
@@ -114,25 +88,14 @@ describe("validateFileType: legacy Office containers", () => {
  * legacy Office containers, one format over.
  */
 describe("validateFileType: SVG", () => {
-  const PROLOG_SVG = Buffer.from(
-    '<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>'
-  );
-  const BARE_SVG = Buffer.from(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>'
-  );
-
-  it("accepts an .svg that carries an XML prolog", async () => {
-    await expect(
-      validateFileType(PROLOG_SVG, undefined, "diagram.svg")
-    ).resolves.toMatchObject({ mime: "image/svg+xml", ext: "svg" });
-  });
-
-  it("accepts an .svg with no prolog and names it correctly", async () => {
-    // This one already downloaded, but as text/plain with a .txt extension,
-    // so the caller was told the wrong type for the bytes it just wrote.
-    await expect(
-      validateFileType(BARE_SVG, undefined, "diagram.svg")
-    ).resolves.toMatchObject({ mime: "image/svg+xml", ext: "svg" });
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
+  it.each([
+    ["accepts an .svg that carries an XML prolog", '<?xml version="1.0" encoding="UTF-8"?>\n' + svg],
+    // Without a prolog the download used to succeed as text/plain with a .txt extension.
+    ["accepts an .svg with no prolog and names it correctly", svg],
+  ])("%s", async (_, text) => {
+    await expect(validateFileType(Buffer.from(text), undefined, "diagram.svg"))
+      .resolves.toMatchObject({ mime: "image/svg+xml", ext: "svg" });
   });
 
   it("still refuses other XML, which the allowlist never admitted", async () => {
@@ -147,7 +110,7 @@ describe("validateFileType: SVG", () => {
 
   it("honours a narrower allowlist that excludes svg", async () => {
     await expect(
-      validateFileType(BARE_SVG, ["application/pdf"], "diagram.svg")
+      validateFileType(Buffer.from(svg), ["application/pdf"], "diagram.svg")
     ).rejects.toBeInstanceOf(DownloadError);
   });
 });
@@ -177,36 +140,22 @@ describe("validateFileType: empty body", () => {
  * mis-detected the way CFB and SVG were.
  */
 describe("validateFileType: additional archive formats", () => {
-  it("accepts a 7z archive", async () => {
-    const buf = Buffer.alloc(64);
-    Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]).copy(buf, 0);
-    await expect(validateFileType(buf, undefined, "project.7z")).resolves.toMatchObject({
-      mime: "application/x-7z-compressed",
-    });
-  });
+  function signature(bytes: number[] | string, size = 64, offset = 0) {
+    const buf = Buffer.alloc(size);
+    Buffer.from(bytes).copy(buf, offset);
+    return buf;
+  }
 
-  it("accepts a gzip archive", async () => {
-    const zlib = await import("node:zlib");
-    const buf = zlib.gzipSync(Buffer.from("starter code payload for gzip detection test"));
-    await expect(validateFileType(buf, undefined, "starter.tar.gz")).resolves.toMatchObject({
-      mime: "application/gzip",
-    });
-  });
-
-  it("accepts a tar archive", async () => {
-    const buf = Buffer.alloc(512);
-    Buffer.from("ustar\0").copy(buf, 257);
-    await expect(validateFileType(buf, undefined, "starter.tar")).resolves.toMatchObject({
-      mime: "application/x-tar",
-    });
-  });
-
-  it("accepts a bzip2 archive", async () => {
-    const buf = Buffer.alloc(64);
-    Buffer.from([0x42, 0x5a, 0x68, 0x39]).copy(buf, 0);
-    await expect(validateFileType(buf, undefined, "starter.tar.bz2")).resolves.toMatchObject({
-      mime: "application/x-bzip2",
-    });
+  it.each([
+    ["7z", "project.7z", "application/x-7z-compressed", () => signature([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c])],
+    ["gzip", "starter.tar.gz", "application/gzip", async () => {
+      const zlib = await import("node:zlib");
+      return zlib.gzipSync(Buffer.from("starter code payload for gzip detection test"));
+    }],
+    ["tar", "starter.tar", "application/x-tar", () => signature("ustar\0", 512, 257)],
+    ["bzip2", "starter.tar.bz2", "application/x-bzip2", () => signature([0x42, 0x5a, 0x68, 0x39])],
+  ])("accepts a %s archive", async (_, filename, mime, makeArchive) => {
+    await expect(validateFileType(await makeArchive(), undefined, filename)).resolves.toMatchObject({ mime });
   });
 
   it("lists application/x-gzip in the allowlist for compatibility", async () => {
@@ -220,8 +169,7 @@ describe("validateFileType: additional archive formats", () => {
   it("still refuses an unrelated binary type even with archives allowed", async () => {
     // Regression guard: adding archive mimes must not widen the allowlist to
     // arbitrary binaries. An ELF executable's magic bytes must still be denied.
-    const elf = Buffer.alloc(64);
-    Buffer.from([0x7f, 0x45, 0x4c, 0x46]).copy(elf, 0);
+    const elf = signature([0x7f, 0x45, 0x4c, 0x46]);
     const error = await validateFileType(elf, undefined, "evil.bin").catch((e) => e);
     expect(error).toBeInstanceOf(DownloadError);
   });
@@ -271,17 +219,13 @@ describe("validateDownloadPath", () => {
   });
 
   it("refuses a traversal attempt with a typed error", () => {
-    const error = (() => {
-      try {
-        validateDownloadPath("/tmp", "../../etc/passwd");
-        return null;
-      } catch (e) {
-        return e;
-      }
-    })();
-    // sanitize-filename strips the separators, so this lands on either guard;
-    // what matters is that it is typed and never escapes as a plain Error.
-    if (error !== null) expect(error).toBeInstanceOf(DownloadError);
+    // sanitize-filename can strip the separators. If a guard rejects the
+    // path it must throw a typed error.
+    try {
+      validateDownloadPath("/tmp", "../../etc/passwd");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DownloadError);
+    }
   });
 });
 
@@ -314,18 +258,12 @@ describe("validateFileTypeOfFile: text fallback", () => {
     await expect(validateFileTypeOfFile(file)).resolves.toEqual({ mime: "text/plain", ext: "txt" });
   });
 
-  it("rejects invalid UTF-8 beyond the first chunk", async () => {
-    const file = await write("notes.txt", filler(), Buffer.from([0xc3, 0x28]), filler());
-    await expect(validateFileTypeOfFile(file)).rejects.toMatchObject({ kind: "undetectableType" });
-  });
-
-  it("rejects a truncated multi-byte character at end of file", async () => {
-    const file = await write("notes.txt", filler(), Buffer.from([0xe6, 0x97]));
-    await expect(validateFileTypeOfFile(file)).rejects.toMatchObject({ kind: "undetectableType" });
-  });
-
-  it("rejects a NUL byte beyond the first chunk", async () => {
-    const file = await write("notes.txt", filler(), Buffer.from([0]), filler());
+  it.each([
+    ["rejects invalid UTF-8 beyond the first chunk", () => [filler(), Buffer.from([0xc3, 0x28]), filler()]],
+    ["rejects a truncated multi-byte character at end of file", () => [filler(), Buffer.from([0xe6, 0x97])]],
+    ["rejects a NUL byte beyond the first chunk", () => [filler(), Buffer.from([0]), filler()]],
+  ])("%s", async (_, parts) => {
+    const file = await write("notes.txt", ...parts());
     await expect(validateFileTypeOfFile(file)).rejects.toMatchObject({ kind: "undetectableType" });
   });
 

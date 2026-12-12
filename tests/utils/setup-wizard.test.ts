@@ -82,29 +82,22 @@ describe("school presets", () => {
   });
 
   it("routes each preset's saved URL to the sign-in flow written for it", () => {
-    const flowFor = (baseUrl: string) => createSSOFlow({ baseUrl } as AppConfig);
-
-    expect(flowFor(SCHOOL_PRESETS.tudelft.baseUrl)).toBeInstanceOf(TUDelftSSOFlow);
-    expect(flowFor(SCHOOL_PRESETS.leiden.baseUrl)).toBeInstanceOf(LeidenSSOFlow);
-    expect(flowFor(SCHOOL_PRESETS.western.baseUrl)).toBeInstanceOf(WesternSSOFlow);
-    expect(flowFor(SCHOOL_PRESETS.cuny.baseUrl)).toBeInstanceOf(CunySSOFlow);
-    expect(flowFor(SCHOOL_PRESETS.mcgill.baseUrl)).toBeInstanceOf(McgillSSOFlow);
-    expect(flowFor(SCHOOL_PRESETS.javeriana.baseUrl)).toBeInstanceOf(JaverianaSSOFlow);
-    expect(flowFor(SCHOOL_PRESETS.suny.baseUrl)).toBeInstanceOf(SunySSOFlow);
-    expect(flowFor(SCHOOL_PRESETS.purdue.baseUrl)).toBeInstanceOf(PurdueSSOFlow);
-    // Ngee Ann Polytechnic is plain Microsoft Entra with no extra steps, so it
-    // gets no handler of its own and falls through to the default flow.
-    expect(flowFor(SCHOOL_PRESETS.ngeeann.baseUrl)).toBeInstanceOf(PurdueSSOFlow);
+    const flows = {
+      tudelft: TUDelftSSOFlow, leiden: LeidenSSOFlow, western: WesternSSOFlow, cuny: CunySSOFlow,
+      mcgill: McgillSSOFlow, javeriana: JaverianaSSOFlow, suny: SunySSOFlow, purdue: PurdueSSOFlow,
+      // Ngee Ann Polytechnic uses plain Microsoft Entra and falls through to the default flow.
+      ngeeann: PurdueSSOFlow,
+    };
+    for (const [school, Flow] of Object.entries(flows)) {
+      expect(createSSOFlow({ baseUrl: SCHOOL_PRESETS[school].baseUrl } as AppConfig)).toBeInstanceOf(Flow);
+    }
   });
 
   it("asks for a campus only where several campuses share one site", () => {
     expect(SCHOOL_PRESETS.suny.campusPrompt).toBeTruthy();
-    expect(SCHOOL_PRESETS.western.campusPrompt).toBeUndefined();
-    expect(SCHOOL_PRESETS.cuny.campusPrompt).toBeUndefined();
-    expect(SCHOOL_PRESETS.mcgill.campusPrompt).toBeUndefined();
-    expect(SCHOOL_PRESETS.javeriana.campusPrompt).toBeUndefined();
-    expect(SCHOOL_PRESETS.purdue.campusPrompt).toBeUndefined();
-    expect(SCHOOL_PRESETS.ngeeann.campusPrompt).toBeUndefined();
+    for (const school of ["western", "cuny", "mcgill", "javeriana", "purdue", "ngeeann"]) {
+      expect(SCHOOL_PRESETS[school].campusPrompt).toBeUndefined();
+    }
   });
 });
 
@@ -236,26 +229,24 @@ describe("client configuration", () => {
     expect(JSON.parse(fs.readFileSync(nested, "utf-8")).mcpServers.brightspace).toEqual(brightspaceEntry);
   });
 
+  function writeRegistration(input: string) {
+    fs.writeFileSync(configPath, input);
+    configureMcpClient(configPath);
+    expect(readConfig().mcpServers.brightspace).toEqual(brightspaceEntry);
+  }
+
   it("reports a registration only when one was really written", () => {
     // JSON.stringify drops keys added to an array, so merging into a config
     // that is not an object used to write back "[]" and still say it worked.
-    fs.writeFileSync(configPath, "[]");
-    configureMcpClient(configPath);
-    expect(readConfig().mcpServers.brightspace).toEqual(brightspaceEntry);
-
+    writeRegistration("[]");
     fs.writeFileSync(configPath, "null");
     expect(() => configureMcpClient(configPath)).not.toThrow();
     expect(readConfig().mcpServers.brightspace).toEqual(brightspaceEntry);
-
-    fs.writeFileSync(configPath, JSON.stringify({ mcpServers: [] }));
-    configureMcpClient(configPath);
-    expect(readConfig().mcpServers.brightspace).toEqual(brightspaceEntry);
+    writeRegistration(JSON.stringify({ mcpServers: [] }));
   });
 
   it("replaces an unparseable config rather than failing", () => {
-    fs.writeFileSync(configPath, "{ not json");
-    configureMcpClient(configPath);
-    expect(readConfig().mcpServers.brightspace).toEqual(brightspaceEntry);
+    writeRegistration("{ not json");
   });
 
   it("leaves the existing config untouched when the write fails", () => {
@@ -319,61 +310,49 @@ describe("registering one app in the wizard", () => {
   type Target = import("../../src/setup/clients.js").McpClientTarget;
   type Registration = import("../../src/utils/mcp-client-cli.js").Registration;
 
-  function target(initial: Registration) {
+  async function register(initial: Registration, answer: string) {
     const writes: boolean[] = [];
+    const questions: string[] = [];
+    const lines: string[] = [];
     const app: Target = {
-      id: "codex",
-      name: "Codex",
-      detected: true,
-      question: "",
+      id: "codex", name: "Codex", detected: true, question: "",
       inspect: () => initial,
       write: (replace) => {
         writes.push(replace);
         return true;
       },
     };
-    return { app, writes };
-  }
-
-  function answering(answer: string) {
-    const questions: string[] = [];
-    const lines: string[] = [];
     const ask = async (question: string) => {
       questions.push(question);
       return answer;
     };
-    return { ask, questions, lines, log: (line: string) => lines.push(line) };
+    const registered = await registerWithClient(app, ask, (line) => lines.push(line));
+    return { registered, writes, lines, questions };
   }
 
   const url = "http://127.0.0.1:18765/mcp";
 
   it("keeps a shared-server URL entry as set up unless the person asks to switch back", async () => {
     for (const answer of ["", "no"]) {
-      const { app, writes } = target({ state: "shared_http", url });
-      const io = answering(answer);
-
-      expect(await registerWithClient(app, io.ask, io.log)).toBe(true);
-      expect(writes).toEqual([]);
+      const io = await register({ state: "shared_http", url }, answer);
+      expect(io.registered).toBe(true);
+      expect(io.writes).toEqual([]);
       expect(io.lines.join("\n")).toContain(url);
       expect(io.questions.join("\n")).not.toMatch(/^\s*Replace/m);
     }
   });
 
   it("switches a shared-server URL entry back to its own copy only on a yes", async () => {
-    const { app, writes } = target({ state: "shared_http", url });
-    const io = answering("yes");
-
-    expect(await registerWithClient(app, io.ask, io.log)).toBe(true);
-    expect(writes).toEqual([true]);
+    const io = await register({ state: "shared_http", url }, "yes");
+    expect(io.registered).toBe(true);
+    expect(io.writes).toEqual([true]);
   });
 
   it("still asks before replacing an entry that runs something else", async () => {
-    const { app, writes } = target({ state: "different", current: "node /old.js" });
-    const io = answering("no");
-
-    expect(await registerWithClient(app, io.ask, io.log)).toBe(false);
+    const io = await register({ state: "different", current: "node /old.js" }, "no");
+    expect(io.registered).toBe(false);
     expect(io.questions[0]).toMatch(/Replace it with/);
-    expect(writes).toEqual([]);
+    expect(io.writes).toEqual([]);
   });
 });
 

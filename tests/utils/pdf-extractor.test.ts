@@ -20,26 +20,13 @@ describe("extractPdfText", () => {
     spy.mockRestore();
   });
 
-  it("returns null for an empty buffer", async () => {
-    await expect(extractPdfText(Buffer.alloc(0))).resolves.toBeNull();
-  });
-
-  it("returns null for bytes that are not a PDF at all", async () => {
-    await expect(extractPdfText(Buffer.from("this is plainly not a pdf"))).resolves.toBeNull();
-  });
-
-  it("returns null for a PDF header with a broken body", async () => {
-    await expect(
-      extractPdfText(Buffer.from("%PDF-1.4\nnot actually a pdf body"))
-    ).resolves.toBeNull();
-  });
-
-  it("returns null for a truncated PDF", async () => {
-    await expect(
-      extractPdfText(
-        Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\ntrailer\n")
-      )
-    ).resolves.toBeNull();
+  it.each([
+    ["an empty buffer", () => Buffer.alloc(0)],
+    ["bytes that are not a PDF at all", () => Buffer.from("this is plainly not a pdf")],
+    ["a PDF header with a broken body", () => Buffer.from("%PDF-1.4\nnot actually a pdf body")],
+    ["a truncated PDF", () => Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\ntrailer\n")],
+  ])("returns null for %s", async (_, bytes) => {
+    await expect(extractPdfText(bytes())).resolves.toBeNull();
   });
 
   it("yields no text for a PDF claiming a page count it does not have", async () => {

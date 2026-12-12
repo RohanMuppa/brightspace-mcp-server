@@ -49,23 +49,18 @@ describe("shared download helpers refuse protected destinations", () => {
 });
 
 describe("tools that write to disk refuse a protected downloadPath before any request", () => {
-  it.each(places)("download_dropbox_submission_file refuses %s", async (_n, dir) => {
-    const client = { le: (_i: number, p: string) => p, get: vi.fn(), getRaw: vi.fn() };
-    let handler: any;
-    registerDownloadDropboxSubmissionFile({ registerTool: (_a: string, _b: unknown, f: unknown) => { handler = f; } } as never, client as never);
-    const response = await handler({ courseId: 1, folderId: 2, submissionId: 3, fileId: 4, downloadPath: dir() });
-    expect(response.isError).toBe(true);
-    expect(response.content[0].text).toMatch(/Cannot save into/);
-    expect(client.get).not.toHaveBeenCalled();
-  });
-
-  it.each(places)("get_syllabus refuses %s", async (_n, dir) => {
-    const client = { le: (_i: number, p: string) => p, get: vi.fn(), getRaw: vi.fn() };
-    let handler: any;
-    registerGetSyllabus({ registerTool: (_a: string, _b: unknown, f: unknown) => { handler = f; } } as never, client as never);
-    const response = await handler({ courseId: 1, downloadPath: dir() });
-    expect(response.isError).toBe(true);
-    expect(response.content[0].text).toMatch(/Cannot save into/);
-    expect(client.get).not.toHaveBeenCalled();
-  });
+  for (const [name, register, args] of [
+    ["download_dropbox_submission_file", registerDownloadDropboxSubmissionFile, { courseId: 1, folderId: 2, submissionId: 3, fileId: 4 }],
+    ["get_syllabus", registerGetSyllabus, { courseId: 1 }],
+  ] as const) {
+    it.each(places)(name + " refuses %s", async (_, dir) => {
+      const client = { le: (_i: number, p: string) => p, get: vi.fn(), getRaw: vi.fn() };
+      let handler: any;
+      register({ registerTool: (_a: string, _b: unknown, f: unknown) => { handler = f; } } as never, client as never);
+      const response = await handler({ ...args, downloadPath: dir() });
+      expect(response.isError).toBe(true);
+      expect(response.content[0].text).toMatch(/Cannot save into/);
+      expect(client.get).not.toHaveBeenCalled();
+    });
+  }
 });

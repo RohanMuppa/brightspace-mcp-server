@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs/promises";
+import { cfbBuffer, pdfBuffer } from "./download-fixtures.js";
 import os from "node:os";
 import path from "node:path";
 import { secureDownload, secureStreamDownload, resolveFilenameConflict, readBodyCapped } from "../../src/utils/download-helpers.js";
@@ -12,10 +13,6 @@ import { MAX_FILE_SIZE } from "../../src/utils/file-validator.js";
  * path.join(targetDir, rawFilename) anyway, so the validated path was never the
  * path used and a "../../" name escaped the download directory entirely.
  */
-
-function pdfBuffer(): Buffer {
-  return Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(512)]);
-}
 
 let root: string;
 let targetDir: string;
@@ -31,70 +28,37 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-const inside = (p: string) =>
-  path.resolve(p).startsWith(path.resolve(targetDir) + path.sep);
+const inside = (p: string) => path.resolve(p).startsWith(path.resolve(targetDir) + path.sep);
+const download = (filename: string, data = pdfBuffer()) => secureDownload({ targetDir, filename, data });
 
 describe("secureDownload: path containment", () => {
-  it("never writes above the target directory", async () => {
-    const result = await secureDownload({
-      targetDir,
-      filename: "../../pwned.pdf",
-      data: pdfBuffer(),
-    }).catch((e) => e);
+  async function expectContained(filename: string, ...outside: string[]) {
+    const result = await download(filename).catch((e) => e);
+    if (result instanceof Error) expect(result).toBeInstanceOf(DownloadError);
+    else expect(inside(result.path)).toBe(true);
+    for (const file of outside) await expect(fs.access(path.join(root, file))).rejects.toThrow();
+  }
 
-    if (result instanceof Error) {
-      expect(result).toBeInstanceOf(DownloadError);
-    } else {
-      expect(inside(result.path)).toBe(true);
-    }
-    await expect(fs.access(path.join(root, "pwned.pdf"))).rejects.toThrow();
-    await expect(fs.access(path.join(root, "a", "pwned.pdf"))).rejects.toThrow();
+  it("never writes above the target directory", async () => {
+    await expectContained("../../pwned.pdf", "pwned.pdf", path.join("a", "pwned.pdf"));
   });
 
   it("never writes above the target directory for a percent-encoded traversal", async () => {
-    const result = await secureDownload({
-      targetDir,
-      filename: "..%2F..%2Fencoded.pdf",
-      data: pdfBuffer(),
-    }).catch((e) => e);
-
-    if (result instanceof Error) {
-      expect(result).toBeInstanceOf(DownloadError);
-    } else {
-      expect(inside(result.path)).toBe(true);
-    }
-    await expect(fs.access(path.join(root, "encoded.pdf"))).rejects.toThrow();
+    await expectContained("..%2F..%2Fencoded.pdf", "encoded.pdf");
   });
 
   it("never writes into a subdirectory the filename asked for", async () => {
-    const result = await secureDownload({
-      targetDir,
-      filename: "sub/nested.pdf",
-      data: pdfBuffer(),
-    });
-
-    expect(path.dirname(result.path)).toBe(targetDir);
+    expect(path.dirname((await download("sub/nested.pdf")).path)).toBe(targetDir);
   });
 
   it("refuses an absolute filename rather than aiming outside", async () => {
-    const result = await secureDownload({
-      targetDir,
-      filename: path.join(root, "absolute.pdf"),
-      data: pdfBuffer(),
-    }).catch((e) => e);
-
-    if (result instanceof Error) {
-      expect(result).toBeInstanceOf(DownloadError);
-    } else {
-      expect(inside(result.path)).toBe(true);
-    }
-    await expect(fs.access(path.join(root, "absolute.pdf"))).rejects.toThrow();
+    await expectContained(path.join(root, "absolute.pdf"), "absolute.pdf");
   });
 });
 
 describe("secureDownload: ordinary downloads still work", () => {
   it("reports a 0-byte file as empty, as the stream path does (#436)", async () => {
-    const error = await secureDownload({ targetDir, filename: "Syllabus.pdf", data: Buffer.alloc(0) }).catch((e) => e);
+    const error = await download("Syllabus.pdf", Buffer.alloc(0)).catch((e) => e);
     expect(error).toBeInstanceOf(DownloadError);
     expect(error.kind).toBe("empty");
     expect(await fs.readdir(targetDir)).toEqual([]);
@@ -102,7 +66,7 @@ describe("secureDownload: ordinary downloads still work", () => {
 
   it("writes the file and reports its path, size and type", async () => {
     const data = pdfBuffer();
-    const result = await secureDownload({ targetDir, filename: "Lecture 7.pdf", data });
+    const result = await download("Lecture 7.pdf", data);
 
     expect(result.path).toBe(path.join(targetDir, "Lecture 7.pdf"));
     expect(result.size).toBe(data.byteLength);
@@ -110,57 +74,28 @@ describe("secureDownload: ordinary downloads still work", () => {
     expect(await fs.readFile(result.path)).toEqual(data);
   });
 
-  it("decodes a percent-encoded name instead of saving the escape literally", async () => {
-    const result = await secureDownload({
-      targetDir,
-      filename: "Lecture%207.pdf",
-      data: pdfBuffer(),
-    });
-
-    expect(path.basename(result.path)).toBe("Lecture 7.pdf");
-  });
-
-  it("keeps a bare percent in a name usable", async () => {
-    const result = await secureDownload({
-      targetDir,
-      filename: "100% Final.pdf",
-      data: pdfBuffer(),
-    });
-
-    expect(path.basename(result.path)).toBe("100% Final.pdf");
+  it.each([
+    ["decodes a percent-encoded name instead of saving the escape literally", "Lecture%207.pdf", "Lecture 7.pdf"],
+    ["keeps a bare percent in a name usable", "100% Final.pdf", "100% Final.pdf"],
+  ])("%s", async (_, filename, expected) => {
+    expect(path.basename((await download(filename)).path)).toBe(expected);
   });
 
   it("resolves a conflict rather than overwriting", async () => {
-    await fs.writeFile(path.join(targetDir, "notes.pdf"), "already here");
-
-    const result = await secureDownload({
-      targetDir,
-      filename: "notes.pdf",
-      data: pdfBuffer(),
-    });
-
-    expect(path.basename(result.path)).toBe("notes(1).pdf");
-    expect(await fs.readFile(path.join(targetDir, "notes.pdf"), "utf-8")).toBe(
-      "already here"
-    );
+    const original = path.join(targetDir, "notes.pdf");
+    await fs.writeFile(original, "already here");
+    expect(path.basename((await download("notes.pdf")).path)).toBe("notes(1).pdf");
+    expect(await fs.readFile(original, "utf-8")).toBe("already here");
   });
 
   it("still refuses a type that is not on the allowlist", async () => {
     // A legacy .doc container under an installer's extension.
-    const cfb = Buffer.alloc(2048);
-    Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(cfb, 0);
-
-    await expect(
-      secureDownload({ targetDir, filename: "setup.msi", data: cfb })
-    ).rejects.toBeInstanceOf(DownloadError);
+    await expect(download("setup.msi", cfbBuffer())).rejects.toBeInstanceOf(DownloadError);
     expect(await fs.readdir(targetDir)).toEqual([]);
   });
 
   it("still resolves a legacy Office container by its extension", async () => {
-    const cfb = Buffer.alloc(2048);
-    Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(cfb, 0);
-
-    const result = await secureDownload({ targetDir, filename: "Essay.doc", data: cfb });
+    const result = await download("Essay.doc", cfbBuffer());
     expect(result.mime).toBe("application/msword");
   });
 });
@@ -188,47 +123,33 @@ function streamOf(...chunks: Buffer[]): ReadableStream<Uint8Array> {
   });
 }
 
+function stream(filename: string, body: ReadableStream<Uint8Array>, maxBytes = 1024 * 1024) {
+  return secureStreamDownload({ targetDir, filename, body, maxBytes });
+}
+
 describe("secureStreamDownload", () => {
   it("writes the streamed file and reports its path, size and type", async () => {
-    const result = await secureStreamDownload({
-      targetDir,
-      filename: "deck.pdf",
-      body: streamOf(Buffer.from("%PDF-1.4\n"), Buffer.alloc(1000)),
-      maxBytes: 1024 * 1024,
-    });
+    const result = await stream("deck.pdf", streamOf(Buffer.from("%PDF-1.4\n"), Buffer.alloc(1000)));
 
     expect(result).toEqual({ path: path.join(targetDir, "deck.pdf"), size: 1009, mime: "application/pdf" });
   });
 
+  const oversize = () => stream("deck.pdf", streamOf(Buffer.from("%PDF-1.4\n"), Buffer.alloc(2000)), 1024);
+
   it("refuses a body that grows past maxBytes", async () => {
-    const attempt = secureStreamDownload({
-      targetDir,
-      filename: "deck.pdf",
-      body: streamOf(Buffer.from("%PDF-1.4\n"), Buffer.alloc(2000)),
-      maxBytes: 1024,
-    });
+    const attempt = oversize();
 
     await expect(attempt).rejects.toMatchObject({ kind: "tooLarge" });
   });
 
   it("leaves nothing in the directory after refusing an oversize body", async () => {
-    await secureStreamDownload({
-      targetDir,
-      filename: "deck.pdf",
-      body: streamOf(Buffer.from("%PDF-1.4\n"), Buffer.alloc(2000)),
-      maxBytes: 1024,
-    }).catch(() => undefined);
+    await oversize().catch(() => undefined);
 
     expect(await fs.readdir(targetDir)).toEqual([]);
   });
 
   it("never writes above the target directory", async () => {
-    const result = await secureStreamDownload({
-      targetDir,
-      filename: "../../escape.pdf",
-      body: streamOf(pdfBuffer()),
-      maxBytes: 1024 * 1024,
-    });
+    const result = await stream("../../escape.pdf", streamOf(pdfBuffer()));
 
     expect(inside(result.path)).toBe(true);
   });
@@ -236,12 +157,7 @@ describe("secureStreamDownload", () => {
   it("resolves a conflict rather than overwriting", async () => {
     await fs.writeFile(path.join(targetDir, "deck.pdf"), "already here");
 
-    const result = await secureStreamDownload({
-      targetDir,
-      filename: "deck.pdf",
-      body: streamOf(pdfBuffer()),
-      maxBytes: 1024 * 1024,
-    });
+    const result = await stream("deck.pdf", streamOf(pdfBuffer()));
 
     expect(path.basename(result.path)).toBe("deck(1).pdf");
   });
@@ -265,8 +181,8 @@ describe("secureStreamDownload", () => {
     const first = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(512, 1)]);
     const second = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(512, 2)]);
     const results = await Promise.all([
-      secureStreamDownload({ targetDir, filename: "deck.pdf", body: streamOf(first), maxBytes: 1024 * 1024 }),
-      secureStreamDownload({ targetDir, filename: "deck.pdf", body: streamOf(second), maxBytes: 1024 * 1024 }),
+      stream("deck.pdf", streamOf(first)),
+      stream("deck.pdf", streamOf(second)),
     ]);
 
     expect(waiting).toBe(2);
@@ -277,23 +193,13 @@ describe("secureStreamDownload", () => {
   });
 
   it("still accepts a plain text file, which has no magic bytes", async () => {
-    const result = await secureStreamDownload({
-      targetDir,
-      filename: "notes.txt",
-      body: streamOf(Buffer.from("week 3 notes\n")),
-      maxBytes: 1024 * 1024,
-    });
+    const result = await stream("notes.txt", streamOf(Buffer.from("week 3 notes\n")));
 
     expect(result.mime).toBe("text/plain");
   });
 
   it("still refuses a type that is not on the allowlist", async () => {
-    const attempt = secureStreamDownload({
-      targetDir,
-      filename: "setup.exe",
-      body: streamOf(Buffer.concat([Buffer.from("MZ"), Buffer.alloc(4096, 0xff)])),
-      maxBytes: 1024 * 1024,
-    });
+    const attempt = stream("setup.exe", streamOf(Buffer.concat([Buffer.from("MZ"), Buffer.alloc(4096, 0xff)])));
 
     await expect(attempt).rejects.toBeInstanceOf(DownloadError);
   });
@@ -311,12 +217,7 @@ describe("secureStreamDownload: large plain text", () => {
     const chunk = Buffer.concat(Array(Math.ceil((1024 * 1024) / line.length)).fill(line));
     const chunks: Buffer[] = Array(51).fill(chunk);
 
-    const result = await secureStreamDownload({
-      targetDir,
-      filename: "notes.txt",
-      body: streamOf(...chunks),
-      maxBytes: 2 * 1024 * 1024 * 1024,
-    });
+    const result = await stream("notes.txt", streamOf(...chunks), 2 * 1024 * 1024 * 1024);
 
     expect(result.mime).toBe("text/plain");
     expect(result.size).toBe(chunk.length * 51);

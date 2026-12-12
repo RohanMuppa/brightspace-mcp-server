@@ -3,7 +3,7 @@ import type { Transport } from "@modelcontextprotocol/client";
 import type { JSONRPCMessage } from "@modelcontextprotocol/client";
 import { ServerRequestRouter } from "../../src/utils/server-request-router.js";
 
-function fakeTransport() {
+function attach(router: ServerRequestRouter) {
   const sent: JSONRPCMessage[] = [];
   const transport = {
     start: async () => {},
@@ -11,7 +11,7 @@ function fakeTransport() {
     send: vi.fn(async (message: JSONRPCMessage) => { sent.push(message); }),
     onmessage: vi.fn(),
   } as unknown as Transport;
-  return { transport, sent };
+  return { transport, sent, detach: router.attach(transport) };
 }
 
 const question = (id: number) => ({ jsonrpc: "2.0" as const, id, method: "elicitation/create", params: {} });
@@ -20,10 +20,8 @@ const answerTo = (message: JSONRPCMessage) => ({ jsonrpc: "2.0", id: (message as
 describe("ServerRequestRouter", () => {
   it("gives every question an id no other call can share, and hands the answer back under the original id", async () => {
     const router = new ServerRequestRouter();
-    const a = fakeTransport();
-    const b = fakeTransport();
-    router.attach(a.transport);
-    router.attach(b.transport);
+    const a = attach(router);
+    const b = attach(router);
 
     // Both servers number their first question 0.
     await a.transport.send(question(0));
@@ -38,8 +36,7 @@ describe("ServerRequestRouter", () => {
 
   it("takes an answer once", async () => {
     const router = new ServerRequestRouter();
-    const a = fakeTransport();
-    router.attach(a.transport);
+    const a = attach(router);
     await a.transport.send(question(0));
     expect(router.deliver(answerTo(a.sent[0]))).toBe(true);
     expect(router.deliver(answerTo(a.sent[0]))).toBe(false);
@@ -47,18 +44,16 @@ describe("ServerRequestRouter", () => {
 
   it("forgets the questions of a call that ended", async () => {
     const router = new ServerRequestRouter();
-    const a = fakeTransport();
-    const detach = router.attach(a.transport);
+    const a = attach(router);
     await a.transport.send(question(0));
-    detach();
+    a.detach();
     expect(router.deliver(answerTo(a.sent[0]))).toBe(false);
     expect(a.transport.onmessage).not.toHaveBeenCalled();
   });
 
   it("renumbers a cancellation to the id the client was given", async () => {
     const router = new ServerRequestRouter();
-    const a = fakeTransport();
-    router.attach(a.transport);
+    const a = attach(router);
     await a.transport.send(question(3));
     await a.transport.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3, reason: "x" } });
     expect(a.sent[1]).toEqual({
@@ -69,8 +64,7 @@ describe("ServerRequestRouter", () => {
 
   it("forgets a question the moment it is withdrawn, but still recognises a late answer as an answer", async () => {
     const router = new ServerRequestRouter();
-    const a = fakeTransport();
-    router.attach(a.transport);
+    const a = attach(router);
     await a.transport.send(question(3));
     const answer = answerTo(a.sent[0]);
     await a.transport.send({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 3 } });
@@ -82,8 +76,7 @@ describe("ServerRequestRouter", () => {
 
   it("leaves everything else the server sends alone", async () => {
     const router = new ServerRequestRouter();
-    const a = fakeTransport();
-    router.attach(a.transport);
+    const a = attach(router);
     const result = { jsonrpc: "2.0" as const, id: 7, result: {} };
     const progress = { jsonrpc: "2.0" as const, method: "notifications/progress", params: { progressToken: 1, progress: 1 } };
     const unrelatedCancel = { jsonrpc: "2.0" as const, method: "notifications/cancelled", params: { requestId: 99 } };

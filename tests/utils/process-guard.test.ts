@@ -17,18 +17,17 @@ function pipeError(): NodeJS.ErrnoException {
 }
 
 describe("guardServerProcess", () => {
-  let stderr: ReturnType<typeof vi.spyOn>;
-  const logged = () => stderr.mock.calls.map((call) => call.join(" ")).join("\n");
+  let proc: ReturnType<typeof fakeProcess>;
+  const logged = () => vi.mocked(console.error).mock.calls.map((call) => call.join(" ")).join("\n");
 
   beforeEach(() => {
-    stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    proc = fakeProcess();
+    guardServerProcess(proc);
   });
   afterEach(() => vi.restoreAllMocks());
 
   it("keeps serving after an uncaught exception instead of closing the client's transport", () => {
-    const proc = fakeProcess();
-    guardServerProcess(proc);
-
     proc.emit("uncaughtException", new Error("stray listener threw"));
 
     expect(proc.exit).not.toHaveBeenCalled();
@@ -37,9 +36,6 @@ describe("guardServerProcess", () => {
   });
 
   it("logs an unhandled rejection without exiting", () => {
-    const proc = fakeProcess();
-    guardServerProcess(proc);
-
     proc.emit("unhandledRejection", new Error("late rejection"));
 
     expect(proc.exit).not.toHaveBeenCalled();
@@ -47,9 +43,6 @@ describe("guardServerProcess", () => {
   });
 
   it("exits cleanly with an explanation when the client's end of stdout is gone", () => {
-    const proc = fakeProcess();
-    guardServerProcess(proc);
-
     proc.stdout.emit("error", pipeError());
 
     expect(proc.exit).toHaveBeenCalledWith(0);
@@ -57,9 +50,6 @@ describe("guardServerProcess", () => {
   });
 
   it("keeps serving through a stdout error that is not a closed pipe", () => {
-    const proc = fakeProcess();
-    guardServerProcess(proc);
-
     proc.stdout.emit("error", Object.assign(new Error("write EAGAIN"), { code: "EAGAIN" }));
 
     expect(proc.exit).not.toHaveBeenCalled();
@@ -67,18 +57,12 @@ describe("guardServerProcess", () => {
   });
 
   it("says why the server stopped when the client closes stdin", () => {
-    const proc = fakeProcess();
-    guardServerProcess(proc);
-
     proc.stdin.emit("end");
 
     expect(logged()).toMatch(/client closed stdin/i);
   });
 
   it("tells the user how to reconnect when the server exits with an error", () => {
-    const proc = fakeProcess();
-    guardServerProcess(proc);
-
     proc.emit("exit", 1);
 
     expect(logged()).toMatch(/exited with code 1/);
@@ -86,9 +70,6 @@ describe("guardServerProcess", () => {
   });
 
   it("stays quiet about reconnecting on a clean exit", () => {
-    const proc = fakeProcess();
-    guardServerProcess(proc);
-
     proc.emit("exit", 0);
 
     expect(logged()).not.toMatch(/reconnect/i);
