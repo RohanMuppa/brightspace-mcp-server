@@ -12,44 +12,7 @@ import { trackToolActivity } from "./utils/dev-activity.js";
 import { log } from "./utils/logger.js";
 import type { AppConfig } from "./types/index.js";
 import { ENV_COOKIE_REJECTED } from "./utils/commands.js";
-import {
-  registerGetMyCourses,
-  registerGetUpcomingDueDates,
-  registerExportDueDatesCalendar,
-  registerGetCalendarEvents,
-  registerGetMyGrades,
-  registerGetAnnouncements,
-  registerGetAssignments,
-  registerGetAssignmentRubric,
-  registerGetAssignmentFiles,
-  registerGetAnnouncementFiles,
-  registerGetCourseContent,
-  registerDownloadFile,
-  COURSE_FILE_NEEDS_COOKIE,
-  registerDownloadCourseFiles,
-  registerGetWhatsNew,
-  registerMarkCourseFilesSaved,
-  registerGetClasslistEmails,
-  registerGetRoster,
-  registerGetMyGroups,
-  registerGetAvailableGroups,
-  registerGetSyllabus,
-  registerGetDiscussions,
-  registerGetVideoTranscript,
-  registerGetServerInfo,
-  registerSearchCourse,
-  registerSignOut,
-  registerSignIn,
-  registerGetDropboxFolders,
-  registerGetDropboxSubmissions,
-  registerGetDropboxUserSubmissions,
-  registerGetDropboxFeedback,
-  registerGetRubricsForObject,
-  registerDownloadDropboxSubmissionFile,
-  keepLegacyWire,
-  relayMfaChallenges,
-  type RelayMfaOptions,
-} from "./tools/index.js";
+import * as tools from "./tools/index.js";
 import { attachTaskMethods, type TaskStore } from "./tools/tasks.js";
 
 export { createRuntime } from "./runtime.js";
@@ -108,7 +71,7 @@ export const SERVED_PROTOCOL_VERSIONS = ["2026-07-28", ...LEGACY_PROTOCOL_VERSIO
  */
 export function createMcpServer(
   runtime: ServerRuntime,
-  options: RelayMfaOptions & { era?: "legacy" | "modern" } = {},
+  options: tools.RelayMfaOptions & { era?: "legacy" | "modern" } = {},
 ): McpServer {
   const { config, version, tokenManager, apiClient, authRunner } = runtime;
   const server = new McpServer({
@@ -125,37 +88,37 @@ export function createMcpServer(
   // Keep the listing and the error answers as clients saw them on SDK v1
   // (see legacy-wire.ts). Must run before the first registration. A call with
   // `arguments` left off needs nothing here: SDK v2 reads it as `{}`.
-  keepLegacyWire(server);
+  tools.keepLegacyWire(server);
 
   // Register MCP tools. Each one, when its client sends a progress token,
   // shows an MFA challenge mid-call and waits for the approval instead of
   // asking to be called again (see relayMfaChallenges).
-  relayMfaChallenges(server, {
+  tools.relayMfaChallenges(server, {
     ...options,
     holdApproval: options.holdApproval ?? (typeof authRunner?.holdApproval === "function"
       ? (deadline) => authRunner.holdApproval(deadline)
       : undefined),
   });
   trackToolActivity(server);
-  registerGetMyCourses(server, apiClient, config);
-  registerGetUpcomingDueDates(server, apiClient, config);
-  registerExportDueDatesCalendar(server, apiClient, config);
-  registerGetCalendarEvents(server, apiClient, config);
-  registerGetMyGrades(server, apiClient, config);
-  registerGetAnnouncements(server, apiClient, config);
-  registerGetAssignments(server, apiClient, config);
-  registerGetAssignmentRubric(server, apiClient);
-  registerGetAssignmentFiles(server, apiClient, config.baseUrl);
-  registerGetAnnouncementFiles(server, apiClient);
-  registerGetCourseContent(server, apiClient);
-  registerDownloadFile(
+  tools.registerGetMyCourses(server, apiClient, config);
+  tools.registerGetUpcomingDueDates(server, apiClient, config);
+  tools.registerExportDueDatesCalendar(server, apiClient, config);
+  tools.registerGetCalendarEvents(server, apiClient, config);
+  tools.registerGetMyGrades(server, apiClient, config);
+  tools.registerGetAnnouncements(server, apiClient, config);
+  tools.registerGetAssignments(server, apiClient, config);
+  tools.registerGetAssignmentRubric(server, apiClient);
+  tools.registerGetAssignmentFiles(server, apiClient, config.baseUrl);
+  tools.registerGetAnnouncementFiles(server, apiClient);
+  tools.registerGetCourseContent(server, apiClient);
+  tools.registerDownloadFile(
     server,
     apiClient,
-    config.envSessionCookie ? ENV_COOKIE_REJECTED : config.envAccessToken ? COURSE_FILE_NEEDS_COOKIE : undefined,
+    config.envSessionCookie ? ENV_COOKIE_REJECTED : config.envAccessToken ? tools.COURSE_FILE_NEEDS_COOKIE : undefined,
   );
   // Tasks (the 2026-07-28 Tasks extension) exist only on a modern server, like skills.
   const tasks = options.era === "modern" ? runtime.tasks : undefined;
-  registerDownloadCourseFiles(server, apiClient, tasks, async () => {
+  tools.registerDownloadCourseFiles(server, apiClient, tasks, async () => {
     // The cheapest authenticated read there is, through the same client every tool uses, so an
     // expired session signs in here exactly as it would in any call, and a revoked token that
     // still looks valid gets its 401 here instead of inside a task that has already returned.
@@ -166,26 +129,26 @@ export function createMcpServer(
       return false;
     }
   });
-  registerGetWhatsNew(server, apiClient);
-  registerMarkCourseFilesSaved(server, apiClient);
-  registerGetClasslistEmails(server, apiClient);
-  registerGetRoster(server, apiClient);
-  registerGetMyGroups(server, apiClient);
-  registerGetAvailableGroups(server, apiClient, config);
-  registerGetSyllabus(server, apiClient);
-  registerGetDiscussions(server, apiClient, config.baseUrl);
-  registerGetVideoTranscript(server, apiClient);
-  registerGetServerInfo(server, config, version, apiClient);
-  registerSearchCourse(server, apiClient);
-  registerSignOut(server, config, apiClient, tokenManager, authRunner);
-  registerSignIn(server, config, tokenManager, authRunner);
+  tools.registerGetWhatsNew(server, apiClient);
+  tools.registerMarkCourseFilesSaved(server, apiClient);
+  tools.registerGetClasslistEmails(server, apiClient);
+  tools.registerGetRoster(server, apiClient);
+  tools.registerGetMyGroups(server, apiClient);
+  tools.registerGetAvailableGroups(server, apiClient, config);
+  tools.registerGetSyllabus(server, apiClient);
+  tools.registerGetDiscussions(server, apiClient, config.baseUrl);
+  tools.registerGetVideoTranscript(server, apiClient);
+  tools.registerGetServerInfo(server, config, version, apiClient);
+  tools.registerSearchCourse(server, apiClient);
+  tools.registerSignOut(server, config, apiClient, tokenManager, authRunner);
+  tools.registerSignIn(server, config, tokenManager, authRunner);
   // Instructor / TA dropbox tools (read-only) — 403 for a student account.
-  registerGetDropboxFolders(server, apiClient);
-  registerGetDropboxSubmissions(server, apiClient);
-  registerGetDropboxUserSubmissions(server, apiClient);
-  registerGetDropboxFeedback(server, apiClient);
-  registerGetRubricsForObject(server, apiClient);
-  registerDownloadDropboxSubmissionFile(server, apiClient);
+  tools.registerGetDropboxFolders(server, apiClient);
+  tools.registerGetDropboxSubmissions(server, apiClient);
+  tools.registerGetDropboxUserSubmissions(server, apiClient);
+  tools.registerGetDropboxFeedback(server, apiClient);
+  tools.registerGetRubricsForObject(server, apiClient);
+  tools.registerDownloadDropboxSubmissionFile(server, apiClient);
   log("DEBUG", "MCP tools registered");
 
   // Skills (SEP-2640) are served only on 2026-07-28. Attaching adds `resources`
