@@ -4,7 +4,6 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import fs from "node:fs/promises";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
@@ -14,6 +13,7 @@ import { log } from "../utils/logger.js";
 import { validateContentId } from "../utils/file-validator.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
 import { SyncInputError, planFiles, type Plan } from "../sync/course-sync.js";
+import { SavedFileChecks, SavedFileError } from "../sync/saved-files.js";
 import { readSavedState, type SavedCandidate, type SavedState } from "../sync/saved-topics.js";
 import { CONTENT_ONLY_SCOPE, NOT_COVERED } from "../sync/summary.js";
 
@@ -33,13 +33,12 @@ type Presence =
   | { kind: "unchecked"; path: string; reason: string };
 
 /**
- * Whether any place a topic was recorded still holds a file ("saved" means something
- * regular is at the path; its size is not compared). A present copy wins. A topic the student
- * marked saved without a file counts as saved but was never checked. A copy whose
- * folder is not found, or that could not be checked, outranks a plain missing file:
- * a drive that is not connected must not read as a deleted file.
+ * Whether a topic still has a saved file, including a rename in the same folder.
+ * A present copy wins. A topic marked saved without a file counts as saved
+ * but was never checked. An unchecked copy outranks a missing file so that
+ * a disconnected drive cannot make the tool report a deletion.
  */
-async function presenceOf(candidates: SavedCandidate[]): Promise<Presence> {
+async function presenceOf(candidates: SavedCandidate[], checks: SavedFileChecks): Promise<Presence> {
   let missing: Presence | undefined;
   let unchecked: Presence | undefined;
   let marked = false;
@@ -49,17 +48,16 @@ async function presenceOf(candidates: SavedCandidate[]): Promise<Presence> {
       continue;
     }
     try {
-      if ((await fs.stat(candidate.path)).isFile()) return { kind: "present", path: candidate.path, marked: candidate.marked === true };
+      const found = await checks.find(candidate.path, candidate);
+      if (found) return { kind: "present", path: found, marked: candidate.marked === true };
       missing ??= { kind: "missing", path: candidate.path };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
-      if (code === "ENOENT" || code === "ENOTDIR") {
-        const folderThere = await fs.stat(path.dirname(candidate.path)).then((s) => s.isDirectory(), () => false);
-        if (folderThere) missing ??= { kind: "missing", path: candidate.path };
-        else unchecked ??= { kind: "unchecked", path: candidate.path, reason: "the folder it was saved in was not found (moved, deleted, or its drive is not connected)" };
-      } else {
-        unchecked ??= { kind: "unchecked", path: candidate.path, reason: typeof code === "string" ? `it could not be checked (${code})` : "it could not be checked" };
-      }
+      let reason = "it could not be checked";
+      if (error instanceof SavedFileError) reason = error.message;
+      else if (code === "ENOENT" || code === "ENOTDIR") reason = "the folder it was saved in was not found (moved, deleted, or its drive is not connected)";
+      else if (typeof code === "string") reason += ` (${code})`;
+      unchecked ??= { kind: "unchecked", path: candidate.path, reason };
     }
   }
   if (marked) return { kind: "marked" };
@@ -72,7 +70,7 @@ export interface CourseDiff {
   unsaved: Listed[];
   savedFileMissing: Array<Listed & { savedTo: string }>;
   couldNotCheck: Array<Listed & { savedTo: string; reason: string }>;
-  /** Saved, counting both a file found at its recorded path and a topic marked saved without one. */
+  /** Includes renamed files and topics marked saved without a path. */
   savedCount: number;
   /** Of those, topics the student marked saved (with or without a path). Without a path the server never checked a file. */
   markedSavedCount: number;
@@ -81,6 +79,7 @@ export interface CourseDiff {
 }
 
 const MAX_MARKED_IDS = 500;
+const FILE_CHECK_BATCH = 16;
 
 /** The course's current file topics, set against everything recorded as saved. Shared with mark_course_files_saved. */
 export async function diffCourse(apiClient: D2LApiClient, courseId: number, moduleId: number | undefined, extraRoots: string[]): Promise<CourseDiff> {
@@ -88,9 +87,17 @@ export async function diffCourse(apiClient: D2LApiClient, courseId: number, modu
   // A failure here propagates (sign-in guidance included), never an empty list.
   const toc = await apiClient.get<unknown>(apiClient.le(courseId, "/content/toc"));
   const plan = planFiles(toc, moduleId, new Map());
-  const state = await readSavedState(apiClient.origin, courseId, extraRoots);
+  const checks = new SavedFileChecks();
+  const state = await readSavedState(apiClient.origin, courseId, extraRoots, checks);
 
   const diff: CourseDiff = { plan, state, unsaved: [], savedFileMissing: [], couldNotCheck: [], savedCount: 0, markedSavedCount: 0, markedTopicIds: [] };
+  const results = new Map<number, Presence>();
+  for (let start = 0; start < plan.files.length; start += FILE_CHECK_BATCH) {
+    await Promise.all(plan.files.slice(start, start + FILE_CHECK_BATCH).map(async ({ topicId }) => {
+      const candidates = state.topics.get(topicId);
+      if (candidates) results.set(topicId, await presenceOf(candidates, checks));
+    }));
+  }
   for (const file of plan.files) {
     const listed: Listed = {
       topicId: file.topicId,
@@ -100,12 +107,11 @@ export async function diffCourse(apiClient: D2LApiClient, courseId: number, modu
       modulePath: file.segments,
       downloadArgs: { courseId, topicId: file.topicId },
     };
-    const candidates = state.topics.get(file.topicId);
-    if (!candidates) {
+    const presence = results.get(file.topicId);
+    if (!presence) {
       diff.unsaved.push(listed);
       continue;
     }
-    const presence = await presenceOf(candidates);
     if (presence.kind === "present" || presence.kind === "marked") {
       diff.savedCount++;
       if (presence.kind === "marked" || presence.marked) {
@@ -152,9 +158,10 @@ export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient):
           if (isNetworkOrDevicePath(syncFolder)) return errorResponse("syncFolder is a network or device path (starting with \\\\ or //), which is never opened. Use a local folder or a mapped drive letter.", "invalidInput");
           if (!path.isAbsolute(syncFolder)) return errorResponse("syncFolder must be an absolute path.", "invalidInput");
           try {
-            if (!(await fs.stat(syncFolder)).isDirectory()) return errorResponse(`syncFolder is not a folder: ${syncFolder}`, "invalidInput");
+            await new SavedFileChecks().requireFolder(path.resolve(syncFolder));
           } catch (error) {
             const code = (error as NodeJS.ErrnoException)?.code;
+            if (code === "ENOTDIR") return errorResponse(`syncFolder is not a folder: ${syncFolder}`, "invalidInput");
             return errorResponse(
               code === "ENOENT"
                 ? `syncFolder does not exist: ${syncFolder}. Check the path (or that its drive is connected), then retry.`
