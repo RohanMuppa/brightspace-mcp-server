@@ -1,4 +1,5 @@
 import { ApiError, type D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
+import type { D2LFileAttachment } from "./attachment-reader.js";
 import type { DropboxSubmission } from "../utils/dropbox-submissions.js";
 import { errorResponse, toolResponse } from "./tool-helpers.js";
 
@@ -50,6 +51,7 @@ export interface D2LDropboxFolder {
   EndDate: string | null;
   DueDate: string | null;
   IsHidden: boolean;
+  Attachments?: D2LFileAttachment[] | null;
   /** Missing and null both mean an individual folder (Dropbox.DropboxFolder). */
   GroupTypeId?: number | null;
   SubmissionType: number | null;
@@ -59,11 +61,13 @@ export interface D2LDropboxFolder {
   } | null;
 }
 
+export type FolderList = D2LDropboxFolder[] | { Objects?: D2LDropboxFolder[] };
+
 /** Students can read the folder list too. A 403 here differs from a staff-only refusal (#437). */
 export async function readFolders(api: D2LApiClient, courseId: number, missing: object) {
   const path = api.le(courseId, "/dropbox/folders/");
   try {
-    const raw = await api.get<D2LDropboxFolder[] | { Objects: D2LDropboxFolder[] }>(path, {
+    const raw = await api.get<FolderList>(path, {
       ttl: DEFAULT_CACHE_TTLS.assignments,
     });
     return { folders: Array.isArray(raw) ? raw : raw.Objects ?? [] };

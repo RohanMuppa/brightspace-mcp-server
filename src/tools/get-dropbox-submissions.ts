@@ -8,7 +8,7 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
-import { type D2LDropboxFolder, submissionDetails, type Submissions } from "./dropbox.js";
+import { type D2LDropboxFolder, type FolderList, submissionDetails, type Submissions } from "./dropbox.js";
 import { type DropboxSubmission, type DropboxFeedback, flattenDropboxSubmissions } from "../utils/dropbox-submissions.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -59,10 +59,7 @@ export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LA
 
     try {
       const [foldersRaw, submissionsRaw] = await Promise.all([
-        apiClient.get<{ Objects: D2LDropboxFolder[] } | D2LDropboxFolder[]>(
-          folderPath,
-          { ttl: DEFAULT_CACHE_TTLS.assignments }
-        ),
+        apiClient.get<FolderList>(folderPath, { ttl: DEFAULT_CACHE_TTLS.assignments }),
         apiClient.get<Submissions>(submissionsPath),
       ]);
 
