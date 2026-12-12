@@ -108,6 +108,14 @@ describe("extractZipEntry", () => {
   });
 });
 
+function worksheet(number: number, rows: string): Entry {
+  return {
+    name: `xl/worksheets/sheet${number}.xml`,
+    content: Buffer.from(`<worksheet><sheetData>${rows}</sheetData></worksheet>`),
+    deflate: true,
+  };
+}
+
 describe("officeDocumentText", () => {
   it("pulls readable text out of a DOCX", () => {
     const xml =
@@ -132,6 +140,64 @@ describe("officeDocumentText", () => {
     const text = officeDocumentText(zip);
     expect(text).toContain("Week 1");
     expect(text).toContain("Points");
+  });
+
+  it("reads XLSX cells in sheet and row order, resolving only the strings they use", () => {
+    const zip = buildZip([
+      worksheet(10, '<row r="4"><c r="A4" t="s"><v>0</v></c></row>'),
+      worksheet(
+        2,
+        '<row r="1"><c r="A1" t="s"><v>2</v></c><c r="B1"/><c t="s" r="C1"><v>0</v></c></row>' +
+          '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="C2"><v>95.5</v></c></row>'
+      ),
+      {
+        name: "xl/sharedStrings.xml",
+        content: Buffer.from(
+          "<sst><si><t>Points</t></si><si/><si><r><t>Lab</t></r>" +
+            '<r><t xml:space="preserve"> &amp; quiz</t></r></si><si><t>Unused</t></si></sst>'
+        ),
+      },
+    ]);
+    expect(officeDocumentText(zip)).toBe(
+      "Sheet 2\nA1=Lab & quiz\tC1=Points\nA2=Lab & quiz\tC2=95.5\n\nSheet 10\nA4=Points"
+    );
+  });
+
+  it("reads inline strings, zero and cached values without evaluating formulas or filling gaps", () => {
+    const zip = buildZip([
+      worksheet(
+        1,
+        '<row r="1"><c r="A1" t="inlineStr"><is><t>Score &#8804; 5</t></is></c>' +
+          '<c r="B1" t="n"><v>0</v></c><c r="C1"><f>1+1</f><v>7</v></c>' +
+          '<c r="D1"><f>2+3</f></c></row>' +
+          '<row r="1048576"><c r="XFD1048576" t="str"><f>F()</f><v>Done</v></c></row>'
+      ),
+    ]);
+    expect(officeDocumentText(zip)).toBe("Sheet 1\nA1=Score ≤ 5\tB1=0\tC1=7\nXFD1048576=Done");
+  });
+
+  it("does not substitute unused strings for empty worksheets or invalid references", () => {
+    const zip = buildZip([
+      { name: "xl/sharedStrings.xml", content: Buffer.from("<sst><si><t>Unused</t></si></sst>") },
+      worksheet(1, '<row/><row><c t="s"><v/></c><c t="s"><v>9</v></c></row>'),
+    ]);
+    expect(officeDocumentText(zip)).toBeNull();
+  });
+
+  it("bounds expanded shared strings across sheets and leaves enough text to signal truncation", () => {
+    const row = `<row>${'<c t="s"><v>0</v></c>'.repeat(10)}</row>`;
+    const zip = buildZip([
+      {
+        name: "xl/sharedStrings.xml",
+        content: Buffer.from(`<sst><si><t>${"x".repeat(30_000)}</t></si></sst>`),
+      },
+      worksheet(1, row),
+      worksheet(2, row),
+      worksheet(3, row),
+    ]);
+    const text = officeDocumentText(zip) ?? "";
+    expect(text).toHaveLength(400_001);
+    expect(text).not.toContain("Sheet 3");
   });
 
   it("concatenates PPTX slides in order", () => {
@@ -189,6 +255,21 @@ describe("zip bomb limits", () => {
     const zip = buildZip([{ name: "a.txt", content: Buffer.from("hello") }]);
     expect(extractZipEntry(zip, "a.txt", 4)).toBeNull();
     expect(extractZipEntry(zip, "a.txt", 5)?.toString()).toBe("hello");
+  });
+
+  it("charges XLSX strings and sheets to one budget and stops on the first oversized entry", () => {
+    const shared = Buffer.from("<sst><si><t>Points</t></si></sst>");
+    const first = worksheet(1, '<row><c r="C2" t="s"><v>0</v></c></row>');
+    const zip = buildZip([
+      { name: "xl/sharedStrings.xml", content: shared },
+      first,
+      {
+        ...worksheet(2, '<row><c r="A1"><v>2</v></c></row>'),
+        declaredSize: MAX_INFLATED_BYTES - first.content.length - shared.length + 1,
+      },
+      worksheet(3, '<row><c r="A1"><v>3</v></c></row>'),
+    ]);
+    expect(officeDocumentText(zip)).toBe("Sheet 1\nC2=Points");
   });
 
   it("caps a PPTX's slides together, keeping the text read before the budget ran out", () => {
