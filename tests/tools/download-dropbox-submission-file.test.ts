@@ -1,4 +1,4 @@
-import { fileResponse, largePdfStream, pdfBuffer } from "./download-fixtures.js";
+import { fileResponse, largePdfStream, pdfBuffer } from "../download-fixtures.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { toolHandler, le, parse, textOf } from "./tool-fixtures.js";
 import fs from "node:fs/promises";

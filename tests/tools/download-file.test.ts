@@ -1,4 +1,5 @@
-import { fileResponse, largePdfStream, pdfBuffer } from "./download-fixtures.js";
+import { buildZip, minimalPdf } from "../file-fixtures.js";
+import { cfbBuffer, fileResponse, largePdfStream, pdfBuffer } from "../download-fixtures.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { toolHandler, le, parse, textOf } from "./tool-fixtures.js";
 import fs from "node:fs/promises";
@@ -22,34 +23,6 @@ const {
 
 const COURSE = 101;
 
-/** The smallest one-page PDF that really renders the given text (mirrors tests/utils/pdf-extractor.test.ts). */
-function minimalPdf(text: string): Buffer {
-  const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-  ];
-
-  let pdf = "%PDF-1.4\n";
-  const offsets: number[] = [];
-  objects.forEach((body, index) => {
-    offsets.push(pdf.length);
-    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
-  });
-
-  const xrefOffset = pdf.length;
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const offset of offsets) {
-    pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-
-  return Buffer.from(pdf, "latin1");
-}
-
 /** A buffer file-type recognises as a JPEG purely from its header bytes. */
 function jpegBuffer(): Buffer {
   return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(256)]);
@@ -70,51 +43,6 @@ function pngBuffer(totalSize: number): Buffer {
   const idat = Buffer.alloc(8);
   idat.write("IDAT", 4);
   return Buffer.concat([signature, ihdr, idat], Math.max(totalSize, signature.length + ihdr.length + idat.length));
-}
-
-/**
- * Build a minimal real ZIP archive (stored entries, no compression) so
- * file-type's own zip scanner — not just our in-repo zip-extract.ts reader —
- * recognises it. Mirrors the helper in tests/utils/zip-extract.test.ts.
- */
-function buildZip(entries: Array<{ name: string; content: Buffer }>): Buffer {
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
-  let offset = 0;
-
-  for (const entry of entries) {
-    const name = Buffer.from(entry.name, "utf-8");
-
-    const local = Buffer.alloc(30); // Stored entries, zero CRC (unchecked by either reader).
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt32LE(entry.content.length, 18);
-    local.writeUInt32LE(entry.content.length, 22);
-    local.writeUInt16LE(name.length, 26);
-    const localBlock = Buffer.concat([local, name, entry.content]);
-
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt32LE(entry.content.length, 20);
-    central.writeUInt32LE(entry.content.length, 24);
-    central.writeUInt16LE(name.length, 28);
-    central.writeUInt32LE(offset, 42);
-    centrals.push(Buffer.concat([central, name]));
-
-    locals.push(localBlock);
-    offset += localBlock.length;
-  }
-
-  const centralBlock = Buffer.concat(centrals);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(centralBlock.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-
-  return Buffer.concat([...locals, centralBlock, eocd]);
 }
 
 /**
@@ -320,12 +248,6 @@ describe("download_file: filenames from Brightspace stay inside the download dir
  * application/x-cfb because the type check only looked at customFilename.
  */
 describe("download_file: legacy Office originals under a modern customFilename", () => {
-  function cfbBuffer(): Buffer {
-    const buf = Buffer.alloc(2048);
-    Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(buf, 0);
-    return buf;
-  }
-
   const saveLegacy = (name: string, customFilename: string) =>
     saveTopic({ disposition: `attachment; filename="${name}"`, body: cfbBuffer() }, { customFilename });
 

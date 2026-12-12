@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deflateRawSync } from "node:zlib";
+import { buildZip, type Entry } from "../file-fixtures.js";
 import { extractZipEntry, officeDocumentText, MAX_INFLATED_BYTES } from "../../src/utils/zip-extract.js";
 
 /**
@@ -8,62 +8,6 @@ import { extractZipEntry, officeDocumentText, MAX_INFLATED_BYTES } from "../../s
  * central directory rather than scanning for local header magic, because file
  * content can contain those same four bytes.
  */
-
-interface Entry {
-  name: string;
-  content: Buffer;
-  deflate?: boolean;
-  /** Uncompressed size to write into the headers, when it should lie. */
-  declaredSize?: number;
-}
-
-/** Build a real ZIP so the tests exercise parsing, not a fixture's shape. */
-function buildZip(entries: Entry[]): Buffer {
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
-  let offset = 0;
-
-  for (const entry of entries) {
-    const name = Buffer.from(entry.name, "utf-8");
-    const stored = entry.deflate ? deflateRawSync(entry.content) : entry.content;
-    const method = entry.deflate ? 8 : 0;
-
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(method, 8);
-    local.writeUInt32LE(0, 14); // crc, unchecked by the reader
-    local.writeUInt32LE(stored.length, 18);
-    local.writeUInt32LE(entry.declaredSize ?? entry.content.length, 22);
-    local.writeUInt16LE(name.length, 26);
-    local.writeUInt16LE(0, 28);
-    const localBlock = Buffer.concat([local, name, stored]);
-
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(method, 10);
-    central.writeUInt32LE(0, 16);
-    central.writeUInt32LE(stored.length, 20);
-    central.writeUInt32LE(entry.declaredSize ?? entry.content.length, 24);
-    central.writeUInt16LE(name.length, 28);
-    central.writeUInt32LE(offset, 42);
-    centrals.push(Buffer.concat([central, name]));
-
-    locals.push(localBlock);
-    offset += localBlock.length;
-  }
-
-  const centralBlock = Buffer.concat(centrals);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(centralBlock.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-
-  return Buffer.concat([...locals, centralBlock, eocd]);
-}
 
 describe("extractZipEntry", () => {
   it("reads a stored entry", () => {

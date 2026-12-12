@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs/promises";
-import { cfbBuffer, pdfBuffer } from "./download-fixtures.js";
+import { cfbBuffer, pdfBuffer } from "../download-fixtures.js";
 import os from "node:os";
 import path from "node:path";
 import { secureDownload, secureStreamDownload, resolveFilenameConflict, readBodyCapped } from "../../src/utils/download-helpers.js";

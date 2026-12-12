@@ -1,4 +1,6 @@
 import { beforeEach, afterEach, vi } from "vitest";
+import { captureTool, courseClient, le, lp } from "./tool-fixtures.js";
+export { captureTool, le, parse as body } from "./tool-fixtures.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
 import type { AppConfig } from "../../src/types/index.js";
 import type { registerGetAssignments } from "../../src/tools/get-assignments.js";
@@ -45,37 +47,15 @@ export const withFilter = (filter: Partial<AppConfig["courseFilter"]> = {}) => (
 export const mfaPending = () => new AuthProcessError("mfaPending", "MFA approval pending");
 export const forbidden = () => Object.assign(new Error("Forbidden"), { status: 403 });
 export const notFound = () => Object.assign(new Error("Not Found"), { status: 404 });
-export const body = (result: any) => JSON.parse(result.content[0].text);
 export const notice = (result: any): string => result.content[1].text;
 export type Responder = (path: string) => unknown;
-export const le = (id: number, path: string) => `/d2l/api/le/1.0/${id}${path}`;
-
-type Handler = (args: unknown) => Promise<any>;
-type Server = Parameters<typeof registerGetAssignments>[0];
-
-export function captureTool(register: (server: Server) => void) {
-  let call!: Handler;
-  let meta: any;
-  register({
-    registerTool(_name: string, metadata: unknown, handler: Handler) {
-      call = handler;
-      meta = metadata;
-    },
-  } as unknown as Server);
-  return { call, meta };
-}
 
 export function courseTool(register: typeof registerGetAssignments, globalCalendar = false) {
   return (respond: Responder, config = withFilter()) => {
-    const requested: string[] = [];
+    const { requested, get } = courseClient(respond);
     const apiClient = {
-      lp: (path: string) => `/d2l/api/lp/1.0${path}`,
-      le,
+      lp, le, get,
       ...(globalCalendar && { leGlobal: (path: string) => `/d2l/api/le/1.0${path}` }),
-      get: vi.fn(async (path: string) => {
-        requested.push(path);
-        return respond(path);
-      }),
     };
     const tool = captureTool(server => register(server, apiClient as any, config));
     return { ...tool, requested, apiClient };

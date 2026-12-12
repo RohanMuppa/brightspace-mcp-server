@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deflateRawSync } from "node:zlib";
+import { buildZip } from "../file-fixtures.js";
 import { registerGetAssignmentFiles, fileKind } from "../../src/tools/get-assignment-files.js";
 import { oversizeBody } from "./oversize-body.js";
 import { attachment, attachmentTool, checkOversize, type FileBody, type ReadOptions } from "./assignment-file-fixtures.js";
@@ -35,37 +35,7 @@ const folder = (
 /** A minimal but genuine DOCX: one deflated word/document.xml in a real zip. */
 function docxBuffer(text: string): Buffer {
   const xml = `<w:document><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`;
-  const content = Buffer.from(xml, "utf-8");
-  const stored = deflateRawSync(content);
-  const name = Buffer.from("word/document.xml", "utf-8");
-
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50, 0);
-  local.writeUInt16LE(20, 4);
-  local.writeUInt16LE(8, 8);
-  local.writeUInt32LE(stored.length, 18);
-  local.writeUInt32LE(content.length, 22);
-  local.writeUInt16LE(name.length, 26);
-  const localBlock = Buffer.concat([local, name, stored]);
-
-  const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50, 0);
-  central.writeUInt16LE(20, 6);
-  central.writeUInt16LE(8, 10);
-  central.writeUInt32LE(stored.length, 20);
-  central.writeUInt32LE(content.length, 24);
-  central.writeUInt16LE(name.length, 28);
-  central.writeUInt32LE(0, 42);
-  const centralBlock = Buffer.concat([central, name]);
-
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(1, 8);
-  eocd.writeUInt16LE(1, 10);
-  eocd.writeUInt32LE(centralBlock.length, 12);
-  eocd.writeUInt32LE(localBlock.length, 16);
-
-  return Buffer.concat([localBlock, centralBlock, eocd]);
+  return buildZip([{ name: "word/document.xml", content: Buffer.from(xml), deflate: true }]);
 }
 
 const setup = attachmentTool(registerGetAssignmentFiles, {

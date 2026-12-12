@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import type http from "node:http";
-import { pdfBuffer, pdfServer } from "./download-fixtures.js";
+import { pdfBuffer, pdfServer } from "../download-fixtures.js";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
