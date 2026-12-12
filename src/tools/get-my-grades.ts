@@ -6,11 +6,9 @@
 
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
-import { fetchAllItems, fetchAllObjects } from "../api/paginate.js";
-import { myEnrollmentsPath, filterEnrollments, myGradeValuesPath, type EnrollmentItem } from "../api/enrollments.js";
-import {
-  GetMyGradesSchema,
-} from "./schemas.js";
+import { fetchAllObjects } from "../api/paginate.js";
+import { filterEnrollments, readEnrollments, myGradeValuesPath } from "../api/enrollments.js";
+import { GetMyGradesSchema } from "./schemas.js";
 import {
   toolResponse,
   sanitizeError,
@@ -204,20 +202,7 @@ export function registerGetMyGrades(
         }
 
         // All courses case
-        // First, fetch enrolled courses. isActive=true has to track the
-        // configured policy rather than being pinned on: a user who set
-        // activeOnly:false is asking to see archived courses, and a query that
-        // withholds them leaves applyCourseFilter nothing to let through.
-        const enrollmentPath = myEnrollmentsPath(apiClient, config.courseFilter.activeOnly);
-        // Enrollments arrive one page at a time; follow the bookmark chain so a
-        // long enrollment history does not silently lose its later courses.
-        const enrollmentItems = await fetchAllItems<EnrollmentItem>(
-          apiClient,
-          enrollmentPath,
-          { ttl: DEFAULT_CACHE_TTLS.enrollments }
-        );
-
-        // Apply course filter
+        const enrollmentItems = await readEnrollments(apiClient, config.courseFilter.activeOnly);
         const { enrolled, visible: filteredEnrollments } = filterEnrollments(enrollmentItems, config.courseFilter);
 
         // Every grade read starts before any quiz list. A grade route takes

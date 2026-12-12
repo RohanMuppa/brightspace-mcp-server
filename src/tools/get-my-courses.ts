@@ -5,32 +5,13 @@
  */
 
 import { McpServer } from "@modelcontextprotocol/server";
-import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
-import { fetchAllItems } from "../api/paginate.js";
-import { myEnrollmentsPath } from "../api/enrollments.js";
-import {
-  GetMyCoursesSchema,
-} from "./schemas.js";
+import type { D2LApiClient } from "../api/index.js";
+import { readEnrollments } from "../api/enrollments.js";
+import { GetMyCoursesSchema } from "./schemas.js";
 import { toolResponse, toolResponseWithNotice, sanitizeError } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
 import { applyCourseFilter, coursesHiddenBySettings } from "../utils/course-filter.js";
 import type { AppConfig } from "../types/index.js";
-
-interface EnrollmentItem {
-  OrgUnit: {
-    Id: number;
-    Name: string;
-    Code: string;
-  };
-  Access: {
-    ClasslistRoleName: string;
-    IsActive: boolean;
-    CanAccess?: boolean;
-    StartDate: string | null;
-    EndDate: string | null;
-    LastAccessed: string | null;
-  };
-}
 
 /**
  * Register get_my_courses tool
@@ -63,15 +44,7 @@ export function registerGetMyCourses(
         // inactive courses and then discarded them.
         const activeOnly = activeOnlyArg ?? config.courseFilter.activeOnly;
 
-        // Build path - orgUnitTypeId=3 means "Course Offering" type
-        const path = myEnrollmentsPath(apiClient, activeOnly);
-
-        // Fetch enrollments, following the bookmark chain to the last page
-        const items = await fetchAllItems<EnrollmentItem>(apiClient, path, {
-          ttl: DEFAULT_CACHE_TTLS.enrollments,
-        });
-
-        // Map to clean objects and apply course filter
+        const items = await readEnrollments(apiClient, activeOnly);
         const enrolled = items.map((item) => ({
           id: item.OrgUnit.Id,
           name: item.OrgUnit.Name,

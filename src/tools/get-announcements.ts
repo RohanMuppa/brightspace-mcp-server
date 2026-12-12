@@ -6,14 +6,11 @@
 
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
-import { fetchAllItems } from "../api/paginate.js";
-import { myEnrollmentsPath, courseNewsPath } from "../api/enrollments.js";
-import {
-  GetAnnouncementsSchema,
-} from "./schemas.js";
+import { filterEnrollments, readEnrollments, courseNewsPath } from "../api/enrollments.js";
+import { GetAnnouncementsSchema } from "./schemas.js";
 import { toolResponse, toolResponseWithNotice, sanitizeError, isAuthUnavailable, authPendingNotice, throwIfCredentialRejected } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
-import { applyCourseFilter, coursesHiddenBySettings } from "../utils/course-filter.js";
+import { coursesHiddenBySettings } from "../utils/course-filter.js";
 import { matchesModifiedSince } from "../utils/modified-since.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
 import type { AppConfig } from "../types/index.js";
@@ -76,22 +73,6 @@ export interface NewsItem {
   IsPinned: boolean;
   IsGlobal: boolean;
   Attachments?: Array<{ FileId: number; FileName: string; Size: number }> | null;
-}
-
-interface EnrollmentItem {
-  OrgUnit: {
-    Id: number;
-    Name: string;
-    Code: string;
-  };
-  Access: {
-    ClasslistRoleName: string;
-    IsActive: boolean;
-    CanAccess?: boolean;
-    StartDate: string | null;
-    EndDate: string | null;
-    LastAccessed: string | null;
-  };
 }
 
 /**
@@ -273,31 +254,8 @@ export function registerGetAnnouncements(
         }
 
         // All courses case
-        // First, fetch enrolled courses. isActive=true is the configured
-        // policy, not a constant: with activeOnly off the user asked to see
-        // past courses, and the server would otherwise drop them before
-        // applyCourseFilter ever saw them.
-        const enrollmentPath = myEnrollmentsPath(apiClient, config.courseFilter.activeOnly);
-        // myenrollments is bookmark-paged; reading only the first page hides
-        // every course past it, and with it every announcement they carry.
-        const enrollmentItems = await fetchAllItems<EnrollmentItem>(
-          apiClient,
-          enrollmentPath,
-          { ttl: DEFAULT_CACHE_TTLS.enrollments }
-        );
-
-        // Apply course filter
-        const enrolled = enrollmentItems.map((item) => ({
-          id: item.OrgUnit.Id,
-          name: item.OrgUnit.Name,
-          code: item.OrgUnit.Code,
-          isActive: item.Access.IsActive,
-          canAccess: item.Access.CanAccess,
-          startDate: item.Access.StartDate,
-          endDate: item.Access.EndDate,
-          ...item,
-        }));
-        const filteredEnrollments = applyCourseFilter(enrolled, config.courseFilter);
+        const enrollmentItems = await readEnrollments(apiClient, config.courseFilter.activeOnly);
+        const { enrolled, visible: filteredEnrollments } = filterEnrollments(enrollmentItems, config.courseFilter);
 
         // Fetch announcements for each course (handle 403s gracefully)
         const announcementPromises = filteredEnrollments.map(
