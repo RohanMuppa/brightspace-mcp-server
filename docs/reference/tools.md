@@ -75,7 +75,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - Assignments: `DueDate ?? Availability.EndDate`. An instructor may set only an end date, and the folder stops taking submissions then. `endDate` is `Availability.EndDate`. **Why:** #460.
   - Quizzes: `DueDate ?? EndDate`.
   - Discussion topics: `DueDate`, with `type: "discussion"`. A topic with no `DueDate` is an ungraded forum and is left out.
-  - Calendar events: `type: "event"`. `dueDate` is the event start. `endDate` and `location` are added when set.
+  - Calendar events: `type: "event"`. `dueDate` is the event start. `endDate` and `location` are added when set. All-day events follow the [calendar window rules](#get_calendar_events).
 - Brightspace makes a calendar event for every dated assignment, quiz and discussion. An event made from an item already in the list is dropped, so each deadline appears once. Hand-made events (exams, labs) always stay.
 - The tool makes no submission, feedback or attempt requests.
 - Each due date has `dueIn` ([Shared behaviour](#duein)). Each item has `url` ([Links into Brightspace](#links-into-brightspace)).
@@ -124,6 +124,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Code: `src/tools/get-calendar-events.ts`.
 - Returns course calendar events in a window, such as exams, labs, schedule changes and hand-made deadlines.
+- Events with `allDay: true` stay visible through their last calendar day in the server's local time zone. The next local midnight ends the event, even on days when the clocks change.
 - Arguments:
   - `courseId` (optional). Omit it for all enrolled courses.
   - `from` and `to` (ISO 8601 with offset). They default to now and to 7 days after `from`.
@@ -331,6 +332,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `maxDepth` (1 to 10, optional). Depth 1 returns top-level modules with direct children only. It counts from the course root, also when `moduleTitle` is set, so a nested match deeper than `maxDepth` is not found.
   - `modifiedSince` (optional). See [lastModified and modifiedSince](#lastmodified-and-modifiedsince).
 - Modules and topics carry `lastModified`.
+- A topic's `isCompleted` is `null` when the progress request fails (including 403 or 404) or the response is not a list. The result includes a `progressUnavailable` notice. A successful empty list means no recorded completions, so each topic has `isCompleted: false`.
 - A module is kept when any descendant topic matches, even if the module's own timestamp does not match. The module's `children` array shows only the topics that matched.
 - A kept module that lost children to `modifiedSince` says so. `hiddenByFilter` is `[{ id, title, type, lastModified }]`, one entry per dropped direct-child topic (`type` is the topic's `topicType`, such as `file` or `link`). `hiddenModulesByFilter` is the number of dropped direct-child modules. Modules are only counted, to keep the response bounded.
   - Both fields are absent when nothing was dropped.
@@ -460,6 +462,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Result field `mode` is `"inline"` or `"disk"`. A disk result has the same JSON shape as before, with `mode: "disk"` added.
 - Inline result:
   - PDFs and `.docx`, `.xlsx` and `.pptx` files return extracted text.
+  - Excel worksheets include cell addresses and stored values. Sheet numbers follow the workbook's internal filenames. Dates may appear as Excel serial numbers. The reader uses cached formula results when available and never evaluates formulas.
   - Jupyter notebooks (`.ipynb`) return Markdown, code and raw source cells in order. The server never runs the code and omits stored outputs and metadata. If it cannot read any cells, it returns `representation: "notebook_text_extraction_failed"` and a note. The attachment tools return `text: null` and a note in that case.
   - Other text files, including JSON, return their original text.
   - `jpeg`, `png`, `gif` and `webp` images return an image block.
