@@ -134,6 +134,19 @@ describe("get_announcement_files discovery", () => {
 });
 
 describe("get_announcement_files reading one file", () => {
+  it.each(["null", '{"cells":{}}', '{"cells":[]}', '{"cells":[null]}'])(
+    "explains why a notebook has no readable source for %s",
+    async (body) => {
+      const { call } = setup({
+        newsItems: [news(1, "Lab", [attachment(77, "example.ipynb")])],
+        file: Buffer.from(body),
+      });
+      const { file } = parse(await call({ courseId: COURSE, newsId: 1, fileId: 77 }));
+      expect(file).toMatchObject({ kind: "ipynb", text: null, truncated: false });
+      expect(file.note).toMatch(/notebook/i);
+    }
+  );
+
   it("returns the text of a PDF attached to an announcement", async () => {
     const { call, rawRequested } = setup({
       newsItems: [news(1, "Field notes", [attachment(77, "prompts.pdf")])],

@@ -102,7 +102,7 @@ export const DownloadFileSchema = z.object({
   newsId: z.coerce.number().int().positive().optional()
     .describe("Announcement (news item) ID whose attachment to download. Requires fileId."),
   downloadPath: z.string().min(1).optional()
-    .describe("Absolute path to an existing directory where the file should be saved on disk. The directory must already exist; it is not created for you, so create it first if needed. Omit this to receive the file inline in the tool response instead — the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see files an MCP server writes to its own host filesystem. Inline mode returns extracted text for PDFs and Office documents, an image block for jpeg/png/gif/webp, and a short description (pointing back to disk mode) for anything else, capped at 10MB and 400,000 characters of extracted text."),
+    .describe("Absolute path to an existing directory where the file should be saved on disk. The directory must already exist; it is not created for you, so create it first if needed. Omit this to receive the file inline in the tool response instead — the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see files an MCP server writes to its own host filesystem. Inline mode returns text for PDFs, Office documents and text files, source cells for Jupyter notebooks (.ipynb, never executed), an image block for jpeg/png/gif/webp, and a short description (pointing back to disk mode) for anything else, capped at 10MB and 400,000 characters of extracted text."),
   customFilename: z.string().max(255).optional()
     .describe("Custom filename for the downloaded file (include extension). If not provided, uses the original filename from Brightspace."),
 });
@@ -171,7 +171,7 @@ export const GetAssignmentFilesSchema = z.object({
   fileId: z.coerce.number().int().positive().optional()
     .describe("Attachment file ID to read. Requires folderId. Omit to list the files without reading them."),
   extractText: z.boolean().default(true)
-    .describe("Extract readable text from the file. Works for PDF, DOCX, XLSX, PPTX, and plain text."),
+    .describe("Extract readable text from the file. Works for PDF, DOCX, XLSX, PPTX, plain text and Jupyter notebooks (.ipynb, source cells only, never executed)."),
   maxChars: z.coerce.number().int().positive().max(100000).default(12000)
     .describe("Maximum characters of extracted text to return. The response reports whether it was truncated."),
 });
@@ -184,7 +184,7 @@ export const GetAnnouncementFilesSchema = z.object({
   fileId: z.coerce.number().int().positive().optional()
     .describe("Attachment file ID to read. Requires newsId. Omit to list the files without reading them."),
   extractText: z.boolean().default(true)
-    .describe("Extract readable text from the file. Works for PDF, DOCX, XLSX, PPTX, and plain text."),
+    .describe("Extract readable text from the file. Works for PDF, DOCX, XLSX, PPTX, plain text and Jupyter notebooks (.ipynb, source cells only, never executed)."),
   maxChars: z.coerce.number().int().positive().max(100000).default(12000)
     .describe("Maximum characters of extracted text to return. The response reports whether it was truncated."),
 });

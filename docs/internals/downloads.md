@@ -102,6 +102,7 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 - The response is a text block of JSON metadata, followed by content. The metadata has `mode: "inline"`, `filename`, `originalFilename`, `mimeType`, `size` and `representation`.
   - PDF: text extracted by `pdf-extractor.ts`. With no text layer, `representation` is `pdf_text_extraction_failed`, and the note asks for `downloadPath`.
   - `.docx`, `.xlsx` and `.pptx`: text read by `zip-extract.ts` (`officeDocumentText`). With no text, `representation` is `office_text_extraction_failed`.
+  - For validated text whose original filename ends in `.ipynb`, `src/utils/notebook-text.ts` reads the top-level `cells` array before the plain-text fallback. The result is `extracted_text`. The same helper reads notebooks in `src/tools/attachment-reader.ts`. It joins source fragments without inserting newlines, preserves cell numbers and reports how many malformed cells it skipped. See [notebook results](../reference/tools.md#download_file).
   - `image/jpeg`, `image/png`, `image/gif` and `image/webp`: an `ImageContent` block, with `representation: "image"`. An image over 3.5 MB (`INLINE_IMAGE_MAX_SIZE`) is not sent as an image. It gets `binary_description_only`.
   - `text/plain`, `text/csv`, `text/html` and `application/json`: the text, decoded as UTF-8, with `representation: "text"`.
   - Anything else, such as zip, legacy Office, SVG, video or audio: `binary_description_only`, with a note to use disk mode.
@@ -152,7 +153,7 @@ Special cases:
 - **No magic bytes.** A file is text if it decodes as UTF-8 and has no NUL byte.
   - HTML starts with `<!doctype html` or `<html`.
   - SVG without a prolog starts with `<svg` or `<!doctype svg`.
-  - Anything else is refused with `undetectableType`.
+  - Other valid UTF-8 text, including notebook JSON, defaults to `text/plain`. Invalid UTF-8 or a NUL byte gives `undetectableType`.
   - On disk, the file is streamed through the same checks. Only the first 64 characters are kept for the sniff.
 - **Empty bodies.** The in-memory and on-disk checks refuse a 0-byte body with `empty`. `get_syllabus` then says the attachment is empty on Brightspace.
   **Why:** the UTF-8 fallback would otherwise accept an empty body as `text/plain` and write a zero-byte file. The in-memory check used to say `undetectableType`, so a 0-byte syllabus read as "format could not be identified" (#436).

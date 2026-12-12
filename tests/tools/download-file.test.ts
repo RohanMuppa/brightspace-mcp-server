@@ -818,11 +818,11 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
     expect(textOf(result)).toContain("downloadPath");
   });
 
-  it("still enforces the allowlist inline", async () => {
+  it.each(["tool.exe", "lab.ipynb"])("still enforces the allowlist inline for %s", async (name) => {
     // An executable's magic bytes (MZ header) — not on ALLOWED_MIME_TYPES.
     const exe = Buffer.concat([Buffer.from([0x4d, 0x5a, 0x90, 0x00]), Buffer.alloc(256)]);
     const { call } = setup({
-      disposition: 'attachment; filename="tool.exe"',
+      disposition: `attachment; filename="${name}"`,
       body: exe,
     });
 
@@ -919,6 +919,66 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
     );
     expect(metadata.representation).toBe("extracted_text");
     expect(textOf(result)).toContain("Office hours are Tuesdays at 2pm");
+  });
+
+  it("reads notebook source in order even when renamed, and saves the complete original on disk", async () => {
+    const body = Buffer.from(JSON.stringify({
+      cells: [
+        { cell_type: "markdown", source: ["# Lab\n", "Find the mean."] },
+        {
+          cell_type: "code",
+          source: ["if data:\n", "    print(mean(data))"],
+          outputs: [
+            { output_type: "display_data", data: { "image/png": "PLOT", "text/html": "HTML" } },
+            { output_type: "stream", text: "OLD_RESULT" },
+          ],
+        },
+        { cell_type: "raw", source: "Explain your answer." },
+      ],
+      metadata: { internal: "PRIVATE_METADATA" },
+      nbformat: 4,
+    }));
+    const { call } = setup({ disposition: 'attachment; filename="Lab.IPYNB"', body });
+    const result = await call({ courseId: COURSE, topicId: 7, customFilename: "Lab.txt" });
+
+    expect(parse(result)).toMatchObject({ representation: "extracted_text", truncated: false, size: body.length });
+    expect(result.content[1].text).toContain([
+      "[Cell 1 (markdown)]\n# Lab\nFind the mean.",
+      "[Cell 2 (code)]\nif data:\n    print(mean(data))",
+      "[Cell 3 (raw)]\nExplain your answer.",
+    ].join("\n\n"));
+    expect(textOf(result)).not.toMatch(/PLOT|HTML|OLD_RESULT|PRIVATE_METADATA|cell_type/);
+    expect(await walk(root)).toEqual([]);
+
+    const saved = parse(await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir }));
+    expect(await fs.readFile(saved.filePath)).toEqual(body);
+  });
+
+  it("reports unreadable notebooks without returning raw JSON", async () => {
+    const { call } = setup({ disposition: 'attachment; filename="Lab.ipynb"', body: Buffer.from('{"cells": [') });
+    const result = await call({ courseId: COURSE, topicId: 7 });
+    expect(parse(result)).toMatchObject({
+      representation: "notebook_text_extraction_failed",
+      note: expect.stringContaining("downloadPath"),
+    });
+    expect(result.content).toHaveLength(1);
+  });
+
+  it("caps notebook text after extraction", async () => {
+    const body = Buffer.from(JSON.stringify({ cells: [{ cell_type: "code", source: "x".repeat(400_001) + "END" }] }));
+    const { call } = setup({ disposition: 'attachment; filename="Lab.ipynb"', body });
+    const result = await call({ courseId: COURSE, topicId: 7 });
+    expect(parse(result)).toMatchObject({ representation: "extracted_text", truncated: true });
+    expect(result.content[1].text).toContain("truncated at 400000 characters");
+    expect(result.content[1].text).not.toContain("END");
+  });
+
+  it("leaves ordinary JSON with a cells array verbatim", async () => {
+    const json = '{"cells":[{"cell_type":"code","source":"example"}]}';
+    const { call } = setup({ disposition: 'attachment; filename="data.json"', body: Buffer.from(json) });
+    const result = await call({ courseId: COURSE, topicId: 7 });
+    expect(parse(result).representation).toBe("text");
+    expect(result.content[1].text).toContain(json);
   });
 
   it("returns plain text verbatim for a text/plain file", async () => {

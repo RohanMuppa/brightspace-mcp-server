@@ -197,6 +197,27 @@ describe("get_assignment_files discovery", () => {
 });
 
 describe("get_assignment_files reading one file", () => {
+  it("reads notebook cells around malformed entries and honors maxChars", async () => {
+    const { call } = setup({
+      folders: [folder(1, "Lab 4", [attachment(11, "starter.IPYNB")])],
+      file: Buffer.from(JSON.stringify({ cells: [
+        { cell_type: "markdown", source: "Start here" },
+        null,
+        { cell_type: "code", source: [42, "bad source"] },
+        { cell_type: "code", source: ["x = 1\n", "print(x)"], outputs: [{ data: { "image/png": "PLOT" } }] },
+      ] })),
+    });
+    const args = { courseId: COURSE, folderId: 1, fileId: 11 };
+    const { file } = parse(await call(args));
+    expect(file).toMatchObject({ kind: "ipynb", truncated: false });
+    expect(file.text).toContain("skipped: 2");
+    expect(file.text).toContain("Start here\n\n[Cell 4 (code)]\nx = 1\nprint(x)");
+    expect(file.text).not.toMatch(/PLOT|bad source/);
+    expect(parse(await call({ ...args, maxChars: 25 })).file).toMatchObject({
+      text: file.text.slice(0, 25), truncated: true,
+    });
+  });
+
   it("returns the text of a DOCX attachment", async () => {
     const { call, rawRequested } = setup({
       folders: [folder(1, "Lab 4", [attachment(11, "spec.docx")])],

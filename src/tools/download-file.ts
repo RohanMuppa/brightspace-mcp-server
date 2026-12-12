@@ -29,6 +29,7 @@ import { DownloadError } from "../utils/download-errors.js";
 import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
 import { AUTH_COMMAND } from "../utils/commands.js";
 import { parseCoursePath, QUICKLINK_PATH } from "../utils/course-files.js";
+import { notebookText } from "../utils/notebook-text.js";
 import { extractPdfText } from "../utils/pdf-extractor.js";
 import { officeDocumentText } from "../utils/zip-extract.js";
 import fs from "node:fs/promises";
@@ -95,7 +96,7 @@ const INLINE_MAX_SIZE = 10 * 1024 * 1024; // 10 MB
 const INLINE_IMAGE_MAX_SIZE = 3.5 * 1024 * 1024; // 3.5 MB
 
 /**
- * Maximum characters of extracted text (PDF, Office document, or plain text)
+ * Maximum characters of extracted or plain text
  * inlined into a single tool response. ~400,000 characters is roughly 100k
  * tokens — enough for most course documents — and a hard cap keeps one
  * runaway file from dominating the conversation.
@@ -170,6 +171,7 @@ async function respondInline(
   // to call this itself. Throws DownloadError on an unsupported or
   // undetectable type, handled by the caller's sanitizeError.
   const { mime } = await validateFileType(buffer, undefined, effectiveFilename, originalFilename);
+  const isNotebook = INLINE_TEXT_MIMES.has(mime) && /\.ipynb$/i.test(originalFilename);
 
   const metadata: Record<string, unknown> = {
     mode: "inline",
@@ -213,15 +215,14 @@ async function respondInline(
     metadata.representation = "image";
     content.push({ type: "text", text: JSON.stringify(metadata) });
     content.push({ type: "image", data: buffer.toString("base64"), mimeType: mime });
-  } else if (INLINE_OFFICE_MIMES.has(mime)) {
-    // Reuses the same zip-based text extraction get_assignment_files and
-    // get_announcement_files already rely on (attachment-reader.ts) rather
-    // than duplicating it here.
-    const text = officeDocumentText(buffer);
+  } else if (isNotebook || INLINE_OFFICE_MIMES.has(mime)) {
+    const text = isNotebook ? notebookText(buffer) : officeDocumentText(buffer);
     if (!text) {
-      metadata.representation = "office_text_extraction_failed";
-      metadata.note =
-        "No readable text found in this Office document. Re-run with an absolute downloadPath to save the raw file to disk.";
+      metadata.representation = isNotebook ? "notebook_text_extraction_failed" : "office_text_extraction_failed";
+      const reason = isNotebook
+        ? "Could not read any source cells in this Jupyter notebook."
+        : "No readable text found in this Office document.";
+      metadata.note = `${reason} Re-run with an absolute downloadPath to save the raw file to disk.`;
       content.push({ type: "text", text: JSON.stringify(metadata) });
       return withUpdateNotice(content);
     }
@@ -377,7 +378,7 @@ export function registerDownloadFile(
     {
       title: "Download File",
       description:
-        "Download a file from course content, files linked by path inside a module description (coursePath, from get_course_content's quickLink URLs with type=coursefile), instructor assignment attachments (source: assignmentAttachment with folderId + fileId), assignment submissions, or an announcement's attachments. Use this when the user wants a file from Brightspace course content, dropbox submissions, or an announcement (newsId + fileId, from get_announcements). Two response modes: (1) INLINE (default — omit downloadPath): the file comes back directly in the tool response — extracted text for PDFs and Office documents, an image block for jpeg/png/gif/webp, or a short description for anything else — so it can be read immediately without touching any filesystem. This is the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see a file the MCP server writes to its own host filesystem. (2) DISK (set downloadPath to an absolute path on the HOST filesystem the MCP server runs on): the file is saved there. The directory must already exist; it is not created for you. Ask the user where to save it before using disk mode — never guess a directory. After identifying the file, suggest a clean readable filename (e.g., 'Lecture 7 - Memory Management.pdf' instead of 'L07_CS251_2026SP_v2.pdf') and pass it as customFilename, or omit it to keep the original. If a content-topic download fails because the file isn't released yet, the response explains why when Brightspace's module/topic metadata supports it (not yet open, ended, locked, or hidden). A content topic saved with downloadPath is remembered by topic id (wherever you put it and whatever you name it), so get_whats_new can later tell what is not saved yet. " + FIND_NEW_FILES_GUIDANCE,
+        "Download a file from course content, files linked by path inside a module description (coursePath, from get_course_content's quickLink URLs with type=coursefile), instructor assignment attachments (source: assignmentAttachment with folderId + fileId), assignment submissions, or an announcement's attachments. Use this when the user wants a file from Brightspace course content, dropbox submissions, or an announcement (newsId + fileId, from get_announcements). Two response modes: (1) INLINE (default — omit downloadPath): the file comes back directly in the tool response — text for PDFs, Office documents and text files, source cells for Jupyter notebooks (.ipynb, never executed), an image block for jpeg/png/gif/webp, or a short description for anything else — so it can be read immediately without touching any filesystem. This is the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see a file the MCP server writes to its own host filesystem. (2) DISK (set downloadPath to an absolute path on the HOST filesystem the MCP server runs on): the file is saved there. The directory must already exist; it is not created for you. Ask the user where to save it before using disk mode — never guess a directory. After identifying the file, suggest a clean readable filename (e.g., 'Lecture 7 - Memory Management.pdf' instead of 'L07_CS251_2026SP_v2.pdf') and pass it as customFilename, or omit it to keep the original. If a content-topic download fails because the file isn't released yet, the response explains why when Brightspace's module/topic metadata supports it (not yet open, ended, locked, or hidden). A content topic saved with downloadPath is remembered by topic id (wherever you put it and whatever you name it), so get_whats_new can later tell what is not saved yet. " + FIND_NEW_FILES_GUIDANCE,
       inputSchema: DownloadFileSchema,
     },
     async (args: any) => {

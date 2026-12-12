@@ -245,7 +245,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `courseId` (required).
   - `folderId` (optional). Omit it to list every assignment in the course that has attachments.
   - `fileId` (optional, requires `folderId`). Omit it to list files without reading them.
-  - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX and plain text.
+  - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX, plain text and [Jupyter notebooks](#download_file) (`kind: "ipynb"`).
   - `maxChars` (default 12000, max 100000). The response reports whether the text was truncated.
 - Assignment files currently truncate extracted text without continuation.
 - Each attachment carries `downloadArgs`. Pass these to `download_file` to save the original handout. See [download_file](#download_file).
@@ -302,7 +302,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `courseId` (required).
   - `newsId` (optional). Omit it to list every announcement in the course that has attachments.
   - `fileId` (optional, requires `newsId`). Omit it to list files without reading them.
-  - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX and plain text.
+  - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX, plain text and [Jupyter notebooks](#download_file) (`kind: "ipynb"`).
   - `maxChars` (default 12000, max 100000).
 - Read-only.
 - To download an attachment, use `download_file` with `newsId` and `fileId`.
@@ -460,6 +460,8 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Result field `mode` is `"inline"` or `"disk"`. A disk result has the same JSON shape as before, with `mode: "disk"` added.
 - Inline result:
   - PDFs and `.docx`, `.xlsx` and `.pptx` files return extracted text.
+  - Jupyter notebooks (`.ipynb`) return Markdown, code and raw source cells in order. The server never runs the code and omits stored outputs and metadata. If it cannot read any cells, it returns `representation: "notebook_text_extraction_failed"` and a note. The attachment tools return `text: null` and a note in that case.
+  - Other text files, including JSON, return their original text.
   - `jpeg`, `png`, `gif` and `webp` images return an image block.
   - Anything else returns a short description. The description points back to disk mode.
   - It never sends an MCP `EmbeddedResource`.

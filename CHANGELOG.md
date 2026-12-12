@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.2.0 (2026-12-12)
+
+- You can read the instructions and code in a Jupyter notebook (`.ipynb`) from course content, assignments or announcements. The server shows the cells in order without running code. It leaves out saved output and keeps the complete notebook when you save it to disk.
+
 ## 8.1.0 (2026-12-10)
 
 8.1.0 changes no tool name, argument or setting. `get_assignments` adds fields.
