@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { deferred } from "./tool-fixtures.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import {
   MAX_TASKS,
@@ -20,13 +21,6 @@ import {
 const MINUTE = 60_000;
 const answer = (text: string): CallToolResult => ({ content: [{ type: "text", text }] });
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
-  return { promise, resolve, reject };
-}
-
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-29T10:00:00.000Z"));
@@ -42,7 +36,16 @@ function startHeld(store: TaskStore, maxRunMs?: number) {
   const finish = deferred<CallToolResult>();
   let run!: TaskRun;
   const task = store.create((given) => { run = given; return finish.promise; }, { maxRunMs });
-  return { task: task!, finish, run: () => run };
+  function complete(result: CallToolResult) {
+    finish.resolve(result);
+    return settle();
+  }
+  return { task: task!, finish, run: () => run, complete };
+}
+
+function heldTask(maxRunMs?: number) {
+  const store = new TaskStore();
+  return { store, held: startHeld(store, maxRunMs) };
 }
 
 /** Let the store's own promise callbacks run (the clock does not move). */
@@ -74,8 +77,7 @@ describe("TaskStore", () => {
   });
 
   it("shows progress in the status message and moves lastUpdatedAt", () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
+    const { store, held } = heldTask();
     vi.setSystemTime(Date.now() + 3000);
     held.run().progress("14 of 37 files");
     expect(store.get(held.task.taskId)).toMatchObject({
@@ -86,11 +88,9 @@ describe("TaskStore", () => {
   });
 
   it("completes with exactly the result the work returned, and stops asking for polls", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
+    const { store, held } = heldTask();
     const result = answer("Course 42 saved");
-    held.finish.resolve(result);
-    await settle();
+    await held.complete(result);
     const done = store.get(held.task.taskId)!;
     expect(done.status).toBe("completed");
     expect(done.result).toBe(result);
@@ -99,16 +99,13 @@ describe("TaskStore", () => {
   });
 
   it("keeps a tool error as a completed task, which is what the spec says an isError result is", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
-    held.finish.resolve({ ...answer("Something failed"), isError: true });
-    await settle();
+    const { store, held } = heldTask();
+    await held.complete({ ...answer("Something failed"), isError: true });
     expect(store.get(held.task.taskId)).toMatchObject({ status: "completed", result: { isError: true } });
   });
 
   it("fails the task with a JSON-RPC error and no internals when the work throws", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
+    const { store, held } = heldTask();
     held.finish.reject(new Error("secret internals /Users/someone/file"));
     await settle();
     const failed = store.get(held.task.taskId)!;
@@ -124,8 +121,7 @@ describe("TaskStore", () => {
     const seen: number[] = [];
     store.onActivityChange((active) => seen.push(active));
     const held = startHeld(store);
-    held.finish.resolve(answer("done"));
-    await settle();
+    await held.complete(answer("done"));
     expect(seen).toEqual([1, 1]);
     expect(store.get(held.task.taskId)?.status).toBe("completed");
   });
@@ -133,31 +129,26 @@ describe("TaskStore", () => {
 
 describe("ttlMs", () => {
   it("is the time limit plus an hour from creation while working, then the hour from when it finished", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store, 30 * MINUTE);
+    const { store, held } = heldTask(30 * MINUTE);
     expect(held.task.ttlMs).toBe(30 * MINUTE + TASK_TTL_MS);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     expect(store.get(held.task.taskId)?.ttlMs).toBe(30 * MINUTE + TASK_TTL_MS);
-    held.finish.resolve(answer("done"));
-    await settle();
+    await held.complete(answer("done"));
     expect(store.get(held.task.taskId)?.ttlMs).toBe(10 * MINUTE + TASK_TTL_MS);
   });
 
   it("is ten minutes from when it finished for an answer holding an approval number", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store, 30 * MINUTE);
+    const { store, held } = heldTask(30 * MINUTE);
     held.run().markSensitive();
     await vi.advanceTimersByTimeAsync(5 * MINUTE);
-    held.finish.resolve(answer("enter 57"));
-    await settle();
+    await held.complete(answer("enter 57"));
     expect(store.get(held.task.taskId)?.ttlMs).toBe(5 * MINUTE + SENSITIVE_KEEP_MS);
   });
 });
 
 describe("cancel", () => {
   it("acknowledges at once, aborts the work, and reads working (Stopping…) until the work has ended, then cancelled", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
+    const { store, held } = heldTask();
     expect(store.cancel(held.task.taskId)).toBe(true);
     expect(held.run().signal.aborted).toBe(true);
     expect(store.get(held.task.taskId)).toMatchObject({ status: "working", statusMessage: "Stopping…", pollIntervalMs: 5000 });
@@ -166,8 +157,7 @@ describe("cancel", () => {
     held.run().progress("a late progress line");
     expect(store.get(held.task.taskId)?.statusMessage).toBe("Stopping…");
 
-    held.finish.resolve(answer("late"));
-    await settle();
+    await held.complete(answer("late"));
     const after = store.get(held.task.taskId)!;
     expect(after).toMatchObject({ status: "cancelled", statusMessage: expect.stringContaining("Cancelled") });
     expect(after.result).toBeUndefined();
@@ -175,27 +165,22 @@ describe("cancel", () => {
   });
 
   it("is cancelled when the cancel came first, even if the work then returns a result", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
+    const { store, held } = heldTask();
     store.cancel(held.task.taskId);
-    held.finish.resolve(answer("it finished anyway"));
-    await settle();
+    await held.complete(answer("it finished anyway"));
     expect(store.get(held.task.taskId)?.status).toBe("cancelled");
   });
 
   it("stays completed when the work finished before the cancel arrived", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
-    held.finish.resolve(answer("done"));
-    await settle();
+    const { store, held } = heldTask();
+    await held.complete(answer("done"));
     expect(store.cancel(held.task.taskId)).toBe(true);
     expect(held.run().signal.aborted).toBe(false);
     expect(store.get(held.task.taskId)).toMatchObject({ status: "completed", result: answer("done") });
   });
 
   it("is acknowledged again for a task already stopping", () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
+    const { store, held } = heldTask();
     expect(store.cancel(held.task.taskId)).toBe(true);
     expect(store.cancel(held.task.taskId)).toBe(true);
   });
@@ -215,8 +200,7 @@ describe("keeping results", () => {
     store.onActivityChange((active) => seen.push(active));
     const held = startHeld(store, 4 * 60 * MINUTE);
     await vi.advanceTimersByTimeAsync(90 * MINUTE);
-    held.finish.resolve(answer("done"));
-    await settle();
+    await held.complete(answer("done"));
     expect(store.active).toBe(1);
     await vi.advanceTimersByTimeAsync(TASK_TTL_MS - 1000);
     expect(store.has(held.task.taskId)).toBe(true);
@@ -229,8 +213,7 @@ describe("keeping results", () => {
   });
 
   it("does not expire a working task by the result's time to live", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store, 4 * 60 * MINUTE);
+    const { store, held } = heldTask(4 * 60 * MINUTE);
     await vi.advanceTimersByTimeAsync(3 * 60 * MINUTE);
     expect(store.get(held.task.taskId)?.status).toBe("working");
     expect(held.run().signal.aborted).toBe(false);
@@ -249,11 +232,9 @@ describe("keeping results", () => {
   });
 
   it("hands an answer with an approval number over once: dropped after a read that saw it completed", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
+    const { store, held } = heldTask();
     held.run().markSensitive();
-    held.finish.resolve({ ...answer("Enter 57 in Authenticator"), isError: true });
-    await settle();
+    await held.complete({ ...answer("Enter 57 in Authenticator"), isError: true });
     expect(store.active).toBe(1);
     const first = store.get(held.task.taskId)!;
     expect(first.status).toBe("completed");
@@ -264,11 +245,9 @@ describe("keeping results", () => {
   });
 
   it("drops an unread answer with an approval number after ten minutes", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
+    const { store, held } = heldTask();
     held.run().markSensitive();
-    held.finish.resolve({ ...answer("Enter 57 in Authenticator"), isError: true });
-    await settle();
+    await held.complete({ ...answer("Enter 57 in Authenticator"), isError: true });
     await vi.advanceTimersByTimeAsync(SENSITIVE_KEEP_MS - 1000);
     expect(store.has(held.task.taskId)).toBe(true);
     await vi.advanceTimersByTimeAsync(2000);
@@ -277,10 +256,8 @@ describe("keeping results", () => {
   });
 
   it("keeps an ordinary answer through reads", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
-    held.finish.resolve(answer("done"));
-    await settle();
+    const { store, held } = heldTask();
+    await held.complete(answer("done"));
     expect(store.get(held.task.taskId)?.status).toBe("completed");
     expect(store.get(held.task.taskId)?.status).toBe("completed");
   });
@@ -306,12 +283,10 @@ describe("bounds", () => {
     const store = new TaskStore({ max: 2 });
     const slow = startHeld(store);
     const quick = startHeld(store);
-    quick.finish.resolve(answer("quick"));
-    await settle();
+    await quick.complete(answer("quick"));
     const newer = startHeld(store);
     expect(store.has(quick.task.taskId)).toBe(false);
-    slow.finish.resolve(answer("slow"));
-    await settle();
+    await slow.complete(answer("slow"));
     expect(store.get(slow.task.taskId)).toMatchObject({ status: "completed", result: answer("slow") });
     expect(store.get(newer.task.taskId)?.status).toBe("working");
   });
@@ -390,20 +365,16 @@ describe("the watchdog", () => {
   });
 
   it("does not change a task whose work ended in time", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store, 10 * MINUTE);
-    held.finish.resolve(answer("done"));
-    await settle();
+    const { store, held } = heldTask(10 * MINUTE);
+    await held.complete(answer("done"));
     await vi.advanceTimersByTimeAsync(30 * MINUTE);
     expect(store.get(held.task.taskId)?.status).toBe("completed");
   });
 
   it("leaves a failed task failed if its work finally ends later", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store, MINUTE);
+    const { store, held } = heldTask(MINUTE);
     await vi.advanceTimersByTimeAsync(MINUTE + WATCHDOG_GRACE_MS + 1000);
-    held.finish.resolve(answer("too late"));
-    await settle();
+    await held.complete(answer("too late"));
     expect(store.get(held.task.taskId)?.status).toBe("failed");
     expect(store.running).toBe(0);
   });
@@ -411,8 +382,7 @@ describe("the watchdog", () => {
 
 describe("shutdown", () => {
   it("asks every working task to stop and waits until their work has ended", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
+    const { store, held } = heldTask();
     let ended = false;
     held.run().signal.addEventListener("abort", () => setTimeout(() => { ended = true; held.finish.resolve(answer("stopped")); }, 100));
     const stopped = store.shutdown();
@@ -424,8 +394,7 @@ describe("shutdown", () => {
   });
 
   it("makes no task once it has begun, so a call during or after it runs synchronously", async () => {
-    const store = new TaskStore();
-    const held = startHeld(store);
+    const { store, held } = heldTask();
     const stopped = store.shutdown();
     expect(store.create(async () => answer("x"))).toBeUndefined();
     held.finish.resolve(answer("done"));

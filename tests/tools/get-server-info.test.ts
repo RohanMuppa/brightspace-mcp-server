@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { authConfig } from "./mcp-fixtures.js";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -14,24 +15,12 @@ import type { AppConfig } from "../../src/types/index.js";
 
 const SESSION_DIR = path.join("/home/student", ".d2l-session", "accounts", "abc123");
 
-const config = (overrides: Partial<AppConfig> = {}): AppConfig => ({
-  baseUrl: "https://purdue.brightspace.com",
-  sessionDir: SESSION_DIR,
-  tokenTtl: 3600,
-  headless: true,
-  username: "student42",
-  password: "hunter2-secret",
-  courseFilter: { activeOnly: true },
-  ...overrides,
-});
+const config = (overrides?: Partial<AppConfig>) =>
+  authConfig(SESSION_DIR, { baseUrl: "https://purdue.brightspace.com", ...overrides });
 
 const STATS = {
   statusClasses: { "2xx": 0, "401": 0, "403": 0, "404": 0, "429": 0, "5xx": 0, other: 0 },
-  networkErrors: 0,
-  cacheHits: 0,
-  cacheMisses: 0,
-  coalescedJoins: 0,
-  tokenRefreshes: 0,
+  networkErrors: 0, cacheHits: 0, cacheMisses: 0, coalescedJoins: 0, tokenRefreshes: 0,
 };
 
 function setup(
@@ -41,20 +30,16 @@ function setup(
   readSignedInIdentity?: () => Promise<{ uniqueName?: string; displayName?: string } | null>
 ) {
   let name = "";
-  let handler: (args: unknown) => Promise<any>;
+  let call: () => Promise<any>;
   const server = {
-    registerTool: (n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
+    registerTool(n: string, _meta: unknown, handler: (args: unknown) => Promise<any>) {
       name = n;
-      handler = fn;
+      call = () => handler({});
     },
   };
   const apiClient = { stats: () => stats };
-  if (readSignedInIdentity) {
-    registerGetServerInfo(server as any, appConfig, version, apiClient as any, readSignedInIdentity);
-  } else {
-    registerGetServerInfo(server as any, appConfig, version, apiClient as any);
-  }
-  return { name: () => name, call: () => handler!({}) };
+  registerGetServerInfo(server as any, appConfig, version, apiClient as any, readSignedInIdentity);
+  return { name, call: call! };
 }
 
 const payload = async (appConfig: AppConfig, version?: string, stats?: typeof STATS) =>
@@ -62,7 +47,7 @@ const payload = async (appConfig: AppConfig, version?: string, stats?: typeof ST
 
 describe("get_server_info", () => {
   it("registers under the name get_server_info", () => {
-    expect(setup(config()).name()).toBe("get_server_info");
+    expect(setup(config()).name).toBe("get_server_info");
   });
 
   it("returns exactly the documented fields", async () => {
@@ -86,11 +71,7 @@ describe("get_server_info", () => {
   it("carries the client's request counters under requests", async () => {
     const stats = {
       statusClasses: { "2xx": 3, "401": 1, "403": 0, "404": 0, "429": 0, "5xx": 0, other: 0 },
-      networkErrors: 2,
-      cacheHits: 5,
-      cacheMisses: 1,
-      coalescedJoins: 4,
-      tokenRefreshes: 1,
+      networkErrors: 2, cacheHits: 5, cacheMisses: 1, coalescedJoins: 4, tokenRefreshes: 1,
     };
     expect((await payload(config(), undefined, stats)).requests).toEqual(stats);
   });
@@ -104,16 +85,12 @@ describe("get_server_info", () => {
     expect([info.node, info.platform, info.arch]).toEqual([process.version, process.platform, process.arch]);
   });
 
-  it("reports the config file under ~/.brightspace-mcp", async () => {
-    expect((await payload(config())).configPath).toBe(path.join(os.homedir(), ".brightspace-mcp", "config.json"));
-  });
-
-  it("reports the resolved session state directory", async () => {
-    expect((await payload(config())).sessionStatePath).toBe(SESSION_DIR);
-  });
-
-  it("reports the configured school origin", async () => {
-    expect((await payload(config())).schoolUrl).toBe("https://purdue.brightspace.com");
+  it.each([
+    ["reports the config file under ~/.brightspace-mcp", "configPath", path.join(os.homedir(), ".brightspace-mcp", "config.json")],
+    ["reports the resolved session state directory", "sessionStatePath", SESSION_DIR],
+    ["reports the configured school origin", "schoolUrl", "https://purdue.brightspace.com"],
+  ])("%s", async (_name, field, expected) => {
+    expect((await payload(config()))[field]).toBe(expected);
   });
 
   it("reports a stored credential as true when one was found", async () => {

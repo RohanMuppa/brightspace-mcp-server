@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { authTool } from "./mcp-fixtures.js";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { McpServer } from "@modelcontextprotocol/server";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { acquireProcessLock } from "../../src/auth/auth-lock.js";
 import { authLockPath } from "../../src/auth/mfa-challenge.js";
 import { getStoredPassword, getStoredTotpUri, setStoredPassword, setStoredTotpUri } from "../../src/auth/credential-store.js";
@@ -94,23 +93,9 @@ function deps(overrides: Partial<EverywhereDeps> = {}): EverywhereDeps {
 }
 
 async function signOut(args: Record<string, unknown> | undefined, everywhere: EverywhereDeps) {
-  const server = new McpServer({ name: "sign-out-scope-test", version: "1" });
-  registerSignOut(server, config(), { clearCache() {} }, { forgetSession() {} }, undefined, undefined, async () => false, everywhere);
-  const client = new Client({ name: "sign-out-scope-test", version: "1" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-  try {
-    const result = await client.callTool({ name: "sign_out", ...(args ? { arguments: args } : {}) });
-    return {
-      result,
-      text: (result.content as Array<{ type: string; text: string }>)[0].text,
-      isError: result.isError === true,
-      fields: result.structuredContent as Record<string, unknown> | undefined,
-    };
-  } finally {
-    await client.close();
-    await server.close();
-  }
+  return authTool("sign_out", server => {
+    registerSignOut(server, config(), { clearCache() {} }, { forgetSession() {} }, undefined, undefined, async () => false, everywhere);
+  }, "sign-out-scope-test").call(args);
 }
 
 /** Every entry in the fake store, and how many writes it has seen. */

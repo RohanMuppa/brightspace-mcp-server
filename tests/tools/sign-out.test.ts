@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { authConfig, authTool } from "./mcp-fixtures.js";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { acquireProcessLock } from "../../src/auth/auth-lock.js";
 import { authLockPath } from "../../src/auth/mfa-challenge.js";
 import { clearSavedSession, RemoveError } from "../../src/auth/logout.js";
@@ -21,27 +19,18 @@ const SESSION_FILES = ["session.json", "storage-state.encrypted.json", "microsof
 
 let dir: string;
 let clearCache: ReturnType<typeof vi.fn>;
-let forgetSession: ReturnType<typeof vi.fn>;
+let forgetSession: ReturnType<typeof vi.fn<() => void>>;
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "sign-out-test-"));
   clearCache = vi.fn();
-  forgetSession = vi.fn();
+  forgetSession = vi.fn<() => void>();
 });
 afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true });
 });
 
-const config = (overrides: Partial<AppConfig> = {}): AppConfig => ({
-  baseUrl: "https://school.example",
-  sessionDir: dir,
-  tokenTtl: 3600,
-  headless: true,
-  username: "student42",
-  password: "hunter2-secret",
-  courseFilter: { activeOnly: true },
-  ...overrides,
-});
+const config = (overrides?: Partial<AppConfig>) => authConfig(dir, overrides);
 
 async function seed(files = SESSION_FILES): Promise<void> {
   for (const name of files) await fs.writeFile(path.join(dir, name), `${name} contents`);
@@ -53,69 +42,39 @@ type Clear = Parameters<typeof registerSignOut>[5];
 type Runner = { cancel(): Promise<boolean> };
 type StopElsewhere = Parameters<typeof registerSignOut>[6];
 
-async function connect(appConfig: AppConfig, clear?: Clear, authRunner?: Runner, stopElsewhere?: StopElsewhere) {
-  const server = new McpServer({ name: "sign-out-test", version: "1" });
-  registerSignOut(server, appConfig, { clearCache } as any, { forgetSession }, authRunner, clear, stopElsewhere);
-  const client = new Client({ name: "sign-out-test", version: "1" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-  return {
-    client,
-    close: async () => {
-      await client.close();
-      await server.close();
-    },
-  };
+function registered(appConfig: AppConfig, clear?: Clear, authRunner?: Runner, stopElsewhere?: StopElsewhere) {
+  return authTool("sign_out", server =>
+    registerSignOut(server, appConfig, { clearCache } as any, { forgetSession }, authRunner, clear, stopElsewhere)
+  );
 }
 
-async function signOut(appConfig: AppConfig, clear?: Clear, authRunner?: Runner, stopElsewhere?: StopElsewhere) {
-  const { client, close } = await connect(appConfig, clear, authRunner, stopElsewhere);
-  try {
-    const result = await client.callTool({ name: "sign_out" });
-    const blocks = result.content as Array<{ type: string; text: string }>;
-    return { text: blocks[0].text, isError: result.isError === true };
-  } finally {
-    await close();
-  }
-}
+const signOut = (...params: Parameters<typeof registered>) => registered(...params).call();
 
 describe("sign_out registration", () => {
   it("is listed with a title, only the optional scope argument, and destructive, non-read-only annotations", async () => {
-    const { client, close } = await connect(config());
-    try {
-      const { tools } = await client.listTools();
-      const tool = tools.find((entry) => entry.name === "sign_out")!;
-      expect(tool).toBeDefined();
-      expect(tool.title).toBe("Sign Out of Brightspace");
-      expect(tool.annotations).toEqual({
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: true,
-      });
-      expect(Object.keys(tool.inputSchema.properties ?? {})).toEqual(["scope"]);
-      expect(tool.inputSchema.required ?? []).toEqual([]);
-    } finally {
-      await close();
-    }
+    const tool = await registered(config()).listed();
+    expect(tool).toBeDefined();
+    expect(tool.title).toBe("Sign Out of Brightspace");
+    expect(tool.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    });
+    expect(Object.keys(tool.inputSchema.properties ?? {})).toEqual(["scope"]);
+    expect(tool.inputSchema.required ?? []).toEqual([]);
   });
 
   it("tells the model to call it only when the user explicitly asks", async () => {
-    const { client, close } = await connect(config());
-    try {
-      const { tools } = await client.listTools();
-      const description = tools.find((entry) => entry.name === "sign_out")!.description!;
-      expect(description).toMatch(/only when the user explicitly asks/i);
-      expect(description).toMatch(/never call it on your own to fix an error/i);
-      // Cancelling cannot get a new prompt sooner: Microsoft holds the account's
-      // MFA until the earlier prompt expires (seen live, 2026-10-25).
-      expect(description).toMatch(/doesn't get a new prompt sooner/);
-      expect(description).not.toMatch(/get a new prompt now|starts a new sign-in right away/);
-      expect(description).toMatch(/sign in again from scratch/);
-      expect(description).not.toMatch(/with MFA/);
-    } finally {
-      await close();
-    }
+    const description = (await registered(config()).listed()).description!;
+    expect(description).toMatch(/only when the user explicitly asks/i);
+    expect(description).toMatch(/never call it on your own to fix an error/i);
+    // Cancelling cannot get a new prompt sooner: Microsoft holds the account's
+    // MFA until the earlier prompt expires (seen live, 2026-10-25).
+    expect(description).toMatch(/doesn't get a new prompt sooner/);
+    expect(description).not.toMatch(/get a new prompt now|starts a new sign-in right away/);
+    expect(description).toMatch(/sign in again from scratch/);
+    expect(description).not.toMatch(/with MFA/);
   });
 });
 

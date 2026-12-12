@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { deferred } from "./tool-fixtures.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
 import {
   APPROVAL_SCHEMA,
@@ -21,14 +22,6 @@ import {
 
 const pending = (numberMatch: string | undefined = "57", duplicate = false) =>
   new AuthProcessError("mfaPending", `Open Microsoft Authenticator and enter ${numberMatch} within 5 minutes, then try again.`, numberMatch, duplicate);
-
-/** A promise the test settles by hand. */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
 
 /** Lets promise callbacks run; timers are fake, so this never waits in real time. */
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
@@ -114,14 +107,11 @@ describe("signInWithApprovalPrompt", () => {
       expect(signal?.aborted).toBe(true);
     });
 
-    it("after an accept, answers the sign-in's own number-to-enter error if it is still not approved", async () => {
-      const again = pending("57");
-      const join: JoinSignIn = () => Promise.reject(again);
-      await expect(retry(promptOf(async () => true), join)).rejects.toBe(again);
-    });
-
-    it("after an accept, passes on a different failure from the sign-in", async () => {
-      const failure = new AuthProcessError("failed", "wrong password");
+    it.each([
+      ["after an accept, answers the sign-in's own number-to-enter error if it is still not approved", () => pending("57")],
+      ["after an accept, passes on a different failure from the sign-in", () => new AuthProcessError("failed", "wrong password")],
+    ] as const)("%s", async (_name, makeError) => {
+      const failure = makeError();
       const join: JoinSignIn = () => Promise.reject(failure);
       await expect(retry(promptOf(async () => true), join)).rejects.toBe(failure);
     });
