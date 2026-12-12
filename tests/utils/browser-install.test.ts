@@ -154,7 +154,7 @@ describe("installChromium", () => {
     expect(calls).toEqual([{
       command: "/usr/bin/node",
       args: ["/pkg/node_modules/playwright/cli.js", "install", "chromium"],
-      options: { stdio: ["ignore", 2, 2], detached: process.platform !== "win32" },
+      options: expect.objectContaining({ stdio: ["ignore", "pipe", 2], detached: process.platform !== "win32" }),
     }]);
   });
 

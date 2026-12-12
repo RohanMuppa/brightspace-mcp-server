@@ -92,6 +92,20 @@ describe("Chromium repair on slow connections (#547)", () => {
     expect(f.child.kill).not.toHaveBeenCalled();
   });
 
+  it("reports the same spawn error to concurrent callers and releases their temporary directory", async () => {
+    let temp: string | undefined;
+    const spawn = vi.fn((_command: string, _args: string[], { env }: SpawnOptions) => {
+      temp = env?.TMPDIR;
+      throw new Error("permission denied");
+    });
+    const options = { cliPath: "/fixture/cli.js", spawnImpl: spawn as unknown as typeof spawnChild };
+    const results = await Promise.all([installChromium(options), installChromium(options)]);
+    expect(results).toEqual(Array(2).fill({ ok: false, message: "permission denied" }));
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(temp).toBeTruthy();
+    expect(existsSync(temp!)).toBe(false);
+  });
+
   it("keeps the installer reason for both repair and sign-in", async () => {
     const install = async () => ({ ok: false, message: "Playwright's installer exited with code 17." });
     const failure = await runRepair({ status: async () => ({ headless: "missing", visible: false }), install });
