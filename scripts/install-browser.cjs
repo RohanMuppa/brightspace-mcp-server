@@ -18,7 +18,9 @@ function downloadProgress(folder) {
       const size = statSync(file, { throwIfNoEntry: false })?.size;
       if (size) files.push([file, size]);
     }
-    return files.length ? JSON.stringify(files) : undefined;
+    // Playwright deletes each archive directory before starting the next one.
+    // The parent timestamp records that progress even between two quiet checks.
+    return files.length ? JSON.stringify(files) : statSync(folder).mtimeMs;
   } catch {
     return undefined;
   }
@@ -37,14 +39,14 @@ function stopInstaller(child) {
 
 function runInstaller({ spawnImpl = spawn, execPath = process.execPath, timeoutMs = 120_000 }, cli, folder) {
   return new Promise((resolve) => {
+    let lastProgress = statSync(folder).mtimeMs;
     const child = spawnImpl(execPath, [cli, "install", "chromium"], {
       stdio: ["ignore", "pipe", 2], detached: process.platform !== "win32",
       env: { ...process.env, TMPDIR: folder, TEMP: folder, TMP: folder },
     });
-    let lastProgress;
     const timer = setTimeout(() => {
       const progress = downloadProgress(folder);
-      if (progress && progress !== lastProgress) {
+      if (progress !== undefined && progress !== lastProgress) {
         lastProgress = progress;
         timer.refresh();
         return;

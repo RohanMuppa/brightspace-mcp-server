@@ -154,7 +154,7 @@ schedule --remove --course <id>
 
 Progress goes to stderr. Stdout contains the result message, or `{ok, message}` with `--json`. Exit codes are 0 for a verified browser, 1 for a failed repair and 2 for invalid arguments.
 
-The installer checks for download activity after two minutes without output. If the temporary files show progress, it waits another two minutes and checks again. A timeout stops the installer and its worker. The result includes the reason and the command to retry this installation.
+The installer checks for download activity after two minutes without output. If an archive is growing or Playwright has moved on to the next download, it waits another two minutes and checks again. A timeout stops the installer and its worker. The result includes the reason and the command to retry this installation.
 
 **Why:** Playwright can print progress only every 10% of the download. On a slow connection that interval alone can exceed two minutes ([#547](https://github.com/RohanMuppa/brightspace-mcp-server/issues/547)).
 
