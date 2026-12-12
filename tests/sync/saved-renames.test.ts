@@ -138,3 +138,26 @@ it("never assigns one legacy match to two topics with indistinguishable records"
   await fs.writeFile(path.join(root, MANIFEST_NAME), JSON.stringify({ version: 1, courses: { 42: topics } }));
   expect(await call(registerGetWhatsNew, { syncFolder: root })).toMatchObject({ savedCount: 0, complete: false });
 });
+
+it("flags a likely rename when an old download record cannot prove identity", async () => {
+  const oldPath = path.join(root, "Week one.pdf");
+  const entry = { path: oldPath, size: pdf("a").length, savedAt: new Date().toISOString() };
+  await fs.mkdir(path.join(root, "state"));
+  await fs.writeFile(path.join(root, "state", "saved-topics.json"), JSON.stringify({
+    version: 1, schools: { [fake.client.origin]: { courses: { 42: { 10: entry } } } },
+  }));
+  await fs.writeFile(path.join(root, "Week-one.pdf"), pdf("a"));
+  expect(await call(registerGetWhatsNew)).toMatchObject({
+    complete: false, savedCount: 0, savedFileMissing: [],
+    couldNotCheck: [{ topicId: 10, reason: expect.stringMatching(/rename/) }],
+  });
+});
+
+it("does not recheck another topic's recorded file during a rename search", async () => {
+  const first = await call(registerDownloadFile, { downloadPath: root, topicId: 10 });
+  const second = await call(registerDownloadFile, { downloadPath: root, topicId: 11 });
+  await fs.rename(first.filePath, path.join(root, "Desk copy.pdf"));
+  const stats = vi.spyOn(fs, "lstat");
+  expect(await call(registerGetWhatsNew)).toMatchObject({ savedCount: 2, complete: true });
+  expect(stats.mock.calls.filter(([file]) => file === second.filePath)).toHaveLength(1);
+});
