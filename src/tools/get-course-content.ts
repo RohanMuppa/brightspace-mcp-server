@@ -214,6 +214,8 @@ export async function buildContentTree(
       let processedChildren: any[] = [];
       let childrenUnavailable: ChildrenUnavailable | undefined;
 
+      const truncated = currentDepth >= depthLimit &&
+        (!Array.isArray(item.Structure) || item.Structure.length > 0);
       if (currentDepth < depthLimit) {
         // The parent listing already embeds this module's immediate children
         // in Structure. The dedicated endpoint is still asked first because it
@@ -245,8 +247,7 @@ export async function buildContentTree(
         log('DEBUG', `Content depth ceiling of ${MAX_CONTENT_DEPTH} reached at module ${item.Id}: not descending further`);
       }
 
-      // Only include module if it has matching children (or filter is 'all')
-      if (typeFilter === 'all' || processedChildren.length > 0 || childrenUnavailable) {
+      if (typeFilter === 'all' || processedChildren.length > 0 || childrenUnavailable || truncated) {
         const courseFiles = item.Description?.Html ? extractCourseFilePaths(item.Description.Html, courseId, apiClient.origin) : [];
         return {
           type: 'module',
@@ -262,6 +263,7 @@ export async function buildContentTree(
           ...availabilityFields(availability),
           lastModified: item.LastModifiedDate ?? null,
           ...(childrenUnavailable ? { childrenUnavailable } : {}),
+          ...(truncated ? { truncated: true } : {}),
           children: childrenUnavailable ? null : processedChildren,
         };
       }
@@ -380,9 +382,8 @@ function filterTreeByModifiedSince(tree: any[], cutoff: Date): any[] {
         result.push(item);
       }
     } else if (item.type === 'module') {
-      // A module whose children couldn't be read stays in, children null:
-      // nothing says none of them changed since the cutoff.
-      if (item.childrenUnavailable) {
+      // Unread or skipped children may have changed since the cutoff.
+      if (item.childrenUnavailable || item.truncated) {
         result.push(item);
         continue;
       }
@@ -434,49 +435,22 @@ function findModulesByTitle(tree: any[], searchTerm: string, parents: string[] =
   return found;
 }
 
-/**
- * Count total topics in tree (for summary stats).
- */
-function countTopics(tree: any[]): number {
-  let count = 0;
+function summarizeTree(tree: any[], counts = { topicCount: 0, moduleCount: 0, unreadable: 0, truncated: false }) {
   for (const item of tree) {
     if (item.type === 'topic') {
-      count++;
-    } else if (item.type === 'module' && item.children) {
-      count += countTopics(item.children);
+      counts.topicCount++;
+    } else if (item.type === 'module') {
+      counts.moduleCount++;
+      if (item.childrenUnavailable) counts.unreadable++;
+      if (item.truncated) counts.truncated = true;
+      if (item.children?.length) summarizeTree(item.children, counts);
     }
   }
-  return count;
+  return counts;
 }
 
-/**
- * Count total modules in tree (for summary stats).
- */
-function countModules(tree: any[]): number {
-  let count = 0;
-  for (const item of tree) {
-    if (item.type === 'module') {
-      count++;
-      if (item.children) {
-        count += countModules(item.children);
-      }
-    }
-  }
-  return count;
-}
-
-/**
- * Count modules whose children couldn't be read (for the notice).
- */
 export function countUnreadableModules(tree: any[]): number {
-  let count = 0;
-  for (const item of tree) {
-    if (item.type === 'module') {
-      if (item.childrenUnavailable) count++;
-      if (item.children) count += countUnreadableModules(item.children);
-    }
-  }
-  return count;
+  return summarizeTree(tree).unreadable;
 }
 
 /**
@@ -523,21 +497,13 @@ export function registerGetCourseContent(
         // root modules. It reads the tree just built (the same fetches, and
         // cache entries, a call without moduleTitle makes): no extra calls.
         let titleNotice: string | undefined;
-        let unreadableOutsideMatches = 0;
+        const beforeTitle = moduleTitle ? summarizeTree(contentTree) : undefined;
         if (moduleTitle) {
-          // Count on the full tree first: a module that couldn't be read may
-          // hold the match, and would vanish from the count once the tree is
-          // cut down to the matches.
-          const unreadableInFullTree = countUnreadableModules(contentTree);
           contentTree = findModulesByTitle(contentTree, moduleTitle.toLowerCase());
-          unreadableOutsideMatches = unreadableInFullTree - countUnreadableModules(contentTree);
           if (contentTree.length === 0) {
-            const scope = maxDepth !== undefined
-              ? `Only the first ${maxDepth} level(s) of the tree were checked, so a deeper module could match: retry without maxDepth. `
-              : "";
             titleNotice =
-              (maxDepth !== undefined
-                ? `No module title matched within the first ${maxDepth} level(s) for "${moduleTitle}". ${scope}`
+              (beforeTitle?.truncated
+                ? `Only the first ${maxDepth ?? MAX_CONTENT_DEPTH} level(s) were checked for "${moduleTitle}" and no module title matched. `
                 : `No module title matched at any level of the tree for "${moduleTitle}". `) +
               `Do not report ` +
               "the module as empty or missing: it is not empty just because no title matched, and its title may be worded differently" +
@@ -549,21 +515,28 @@ export function registerGetCourseContent(
         // Apply modifiedSince filter, if requested, after the tree is built:
         // a module's own timestamp may not change when a child topic does, so
         // filtering has to see the whole tree to know which modules to keep.
-        let filteredOut = 0;
+        const beforeDate = modifiedSince ? summarizeTree(contentTree) : undefined;
         if (modifiedSince) {
-          const topicCountBeforeFilter = countTopics(contentTree);
-          const cutoff = new Date(modifiedSince);
-          contentTree = filterTreeByModifiedSince(contentTree, cutoff);
-          filteredOut = topicCountBeforeFilter - countTopics(contentTree);
+          contentTree = filterTreeByModifiedSince(contentTree, new Date(modifiedSince));
         }
 
-        const topicCount = countTopics(contentTree);
-        const moduleCount = countModules(contentTree);
-
-        const unreadable = countUnreadableModules(contentTree);
+        const summary = summarizeTree(contentTree);
+        const { topicCount, moduleCount, unreadable } = summary;
+        const filteredOut = beforeDate ? beforeDate.topicCount - topicCount : 0;
+        const unreadableOutsideMatches = beforeTitle ? beforeTitle.unreadable - unreadable : 0;
+        const truncated = beforeTitle?.truncated ?? summary.truncated;
 
         const notices: string[] = [];
         if (titleNotice) notices.push(titleNotice);
+        if (truncated) {
+          notices.push(
+            (maxDepth !== undefined ? `maxDepth ${maxDepth}` : `The depth limit of ${MAX_CONTENT_DEPTH}`) +
+            " limited this outline. Modules marked truncated may contain more items even when children is []. " +
+            "The counts are partial. topicCount and moduleCount cover only the items returned. " +
+            (moduleTitle ? "A deeper module may also match the title. " : "") +
+            (maxDepth !== undefined ? "Retry without maxDepth to see deeper content." : "Check deeper modules in Brightspace.")
+          );
+        }
         if (unreadableOutsideMatches > 0) {
           notices.push(
             `${unreadableOutsideMatches} module(s) couldn't be read while looking for the title, so a match may be inside ` +
@@ -596,6 +569,7 @@ export function registerGetCourseContent(
           contentTree,
           topicCount,
           moduleCount,
+          ...(truncated ? { truncated: true } : {}),
           ...(modifiedSince ? { modifiedSince, returned: topicCount, filteredOut } : {}),
           ...(progressMap === null
             ? {

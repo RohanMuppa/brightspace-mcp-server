@@ -49,8 +49,8 @@ describe("get_course_content depth limits (#542)", () => {
     expect(result.notice).toMatch(/without maxDepth/);
   });
 
-  it("returns all 133 topics without a cutoff when the tree fits", async () => {
-    const result = await read([mod(1)], course);
+  it.each([undefined, 3])("returns all 133 topics when the tree fits (maxDepth %s)", async maxDepth => {
+    const result = await read([mod(1)], course, { maxDepth });
     expect(result.reads).toEqual([1, 2, 3]);
     expect(result).toMatchObject({ topicCount: 133, moduleCount: 3 });
     expect(result.contentTree[0].children[0].children[0].children).toHaveLength(22);
