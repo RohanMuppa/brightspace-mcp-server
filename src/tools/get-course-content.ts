@@ -160,31 +160,29 @@ function availabilityFields(availability: ContentAvailability): Record<string, u
 
 /**
  * The student's completion record for a course, keyed by content object.
- * A 403 or 404 means this course has no progress data for the user. Any other
- * failure leaves completion unknown, so the result is null and every topic
- * reports isCompleted: null rather than false. A pending sign-in is rethrown.
+ * An empty list means no recorded progress. If the list couldn't be read,
+ * return null so every topic's completion stays unknown.
  */
 async function readProgress(
   apiClient: D2LApiClient,
   courseId: number
 ): Promise<Map<number, ContentProgress> | null> {
-  const progressMap = new Map<number, ContentProgress>();
   try {
     const progressArray = await apiClient.get<ContentProgress[]>(
       apiClient.le(courseId, '/content/userprogress/'),
       { ttl: DEFAULT_CACHE_TTLS.courseContent }
     );
-    for (const p of Array.isArray(progressArray) ? progressArray : []) {
+    if (!Array.isArray(progressArray)) return null;
+    const progressMap = new Map<number, ContentProgress>();
+    for (const p of progressArray) {
       progressMap.set(p.ContentObjectId, p);
     }
-  } catch (error: any) {
+    return progressMap;
+  } catch (error) {
     if (isAuthUnavailable(error)) throw error;
-    if (error?.status !== 404 && error?.status !== 403) {
-      log('DEBUG', `Failed to fetch progress for course ${courseId}`, error);
-      return null;
-    }
+    log('DEBUG', `Failed to fetch progress for course ${courseId}`, error);
+    return null;
   }
-  return progressMap;
 }
 
 /**

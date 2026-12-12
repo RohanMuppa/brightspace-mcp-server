@@ -607,9 +607,9 @@ describe("get_course_content progress read failures", () => {
     return (args: unknown) => handler!(args);
   }
 
-  it("reports completion as unknown when the progress read fails with a 5xx", async () => {
+  it.each([403, 404, 503])("reports completion as unknown when progress returns HTTP %i", async (status) => {
     const call = setupWithProgress(() => {
-      throw new ApiError(503, "/content/userprogress/", "Service Unavailable");
+      throw new ApiError(status, "/content/userprogress/", "Progress unavailable");
     });
     const result = await call({ courseId: COURSE_ID });
     expect(result.isError).toBeFalsy();
@@ -618,10 +618,15 @@ describe("get_course_content progress read failures", () => {
     expect(body.progressUnavailable).toMatch(/Do not report topics as not completed/);
   });
 
-  it("keeps isCompleted false and adds no note when the course has no progress data (404)", async () => {
-    const call = setupWithProgress(() => {
-      throw new ApiError(404, "/content/userprogress/", "Not Found");
-    });
+  it("reports completion as unknown when progress is not a list", async () => {
+    const call = setupWithProgress(() => ({ Items: [] }));
+    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+    expect(body.contentTree[0].isCompleted).toBeNull();
+    expect(body.progressUnavailable).toMatch(/Do not report topics as not completed/);
+  });
+
+  it("keeps isCompleted false and adds no note for an empty progress list", async () => {
+    const call = setupWithProgress(() => []);
     const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
     expect(body.contentTree[0].isCompleted).toBe(false);
     expect(body).not.toHaveProperty("progressUnavailable");
