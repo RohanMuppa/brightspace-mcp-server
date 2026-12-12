@@ -8,41 +8,14 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
-import { flattenDropboxSubmissions } from "../utils/dropbox-submissions.js";
+import { type D2LDropboxFolder, submissionDetails, type Submissions } from "./dropbox.js";
+import { type DropboxSubmission, type DropboxFeedback, flattenDropboxSubmissions } from "../utils/dropbox-submissions.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetDropboxSubmissionsSchema } from "./schemas.js";
 import { toolResponse, errorResponse, throwIfCredentialRejected } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
-
-// D2L submission API types (instructor/TA view — every submitter, not just "mine")
-interface D2LSubmissionFile {
-  FileId: number;
-  FileName: string;
-  Size: number;
-}
-
-interface D2LSubmission {
-  Id: number;
-  SubmittedBy: { Identifier: string; DisplayName: string };
-  SubmissionDate: string;
-  Comment: { Text: string; Html: string } | null;
-  Files: D2LSubmissionFile[];
-}
-
-interface D2LFeedback {
-  Score: number | null;
-  Feedback: { Text: string; Html: string } | null;
-  IsGraded: boolean;
-}
-
-interface D2LDropboxFolder {
-  Id: number;
-  Name: string;
-  DueDate: string | null;
-  Assessment: { ScoreDenominator: number | null } | null;
-}
 
 // Per-submitter feedback lookup is one GET each; cap how many run at once so
 // a large dropbox folder can't fan out hundreds of concurrent requests.
@@ -79,12 +52,9 @@ export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LA
       "a truncated response says so and only fetches feedback for the returned slice.",
   }, async ({ courseId, folderId, activeOnly, ignoreFeedback, limit }) => {
     const folderPath = apiClient.le(courseId, "/dropbox/folders/");
-    const submissionsPath = apiClient.le(
-      courseId,
-      `/dropbox/folders/${folderId}/submissions/`
-    );
+    const submissionsPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/submissions/`);
 
-    let rawSubmissions: D2LSubmission[];
+    let rawSubmissions: DropboxSubmission[];
     let folder: D2LDropboxFolder | null = null;
 
     try {
@@ -93,7 +63,7 @@ export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LA
           folderPath,
           { ttl: DEFAULT_CACHE_TTLS.assignments }
         ),
-        apiClient.get<{ Objects: D2LSubmission[] } | D2LSubmission[]>(submissionsPath),
+        apiClient.get<Submissions>(submissionsPath),
       ]);
 
       const allFolders = Array.isArray(foldersRaw) ? foldersRaw : foldersRaw.Objects ?? [];
@@ -142,17 +112,14 @@ export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LA
     // number at a time. A 404 means no feedback yet, so that submitter
     // simply has none in the map. Any other failure leaves their grading
     // status unknown rather than "not graded", and the note names them.
-    const feedbackMap = new Map<string, D2LFeedback>();
+    const feedbackMap = new Map<string, DropboxFeedback>();
     const feedbackUnread = new Set<string>();
     if (!ignoreFeedback) {
       await mapWithConcurrency(kept, FEEDBACK_FETCH_CONCURRENCY, async (sub) => {
         const userId = sub.SubmittedBy.Identifier;
         try {
-          const feedbackPath = apiClient.le(
-            courseId,
-            `/dropbox/folders/${folderId}/feedback/user/${userId}`
-          );
-          const fb = await apiClient.get<D2LFeedback>(feedbackPath);
+          const feedbackPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/feedback/user/${userId}`);
+          const fb = await apiClient.get<DropboxFeedback>(feedbackPath);
           feedbackMap.set(userId, fb);
         } catch (error) {
           throwIfCredentialRejected(error);
@@ -172,41 +139,22 @@ export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LA
       const isLate = dueDate !== null && submittedAt > dueDate;
       const feedback = feedbackMap.get(userId) ?? null;
 
-      const entry: Record<string, unknown> = {
-        submissionId: sub.Id,
-        userId,
-        displayName: sub.SubmittedBy.DisplayName,
-        submittedDate: sub.SubmissionDate,
-        isLate,
-        files: (sub.Files ?? []).map((f) => ({
-          fileId: f.FileId,
-          name: f.FileName,
-          size: f.Size,
-        })),
-        comment: sub.Comment?.Text ?? null,
+      const entry = submissionDetails(sub, isLate);
+
+      const feedbackStatus = feedbackUnread.has(userId) ? null : {
+        isGraded: feedback ? feedback.IsGraded : false,
+        score: feedback ? feedback.Score : null,
+        maxScore,
+        hasFeedbackText: !!feedback?.Feedback?.Text,
       };
-
-      if (!ignoreFeedback) {
-        entry.feedbackStatus = feedbackUnread.has(userId)
-          ? null
-          : feedback
-          ? {
-              isGraded: feedback.IsGraded,
-              score: feedback.Score,
-              maxScore,
-              hasFeedbackText: !!feedback.Feedback?.Text,
-            }
-          : { isGraded: false, score: null, maxScore, hasFeedbackText: false };
-      }
-
-      return entry;
+      return { ...entry, ...(!ignoreFeedback && { feedbackStatus }) };
     });
 
     // activeOnly: skip submissions that are already fully graded. One
     // whose feedback couldn't be read stays, since it may still need grading.
     const filtered =
       activeOnly && !ignoreFeedback
-        ? submissions.filter((s) => !(s.feedbackStatus as any)?.isGraded)
+        ? submissions.filter((s) => !s.feedbackStatus?.isGraded)
         : submissions;
 
     const unreadNames = kept

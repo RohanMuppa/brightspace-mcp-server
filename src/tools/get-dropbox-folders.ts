@@ -10,28 +10,11 @@
 
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
-import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
+import { readFolders } from "./dropbox.js";
+import type { D2LApiClient } from "../api/index.js";
 import { GetDropboxFoldersSchema } from "./schemas.js";
-import { toolResponse, errorResponse } from "./tool-helpers.js";
+import { toolResponse } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
-
-// D2L Dropbox folder API types
-interface D2LDropboxFolder {
-  Id: number;
-  CategoryId: number | null;
-  Name: string;
-  StartDate: string | null;
-  EndDate: string | null;
-  DueDate: string | null;
-  IsHidden: boolean;
-  /** Missing and null both mean an individual folder (Dropbox.DropboxFolder). */
-  GroupTypeId?: number | null;
-  SubmissionType: number | null;
-  Assessment: {
-    ScoreDenominator: number | null;
-    Rubrics: Array<{ RubricId: number; Name: string }> | null;
-  } | null;
-}
 
 /** Map SubmissionType integer to a readable label. */
 function submissionTypeLabel(t: number | null): string {
@@ -57,35 +40,12 @@ export function registerGetDropboxFolders(server: McpServer, apiClient: D2LApiCl
       "instructor/TA accounts the way get_dropbox_submissions, get_dropbox_feedback, and " +
       "download_dropbox_submission_file are.",
   }, async ({ courseId }) => {
-    const apiPath = apiClient.le(courseId, "/dropbox/folders/");
+    const listing = await readFolders(apiClient, courseId, {
+      courseId, folders: [], note: "No dropbox folders found for this course.",
+    });
+    if (listing.error) return listing.error;
 
-    let rawFolders: D2LDropboxFolder[];
-    try {
-      const response = await apiClient.get<
-        { Objects: D2LDropboxFolder[] } | D2LDropboxFolder[]
-      >(apiPath, { ttl: DEFAULT_CACHE_TTLS.assignments });
-
-      rawFolders = Array.isArray(response) ? response : response.Objects ?? [];
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 403) {
-        return errorResponse(
-          "Brightspace refused to list this course's assignment folders (403). Students can " +
-          "normally read this list, so the likely causes are that you are not enrolled in this " +
-          "course (check the courseId with get_my_courses) or that the course hides its " +
-          "Assignments tool from your role. Check the course in Brightspace.", "permission"
-        );
-      }
-      if (error instanceof ApiError && error.status === 404) {
-        return toolResponse({
-          courseId,
-          folders: [],
-          note: "No dropbox folders found for this course.",
-        });
-      }
-      throw error;
-    }
-
-    const folders = rawFolders.map((f) => ({
+    const folders = listing.folders.map((f) => ({
       folderId: f.Id,
       name: f.Name,
       categoryId: f.CategoryId,

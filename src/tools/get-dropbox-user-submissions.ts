@@ -8,33 +8,14 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
-import { flattenDropboxSubmissions } from "../utils/dropbox-submissions.js";
+import { submissionDetails, type Submissions } from "./dropbox.js";
+import { type DropboxSubmission, type DropboxFeedback, flattenDropboxSubmissions } from "../utils/dropbox-submissions.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
 import { GetDropboxUserSubmissionsSchema } from "./schemas.js";
 import { toolResponse, errorResponse, throwIfCredentialRejected } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
-
-interface D2LSubmissionFile {
-  FileId: number;
-  FileName: string;
-  Size: number;
-}
-
-interface D2LSubmission {
-  Id: number;
-  SubmittedBy: { Identifier: string; DisplayName: string };
-  SubmissionDate: string;
-  Comment: { Text: string; Html: string } | null;
-  Files: D2LSubmissionFile[];
-}
-
-interface D2LFeedback {
-  Score: number | null;
-  Feedback: { Text: string; Html: string } | null;
-  IsGraded: boolean;
-}
 
 export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_dropbox_user_submissions", {
@@ -46,16 +27,11 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
       "Use get_dropbox_submissions or get_roster to find the userId first. Requires instructor or TA " +
       "access to the course.",
   }, async ({ courseId, folderId, userId, ignoreFeedback }) => {
-    const submissionsPath = apiClient.le(
-      courseId,
-      `/dropbox/folders/${folderId}/submissions/users/${userId}`
-    );
+    const submissionsPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/submissions/users/${userId}`);
 
-    let rawSubmissions: D2LSubmission[];
+    let rawSubmissions: DropboxSubmission[];
     try {
-      const raw = await apiClient.get<{ Objects: D2LSubmission[] } | D2LSubmission[]>(
-        submissionsPath
-      );
+      const raw = await apiClient.get<Submissions>(submissionsPath);
       rawSubmissions = flattenDropboxSubmissions(raw);
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) {
@@ -89,15 +65,12 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
 
     // A 404 means no feedback yet, matching the "not graded yet" default
     // below. Any other failure leaves the grading status unknown.
-    let feedback: D2LFeedback | null = null;
+    let feedback: DropboxFeedback | null = null;
     let feedbackUnread = false;
     if (!ignoreFeedback) {
       try {
-        const feedbackPath = apiClient.le(
-          courseId,
-          `/dropbox/folders/${folderId}/feedback/user/${userId}`
-        );
-        feedback = await apiClient.get<D2LFeedback>(feedbackPath);
+        const feedbackPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/feedback/user/${userId}`);
+        feedback = await apiClient.get<DropboxFeedback>(feedbackPath);
       } catch (error) {
         throwIfCredentialRejected(error);
         if (!(error instanceof ApiError && error.status === 404)) {
@@ -107,18 +80,7 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
       }
     }
 
-    const submissions = rawSubmissions.map((sub) => ({
-      submissionId: sub.Id,
-      userId: sub.SubmittedBy.Identifier,
-      displayName: sub.SubmittedBy.DisplayName,
-      submittedDate: sub.SubmissionDate,
-      files: (sub.Files ?? []).map((f) => ({
-        fileId: f.FileId,
-        name: f.FileName,
-        size: f.Size,
-      })),
-      comment: sub.Comment?.Text ?? null,
-    }));
+    const submissions = rawSubmissions.map((sub) => submissionDetails(sub));
 
     const feedbackStatus = ignoreFeedback
       ? undefined

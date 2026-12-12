@@ -12,7 +12,8 @@
 // download_file's disk mode) instead of writing the buffer directly as the
 // fork did.
 
-import { flattenDropboxSubmissions, submissionFileUrl } from "../utils/dropbox-submissions.js";
+import { type DropboxSubmission, flattenDropboxSubmissions, submissionFileUrl } from "../utils/dropbox-submissions.js";
+import type { Submissions } from "./dropbox.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
 import { DownloadDropboxSubmissionFileSchema } from "./schemas.js";
@@ -24,17 +25,6 @@ import { secureStreamDownload, expectedLength } from "../utils/download-helpers.
 import { DownloadError } from "../utils/download-errors.js";
 import path from "node:path";
 import fs from "node:fs/promises";
-
-interface D2LSubmissionFile {
-  FileId: number;
-  FileName: string;
-  Size: number;
-}
-
-interface D2LSubmission {
-  Id: number;
-  Files: D2LSubmissionFile[];
-}
 
 /** The refusal for a file over the disk download cap. */
 function tooLargeResponse(bytes: number) {
@@ -99,17 +89,12 @@ export function registerDownloadDropboxSubmissionFile(
         }
 
         // Fetch submission metadata to get the file list and validate fileId.
-        const submissionsPath = apiClient.le(
-          courseId,
-          `/dropbox/folders/${folderId}/submissions/`
-        );
+        const submissionsPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/submissions/`);
 
-        let targetFile: D2LSubmissionFile | null = null;
+        let targetFile: DropboxSubmission["Files"][number] | null = null;
         try {
-          const raw = await apiClient.get<{ Objects: D2LSubmission[] } | D2LSubmission[]>(
-            submissionsPath
-          );
-          const allSubmissions: D2LSubmission[] = flattenDropboxSubmissions(raw);
+          const raw = await apiClient.get<Submissions>(submissionsPath);
+          const allSubmissions: DropboxSubmission[] = flattenDropboxSubmissions(raw);
 
           const submission = allSubmissions.find((s) => s.Id === submissionId);
           if (!submission) {
