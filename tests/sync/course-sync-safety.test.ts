@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { writeFileAtomic } from "../../src/utils/atomic-write.js";
 import { LOCK_NAME, MANIFEST_NAME } from "../../src/sync/manifest.js";
 import { SyncInputError, locateFolder, syncCourse, type SyncOptions, type SyncProgress } from "../../src/sync/course-sync.js";
-import { fakeBrightspace, fileTopic, listTree, module_, pdf, tempRoot, type Fake, type Step } from "./harness.js";
+import { fakeBrightspace, fileTopic, listTree, module_, ok, pdf, useDestination, type Step } from "./harness.js";
 
 // Wrapped so the number of manifest writes can be counted; it still writes for real.
 vi.mock("../../src/utils/atomic-write.js", async (importOriginal) => {
@@ -13,49 +13,33 @@ vi.mock("../../src/utils/atomic-write.js", async (importOriginal) => {
   return { ...actual, writeFileAtomic: vi.fn(actual.writeFileAtomic) };
 });
 
-let parent: string;
-let root: string;
-let fake: Fake | undefined;
-
-beforeEach(async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  parent = await tempRoot();
-  root = path.join(parent, "dest");
-  await fs.mkdir(root);
-});
-afterEach(async () => {
-  vi.restoreAllMocks();
-  await fake?.close();
-  fake = undefined;
-  await fs.rm(parent, { recursive: true, force: true });
-});
-
-const ok = (tag = "x", pad = 64): Step => ({ body: pdf(tag, pad) });
+const disk = useDestination();
 const cfb = (): Buffer => Buffer.concat([Buffer.from("D0CF11E0A1B11AE1", "hex"), Buffer.alloc(600, 1)]);
 const url = (name: string) => `/content/enforced/42-C/${encodeURIComponent(name)}`;
 
+const singleFile = () => ({ Modules: [module_(1, "M", [fileTopic(10, url("A.pdf"))])] });
+const twoFiles = () => ({ Modules: [module_(1, "M", [fileTopic(10, url("A.pdf")), fileTopic(11, url("B.pdf"))])] });
+
 async function run(toc: unknown, topics: Record<number, Step | Step[]>, options: Partial<SyncOptions> = {}) {
-  fake = await fakeBrightspace(toc, topics);
-  const result = await syncCourse(fake.client, { courseId: 42, destination: root, sleep: async () => {}, ...options });
+  const fake = await fakeBrightspace(toc, topics);
+  const result = await syncCourse(fake.client, { courseId: 42, destination: disk.root, sleep: async () => {}, ...options });
   await fake.close();
-  const used = fake;
-  fake = undefined;
-  return { result, fake: used };
+  return { result, fake };
 }
 
 describe("dot names", () => {
   it("cannot create dot-folders or dot-files in the destination, even with existing: replace", async () => {
     // The destination stands in for a home directory.
-    await fs.writeFile(path.join(root, ".zshrc"), "MY SHELL CONFIG");
-    await fs.mkdir(path.join(root, ".ssh"));
-    await fs.writeFile(path.join(root, ".ssh", "authorized_keys"), "MY KEYS");
+    await fs.writeFile(path.join(disk.root, ".zshrc"), "MY SHELL CONFIG");
+    await fs.mkdir(path.join(disk.root, ".ssh"));
+    await fs.writeFile(path.join(disk.root, ".ssh", "authorized_keys"), "MY KEYS");
     const toc = { Modules: [module_(1, ".ssh", [fileTopic(10, url("authorized_keys")), fileTopic(11, url("config"))])], Topics: [fileTopic(12, url(".zshrc"))] };
     const { result } = await run(toc, { 10: ok("1"), 11: ok("2"), 12: ok("3") }, { existing: "replace" });
-    expect(await fs.readFile(path.join(root, ".zshrc"), "utf8")).toBe("MY SHELL CONFIG");
-    expect(await fs.readFile(path.join(root, ".ssh", "authorized_keys"), "utf8")).toBe("MY KEYS");
-    expect(await fs.readdir(path.join(root, ".ssh"))).toEqual(["authorized_keys"]);
+    expect(await fs.readFile(path.join(disk.root, ".zshrc"), "utf8")).toBe("MY SHELL CONFIG");
+    expect(await fs.readFile(path.join(disk.root, ".ssh", "authorized_keys"), "utf8")).toBe("MY KEYS");
+    expect(await fs.readdir(path.join(disk.root, ".ssh"))).toEqual(["authorized_keys"]);
     expect(result.downloaded.map((f) => f.path).sort()).toEqual(["_.ssh/authorized_keys", "_.ssh/config", "_.zshrc"]);
-    const topLevel = (await fs.readdir(root)).filter((n) => n.startsWith(".") && n !== MANIFEST_NAME);
+    const topLevel = (await fs.readdir(disk.root)).filter((n) => n.startsWith(".") && n !== MANIFEST_NAME);
     expect(topLevel.sort()).toEqual([".ssh", ".zshrc"]);
   });
 });
@@ -73,15 +57,15 @@ describe("manifest: files this sync wrote", () => {
       expect(again.result.skippedExisting).toBe(1);
       expect(again.fake.requests.size).toBe(0);
     }
-    expect(await listTree(root)).toEqual(["M/", "M/Grades.xls"]);
+    expect(await listTree(disk.root)).toEqual(["M/", "M/Grades.xls"]);
   });
 
   it("records what it wrote in a manifest in the destination root", async () => {
     await run(xlsToc, { 5: xls });
-    const manifest = JSON.parse(await fs.readFile(path.join(root, MANIFEST_NAME), "utf8"));
-    const onDisk = await fs.stat(path.join(root, "M", "Grades.xls"));
+    const manifest = JSON.parse(await fs.readFile(path.join(disk.root, MANIFEST_NAME), "utf8"));
+    const onDisk = await fs.stat(path.join(disk.root, "M", "Grades.xls"));
     expect(manifest.courses["42"]["5"]).toEqual({ path: "M/Grades.xls", bytes: cfb().length, size: onDisk.size, mtimeMs: onDisk.mtimeMs });
-    expect((await fs.readdir(root)).filter((n) => n.includes(".tmp-"))).toEqual([]);
+    expect((await fs.readdir(disk.root)).filter((n) => n.includes(".tmp-"))).toEqual([]);
   });
 
   it("keeps the right topic when a new same-name topic is added ahead of it", async () => {
@@ -91,16 +75,16 @@ describe("manifest: files this sync wrote", () => {
     const { result } = await run(after, { 10: ok("ten"), 11: ok("eleven", 300) });
     expect(result.skippedExisting).toBe(1);
     expect(result.downloaded.map((f) => f.path)).toEqual(["M/Notes (2).pdf"]);
-    expect(await fs.readFile(path.join(root, "M", "Notes.pdf"))).toEqual(pdf("ten"));
-    const manifest = JSON.parse(await fs.readFile(path.join(root, MANIFEST_NAME), "utf8"));
+    expect(await fs.readFile(path.join(disk.root, "M", "Notes.pdf"))).toEqual(pdf("ten"));
+    const manifest = JSON.parse(await fs.readFile(path.join(disk.root, MANIFEST_NAME), "utf8"));
     expect(manifest.courses["42"]["10"].path).toBe("M/Notes.pdf");
     expect(manifest.courses["42"]["11"].path).toBe("M/Notes (2).pdf");
   });
 
   it("downloads a topic again when its recorded file was deleted", async () => {
-    const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf"))])] };
+    const toc = singleFile();
     await run(toc, { 10: ok("a") });
-    await fs.rm(path.join(root, "M", "A.pdf"));
+    await fs.rm(path.join(disk.root, "M", "A.pdf"));
     const { result } = await run(toc, { 10: ok("a") });
     expect(result.downloaded.map((f) => f.path)).toEqual(["M/A.pdf"]);
   });
@@ -108,19 +92,19 @@ describe("manifest: files this sync wrote", () => {
   it("does not replace an unplanned sibling when an extension is corrected under replace", async () => {
     const toc = { Modules: [module_(1, "M", [fileTopic(1, "/x/a.pdf")])] };
     await run(toc, { 1: ok("first") });
-    await fs.writeFile(path.join(root, "M", "a.xls"), "USER DATA");
+    await fs.writeFile(path.join(disk.root, "M", "a.xls"), "USER DATA");
     const { result } = await run(toc, { 1: { body: cfb(), disposition: 'attachment; filename="z.xls"' } }, { existing: "replace" });
-    expect(await fs.readFile(path.join(root, "M", "a.xls"), "utf8")).toBe("USER DATA");
+    expect(await fs.readFile(path.join(disk.root, "M", "a.xls"), "utf8")).toBe("USER DATA");
     expect(result.downloaded).toHaveLength(1);
     expect(result.downloaded[0].path).not.toBe("M/a.xls");
     expect(result.failed).toEqual([]);
   });
 
   it("ignores a manifest entry that points outside the destination", async () => {
-    const outside = path.join(parent, "victim.pdf");
+    const outside = path.join(disk.parent, "victim.pdf");
     await fs.writeFile(outside, "VICTIM");
-    await fs.writeFile(path.join(root, MANIFEST_NAME), JSON.stringify({ courses: { 42: { 10: { path: "../victim.pdf", bytes: 6 } } } }));
-    const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf"))])] };
+    await fs.writeFile(path.join(disk.root, MANIFEST_NAME), JSON.stringify({ courses: { 42: { 10: { path: "../victim.pdf", bytes: 6 } } } }));
+    const toc = singleFile();
     const { result } = await run(toc, { 10: ok("a") }, { existing: "replace" });
     expect(await fs.readFile(outside, "utf8")).toBe("VICTIM");
     expect(result.downloaded.map((f) => f.path)).toEqual(["M/A.pdf"]);
@@ -128,33 +112,33 @@ describe("manifest: files this sync wrote", () => {
 
   it.runIf(process.platform !== "win32")("writes the manifest readable only by the user", async () => {
     await run(xlsToc, { 5: xls });
-    expect((await fs.stat(path.join(root, MANIFEST_NAME))).mode & 0o777).toBe(0o600);
+    expect((await fs.stat(path.join(disk.root, MANIFEST_NAME))).mode & 0o777).toBe(0o600);
   });
 
   it("a dry run writes no manifest and no lock", async () => {
     await run(xlsToc, { 5: xls }, { dryRun: true });
-    expect(await fs.readdir(root)).toEqual([]);
+    expect(await fs.readdir(disk.root)).toEqual([]);
   });
 });
 
 describe("lock", () => {
-  const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf"))])] };
+  const toc = singleFile();
 
   it("refuses a second sync into a destination that a running one holds", async () => {
-    await fs.writeFile(path.join(root, LOCK_NAME), JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
-    fake = await fakeBrightspace(toc, { 10: ok() });
-    await expect(syncCourse(fake.client, { courseId: 42, destination: root })).rejects.toThrow(/already running/);
+    await fs.writeFile(path.join(disk.root, LOCK_NAME), JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
+    const fake = await fakeBrightspace(toc, { 10: ok() });
+    await expect(syncCourse(fake.client, { courseId: 42, destination: disk.root })).rejects.toThrow(/already running/);
     expect(fake.requests.size).toBe(0);
     expect(fake.tocReads()).toBe(0);
     // The holder's lock is not removed by the refused one.
-    expect(await fs.readdir(root)).toEqual([LOCK_NAME]);
+    expect(await fs.readdir(disk.root)).toEqual([LOCK_NAME]);
   });
 
   it("two overlapping syncs: one runs, one is refused", async () => {
-    fake = await fakeBrightspace(toc, { 10: ok() });
+    const fake = await fakeBrightspace(toc, { 10: ok() });
     const outcomes = await Promise.allSettled([
-      syncCourse(fake.client, { courseId: 42, destination: root }),
-      syncCourse(fake.client, { courseId: 42, destination: root }),
+      syncCourse(fake.client, { courseId: 42, destination: disk.root }),
+      syncCourse(fake.client, { courseId: 42, destination: disk.root }),
     ]);
     expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
     const refused = outcomes.find((o) => o.status === "rejected") as PromiseRejectedResult;
@@ -163,14 +147,14 @@ describe("lock", () => {
 
   it("releases the lock when the run ends, even by an error", async () => {
     await run(toc, { 10: ok() });
-    expect(await fs.readdir(root)).not.toContain(LOCK_NAME);
-    fake = await fakeBrightspace(toc, {});
-    await expect(syncCourse(fake.client, { courseId: 42, destination: root, moduleId: 999 })).rejects.toThrow(/Module 999/);
-    expect(await fs.readdir(root)).not.toContain(LOCK_NAME);
+    expect(await fs.readdir(disk.root)).not.toContain(LOCK_NAME);
+    const fake = await fakeBrightspace(toc, {});
+    await expect(syncCourse(fake.client, { courseId: 42, destination: disk.root, moduleId: 999 })).rejects.toThrow(/Module 999/);
+    expect(await fs.readdir(disk.root)).not.toContain(LOCK_NAME);
   });
 
   it("takes over the lock of a dead process", async () => {
-    await fs.writeFile(path.join(root, LOCK_NAME), JSON.stringify({ pid: 2 ** 31 - 2, startedAt: Date.now() }));
+    await fs.writeFile(path.join(disk.root, LOCK_NAME), JSON.stringify({ pid: 2 ** 31 - 2, startedAt: Date.now() }));
     const { result } = await run(toc, { 10: ok() });
     expect(result.downloaded).toHaveLength(1);
   });
@@ -209,7 +193,7 @@ describe("cancel, deadline and progress", () => {
   });
 
   it("stops cleanly at the wall-clock deadline", async () => {
-    fake = await fakeBrightspace(toc, all);
+    const fake = await fakeBrightspace(toc, all);
     // The deadline is the only timer under test, so it runs on a clock the test
     // moves: it fires when the third download is requested, never earlier or
     // later because the machine was slow. Only setTimeout is faked; the file
@@ -225,7 +209,7 @@ describe("cancel, deadline and progress", () => {
         if (requests === 3) vi.advanceTimersByTime(deadlineMs);
         return served(p);
       });
-      result = await syncCourse(fake.client, { courseId: 42, destination: root, deadlineMs, sleep: async () => {} });
+      result = await syncCourse(fake.client, { courseId: 42, destination: disk.root, deadlineMs, sleep: async () => {} });
     } finally {
       vi.useRealTimers();
     }
@@ -236,33 +220,35 @@ describe("cancel, deadline and progress", () => {
     expect(result.notAttempted).toBe(4);
     expect(result.failed).toEqual([]);
     // Nothing half-written is left behind.
-    expect((await fs.readdir(path.join(root, "M"))).filter((n) => n.endsWith(".part"))).toEqual([]);
+    expect((await fs.readdir(path.join(disk.root, "M"))).filter((n) => n.endsWith(".part"))).toEqual([]);
   });
 });
 
 describe("an abort interrupts a request that is hung", () => {
-  const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf")), fileTopic(11, url("B.pdf"))])] };
+  const toc = twoFiles();
   /** A request that never answers but ends when its signal aborts, as fetch does. */
   const hangs = (signal?: AbortSignal) => new Promise<never>((_resolve, reject) => {
     signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
   });
 
-  it("ends a hung file download at the deadline and reports the rest as not attempted", async () => {
-    fake = await fakeBrightspace(toc, { 10: ok("a"), 11: ok("b") });
-    // The deadline fires on a clock the test moves, at the moment the first
-    // download hangs, so it cannot land before the table of contents is read.
+  // Advance only once the selected request hangs, so the deadline cannot land too soon.
+  async function hangUntilDeadline(method: "get" | "getRaw") {
+    const fake = await fakeBrightspace(toc, method === "get" ? {} : { 10: ok("a"), 11: ok("b") });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    fake.client.getRaw.mockImplementation((_p: string, options?: { signal?: AbortSignal }) => {
-      const hung = hangs(options?.signal);
-      vi.advanceTimersByTime(60_000);
-      return hung;
-    });
-    let result: Awaited<ReturnType<typeof syncCourse>>;
     try {
-      result = await syncCourse(fake.client, { courseId: 42, destination: root, deadlineMs: 60_000, sleep: async () => {} });
+      fake.client[method].mockImplementation((_p: string, options?: { signal?: AbortSignal }) => {
+        const hung = hangs(options?.signal);
+        vi.advanceTimersByTime(60_000);
+        return hung;
+      });
+      return await syncCourse(fake.client, { courseId: 42, destination: disk.root, deadlineMs: 60_000, sleep: async () => {} });
     } finally {
       vi.useRealTimers();
     }
+  }
+
+  it("ends a hung file download at the deadline and reports the rest as not attempted", async () => {
+    const result = await hangUntilDeadline("getRaw");
     expect(result.stopped).toBe("deadline");
     expect(result.downloaded).toEqual([]);
     expect(result.failed).toEqual([]);
@@ -270,38 +256,25 @@ describe("an abort interrupts a request that is hung", () => {
   });
 
   it("ends a hung table-of-contents read at the deadline", async () => {
-    fake = await fakeBrightspace(toc, {});
-    // The deadline fires on a clock the test moves, once the read has hung.
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    fake.client.get.mockImplementation((_p: string, options?: { signal?: AbortSignal }) => {
-      const hung = hangs(options?.signal);
-      vi.advanceTimersByTime(60_000);
-      return hung;
-    });
-    let result: Awaited<ReturnType<typeof syncCourse>>;
-    try {
-      result = await syncCourse(fake.client, { courseId: 42, destination: root, deadlineMs: 60_000, sleep: async () => {} });
-    } finally {
-      vi.useRealTimers();
-    }
+    const result = await hangUntilDeadline("get");
     expect(result.stopped).toBe("deadline");
     expect(result.downloaded).toEqual([]);
-    expect(await fs.readdir(root)).toEqual([]);
+    expect(await fs.readdir(disk.root)).toEqual([]);
   });
 
   it("passes the signal to the client for both requests", async () => {
-    fake = await fakeBrightspace(toc, { 10: ok("a"), 11: ok("b") });
-    await syncCourse(fake.client, { courseId: 42, destination: root });
+    const fake = await fakeBrightspace(toc, { 10: ok("a"), 11: ok("b") });
+    await syncCourse(fake.client, { courseId: 42, destination: disk.root });
     expect(fake.client.get.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
     expect(fake.client.getRaw.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
   });
 
   it("ends a backoff wait at once when the caller cancels", async () => {
-    fake = await fakeBrightspace(toc, { 10: { status: 408 }, 11: ok("b") });
+    const fake = await fakeBrightspace(toc, { 10: { status: 408 }, 11: ok("b") });
     const controller = new AbortController();
     const result = await syncCourse(fake.client, {
       courseId: 42,
-      destination: root,
+      destination: disk.root,
       signal: controller.signal,
       // A pause that would never end on its own; the cancel arrives while it is waiting.
       sleep: () => { setTimeout(() => controller.abort(), 10); return new Promise<void>(() => {}); },
@@ -320,12 +293,12 @@ describe("bounds", () => {
     expect(result.downloaded.map((f) => f.path)).toEqual(["M/A.pdf"]);
     expect(result.notAttempted).toBe(2);
     expect(result.stopped).toBe("max_total_bytes");
-    expect(await listTree(root)).toEqual(["M/", "M/A.pdf"]);
+    expect(await listTree(disk.root)).toEqual(["M/", "M/A.pdf"]);
     expect(used.requests.get(12)).toBeUndefined();
   });
 
   it("stops once the budget is reached exactly", async () => {
-    const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf")), fileTopic(11, url("B.pdf"))])] };
+    const toc = twoFiles();
     const size = pdf("a", 100).length;
     const { result } = await run(toc, { 10: ok("a", 100), 11: ok("b", 100) }, { maxTotalBytes: size });
     expect(result.downloaded).toHaveLength(1);
@@ -333,8 +306,8 @@ describe("bounds", () => {
   });
 
   it("rejects a non-positive byte budget", async () => {
-    fake = await fakeBrightspace({ Modules: [] }, {});
-    await expect(syncCourse(fake.client, { courseId: 42, destination: root, maxTotalBytes: 0 })).rejects.toThrow(SyncInputError);
+    const fake = await fakeBrightspace({ Modules: [] }, {});
+    await expect(syncCourse(fake.client, { courseId: 42, destination: disk.root, maxTotalBytes: 0 })).rejects.toThrow(SyncInputError);
   });
 
   it("cuts off a table of contents of an absurd size and says so", async () => {
@@ -356,12 +329,12 @@ describe("path length", () => {
   it("shortens names so every full path fits the budget", async () => {
     const long = "x".repeat(140);
     const toc = { Modules: [module_(1, long, [fileTopic(10, url(`${long}.pdf`))], [module_(2, `${long}2`, [fileTopic(11, url(`${long}3.pdf`))])])] };
-    const budget = root.length + 100;
+    const budget = disk.root.length + 100;
     const { result } = await run(toc, { 10: ok("a"), 11: ok("b") }, { pathBudget: budget });
     expect(result.failed).toEqual([]);
     expect(result.downloaded).toHaveLength(2);
     for (const f of result.downloaded) {
-      expect(path.join(root, f.path).length).toBeLessThanOrEqual(budget);
+      expect(path.join(disk.root, f.path).length).toBeLessThanOrEqual(budget);
       expect(f.path.endsWith(".pdf")).toBe(true);
     }
   });
@@ -379,7 +352,7 @@ describe("path length", () => {
       ],
     };
     // Tight enough that one cap for the whole course would cut every name to about 30 characters.
-    const budget = root.length + 100;
+    const budget = disk.root.length + 100;
     const { result } = await run(toc, {}, { dryRun: true, pathBudget: budget });
     expect(result.planned).toEqual(
       expect.arrayContaining([
@@ -389,34 +362,34 @@ describe("path length", () => {
       ]),
     );
     const longPath = result.planned!.find((p) => p.startsWith("xxx"))!;
-    expect(path.join(root, longPath).length).toBeLessThanOrEqual(budget);
+    expect(path.join(disk.root, longPath).length).toBeLessThanOrEqual(budget);
     expect(longPath.endsWith(".pdf")).toBe(true);
   });
 
   it("shortens a path that is only one character over the budget", async () => {
     const toc = { Modules: [module_(1, "Introduction to Insects + Science Literacy (Week 1-6)", [fileTopic(10, url("Minimum Technology Requirements.html"))])] };
-    const budget = root.length + 90;
+    const budget = disk.root.length + 90;
     const { result } = await run(toc, {}, { dryRun: true, pathBudget: budget });
     expect(result.failed).toEqual([]);
     expect(result.planned).toHaveLength(1);
-    expect(path.join(root, result.planned![0]).length).toBeLessThanOrEqual(budget);
+    expect(path.join(disk.root, result.planned![0]).length).toBeLessThanOrEqual(budget);
     expect(result.planned![0].endsWith(".html")).toBe(true);
   });
 
   it("shortens a shared folder once, for every file under it", async () => {
     const long = "x".repeat(140);
     const toc = { Modules: [module_(1, long, [fileTopic(10, url(`${long}.pdf`)), fileTopic(11, url("short.pdf"))])] };
-    const budget = root.length + 120;
+    const budget = disk.root.length + 120;
     const { result } = await run(toc, {}, { dryRun: true, pathBudget: budget });
     const folders = new Set(result.planned!.map((p) => p.split("/")[0]));
     expect(folders.size).toBe(1);
     expect(result.planned).toContainEqual(expect.stringMatching(/\/short\.pdf$/));
-    for (const p of result.planned!) expect(path.join(root, p).length).toBeLessThanOrEqual(budget);
+    for (const p of result.planned!) expect(path.join(disk.root, p).length).toBeLessThanOrEqual(budget);
   });
 
   it("reports a file whose path cannot be shortened enough as too long, not as an unexpected error", async () => {
-    const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf"))])] };
-    const { result } = await run(toc, { 10: ok() }, { pathBudget: root.length + 5 });
+    const toc = singleFile();
+    const { result } = await run(toc, { 10: ok() }, { pathBudget: disk.root.length + 5 });
     expect(result.failed).toHaveLength(1);
     expect(result.failed[0].error).toMatch(/too long/i);
   });
@@ -437,17 +410,17 @@ describe("locateFolder containment", () => {
   });
 
   it("accepts a folder whose name merely starts with two dots", async () => {
-    await fs.mkdir(path.join(root, "..foo"));
-    expect(await locateFolder(root, ["..foo"], false)).toBe(path.join(root, "..foo"));
+    await fs.mkdir(path.join(disk.root, "..foo"));
+    expect(await locateFolder(disk.root, ["..foo"], false)).toBe(path.join(disk.root, "..foo"));
   });
 
   it.each([[".."], ["a/b"], [""], ["."]])("refuses the segment %j", async (segment) => {
-    await expect(locateFolder(root, [segment], false)).rejects.toThrow(/outside the destination/);
+    await expect(locateFolder(disk.root, [segment], false)).rejects.toThrow(/outside the destination/);
   });
 });
 
 describe("protected destinations", () => {
-  const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf"))])] };
+  const toc = singleFile();
 
   it.each([
     ["the home directory", () => os.homedir()],
@@ -455,7 +428,7 @@ describe("protected destinations", () => {
     ["the filesystem root", () => path.parse(process.cwd()).root],
     ["a system folder", () => (process.platform === "win32" ? "C:\\Windows" : "/etc")],
   ])("refuses %s, for a real run and a dry run, before reading the course", async (_label, destination) => {
-    fake = await fakeBrightspace(toc, { 10: ok() });
+    const fake = await fakeBrightspace(toc, { 10: ok() });
     for (const dryRun of [false, true]) {
       await expect(syncCourse(fake.client, { courseId: 42, destination: destination(), dryRun })).rejects.toThrow(/Cannot save into/);
     }
@@ -465,11 +438,9 @@ describe("protected destinations", () => {
 });
 
 describe("replace never overwrites a synced file the user has since changed", () => {
-  const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf"))])] };
-  const target = () => path.join(root, "M", "A.pdf");
-  const synced = async () => {
-    await run(toc, { 10: ok("v1") });
-  };
+  const toc = singleFile();
+  const target = () => path.join(disk.root, "M", "A.pdf");
+  const synced = () => run(toc, { 10: ok("v1") });
 
   it("replaces an untouched synced file", async () => {
     await synced();
@@ -481,7 +452,7 @@ describe("replace never overwrites a synced file the user has since changed", ()
 
   it("saves a copy instead when the file is edited between the decision and the overwrite", async () => {
     await synced();
-    fake = await fakeBrightspace(toc, { 10: ok("v2", 300) });
+    const fake = await fakeBrightspace(toc, { 10: ok("v2", 300) });
     const annotated = Buffer.concat([pdf("v1"), Buffer.from("ANNOTATED WHILE DOWNLOADING")]);
     const serve = fake.client.getRaw.getMockImplementation()!;
     // The user saves their annotations after the sync planned the replace and before it renames.
@@ -490,11 +461,11 @@ describe("replace never overwrites a synced file the user has since changed", ()
       await fs.writeFile(target(), annotated);
       return response;
     });
-    const result = await syncCourse(fake.client, { courseId: 42, destination: root, existing: "replace", sleep: async () => {} });
+    const result = await syncCourse(fake.client, { courseId: 42, destination: disk.root, existing: "replace", sleep: async () => {} });
     expect(await fs.readFile(target())).toEqual(annotated);
     expect(result.downloaded).toHaveLength(1);
     expect(result.downloaded[0].path).not.toBe("M/A.pdf");
-    expect(await fs.readFile(path.join(root, result.downloaded[0].path))).toEqual(pdf("v2", 300));
+    expect(await fs.readFile(path.join(disk.root, result.downloaded[0].path))).toEqual(pdf("v2", 300));
     expect(result.failed).toEqual([]);
   });
 
@@ -532,7 +503,7 @@ describe("replace never overwrites a synced file the user has since changed", ()
 
   it("does not replace a file named by an entry that was written by hand", async () => {
     const mine = pdf("my own");
-    await fs.mkdir(path.join(root, "M"));
+    await fs.mkdir(path.join(disk.root, "M"));
     await fs.writeFile(target(), mine);
     const stat = await fs.stat(target());
     for (const entry of [
@@ -540,7 +511,7 @@ describe("replace never overwrites a synced file the user has since changed", ()
       { path: "M/A.pdf", bytes: mine.length, size: mine.length + 1, mtimeMs: stat.mtimeMs },
       { path: "M/A.pdf", bytes: mine.length, size: mine.length, mtimeMs: stat.mtimeMs - 5000 },
     ]) {
-      await fs.writeFile(path.join(root, MANIFEST_NAME), JSON.stringify({ courses: { 42: { 10: entry } } }));
+      await fs.writeFile(path.join(disk.root, MANIFEST_NAME), JSON.stringify({ courses: { 42: { 10: entry } } }));
       const { result } = await run(toc, { 10: ok("v2", 300) }, { existing: "replace" });
       expect(result.skippedExisting).toBe(1);
       expect(await fs.readFile(target())).toEqual(mine);
@@ -549,10 +520,10 @@ describe("replace never overwrites a synced file the user has since changed", ()
 
   it("still finds a file from an entry with no recorded state, but never replaces it", async () => {
     await synced();
-    const manifest = JSON.parse(await fs.readFile(path.join(root, MANIFEST_NAME), "utf8"));
+    const manifest = JSON.parse(await fs.readFile(path.join(disk.root, MANIFEST_NAME), "utf8"));
     delete manifest.courses["42"]["10"].size;
     delete manifest.courses["42"]["10"].mtimeMs;
-    await fs.writeFile(path.join(root, MANIFEST_NAME), JSON.stringify(manifest));
+    await fs.writeFile(path.join(disk.root, MANIFEST_NAME), JSON.stringify(manifest));
     expect((await run(toc, {})).result.skippedExisting).toBe(1);
     const { result } = await run(toc, { 10: ok("v2", 300) }, { existing: "replace" });
     expect(result.skippedExisting).toBe(1);
@@ -582,7 +553,7 @@ describe("names on disk: what the filesystem treats as one name", () => {
     const { result } = await run(toc, { 10: ok() });
     expect(result.downloaded).toHaveLength(1);
     expect(result.downloaded[0].path.split("/")).toHaveLength(2);
-    expect(await fs.readdir(parent)).toEqual(["dest"]);
+    expect(await fs.readdir(disk.parent)).toEqual(["dest"]);
   });
 });
 
@@ -593,7 +564,7 @@ describe("names: the downloader never decodes a planned name again", () => {
     const { result } = await run(toc, { 10: ok() });
     expect(result.failed).toEqual([]);
     const saved = result.downloaded[0].path.split("/")[1];
-    expect(await fs.readdir(path.join(root, "M"))).toEqual([saved]);
+    expect(await fs.readdir(path.join(disk.root, "M"))).toEqual([saved]);
     expect(decodeURIComponent(saved)).toBe(saved);
   });
 
@@ -603,17 +574,17 @@ describe("names: the downloader never decodes a planned name again", () => {
     for (const m of (toc.Modules[0] as any).Topics) m.Url = "/content/enforced/42-C/";
     const { result } = await run(toc, { 10: ok("1"), 11: ok("2"), 12: ok("3"), 13: ok("4") });
     expect(result.failed).toEqual([]);
-    for (const f of await fs.readdir(path.join(root, "M"))) {
+    for (const f of await fs.readdir(path.join(disk.root, "M"))) {
       expect(f).not.toMatch(/^\.|\u0000|\\|\//);
       expect(f).not.toBe("..");
     }
-    expect(await fs.readdir(root)).not.toContain(".zshrc");
+    expect(await fs.readdir(disk.root)).not.toContain(".zshrc");
   });
 });
 
 describe("failure wording", () => {
   it("names a filename the filesystem rejects (EILSEQ) as a per-file failure, not an unexpected error", async () => {
-    const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf")), fileTopic(11, url("B.pdf"))])] };
+    const toc = twoFiles();
     const realLink = fs.link;
     const spy = vi.spyOn(fs, "link").mockImplementation((async (from: any, to: any) => {
       if (String(to).endsWith("A.pdf")) throw Object.assign(new Error("illegal byte sequence"), { code: "EILSEQ" });
@@ -634,7 +605,7 @@ describe("failure wording", () => {
     expect(result.emptyOnBrightspace).toBe(2);
     expect(result.failed).toEqual([]);
     expect(result.downloaded.map((f) => f.path)).toEqual(["M/B.pdf"]);
-    expect(await listTree(root)).toEqual(["M/", "M/B.pdf"]);
+    expect(await listTree(disk.root)).toEqual(["M/", "M/B.pdf"]);
     const { summarizeSync } = await import("../../src/sync/summary.js");
     expect(summarizeSync(result)).toMatch(/2 empty files \(0 bytes on Brightspace/);
   });
@@ -661,18 +632,18 @@ describe("table-of-contents depth", () => {
 
 describe("byte budget without Content-Length", () => {
   it("holds when the server states no length: the stream is cut and the file is not kept", async () => {
-    const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf")), fileTopic(11, url("B.pdf"))])] };
+    const toc = twoFiles();
     const size = pdf("a", 1000).length;
     const { result } = await run(toc, { 10: { body: pdf("a", 1000), noLength: true }, 11: { body: pdf("b", 1000), noLength: true } }, { maxTotalBytes: size - 100 });
     expect(result.downloaded).toEqual([]);
     expect(result.stopped).toBe("max_total_bytes");
     expect(result.notAttempted).toBe(2);
     expect(result.failed).toEqual([]);
-    expect((await listTree(root)).filter((entry) => !entry.endsWith("/"))).toEqual([]);
+    expect((await listTree(disk.root)).filter((entry) => !entry.endsWith("/"))).toEqual([]);
   });
 
   it("lets a file that exactly fits the remaining budget through", async () => {
-    const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf"))])] };
+    const toc = singleFile();
     const size = pdf("a", 1000).length;
     const { result } = await run(toc, { 10: { body: pdf("a", 1000), noLength: true } }, { maxTotalBytes: size });
     expect(result.downloaded).toHaveLength(1);
@@ -688,7 +659,7 @@ describe("manifest writes are batched", () => {
     const writes = vi.mocked(writeFileAtomic).mock.calls.filter(([target]) => String(target).endsWith(MANIFEST_NAME)).length;
     expect(writes).toBeGreaterThanOrEqual(2);
     expect(writes).toBeLessThanOrEqual(5);
-    const manifest = JSON.parse(await fs.readFile(path.join(root, MANIFEST_NAME), "utf8"));
+    const manifest = JSON.parse(await fs.readFile(path.join(disk.root, MANIFEST_NAME), "utf8"));
     expect(Object.keys(manifest.courses["42"])).toHaveLength(60);
   });
 
@@ -697,7 +668,7 @@ describe("manifest writes are batched", () => {
     const plan = Object.fromEntries(topics.map((t, i) => [100 + i, ok(`f${i}`)]));
     const controller = new AbortController();
     await run({ Modules: [module_(1, "M", topics)] }, plan, { signal: controller.signal, onProgress: (e) => { if (e.done === 3) controller.abort(); } });
-    const manifest = JSON.parse(await fs.readFile(path.join(root, MANIFEST_NAME), "utf8"));
+    const manifest = JSON.parse(await fs.readFile(path.join(disk.root, MANIFEST_NAME), "utf8"));
     expect(Object.keys(manifest.courses["42"])).toHaveLength(3);
   });
 });
@@ -705,20 +676,20 @@ describe("manifest writes are batched", () => {
 describe("a killed earlier run", () => {
   it("has its stale partial download removed when the next sync starts, and a fresh one left", async () => {
     const uuid = "123e4567-e89b-12d3-a456-426614174000";
-    await fs.mkdir(path.join(root, "M"));
-    const stale = path.join(root, "M", `.download-${uuid}.part`);
-    const fresh = path.join(root, "M", `.download-${uuid.replace("123e", "ffff")}.part`);
+    await fs.mkdir(path.join(disk.root, "M"));
+    const stale = path.join(disk.root, "M", `.download-${uuid}.part`);
+    const fresh = path.join(disk.root, "M", `.download-${uuid.replace("123e", "ffff")}.part`);
     await fs.writeFile(stale, "x");
     await fs.writeFile(fresh, "y");
     const old = new Date(Date.now() - 3 * 3600_000);
     await fs.utimes(stale, old, old);
-    await run({ Modules: [module_(1, "M", [fileTopic(10, url("A.pdf"))])] }, { 10: ok() });
+    await run(singleFile(), { 10: ok() });
     await expect(fs.access(stale)).rejects.toThrow();
     await fs.access(fresh);
   });
 
   it("does not clean up in a dry run", async () => {
-    const stale = path.join(root, `.download-123e4567-e89b-12d3-a456-426614174000.part`);
+    const stale = path.join(disk.root, `.download-123e4567-e89b-12d3-a456-426614174000.part`);
     await fs.writeFile(stale, "x");
     const old = new Date(Date.now() - 3 * 3600_000);
     await fs.utimes(stale, old, old);
