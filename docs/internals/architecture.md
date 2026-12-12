@@ -136,7 +136,7 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 
 | File | What it is |
 |------|------------|
-| `src/api/client.ts` | HTTP client wrapping the Valence/D2L API, with lazy version discovery and sign-in |
+| `src/api/client.ts` | HTTP client with lazy version discovery and sign-in. JSON reads and downloads share HTTP status handling. JSON reads have a total timeout and downloads time out only when progress stops. |
 | `src/api/version-discovery.ts` | Resolves per-product API versions |
 | `src/api/version-cache.ts` | `api-versions-<hash>.json`: the discovered versions kept on disk for 24 hours, checked before use |
 | `src/api/paginate.ts` | Bookmark pagination, bounded by a page ceiling |
