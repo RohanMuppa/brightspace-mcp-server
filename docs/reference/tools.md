@@ -572,9 +572,10 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Arguments:
   - `courseId` (required).
   - `moduleId` (optional). Only that module and the modules inside it.
-  - `syncFolder` (optional). An absolute local path (a network or device path is refused) to a folder a sync ran into that the server has not synced into itself (for example before this version). Only `<folder>/.brightspace-sync.json` is read, for this call only: the folder is not remembered, so pass it on every call. It must exist, or the call is an `invalidInput` error. No file contents are ever returned.
+  - `syncFolder` (optional). An absolute local path (a network or device path is refused) to a folder a sync ran into that the server has not synced into itself (for example before this version). The tool reads `<folder>/.brightspace-sync.json` and checks local file metadata for this call only. Pass the folder on every call. It must exist, or the call is an `invalidInput` error. No file contents are ever returned.
 - It reads `/content/toc` fresh (never cached), the same table `download_course_files` plans from. It is read-only and writes nothing.
-- A topic counts as saved when the ledger (a `download_file` save) or a sync manifest (a `download_course_files` or `sync` save) records it **and** the recorded file is still on disk. "On disk" means something regular exists at the recorded path; its size is not compared.
+- A regular file at its saved path counts as saved, even if edited. A file renamed in the same folder also counts when its [file identity or earlier sync record](../internals/downloads.md#what-is-already-saved) identifies it. The tool checks metadata without reading file contents or changing the sync manifest.
+  - **Why:** A local rename could make a file appear deleted (#541). A copy moved to another folder can still appear missing. If the student confirms its new path, record it with `mark_course_files_saved`.
 - Result fields:
   - `complete`: `false` when anything below could not be read or checked. Never read an empty `unsaved` as "nothing new" unless it is `true`.
   - `fileTopicCount`, `savedCount`. `savedCount` includes topics marked saved.
@@ -583,8 +584,8 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `unsavedNote`: one sentence on what `unsaved` means: the server has no record of saving the topic. A file the student already has from before this version, or saved another way (browser, manual copy), appears there too, so ask before downloading everything again. A listed topic may not be open yet; `download_file` says why when it can.
   - `notCovered`: a list of `{ what, tool }` for what this tool does not check, because it reads the Content area only (submissions and feedback, assignment and announcement attachments, the syllabus). An empty `unsaved` never means the whole course is saved. `unsavedNote` and the tool description say so too.
   - `unsaved`: file topics with no record. Each has `topicId`, `fileName`, `title`, `modulePath` and `downloadArgs` (`courseId`, `topicId`) for `download_file`, plus `lastModified` when the table of contents gives it. `savedFileMissing` and `couldNotCheck` entries carry `title` and `lastModified` too.
-  - `savedFileMissing`: recorded as saved, but the file is no longer at `savedTo`. Counts as not saved. Download it again.
-  - `couldNotCheck`: recorded, but the file could not be checked, or the folder it was saved in is not found (a drive that is not connected, a moved folder). Not reported as saved or missing.
+  - `savedFileMissing` lists files missing from `savedTo` with no matching rename found. Check for moves or renames before downloading again.
+  - `couldNotCheck` lists saved files whose folders are unavailable, whose possible renames are uncertain, or whose checks failed or exceeded the search limit. These entries count as neither saved nor missing.
   - `stateUnreadable`: something that records saves could not be read. Each has `source` (`ledger`, `manifest` or `syncFolder`), `where` and `reason`. The `unsaved` topics may then already be saved.
     - A damaged or newer-version ledger, a manifest that is not valid JSON or has no `courses` object, or a remembered sync folder that is not found.
     - A ledger that was damaged and set aside appears here with `lostRecords: true`. It stays until the student deletes the `saved-topics.json.corrupt-<time>` file in `~/.brightspace-mcp/`. Earlier saves are unknown until then.

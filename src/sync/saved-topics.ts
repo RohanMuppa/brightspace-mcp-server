@@ -455,6 +455,7 @@ export interface SavedState {
 export async function readSavedState(origin: string, courseId: number, extraRoots: string[] = [], checks = new SavedFileChecks()): Promise<SavedState> {
   const state: SavedState = { topics: new Map(), unreadable: [] };
   const add = (topicId: number, candidate: SavedCandidate): void => {
+    checks.record(candidate);
     const list = state.topics.get(topicId) ?? [];
     list.push(candidate);
     state.topics.set(topicId, list);
@@ -523,7 +524,6 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
     }
     for (const [topicId, entry] of manifest.entries(courseId)) {
       const file = path.join(root, ...entry.path.split("/"));
-      checks.recordManifestFile(file, entry);
       add(topicId, { path: file, source: "download_course_files", size: entry.size, mtimeMs: entry.mtimeMs, fileId: entry.fileId });
     }
   }

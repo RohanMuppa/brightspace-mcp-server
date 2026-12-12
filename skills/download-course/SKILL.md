@@ -53,6 +53,7 @@ When a student asks "what's new?", "what did the instructor release?" or "what d
 
 - An empty `unsaved` list means "nothing new" only when `complete` is true. If `complete` is false, something could not be read and the answer is unknown.
 - It does not cover submissions, assignment or announcement files, or the syllabus. Its `notCovered` list says so.
+- A verified rename in the original folder already counts as saved. For `savedFileMissing` or a possible rename in `couldNotCheck`, ask whether the student moved or renamed the file before downloading again. If they confirm the new path, use `mark_course_files_saved` with that path.
 - A file the student got another way (a browser download, a copy they made) shows as unsaved. Ask before downloading everything again.
 
 If the student already has some of the files, record them with `mark_course_files_saved` so they stop being listed. It writes only the server's own record, never a course file. Use `allUnsaved` only after the student says to mark everything that is currently unsaved.

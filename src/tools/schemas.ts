@@ -327,7 +327,7 @@ export const GetWhatsNewSchema = z.object({
   moduleId: z.coerce.number().int().positive().optional()
     .describe("Only compare this module and the modules inside it. Use a module id from get_course_content."),
   syncFolder: z.string().min(1).optional()
-    .describe("Absolute path of a folder the student ran download_course_files (or the sync command) into, that the server has not synced into itself: only that folder's .brightspace-sync.json is read, for this call only. It is not remembered, so pass it again on every call. It must exist. Not needed for files saved with download_file, or for folders the server synced into itself."),
+    .describe("Absolute path of a folder the student ran download_course_files (or the sync command) into, that the server has not synced into itself: the server reads that folder's .brightspace-sync.json and checks file metadata for this call only. It is not remembered, so pass it again on every call. It must exist. Not needed for files saved with download_file, or for folders the server synced into itself."),
 });
 
 export const MarkCourseFilesSavedSchema = z.object({

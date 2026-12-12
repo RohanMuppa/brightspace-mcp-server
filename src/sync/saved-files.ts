@@ -25,7 +25,7 @@ export function mtimeMs(stat: BigIntStats): number {
   return Number(stat.mtimeNs / 1_000_000_000n) * 1000 + Number(stat.mtimeNs % 1_000_000_000n) / 1e6;
 }
 
-function legacyKey(file: string, size: number, modified: number): string {
+function legacyKey(file: string, size: number, modified?: number): string {
   const name = path.basename(file).replace(/[ _-]+/g, "-");
   return `legacy:${size}:${modified}:${path.join(path.dirname(file), name)}`;
 }
@@ -39,12 +39,15 @@ export class SavedFileError extends Error {}
 export class SavedFileChecks {
   private readonly folders = new Map<string, Promise<void>>();
   private readonly indexes = new Map<string, Promise<Index>>();
+  private readonly recordedPaths = new Set<string>();
   private readonly legacyRecords = new Map<string, number>();
   private remaining = MAX_RENAME_ENTRIES;
 
-  recordManifestFile(file: string, entry: { size?: number; mtimeMs?: number }): void {
-    if (entry.size === undefined || entry.mtimeMs === undefined) return;
-    const key = legacyKey(file, entry.size, entry.mtimeMs);
+  record(entry: SavedCandidate): void {
+    if (!entry.path) return;
+    this.recordedPaths.add(entry.path);
+    if (entry.fileId || entry.size === undefined || entry.mtimeMs === undefined) return;
+    const key = legacyKey(entry.path, entry.size, entry.mtimeMs);
     this.legacyRecords.set(key, (this.legacyRecords.get(key) ?? 0) + 1);
   }
 
@@ -85,7 +88,7 @@ export class SavedFileChecks {
     if (stat?.isSymbolicLink()) throw new SavedFileError("the recorded path is a symbolic link");
     if (stat?.isFile()) return file;
 
-    const key = entry.fileId ?? (entry.size !== undefined && entry.mtimeMs !== undefined ? legacyKey(file, entry.size, entry.mtimeMs) : undefined);
+    const key = entry.fileId ?? (entry.size !== undefined ? legacyKey(file, entry.size, entry.mtimeMs) : undefined);
     if (!key || folder === path.dirname(folder)) return undefined;
     let index = this.indexes.get(folder);
     if (!index) {
@@ -95,6 +98,9 @@ export class SavedFileChecks {
     const match = (await index).get(key);
     if (match === null || (match && (this.legacyRecords.get(key) ?? 0) > 1)) {
       throw new SavedFileError("the possible rename matches multiple files or records");
+    }
+    if (match && !entry.fileId && entry.mtimeMs === undefined) {
+      throw new SavedFileError("possible rename, but the old record has no file ID or modification time. Confirm the path and use mark_course_files_saved");
     }
     return match;
   }
@@ -106,10 +112,12 @@ export class SavedFileChecks {
       if (this.remaining-- <= 0) throw new SavedFileError("the search for renamed files reached its limit");
       if (!item.isFile() || item.name.startsWith(".")) continue;
       const file = path.join(folder, item.name);
+      if (this.recordedPaths.has(file)) continue;
       const stat = await fs.lstat(file, { bigint: true });
       if (!stat.isFile()) continue;
       const id = fileId(stat);
       if (id) index.set(id, file);
+      index.set(legacyKey(file, Number(stat.size)), file);
       const key = legacyKey(file, Number(stat.size), mtimeMs(stat));
       index.set(key, index.has(key) ? null : file);
     }
