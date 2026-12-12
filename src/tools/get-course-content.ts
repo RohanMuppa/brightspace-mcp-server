@@ -4,10 +4,11 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetCourseContentSchema } from "./schemas.js";
-import { toolResponse, sanitizeError, isAuthUnavailable, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";
+import { toolResponse, isAuthUnavailable, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
 import { matchesModifiedSince } from "../utils/modified-since.js";
 import { log } from "../utils/logger.js";
@@ -477,136 +478,116 @@ export function countUnreadableModules(tree: any[]): number {
   return count;
 }
 
-/**
- * Register get_course_content tool
- */
-export function registerGetCourseContent(
-  server: McpServer,
-  apiClient: D2LApiClient
-): void {
-  server.registerTool(
-    "get_course_content",
-    {
-      title: "Get Course Content",
-      annotations: { readOnlyHint: true },
-      description:
-        "Fetch the content tree for a course showing modules, topics, files, and links. Use this when the user asks about course materials, lecture slides, uploaded files, content structure, or what's in a course module. Use moduleTitle to filter to a specific module at any depth (e.g. 'Labs', 'Staff', 'HW12') instead of fetching the entire tree. Do not use modifiedSince to decide whether a file exists: it filters on when the instructor last edited an item, so early-uploaded files are missed (see its description). Use maxDepth to limit recursion depth for a table-of-contents view. A module or topic that isn't currently available carries isAvailable/availabilityStatus/availabilityMessage (and startDate/endDate when known) explaining why; absence of these fields means it's available now. " + FIND_NEW_FILES_GUIDANCE,
-      inputSchema: GetCourseContentSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_course_content tool called", { args });
+export function registerGetCourseContent(server: McpServer, apiClient: D2LApiClient): void {
+  readTools(server).registerTool("get_course_content", {
+    title: "Get Course Content",
+    inputSchema: GetCourseContentSchema,
+    description:
+      "Fetch the content tree for a course showing modules, topics, files, and links. Use this when the user asks about course materials, lecture slides, uploaded files, content structure, or what's in a course module. Use moduleTitle to filter to a specific module at any depth (e.g. 'Labs', 'Staff', 'HW12') instead of fetching the entire tree. Do not use modifiedSince to decide whether a file exists: it filters on when the instructor last edited an item, so early-uploaded files are missed (see its description). Use maxDepth to limit recursion depth for a table-of-contents view. A module or topic that isn't currently available carries isAvailable/availabilityStatus/availabilityMessage (and startDate/endDate when known) explaining why; absence of these fields means it's available now. " + FIND_NEW_FILES_GUIDANCE,
+  }, async ({ courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince }) => {
+    // Progress and the root listing are independent reads, so both go out
+    // at once. Progress is only consulted per topic, once the tree is built.
+    const progressRead = readProgress(apiClient, courseId);
+    progressRead.catch(() => {});
+    const rootModules = await fetchRootContent(apiClient, courseId);
+    const progressMap = await progressRead;
 
-        // Parse and validate input
-        const { courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince } = GetCourseContentSchema.parse(args);
+    // Recursively build content tree
+    let contentTree = await buildContentTree(
+      apiClient,
+      courseId,
+      rootModules,
+      progressMap,
+      typeFilter,
+      maxDepth
+    );
 
-        // Progress and the root listing are independent reads, so both go out
-        // at once. Progress is only consulted per topic, once the tree is built.
-        const progressRead = readProgress(apiClient, courseId);
-        progressRead.catch(() => {});
-        const rootModules = await fetchRootContent(apiClient, courseId);
-        const progressMap = await progressRead;
-
-        // Recursively build content tree
-        let contentTree = await buildContentTree(
-          apiClient,
-          courseId,
-          rootModules,
-          progressMap,
-          typeFilter,
-          maxDepth
-        );
-
-        // moduleTitle matches at any depth, so it needs the tree below the
-        // root modules. It reads the tree just built (the same fetches, and
-        // cache entries, a call without moduleTitle makes): no extra calls.
-        let titleNotice: string | undefined;
-        let unreadableOutsideMatches = 0;
-        if (moduleTitle) {
-          // Count on the full tree first: a module that couldn't be read may
-          // hold the match, and would vanish from the count once the tree is
-          // cut down to the matches.
-          const unreadableInFullTree = countUnreadableModules(contentTree);
-          contentTree = findModulesByTitle(contentTree, moduleTitle.toLowerCase());
-          unreadableOutsideMatches = unreadableInFullTree - countUnreadableModules(contentTree);
-          if (contentTree.length === 0) {
-            const scope = maxDepth !== undefined
-              ? `Only the first ${maxDepth} level(s) of the tree were checked, so a deeper module could match: retry without maxDepth. `
-              : "";
-            titleNotice =
-              (maxDepth !== undefined
-                ? `No module title matched within the first ${maxDepth} level(s) for "${moduleTitle}". ${scope}`
-                : `No module title matched at any level of the tree for "${moduleTitle}". `) +
-              `Do not report ` +
-              "the module as empty or missing: it is not empty just because no title matched, and its title may be worded differently" +
-              (typeFilter !== 'all' ? `, or its items may not be of type "${typeFilter}"` : "") +
-              ". Try search_course to find the item by keyword.";
-          }
-        }
-
-        // Apply modifiedSince filter, if requested, after the tree is built:
-        // a module's own timestamp may not change when a child topic does, so
-        // filtering has to see the whole tree to know which modules to keep.
-        let filteredOut = 0;
-        if (modifiedSince) {
-          const topicCountBeforeFilter = countTopics(contentTree);
-          const cutoff = new Date(modifiedSince);
-          contentTree = filterTreeByModifiedSince(contentTree, cutoff);
-          filteredOut = topicCountBeforeFilter - countTopics(contentTree);
-        }
-
-        const topicCount = countTopics(contentTree);
-        const moduleCount = countModules(contentTree);
-
-        const unreadable = countUnreadableModules(contentTree);
-
-        const notices: string[] = [];
-        if (titleNotice) notices.push(titleNotice);
-        if (unreadableOutsideMatches > 0) {
-          notices.push(
-            `${unreadableOutsideMatches} module(s) couldn't be read while looking for the title, so a match may be inside ` +
-            "one of them. Try again."
-          );
-        }
-        if (unreadable > 0) {
-          notices.push(
-            `The contents of ${unreadable} module(s) couldn't be read; they have children null and a ` +
-            "childrenUnavailable reason. topicCount leaves out whatever they hold. Do not report " +
-            "those modules as empty."
-          );
-        }
-        if (modifiedSince && filteredOut > 0) {
-          notices.push(
-            `modifiedSince hid ${filteredOut} topic(s). Kept modules list the direct topics they lost in hiddenByFilter ` +
-            "and count dropped sub-modules in hiddenModulesByFilter; modules with nothing newer are left out entirely, " +
-            "with the topics inside them listed nowhere. lastModified is when " +
-            "the instructor last edited an item, not when it became visible to the student, so a file uploaded " +
-            "early and released later is missed. Never conclude a file is absent from this filtered result: call " +
-            "without modifiedSince or use search_course."
-          );
-        }
-
-        log("INFO", `get_course_content: Retrieved ${moduleCount} modules and ${topicCount} topics for course ${courseId} (filter: ${typeFilter})${unreadable > 0 ? `, ${unreadable} module(s) unreadable` : ""}`);
-
-        return toolResponse({
-          courseId,
-          typeFilter,
-          contentTree,
-          topicCount,
-          moduleCount,
-          ...(modifiedSince ? { modifiedSince, returned: topicCount, filteredOut } : {}),
-          ...(progressMap === null
-            ? {
-                progressUnavailable:
-                  "Couldn't read this user's completion progress, so every topic has isCompleted null. " +
-                  "Do not report topics as not completed; try again later.",
-              }
-            : {}),
-          ...(notices.length > 0 ? { notice: notices.join(" ") } : {}),
-        });
-      } catch (error) {
-        return sanitizeError(error);
+    // moduleTitle matches at any depth, so it needs the tree below the
+    // root modules. It reads the tree just built (the same fetches, and
+    // cache entries, a call without moduleTitle makes): no extra calls.
+    let titleNotice: string | undefined;
+    let unreadableOutsideMatches = 0;
+    if (moduleTitle) {
+      // Count on the full tree first: a module that couldn't be read may
+      // hold the match, and would vanish from the count once the tree is
+      // cut down to the matches.
+      const unreadableInFullTree = countUnreadableModules(contentTree);
+      contentTree = findModulesByTitle(contentTree, moduleTitle.toLowerCase());
+      unreadableOutsideMatches = unreadableInFullTree - countUnreadableModules(contentTree);
+      if (contentTree.length === 0) {
+        const scope = maxDepth !== undefined
+          ? `Only the first ${maxDepth} level(s) of the tree were checked, so a deeper module could match: retry without maxDepth. `
+          : "";
+        titleNotice =
+          (maxDepth !== undefined
+            ? `No module title matched within the first ${maxDepth} level(s) for "${moduleTitle}". ${scope}`
+            : `No module title matched at any level of the tree for "${moduleTitle}". `) +
+          `Do not report ` +
+          "the module as empty or missing: it is not empty just because no title matched, and its title may be worded differently" +
+          (typeFilter !== 'all' ? `, or its items may not be of type "${typeFilter}"` : "") +
+          ". Try search_course to find the item by keyword.";
       }
     }
-  );
+
+    // Apply modifiedSince filter, if requested, after the tree is built:
+    // a module's own timestamp may not change when a child topic does, so
+    // filtering has to see the whole tree to know which modules to keep.
+    let filteredOut = 0;
+    if (modifiedSince) {
+      const topicCountBeforeFilter = countTopics(contentTree);
+      const cutoff = new Date(modifiedSince);
+      contentTree = filterTreeByModifiedSince(contentTree, cutoff);
+      filteredOut = topicCountBeforeFilter - countTopics(contentTree);
+    }
+
+    const topicCount = countTopics(contentTree);
+    const moduleCount = countModules(contentTree);
+
+    const unreadable = countUnreadableModules(contentTree);
+
+    const notices: string[] = [];
+    if (titleNotice) notices.push(titleNotice);
+    if (unreadableOutsideMatches > 0) {
+      notices.push(
+        `${unreadableOutsideMatches} module(s) couldn't be read while looking for the title, so a match may be inside ` +
+        "one of them. Try again."
+      );
+    }
+    if (unreadable > 0) {
+      notices.push(
+        `The contents of ${unreadable} module(s) couldn't be read; they have children null and a ` +
+        "childrenUnavailable reason. topicCount leaves out whatever they hold. Do not report " +
+        "those modules as empty."
+      );
+    }
+    if (modifiedSince && filteredOut > 0) {
+      notices.push(
+        `modifiedSince hid ${filteredOut} topic(s). Kept modules list the direct topics they lost in hiddenByFilter ` +
+        "and count dropped sub-modules in hiddenModulesByFilter; modules with nothing newer are left out entirely, " +
+        "with the topics inside them listed nowhere. lastModified is when " +
+        "the instructor last edited an item, not when it became visible to the student, so a file uploaded " +
+        "early and released later is missed. Never conclude a file is absent from this filtered result: call " +
+        "without modifiedSince or use search_course."
+      );
+    }
+
+    log("INFO", `get_course_content: Retrieved ${moduleCount} modules and ${topicCount} topics for course ${courseId} (filter: ${typeFilter})${unreadable > 0 ? `, ${unreadable} module(s) unreadable` : ""}`);
+
+    return toolResponse({
+      courseId,
+      typeFilter,
+      contentTree,
+      topicCount,
+      moduleCount,
+      ...(modifiedSince ? { modifiedSince, returned: topicCount, filteredOut } : {}),
+      ...(progressMap === null
+        ? {
+            progressUnavailable:
+              "Couldn't read this user's completion progress, so every topic has isCompleted null. " +
+              "Do not report topics as not completed; try again later.",
+          }
+        : {}),
+      ...(notices.length > 0 ? { notice: notices.join(" ") } : {}),
+    });
+  });
 }

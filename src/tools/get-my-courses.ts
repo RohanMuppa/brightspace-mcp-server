@@ -4,72 +4,52 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { D2LApiClient } from "../api/index.js";
 import { readEnrollments } from "../api/enrollments.js";
 import { GetMyCoursesSchema } from "./schemas.js";
-import { toolResponse, toolResponseWithNotice, sanitizeError } from "./tool-helpers.js";
+import { toolResponse, toolResponseWithNotice } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
 import { applyCourseFilter, coursesHiddenBySettings } from "../utils/course-filter.js";
 import type { AppConfig } from "../types/index.js";
 
-/**
- * Register get_my_courses tool
- */
-export function registerGetMyCourses(
-  server: McpServer,
-  apiClient: D2LApiClient,
-  config: AppConfig
-): void {
-  server.registerTool(
-    "get_my_courses",
-    {
-      title: "Get My Courses",
-      annotations: { readOnlyHint: true },
-      description:
-        "Fetch your enrolled Brightspace courses with names, codes, and IDs. Use this when the user asks about their courses, enrolled classes, what they're taking this semester, or needs a course ID for other queries.",
-      inputSchema: GetMyCoursesSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_my_courses tool called", { args });
+export function registerGetMyCourses(server: McpServer, apiClient: D2LApiClient, config: AppConfig): void {
+  readTools(server).registerTool("get_my_courses", {
+    title: "Get My Courses",
+    inputSchema: GetMyCoursesSchema,
+    description:
+      "Fetch your enrolled Brightspace courses with names, codes, and IDs. Use this when the user asks about their courses, enrolled classes, what they're taking this semester, or needs a course ID for other queries.",
+  }, async ({ activeOnly: activeOnlyArg }) => {
+    // An explicit per-call argument wins; otherwise fall back to the configured
+    // policy. Resolving once here keeps the API query and the post-fetch filter
+    // in agreement — previously the argument shaped the query but the filter
+    // still used config.courseFilter.activeOnly, so activeOnly:false fetched
+    // inactive courses and then discarded them.
+    const activeOnly = activeOnlyArg ?? config.courseFilter.activeOnly;
 
-        // Parse and validate input
-        const { activeOnly: activeOnlyArg } = GetMyCoursesSchema.parse(args);
+    const items = await readEnrollments(apiClient, activeOnly);
+    const enrolled = items.map((item) => ({
+      id: item.OrgUnit.Id,
+      name: item.OrgUnit.Name,
+      code: item.OrgUnit.Code,
+      role: item.Access.ClasslistRoleName,
+      isActive: item.Access.IsActive,
+      canAccess: item.Access.CanAccess,
+      startDate: item.Access.StartDate,
+      endDate: item.Access.EndDate,
+      lastAccessed: item.Access.LastAccessed,
+    }));
+    const courses = applyCourseFilter(enrolled, { ...config.courseFilter, activeOnly });
 
-        // An explicit per-call argument wins; otherwise fall back to the configured
-        // policy. Resolving once here keeps the API query and the post-fetch filter
-        // in agreement — previously the argument shaped the query but the filter
-        // still used config.courseFilter.activeOnly, so activeOnly:false fetched
-        // inactive courses and then discarded them.
-        const activeOnly = activeOnlyArg ?? config.courseFilter.activeOnly;
+    log("INFO", `get_my_courses: Retrieved ${courses.length} courses`);
 
-        const items = await readEnrollments(apiClient, activeOnly);
-        const enrolled = items.map((item) => ({
-          id: item.OrgUnit.Id,
-          name: item.OrgUnit.Name,
-          code: item.OrgUnit.Code,
-          role: item.Access.ClasslistRoleName,
-          isActive: item.Access.IsActive,
-          canAccess: item.Access.CanAccess,
-          startDate: item.Access.StartDate,
-          endDate: item.Access.EndDate,
-          lastAccessed: item.Access.LastAccessed,
-        }));
-        const courses = applyCourseFilter(enrolled, { ...config.courseFilter, activeOnly });
-
-        log("INFO", `get_my_courses: Retrieved ${courses.length} courses`);
-
-        // The caller can lift activeOnly with the argument above, but not the
-        // other course settings, and the agent never sees those settings. A
-        // course they hide must not read as one the student is not in (#484).
-        const notice = settingsHiddenNotice(enrolled, courses, activeOnly, config);
-        return notice ? toolResponseWithNotice(courses, notice) : toolResponse(courses);
-      } catch (error) {
-        return sanitizeError(error);
-      }
-    }
-  );
+    // The caller can lift activeOnly with the argument above, but not the
+    // other course settings, and the agent never sees those settings. A
+    // course they hide must not read as one the student is not in (#484).
+    const notice = settingsHiddenNotice(enrolled, courses, activeOnly, config);
+    return notice ? toolResponseWithNotice(courses, notice) : toolResponse(courses);
+  });
 }
 
 /**

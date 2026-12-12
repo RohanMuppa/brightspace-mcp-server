@@ -8,10 +8,11 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetDropboxFoldersSchema } from "./schemas.js";
-import { toolResponse, sanitizeError, errorResponse } from "./tool-helpers.js";
+import { toolResponse, errorResponse } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
 
 // D2L Dropbox folder API types
@@ -43,89 +44,70 @@ function submissionTypeLabel(t: number | null): string {
   }
 }
 
-/**
- * Register get_dropbox_folders tool.
- */
-export function registerGetDropboxFolders(
-  server: McpServer,
-  apiClient: D2LApiClient
-): void {
-  server.registerTool(
-    "get_dropbox_folders",
-    {
-      title: "Get Dropbox Folders",
-      annotations: { readOnlyHint: true },
-      description:
-        "List all assignment/dropbox folders for a course, for an instructor or TA. Returns folder ID, " +
-        "name, due date, start/end dates, submission type, visibility, and whether rubrics are attached. " +
-        "Use this to discover folderId values before calling get_dropbox_submissions, " +
-        "get_dropbox_user_submissions, get_dropbox_feedback, or get_rubrics_for_object. " +
-        "This reads the same folder listing a student's own client uses, so it is not gated to " +
-        "instructor/TA accounts the way get_dropbox_submissions, get_dropbox_feedback, and " +
-        "download_dropbox_submission_file are.",
-      inputSchema: GetDropboxFoldersSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_dropbox_folders tool called", { args });
+export function registerGetDropboxFolders(server: McpServer, apiClient: D2LApiClient): void {
+  readTools(server).registerTool("get_dropbox_folders", {
+    title: "Get Dropbox Folders",
+    inputSchema: GetDropboxFoldersSchema,
+    description:
+      "List all assignment/dropbox folders for a course, for an instructor or TA. Returns folder ID, " +
+      "name, due date, start/end dates, submission type, visibility, and whether rubrics are attached. " +
+      "Use this to discover folderId values before calling get_dropbox_submissions, " +
+      "get_dropbox_user_submissions, get_dropbox_feedback, or get_rubrics_for_object. " +
+      "This reads the same folder listing a student's own client uses, so it is not gated to " +
+      "instructor/TA accounts the way get_dropbox_submissions, get_dropbox_feedback, and " +
+      "download_dropbox_submission_file are.",
+  }, async ({ courseId }) => {
+    const apiPath = apiClient.le(courseId, "/dropbox/folders/");
 
-        const { courseId } = GetDropboxFoldersSchema.parse(args);
+    let rawFolders: D2LDropboxFolder[];
+    try {
+      const response = await apiClient.get<
+        { Objects: D2LDropboxFolder[] } | D2LDropboxFolder[]
+      >(apiPath, { ttl: DEFAULT_CACHE_TTLS.assignments });
 
-        const apiPath = apiClient.le(courseId, "/dropbox/folders/");
-
-        let rawFolders: D2LDropboxFolder[];
-        try {
-          const response = await apiClient.get<
-            { Objects: D2LDropboxFolder[] } | D2LDropboxFolder[]
-          >(apiPath, { ttl: DEFAULT_CACHE_TTLS.assignments });
-
-          rawFolders = Array.isArray(response) ? response : response.Objects ?? [];
-        } catch (error) {
-          if (error instanceof ApiError && error.status === 403) {
-            return errorResponse(
-              "Brightspace refused to list this course's assignment folders (403). Students can " +
-              "normally read this list, so the likely causes are that you are not enrolled in this " +
-              "course (check the courseId with get_my_courses) or that the course hides its " +
-              "Assignments tool from your role. Check the course in Brightspace.", "permission"
-            );
-          }
-          if (error instanceof ApiError && error.status === 404) {
-            return toolResponse({
-              courseId,
-              folders: [],
-              note: "No dropbox folders found for this course.",
-            });
-          }
-          throw error;
-        }
-
-        const folders = rawFolders.map((f) => ({
-          folderId: f.Id,
-          name: f.Name,
-          categoryId: f.CategoryId,
-          isHidden: f.IsHidden,
-          isGroup: f.GroupTypeId !== null && f.GroupTypeId !== undefined,
-          submissionType: submissionTypeLabel(f.SubmissionType),
-          dueDate: f.DueDate ?? null,
-          startDate: f.StartDate ?? null,
-          endDate: f.EndDate ?? null,
-          maxScore: f.Assessment?.ScoreDenominator ?? null,
-          rubrics: f.Assessment?.Rubrics?.map((r) => ({
-            rubricId: r.RubricId,
-            name: r.Name,
-          })) ?? [],
-          hasRubrics: (f.Assessment?.Rubrics?.length ?? 0) > 0,
-        }));
-
-        log("INFO", `get_dropbox_folders: ${folders.length} folders for course ${courseId}`);
+      rawFolders = Array.isArray(response) ? response : response.Objects ?? [];
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 403) {
+        return errorResponse(
+          "Brightspace refused to list this course's assignment folders (403). Students can " +
+          "normally read this list, so the likely causes are that you are not enrolled in this " +
+          "course (check the courseId with get_my_courses) or that the course hides its " +
+          "Assignments tool from your role. Check the course in Brightspace.", "permission"
+        );
+      }
+      if (error instanceof ApiError && error.status === 404) {
         return toolResponse({
           courseId,
-          folders,
-          ...(folders.length === 0 ? { note: "No dropbox folders found for this course." } : {}),
+          folders: [],
+          note: "No dropbox folders found for this course.",
         });
-      } catch (error) {
-        return sanitizeError(error);
       }
+      throw error;
     }
-  );
+
+    const folders = rawFolders.map((f) => ({
+      folderId: f.Id,
+      name: f.Name,
+      categoryId: f.CategoryId,
+      isHidden: f.IsHidden,
+      isGroup: f.GroupTypeId !== null && f.GroupTypeId !== undefined,
+      submissionType: submissionTypeLabel(f.SubmissionType),
+      dueDate: f.DueDate ?? null,
+      startDate: f.StartDate ?? null,
+      endDate: f.EndDate ?? null,
+      maxScore: f.Assessment?.ScoreDenominator ?? null,
+      rubrics: f.Assessment?.Rubrics?.map((r) => ({
+        rubricId: r.RubricId,
+        name: r.Name,
+      })) ?? [],
+      hasRubrics: (f.Assessment?.Rubrics?.length ?? 0) > 0,
+    }));
+
+    log("INFO", `get_dropbox_folders: ${folders.length} folders for course ${courseId}`);
+    return toolResponse({
+      courseId,
+      folders,
+      ...(folders.length === 0 ? { note: "No dropbox folders found for this course." } : {}),
+    });
+  });
 }

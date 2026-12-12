@@ -9,10 +9,11 @@
 // conventions and courseId naming.
 
 import { flattenDropboxSubmissions } from "../utils/dropbox-submissions.js";
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
 import { GetDropboxUserSubmissionsSchema } from "./schemas.js";
-import { toolResponse, sanitizeError, errorResponse, throwIfCredentialRejected } from "./tool-helpers.js";
+import { toolResponse, errorResponse, throwIfCredentialRejected } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
 
 interface D2LSubmissionFile {
@@ -35,137 +36,117 @@ interface D2LFeedback {
   IsGraded: boolean;
 }
 
-/**
- * Register get_dropbox_user_submissions tool.
- */
-export function registerGetDropboxUserSubmissions(
-  server: McpServer,
-  apiClient: D2LApiClient
-): void {
-  server.registerTool(
-    "get_dropbox_user_submissions",
-    {
-      title: "Get Dropbox User Submissions",
-      annotations: { readOnlyHint: true },
-      description:
-        "Retrieve all submissions made by one specific student (or group) in a dropbox folder, for an " +
-        "instructor or TA — useful for reviewing a single student's work before drafting feedback. " +
-        "Use get_dropbox_submissions or get_roster to find the userId first. Requires instructor or TA " +
-        "access to the course.",
-      inputSchema: GetDropboxUserSubmissionsSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_dropbox_user_submissions tool called", { args });
+export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: D2LApiClient): void {
+  readTools(server).registerTool("get_dropbox_user_submissions", {
+    title: "Get Dropbox User Submissions",
+    inputSchema: GetDropboxUserSubmissionsSchema,
+    description:
+      "Retrieve all submissions made by one specific student (or group) in a dropbox folder, for an " +
+      "instructor or TA — useful for reviewing a single student's work before drafting feedback. " +
+      "Use get_dropbox_submissions or get_roster to find the userId first. Requires instructor or TA " +
+      "access to the course.",
+  }, async ({ courseId, folderId, userId, ignoreFeedback }) => {
+    const submissionsPath = apiClient.le(
+      courseId,
+      `/dropbox/folders/${folderId}/submissions/users/${userId}`
+    );
 
-        const { courseId, folderId, userId, ignoreFeedback } =
-          GetDropboxUserSubmissionsSchema.parse(args);
-
-        const submissionsPath = apiClient.le(
-          courseId,
-          `/dropbox/folders/${folderId}/submissions/users/${userId}`
+    let rawSubmissions: D2LSubmission[];
+    try {
+      const raw = await apiClient.get<{ Objects: D2LSubmission[] } | D2LSubmission[]>(
+        submissionsPath
+      );
+      rawSubmissions = flattenDropboxSubmissions(raw);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 403) {
+        return errorResponse(
+          "Instructor or TA access required for this course. This tool reads another user's " +
+          "dropbox submissions, which Brightspace only grants to course staff.", "permission"
         );
-
-        let rawSubmissions: D2LSubmission[];
-        try {
-          const raw = await apiClient.get<{ Objects: D2LSubmission[] } | D2LSubmission[]>(
-            submissionsPath
-          );
-          rawSubmissions = flattenDropboxSubmissions(raw);
-        } catch (error) {
-          if (error instanceof ApiError && error.status === 403) {
-            return errorResponse(
-              "Instructor or TA access required for this course. This tool reads another user's " +
-              "dropbox submissions, which Brightspace only grants to course staff.", "permission"
-            );
-          }
-          if (error instanceof ApiError && error.status === 404) {
-            return toolResponse({
-              courseId,
-              folderId,
-              userId,
-              submissions: [],
-              note: `No submissions found for user ${userId} in dropbox folder ${folderId}. ` +
-                "The user may not have submitted, or the folder may not exist.",
-            });
-          }
-          throw error;
-        }
-
-        if (rawSubmissions.length === 0) {
-          return toolResponse({
-            courseId,
-            folderId,
-            userId,
-            submissions: [],
-            note: "No submissions found for this user in the specified folder.",
-          });
-        }
-
-        // A 404 means no feedback yet, matching the "not graded yet" default
-        // below. Any other failure leaves the grading status unknown.
-        let feedback: D2LFeedback | null = null;
-        let feedbackUnread = false;
-        if (!ignoreFeedback) {
-          try {
-            const feedbackPath = apiClient.le(
-              courseId,
-              `/dropbox/folders/${folderId}/feedback/user/${userId}`
-            );
-            feedback = await apiClient.get<D2LFeedback>(feedbackPath);
-          } catch (error) {
-            throwIfCredentialRejected(error);
-            if (!(error instanceof ApiError && error.status === 404)) {
-              feedbackUnread = true;
-              log("INFO", "get_dropbox_user_submissions: Feedback could not be read", { courseId, folderId, userId });
-            }
-          }
-        }
-
-        const submissions = rawSubmissions.map((sub) => ({
-          submissionId: sub.Id,
-          userId: sub.SubmittedBy.Identifier,
-          displayName: sub.SubmittedBy.DisplayName,
-          submittedDate: sub.SubmissionDate,
-          files: (sub.Files ?? []).map((f) => ({
-            fileId: f.FileId,
-            name: f.FileName,
-            size: f.Size,
-          })),
-          comment: sub.Comment?.Text ?? null,
-        }));
-
-        const feedbackStatus = ignoreFeedback
-          ? undefined
-          : feedbackUnread
-          ? null
-          : feedback
-          ? {
-              isGraded: feedback.IsGraded,
-              score: feedback.Score,
-              hasFeedbackText: !!feedback.Feedback?.Text,
-              feedbackText: feedback.Feedback?.Text ?? null,
-            }
-          : { isGraded: false, score: null, hasFeedbackText: false, feedbackText: null };
-
-        log(
-          "INFO",
-          `get_dropbox_user_submissions: ${submissions.length} submissions for user ${userId} in folder ${folderId}`
-        );
-
+      }
+      if (error instanceof ApiError && error.status === 404) {
         return toolResponse({
           courseId,
           folderId,
           userId,
-          submissions,
-          feedbackStatus,
-          ...(feedbackUnread
-            ? { note: "Couldn't read this user's feedback, so whether this submission is graded is unknown (feedbackStatus is null)." }
-            : {}),
+          submissions: [],
+          note: `No submissions found for user ${userId} in dropbox folder ${folderId}. ` +
+            "The user may not have submitted, or the folder may not exist.",
         });
+      }
+      throw error;
+    }
+
+    if (rawSubmissions.length === 0) {
+      return toolResponse({
+        courseId,
+        folderId,
+        userId,
+        submissions: [],
+        note: "No submissions found for this user in the specified folder.",
+      });
+    }
+
+    // A 404 means no feedback yet, matching the "not graded yet" default
+    // below. Any other failure leaves the grading status unknown.
+    let feedback: D2LFeedback | null = null;
+    let feedbackUnread = false;
+    if (!ignoreFeedback) {
+      try {
+        const feedbackPath = apiClient.le(
+          courseId,
+          `/dropbox/folders/${folderId}/feedback/user/${userId}`
+        );
+        feedback = await apiClient.get<D2LFeedback>(feedbackPath);
       } catch (error) {
-        return sanitizeError(error);
+        throwIfCredentialRejected(error);
+        if (!(error instanceof ApiError && error.status === 404)) {
+          feedbackUnread = true;
+          log("INFO", "get_dropbox_user_submissions: Feedback could not be read", { courseId, folderId, userId });
+        }
       }
     }
-  );
+
+    const submissions = rawSubmissions.map((sub) => ({
+      submissionId: sub.Id,
+      userId: sub.SubmittedBy.Identifier,
+      displayName: sub.SubmittedBy.DisplayName,
+      submittedDate: sub.SubmissionDate,
+      files: (sub.Files ?? []).map((f) => ({
+        fileId: f.FileId,
+        name: f.FileName,
+        size: f.Size,
+      })),
+      comment: sub.Comment?.Text ?? null,
+    }));
+
+    const feedbackStatus = ignoreFeedback
+      ? undefined
+      : feedbackUnread
+      ? null
+      : feedback
+      ? {
+          isGraded: feedback.IsGraded,
+          score: feedback.Score,
+          hasFeedbackText: !!feedback.Feedback?.Text,
+          feedbackText: feedback.Feedback?.Text ?? null,
+        }
+      : { isGraded: false, score: null, hasFeedbackText: false, feedbackText: null };
+
+    log(
+      "INFO",
+      `get_dropbox_user_submissions: ${submissions.length} submissions for user ${userId} in folder ${folderId}`
+    );
+
+    return toolResponse({
+      courseId,
+      folderId,
+      userId,
+      submissions,
+      feedbackStatus,
+      ...(feedbackUnread
+        ? { note: "Couldn't read this user's feedback, so whether this submission is graded is unknown (feedbackStatus is null)." }
+        : {}),
+    });
+  });
 }

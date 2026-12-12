@@ -15,10 +15,11 @@
 // rubric attached to a folder, with no per-student outcome — matching the
 // shape get_dropbox_folders already surfaces rubric names from.
 
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetRubricsForObjectSchema } from "./schemas.js";
-import { toolResponse, toolResponseWithNotice, sanitizeError, errorResponse } from "./tool-helpers.js";
+import { toolResponse, toolResponseWithNotice, errorResponse } from "./tool-helpers.js";
 import { feedbackText } from "../utils/feedback.js";
 import { log } from "../utils/logger.js";
 
@@ -146,119 +147,100 @@ interface D2LDropboxFolder {
   } | null;
 }
 
-/**
- * Register get_rubrics_for_object tool.
- */
-export function registerGetRubricsForObject(
-  server: McpServer,
-  apiClient: D2LApiClient
-): void {
-  server.registerTool(
-    "get_rubrics_for_object",
-    {
-      title: "Get Rubrics for Dropbox Folder",
-      annotations: { readOnlyHint: true },
-      description:
-        "Retrieve the full rubric table (criteria, levels, and point values) attached to a dropbox " +
-        "folder, for an instructor or TA. Use get_dropbox_folders first to find folderId. Like " +
-        "get_dropbox_folders, this reads the folder listing's embedded rubric data, so it is not " +
-        "gated to instructor/TA accounts the way get_dropbox_submissions and get_dropbox_feedback are.",
-      inputSchema: GetRubricsForObjectSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_rubrics_for_object tool called", { args });
+export function registerGetRubricsForObject(server: McpServer, apiClient: D2LApiClient): void {
+  readTools(server).registerTool("get_rubrics_for_object", {
+    title: "Get Rubrics for Dropbox Folder",
+    inputSchema: GetRubricsForObjectSchema,
+    description:
+      "Retrieve the full rubric table (criteria, levels, and point values) attached to a dropbox " +
+      "folder, for an instructor or TA. Use get_dropbox_folders first to find folderId. Like " +
+      "get_dropbox_folders, this reads the folder listing's embedded rubric data, so it is not " +
+      "gated to instructor/TA accounts the way get_dropbox_submissions and get_dropbox_feedback are.",
+  }, async ({ courseId, folderId }) => {
+    const apiPath = apiClient.le(courseId, "/dropbox/folders/");
 
-        const { courseId, folderId } = GetRubricsForObjectSchema.parse(args);
+    let rawFolders: D2LDropboxFolder[];
+    try {
+      const response = await apiClient.get<
+        { Objects: D2LDropboxFolder[] } | D2LDropboxFolder[]
+      >(apiPath, { ttl: DEFAULT_CACHE_TTLS.assignments });
 
-        const apiPath = apiClient.le(courseId, "/dropbox/folders/");
-
-        let rawFolders: D2LDropboxFolder[];
-        try {
-          const response = await apiClient.get<
-            { Objects: D2LDropboxFolder[] } | D2LDropboxFolder[]
-          >(apiPath, { ttl: DEFAULT_CACHE_TTLS.assignments });
-
-          rawFolders = Array.isArray(response) ? response : response.Objects ?? [];
-        } catch (error) {
-          if (error instanceof ApiError && error.status === 403) {
-            return errorResponse(
-              "Brightspace refused to list this course's assignment folders (403). Students can " +
-              "normally read this list, so the likely causes are that you are not enrolled in this " +
-              "course (check the courseId with get_my_courses) or that the course hides its " +
-              "Assignments tool from your role. Check the course in Brightspace.", "permission"
-            );
-          }
-          if (error instanceof ApiError && error.status === 404) {
-            return toolResponse({
-              courseId,
-              folderId,
-              folderName: null,
-              rubrics: [],
-              note: `Course ${courseId} was not found.`,
-            });
-          }
-          throw error;
-        }
-
-        const folder = rawFolders.find((f) => f.Id === folderId);
-        if (!folder) {
-          return toolResponse({
-            courseId,
-            folderId,
-            folderName: null,
-            rubrics: [],
-            note: `Dropbox folder ${folderId} not found in course ${courseId}.`,
-          });
-        }
-
-        const rubrics = folder.Assessment?.Rubrics;
-        if (!rubrics || rubrics.length === 0) {
-          return toolResponse({
-            courseId,
-            folderId,
-            folderName: folder.Name,
-            rubrics: [],
-            note: "No rubrics are attached to this dropbox folder.",
-          });
-        }
-
-        const formattedRubrics = rubrics.map((r) => {
-          const criteria = criteriaOf(r);
-          return {
-            rubricId: r.RubricId,
-            name: r.Name,
-            criteria: criteria ?? [],
-            ...(criteria === null ? { criteriaUnavailable: true } : {}),
-          };
-        });
-
-        log(
-          "INFO",
-          `get_rubrics_for_object: ${formattedRubrics.length} rubric(s) for folder ${folderId}`
+      rawFolders = Array.isArray(response) ? response : response.Objects ?? [];
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 403) {
+        return errorResponse(
+          "Brightspace refused to list this course's assignment folders (403). Students can " +
+          "normally read this list, so the likely causes are that you are not enrolled in this " +
+          "course (check the courseId with get_my_courses) or that the course hides its " +
+          "Assignments tool from your role. Check the course in Brightspace.", "permission"
         );
-
-        const response = {
+      }
+      if (error instanceof ApiError && error.status === 404) {
+        return toolResponse({
           courseId,
           folderId,
-          folderName: folder.Name,
-          maxScore: folder.Assessment?.ScoreDenominator ?? null,
-          rubrics: formattedRubrics,
-        };
-        const unread = formattedRubrics.filter((r) => r.criteriaUnavailable);
-        if (unread.length > 0) {
-          return toolResponseWithNotice(
-            response,
-            `The folder listing named ${unread.length} rubric(s) (${unread.map((r) => `"${r.name}"`).join(", ")}) ` +
-              "without their criteria, so they have criteria [] and criteriaUnavailable true. Do not tell " +
-              "the user these rubrics have no criteria: call get_assignment_rubric for this folder, or " +
-              "open the assignment in Brightspace."
-          );
-        }
-        return toolResponse(response);
-      } catch (error) {
-        return sanitizeError(error);
+          folderName: null,
+          rubrics: [],
+          note: `Course ${courseId} was not found.`,
+        });
       }
+      throw error;
     }
-  );
+
+    const folder = rawFolders.find((f) => f.Id === folderId);
+    if (!folder) {
+      return toolResponse({
+        courseId,
+        folderId,
+        folderName: null,
+        rubrics: [],
+        note: `Dropbox folder ${folderId} not found in course ${courseId}.`,
+      });
+    }
+
+    const rubrics = folder.Assessment?.Rubrics;
+    if (!rubrics || rubrics.length === 0) {
+      return toolResponse({
+        courseId,
+        folderId,
+        folderName: folder.Name,
+        rubrics: [],
+        note: "No rubrics are attached to this dropbox folder.",
+      });
+    }
+
+    const formattedRubrics = rubrics.map((r) => {
+      const criteria = criteriaOf(r);
+      return {
+        rubricId: r.RubricId,
+        name: r.Name,
+        criteria: criteria ?? [],
+        ...(criteria === null ? { criteriaUnavailable: true } : {}),
+      };
+    });
+
+    log(
+      "INFO",
+      `get_rubrics_for_object: ${formattedRubrics.length} rubric(s) for folder ${folderId}`
+    );
+
+    const response = {
+      courseId,
+      folderId,
+      folderName: folder.Name,
+      maxScore: folder.Assessment?.ScoreDenominator ?? null,
+      rubrics: formattedRubrics,
+    };
+    const unread = formattedRubrics.filter((r) => r.criteriaUnavailable);
+    if (unread.length > 0) {
+      return toolResponseWithNotice(
+        response,
+        `The folder listing named ${unread.length} rubric(s) (${unread.map((r) => `"${r.name}"`).join(", ")}) ` +
+          "without their criteria, so they have criteria [] and criteriaUnavailable true. Do not tell " +
+          "the user these rubrics have no criteria: call get_assignment_rubric for this folder, or " +
+          "open the assignment in Brightspace."
+      );
+    }
+    return toolResponse(response);
+  });
 }

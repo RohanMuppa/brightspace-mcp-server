@@ -4,13 +4,12 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllObjects } from "../api/paginate.js";
-import {
-  GetUpcomingDueDatesSchema,
-} from "./schemas.js";
-import { toolResponse, toolResponseWithNotice, sanitizeError, isAuthUnavailable, authPendingNotice, throwIfCredentialRejected } from "./tool-helpers.js";
+import { GetUpcomingDueDatesSchema } from "./schemas.js";
+import { toolResponse, toolResponseWithNotice, isAuthUnavailable, authPendingNotice, throwIfCredentialRejected } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
 import { quizUrl, discussionUrl } from "../utils/deep-links.js";
 import { assignmentLinkResolver } from "./assignment-links.js";
@@ -440,80 +439,63 @@ export async function readUpcomingItems(
   return { items: upcoming, courses, hidden, pendingCourseIds, firstAuthError, failedCourses, refusedCourseIds, unreadableDates };
 }
 
-/**
- * Register get_upcoming_due_dates tool
- */
 export function registerGetUpcomingDueDates(
   server: McpServer,
   apiClient: D2LApiClient,
   config: AppConfig
 ): void {
-  server.registerTool(
-    "get_upcoming_due_dates",
-    {
-      title: "Get Upcoming Due Dates",
-      annotations: { readOnlyHint: true },
-      description:
-        "Fetch upcoming due dates across all your courses, derived from the due dates on assignments (dropbox folders), quizzes, and graded discussion topics themselves, plus course calendar events such as exams and labs (type: event). Use this when the user asks about deadlines, what's due, upcoming work, or what they need to do this week.",
-      inputSchema: GetUpcomingDueDatesSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_upcoming_due_dates tool called", { args });
+  readTools(server).registerTool("get_upcoming_due_dates", {
+    title: "Get Upcoming Due Dates",
+    inputSchema: GetUpcomingDueDatesSchema,
+    description:
+      "Fetch upcoming due dates across all your courses, derived from the due dates on assignments (dropbox folders), quizzes, and graded discussion topics themselves, plus course calendar events such as exams and labs (type: event). Use this when the user asks about deadlines, what's due, upcoming work, or what they need to do this week.",
+  }, async ({ daysAhead, courseId }) => {
+    const { items: upcoming, courses, hidden, pendingCourseIds, firstAuthError, failedCourses } =
+      await readUpcomingItems(apiClient, config, { daysAhead, courseId });
 
-        // Parse and validate input
-        const { daysAhead, courseId } = GetUpcomingDueDatesSchema.parse(args);
+    log(
+      "INFO",
+      `get_upcoming_due_dates: Retrieved ${upcoming.length} items across ${courses.length} courses` +
+      (pendingCourseIds.length > 0 ? ` (${pendingCourseIds.length} pending sign-in)` : "") +
+      (failedCourses.length > 0 ? ` (${failedCourses.length} incomplete)` : "")
+    );
 
-        const { items: upcoming, courses, hidden, pendingCourseIds, firstAuthError, failedCourses } =
-          await readUpcomingItems(apiClient, config, { daysAhead, courseId });
-
-        log(
-          "INFO",
-          `get_upcoming_due_dates: Retrieved ${upcoming.length} items across ${courses.length} courses` +
-          (pendingCourseIds.length > 0 ? ` (${pendingCourseIds.length} pending sign-in)` : "") +
-          (failedCourses.length > 0 ? ` (${failedCourses.length} incomplete)` : "")
-        );
-
-        // The response is always a bare array, pending sign-in or not — a
-        // shape change would break every existing caller. A pending or
-        // incomplete course instead adds a second content block carrying the
-        // notice, which names which course ids are unavailable.
-        const notices: string[] = [];
-        if (pendingCourseIds.length > 0) {
-          throwIfCredentialRejected(firstAuthError);
-          notices.push(
-            "Sign-in to Brightspace is still in progress, so upcoming due dates for " +
-              `${pendingCourseIds.length} course(s) (${pendingCourseIds.join(", ")}) could not be fetched ` +
-              `yet. ${authPendingNotice(firstAuthError)} Call get_upcoming_due_dates again once sign-in finishes.`
-          );
-        }
-        if (failedCourses.length > 0) {
-          const listed = failedCourses
-            .map(({ courseId, sources }) => `${courseId} (${sources.join(", ")})`)
-            .join("; ");
-          notices.push(
-            `Some upcoming items could not be read from Brightspace, so they may be missing from this list: ${listed}. ` +
-              "Do not report these as having nothing due: call get_upcoming_due_dates again with that courseId."
-          );
-        }
-        // A course the settings removed was never asked for its deadlines.
-        // The agent never sees those settings, so say which courses they hid
-        // rather than let one read as a course with nothing due (#492).
-        if (hidden) {
-          notices.push(
-            `${hidden.ids.length} enrolled course(s) (${hidden.ids.join(", ")}) are hidden by this ` +
-              `server's course settings (${hidden.settings.join(", ")}), so their due dates were not read. ` +
-              "Do not tell the user those courses have nothing due or that they are not in them: call " +
-              "get_upcoming_due_dates again with that courseId, which reads a hidden course."
-          );
-        }
-        if (notices.length === 0) {
-          return toolResponse(upcoming);
-        }
-        return toolResponseWithNotice(upcoming, notices.join(" "));
-      } catch (error) {
-        return sanitizeError(error);
-      }
+    // The response is always a bare array, pending sign-in or not — a
+    // shape change would break every existing caller. A pending or
+    // incomplete course instead adds a second content block carrying the
+    // notice, which names which course ids are unavailable.
+    const notices: string[] = [];
+    if (pendingCourseIds.length > 0) {
+      throwIfCredentialRejected(firstAuthError);
+      notices.push(
+        "Sign-in to Brightspace is still in progress, so upcoming due dates for " +
+          `${pendingCourseIds.length} course(s) (${pendingCourseIds.join(", ")}) could not be fetched ` +
+          `yet. ${authPendingNotice(firstAuthError)} Call get_upcoming_due_dates again once sign-in finishes.`
+      );
     }
-  );
+    if (failedCourses.length > 0) {
+      const listed = failedCourses
+        .map(({ courseId, sources }) => `${courseId} (${sources.join(", ")})`)
+        .join("; ");
+      notices.push(
+        `Some upcoming items could not be read from Brightspace, so they may be missing from this list: ${listed}. ` +
+          "Do not report these as having nothing due: call get_upcoming_due_dates again with that courseId."
+      );
+    }
+    // A course the settings removed was never asked for its deadlines.
+    // The agent never sees those settings, so say which courses they hid
+    // rather than let one read as a course with nothing due (#492).
+    if (hidden) {
+      notices.push(
+        `${hidden.ids.length} enrolled course(s) (${hidden.ids.join(", ")}) are hidden by this ` +
+          `server's course settings (${hidden.settings.join(", ")}), so their due dates were not read. ` +
+          "Do not tell the user those courses have nothing due or that they are not in them: call " +
+          "get_upcoming_due_dates again with that courseId, which reads a hidden course."
+      );
+    }
+    if (notices.length === 0) {
+      return toolResponse(upcoming);
+    }
+    return toolResponseWithNotice(upcoming, notices.join(" "));
+  });
 }
