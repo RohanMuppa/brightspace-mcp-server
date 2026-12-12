@@ -450,10 +450,10 @@ The exit codes come from `src/auth/auth-exit-code.ts`. The kinds come from the `
 
 Each kind's answer text is its entry in `AUTH_FAILURE_GUIDANCE` in `src/tools/tool-helpers.ts`. The cause is set here:
 
-- `mfaPending`: `src/auth/auth-runner.ts`. The batched answer is `mfaAlreadyReported` in `src/tools/tool-helpers.ts`.
+- `mfaPending`: `mfaPendingFailure` in `src/auth/auth-runner.ts`. The batched answer is `mfaAlreadyReported` in `src/tools/tool-helpers.ts`.
 - `mfaHeld`: `MFA_HELD_TEXT` and `HELD_RETRY_MS` in `src/auth/purdue-sso.ts`, and `mfaHeldFailure` in `src/auth/auth-runner.ts`.
 - `automaticPending`: `automaticPendingFailure` in `src/auth/auth-runner.ts`.
-- `inProgress`: `CALL_BUDGET_MS` and `withinCallBudget` in `src/auth/auth-runner.ts`.
+- `inProgress`: `inProgressFailure` in `src/auth/auth-runner.ts` handles both a call reaching its time budget and a sign-in relayed from another process.
 - `cancelled`: `cancelledFailure` in `src/auth/auth-runner.ts`, and `src/tools/sign-out.ts`.
 - `cooldown`: `src/auth/auth-cooldown.ts`, and the `recordMfaFailure` call in `src/auth/browser-auth.ts`.
 - `timeout`: `watchAttention` and `AUTH_TIMEOUT_MS` in `src/auth/auth-runner.ts`. When nobody was waiting on the sign-in, `watchAttention` kills the process at once and records no cooldown.
