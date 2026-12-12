@@ -15,7 +15,7 @@ import os from "node:os";
 import { posix as path } from "node:path";
 import { writeFileAtomic } from "../utils/atomic-write.js";
 import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
-import { cleanLine } from "./sync-cli.js";
+import { cleanLine, courseFlags, existingMode, processIO, wholeNumber, type SyncCliIO } from "./sync-cli.js";
 
 export const SCHEDULE_USAGE = `Usage: brightspace-mcp-server schedule --course <id> --dest <dir> --at HH:MM [--existing <mode>]
        brightspace-mcp-server schedule --list
@@ -74,10 +74,7 @@ export interface ScheduleDeps {
   checkDestination: (dir: string) => Promise<string | null>;
 }
 
-export interface ScheduleIO {
-  stdout: (text: string) => void;
-  stderr: (text: string) => void;
-}
+export type ScheduleIO = SyncCliIO;
 
 export type ParsedScheduleArgs =
   | { help: true }
@@ -86,52 +83,29 @@ export type ParsedScheduleArgs =
   | { action: "remove"; courseId: number }
   | { action: "add"; courseId: number; destination: string; hour: number; minute: number; existing: string };
 
-const FLAGS_WITH_VALUE = new Set(["--course", "--dest", "--at", "--existing"]);
-const FLAGS_ALONE = new Set(["--list", "--remove", "--help"]);
-
-const wholeNumber = (value: string | undefined): number | null =>
-  value !== undefined && /^\d+$/.test(value) && Number(value) > 0 && Number.isSafeInteger(Number(value)) ? Number(value) : null;
-
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 export function parseScheduleArgs(argv: string[]): ParsedScheduleArgs {
-  const values = new Map<string, string>();
-  const flags = new Set<string>();
-  for (let i = 0; i < argv.length; i++) {
-    const eq = argv[i].startsWith("--") ? argv[i].indexOf("=") : -1;
-    const flag = eq >= 0 ? argv[i].slice(0, eq) : argv[i];
-    const inline = eq >= 0 ? argv[i].slice(eq + 1) : undefined;
-    if (FLAGS_ALONE.has(flag) && inline === undefined) {
-      flags.add(flag);
-    } else if (FLAGS_WITH_VALUE.has(flag)) {
-      const value = inline ?? argv[++i];
-      if (value === undefined || (inline === undefined && value.startsWith("--"))) return { error: `${flag} needs a value.` };
-      values.set(flag, value);
-    } else {
-      return { error: flag.startsWith("--") ? `Unknown option: ${flag}` : `Unexpected argument: ${flag}` };
-    }
-  }
-  if (flags.has("--help")) return { help: true };
+  const flags = courseFlags(argv, ["--at"], ["--list", "--remove"]);
+  if (!(flags instanceof Map)) return flags;
   if (flags.has("--list") && flags.has("--remove")) return { error: "Use --list or --remove, not both." };
 
   if (flags.has("--list")) {
-    return values.size > 0 ? { error: "--list takes no other options." } : { action: "list" };
+    return flags.size > 1 ? { error: "--list takes no other options." } : { action: "list" };
   }
-  const courseId = wholeNumber(values.get("--course"));
-  if (courseId === null) return { error: "--course must be a course id (a positive whole number)." };
+  const courseId = wholeNumber(flags.get("--course"));
+  if (!courseId) return { error: "--course must be a course id (a positive whole number)." };
   if (flags.has("--remove")) {
-    return values.size > 1 ? { error: "--remove takes only --course." } : { action: "remove", courseId };
+    return flags.size > 2 ? { error: "--remove takes only --course." } : { action: "remove", courseId };
   }
-  const dest = values.get("--dest");
-  if (dest === undefined || dest.trim() === "") return { error: "--dest is required: the directory to save the course into." };
+  const dest = flags.get("--dest");
+  if (!dest?.trim()) return { error: "--dest is required: the directory to save the course into." };
   if (CONTROL.test(dest)) return { error: "--dest must not contain control characters." };
-  const at = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(values.get("--at") ?? "");
+  const at = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(flags.get("--at") ?? "");
   if (!at) return { error: "--at must be a time of day as HH:MM, 24-hour (for example 08:00)." };
-  const existing = values.get("--existing") ?? "skip";
-  if (existing !== "skip" && existing !== "replace" && existing !== "keep_both") {
-    return { error: "--existing must be skip, replace or keep_both." };
-  }
+  const existing = existingMode(flags);
+  if (typeof existing !== "string") return existing;
   return { action: "add", courseId, destination: path.resolve(dest), hour: Number(at[1]), minute: Number(at[2]), existing };
 }
 
@@ -284,32 +258,11 @@ export async function runSchedule(argv: string[], io: ScheduleIO, deps: Schedule
   }
 
   const domain = `gui/${deps.uid}`;
-  const plistFor = (courseId: number): string => path.join(deps.agentsDir, `${labelFor(courseId)}.plist`);
-  /** Stop a loaded agent: bootout, then the old `unload` when bootout is not available. */
-  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  /** Whether the file at `file` is really our plist for this course (its Label says so). */
-  const isOurs = async (courseId: number, file: string): Promise<boolean> =>
-    plistLabel(await deps.fs.readFile(file).catch(() => "")) === labelFor(courseId);
-  /**
-   * Stop a loaded agent: bootout by label, then the old `unload` through the
-   * file when bootout is not available, but only when the file is ours. Then
-   * wait for the label to disappear, or a quick bootstrap fails with EIO.
-   * Returns whether the label is gone: false means launchd still has it loaded.
-   */
-  const unload = async (courseId: number): Promise<boolean> => {
-    const label = `${domain}/${labelFor(courseId)}`;
-    const result = await deps.launchctl(["bootout", label]).catch(() => ({ code: 1, stderr: "" }));
-    if (result.code !== 0 && (await isOurs(courseId, plistFor(courseId)))) await deps.launchctl(["unload", plistFor(courseId)]).catch(() => undefined);
-    for (let i = 0; i < 10; i++) {
-      const state = await deps.launchctl(["print", label]).catch(() => ({ code: 1, stderr: "" }));
-      if (state.code !== 0) return true;
-      await sleep(100);
-    }
-    return false;
+  const fail = (message: string, code = 1): number => {
+    io.stderr(`${cleanLine(message)}\n`);
+    return code;
   };
-  const stillLoaded = (courseId: number): string =>
-    `${cleanLine(`launchd still has ${labelFor(courseId)} loaded, so nothing was changed.`)} Stop it yourself with: launchctl bootout ${domain}/${labelFor(courseId)}\n`;
-
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   try {
     if (args.action === "list") {
       const names = (await deps.fs.readdir(deps.agentsDir).catch(() => [] as string[])).sort();
@@ -331,50 +284,50 @@ export async function runSchedule(argv: string[], io: ScheduleIO, deps: Schedule
       return 0;
     }
 
+    const { courseId } = args;
+    const label = labelFor(courseId);
+    const file = path.join(deps.agentsDir, `${label}.plist`);
+    const target = `${domain}/${label}`;
+    const isOurs = async () => plistLabel(await deps.fs.readFile(file).catch(() => "")) === label;
+    const tryLaunchctl = (...args: string[]) => deps.launchctl(args).catch(() => ({ code: 1 }));
+
+    // Wait for the label to disappear before replacing or deleting the plist.
+    const stopSchedule = async (): Promise<boolean> => {
+      if (!(await isOurs())) {
+        const action = args.action === "remove" ? "removing" : "replacing";
+        fail(`Not ${action} ${file}: its Label is not ${label}, so it is not a schedule this tool made.`);
+        return false;
+      }
+      if ((await tryLaunchctl("bootout", target)).code !== 0 && await isOurs()) await tryLaunchctl("unload", file);
+      for (let i = 0; i < 10; i++) {
+        if ((await tryLaunchctl("print", target)).code !== 0) return true;
+        await sleep(100);
+      }
+      io.stderr(`${cleanLine(`launchd still has ${label} loaded, so nothing was changed.`)} Stop it yourself with: launchctl bootout ${target}\n`);
+      return false;
+    };
+
     if (args.action === "remove") {
-      const file = plistFor(args.courseId);
-      if (!(await deps.fs.exists(file))) {
-        io.stderr(`No schedule for course ${args.courseId}.\n`);
-        return 1;
-      }
-      if (!(await isOurs(args.courseId, file))) {
-        io.stderr(`${cleanLine(`Not removing ${file}: its Label is not ${labelFor(args.courseId)}, so it is not a schedule this tool made.`)}\n`);
-        return 1;
-      }
-      if (!(await unload(args.courseId))) {
-        io.stderr(stillLoaded(args.courseId));
-        return 1;
-      }
+      if (!(await deps.fs.exists(file))) return fail(`No schedule for course ${courseId}.`);
+      if (!(await stopSchedule())) return 1;
       await deps.fs.rm(file);
-      io.stdout(`Removed the schedule for course ${args.courseId}.\n`);
+      io.stdout(`Removed the schedule for course ${courseId}.\n`);
       return 0;
     }
 
     // Checked before anything is written: a refused destination leaves nothing behind.
     const refused = await deps.checkDestination(args.destination);
-    if (refused) {
-      io.stderr(`${cleanLine(sensitiveDestinationMessage(args.destination, refused))}\n`);
-      return 2;
-    }
-    const logFile = path.join(deps.logDir, `sync-${args.courseId}.log`);
-    const file = plistFor(args.courseId);
+    if (refused) return fail(sensitiveDestinationMessage(args.destination, refused), 2);
+    const logFile = path.join(deps.logDir, `sync-${courseId}.log`);
     await deps.fs.mkdir(deps.agentsDir, { recursive: true });
     await deps.fs.mkdir(deps.logDir, { recursive: true, mode: 0o700 });
     // mkdir leaves an existing directory's mode alone: the log holds file names, so tighten it.
     await deps.fs.chmod(deps.logDir, 0o700).catch(() => undefined);
     const node = await chooseNodePath(deps.nodePath, deps.realpath, deps.nodeCandidates);
     const replacing = await deps.fs.exists(file);
-    if (replacing && !(await isOurs(args.courseId, file))) {
-      io.stderr(`${cleanLine(`Not replacing ${file}: its Label is not ${labelFor(args.courseId)}, so it is not a schedule this tool made.`)}\n`);
-      return 1;
-    }
-    if (replacing && !(await unload(args.courseId))) {
-      io.stderr(stillLoaded(args.courseId));
-      return 1;
-    }
+    if (replacing && !(await stopSchedule())) return 1;
     await deps.fs.writeFileAtomic(file, buildPlist({
-      courseId: args.courseId, destination: args.destination, existing: args.existing,
-      hour: args.hour, minute: args.minute, nodePath: node.path, scriptPath: deps.scriptPath, logFile, env: scheduleEnvironment(deps.env ?? {}, node.path),
+      ...args, nodePath: node.path, scriptPath: deps.scriptPath, logFile, env: scheduleEnvironment(deps.env ?? {}, node.path),
     }), { mode: 0o600 });
     let loaded = await deps.launchctl(["bootstrap", domain, file]);
     if (loaded.code !== 0 && replacing) {
@@ -386,8 +339,7 @@ export async function runSchedule(argv: string[], io: ScheduleIO, deps: Schedule
     if (loaded.code !== 0) {
       // No dead schedule: --list must not show one that never ran.
       await deps.fs.rm(file).catch(() => undefined);
-      io.stderr(`${cleanLine(`The schedule was written to ${file} but launchctl could not load it, so it was removed again: ${loaded.stderr || `exit ${loaded.code}`}`)}\n`);
-      return 1;
+      return fail(`The schedule was written to ${file} but launchctl could not load it, so it was removed again: ${loaded.stderr || `exit ${loaded.code}`}`);
     }
     if (node.warning) io.stderr(`${cleanLine(node.warning)}\n`);
     if (deps.scriptPath.includes(`${path.sep}_npx${path.sep}`)) {
@@ -396,8 +348,7 @@ export async function runSchedule(argv: string[], io: ScheduleIO, deps: Schedule
     io.stdout(`Scheduled course ${args.courseId} daily at ${String(args.hour).padStart(2, "0")}:${String(args.minute).padStart(2, "0")} into ${args.destination}. Log: ${logFile}\n`);
     return 0;
   } catch (error) {
-    io.stderr(`${cleanLine(`Could not change the schedule: ${error instanceof Error ? error.message : "unexpected error"}`)}\n`);
-    return 1;
+    return fail(`Could not change the schedule: ${error instanceof Error ? error.message : "unexpected error"}`);
   }
 }
 
@@ -414,7 +365,7 @@ const realFs: ScheduleFs = {
 const runLaunchctl = (args: string[]): Promise<LaunchctlResult> =>
   new Promise((resolve) => {
     execFile("/bin/launchctl", args, { timeout: 15000, windowsHide: true }, (error, _stdout, stderr) => {
-      const code = error ? (typeof (error as NodeJS.ErrnoException).code === "number" ? (error as unknown as { code: number }).code : 1) : 0;
+      const code = !error ? 0 : typeof error.code === "number" ? error.code : 1;
       resolve({ code, stderr: String(stderr ?? "").trim() });
     });
   });
@@ -423,10 +374,7 @@ const runLaunchctl = (args: string[]): Promise<LaunchctlResult> =>
 export async function main(): Promise<void> {
   const { resolveSessionLocation } = await import("../utils/config.js");
   const entry = process.argv[1] ? await fs.realpath(process.argv[1]).catch(() => path.resolve(process.argv[1])) : "";
-  process.exitCode = await runSchedule(process.argv.slice(3), {
-    stdout: (text) => void process.stdout.write(text),
-    stderr: (text) => void process.stderr.write(text),
-  }, {
+  process.exitCode = await runSchedule(process.argv.slice(3), processIO, {
     platform: process.platform,
     uid: process.getuid?.() ?? 0,
     agentsDir: path.join(os.homedir(), "Library", "LaunchAgents"),
