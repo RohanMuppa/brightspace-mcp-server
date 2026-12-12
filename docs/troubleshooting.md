@@ -78,6 +78,8 @@ When a sign-in can't finish in the chat, the assistant gets one of the kinds bel
 
 **When:** the background sign-in was stopped because nobody approved its prompt in time, or it ran past its overall limit (about 18 minutes).
 
+If sign-in timed out while downloading Chromium, run [`repair`](reference/cli.md#repair) separately and let it finish before trying again. The sign-in time limit does not apply to that command.
+
 **What is happening:** the prompt it sent no longer works. When the stop comes because nobody was waiting on the sign-in, no cooldown is recorded, so the next call starts a fresh sign-in.
 
 **What to do:** don't open a window to retry, because a window doesn't skip the prompt. Ask again to start a new sign-in, or run `auth` in a terminal from your home folder to finish it with the number visible.

@@ -9,6 +9,7 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 ## 8.1.2 (2026-12-12)
 
 - `get_whats_new` checks files in batches and recognizes renames in the original folder. It flags uncertain matches so you can confirm your copy before downloading again (#541).
+- **Changed behaviour**. When checking or marking saved files, use the original file and folder paths. These checks now skip symbolic links (#541).
 - `get_course_content` starts reading modules while completion data loads. A shorter outline marks skipped modules and warns that its counts are partial. Course search also warns if it reaches the depth limit (#542).
 - `get_my_grades` preserves zero scores and links to each gradebook to check for rows Brightspace can omit, even when category totals include them. Repeated feedback takes less time to display (#543).
 - `repair` lets slow Chromium downloads continue while they make progress. It reports the reason if installation stops, including a timeout (#547).
