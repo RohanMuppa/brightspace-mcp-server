@@ -49,6 +49,7 @@ interface ContentProgress {
 }
 
 type ProgressMap = Map<number, ContentProgress> | null;
+type PendingProgress = { result: Promise<ProgressMap>; failure?: unknown };
 
 // Topic type mapping
 const TOPIC_TYPE_MAP: Record<number, string> = {
@@ -196,13 +197,14 @@ export async function buildContentTree(
   apiClient: D2LApiClient,
   courseId: number,
   modules: ContentObject[],
-  progress: ProgressMap | Promise<ProgressMap>,
+  progress: ProgressMap | PendingProgress,
   typeFilter: string,
   maxDepth?: number,
   currentDepth: number = 0,
   parentAvailability?: ContentAvailability,
   now = new Date(),
 ): Promise<any[]> {
+  if (progress && "failure" in progress) throw progress.failure;
   const depthLimit = Math.min(maxDepth ?? MAX_CONTENT_DEPTH, MAX_CONTENT_DEPTH);
 
   // Sibling modules are independent reads, so they are fetched together and
@@ -234,7 +236,7 @@ export async function buildContentTree(
         let children: ContentObject[] | null = null;
         if (Array.isArray(structure)) {
           children = structure;
-        } else if (Array.isArray(item.Structure)) {
+        } else if (Array.isArray(item.Structure) && item.Structure.length > 0) {
           children = item.Structure;
         } else {
           childrenUnavailable = structure;
@@ -281,7 +283,7 @@ export async function buildContentTree(
 
       // A null map means progress couldn't be read: completion is unknown,
       // not false, so a failed read can't pass for "nothing completed".
-      const progressMap = await progress;
+      const progressMap = progress && "result" in progress ? await progress.result : progress;
       const topicProgress = progressMap?.get(item.Id);
 
       const topic: any = {
@@ -385,7 +387,6 @@ function filterTreeByModifiedSince(tree: any[], cutoff: Date): any[] {
         result.push(item);
       }
     } else if (item.type === 'module') {
-      // Unread or skipped children may have changed since the cutoff.
       if (item.childrenUnavailable || item.truncated) {
         result.push(item);
         continue;
@@ -475,12 +476,12 @@ export function registerGetCourseContent(
         // Parse and validate input
         const { courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince } = GetCourseContentSchema.parse(args);
 
-        // Only topics need progress. Module requests can start as soon as the root arrives.
-        const progressRead = readProgress(apiClient, courseId);
+        const progress: PendingProgress = { result: readProgress(apiClient, courseId) };
+        progress.result.catch(error => { progress.failure = error; });
         const treeRead = fetchRootContent(apiClient, courseId).then(roots =>
-          buildContentTree(apiClient, courseId, roots, progressRead, typeFilter, maxDepth)
+          buildContentTree(apiClient, courseId, roots, progress, typeFilter, maxDepth)
         );
-        let [contentTree, progressMap] = await Promise.all([treeRead, progressRead]);
+        let [contentTree, progressMap] = await Promise.all([treeRead, progress.result]);
 
         // moduleTitle matches at any depth, so it needs the tree below the
         // root modules. It reads the tree just built (the same fetches, and

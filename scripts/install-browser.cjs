@@ -1,4 +1,3 @@
-// Shared with repair, setup and sign-in. npm also runs this before a source build.
 const { spawn, execFileSync } = require("node:child_process");
 const { mkdtempSync, readdirSync, rmSync, statSync } = require("node:fs");
 const { tmpdir } = require("node:os");

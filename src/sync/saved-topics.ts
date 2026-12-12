@@ -299,6 +299,7 @@ export interface MarkItem {
   /** Absolute path of a file that exists, checked by the caller. */
   path?: string;
   size?: number;
+  fileId?: string;
 }
 
 async function isFile(file: string): Promise<boolean> {
@@ -324,7 +325,6 @@ export async function markTopics(
   const marked: number[] = [];
   const keptExisting: Array<{ topicId: number; path: string }> = [];
   if (items.length === 0) return { marked, keptExisting };
-  const checks = new SavedFileChecks();
   await enqueueStrict(async (school) => {
     marked.length = 0;
     keptExisting.length = 0;
@@ -336,7 +336,7 @@ export async function markTopics(
         continue;
       }
       topics[String(item.topicId)] = {
-        ...(item.path !== undefined ? { path: path.resolve(item.path), fileId: await checks.identity(item.path) } : {}),
+        ...(item.path !== undefined ? { path: path.resolve(item.path), fileId: item.fileId } : {}),
         marked: true,
         size: item.size ?? 0,
         savedAt: new Date().toISOString(),

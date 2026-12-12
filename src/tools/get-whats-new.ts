@@ -32,12 +32,6 @@ type Presence =
   | { kind: "missing"; path: string }
   | { kind: "unchecked"; path: string; reason: string };
 
-/**
- * Whether a topic still has a saved file, including a rename in the same folder.
- * A present copy wins. A topic marked saved without a file counts as saved
- * but was never checked. An unchecked copy outranks a missing file so that
- * a disconnected drive cannot make the tool report a deletion.
- */
 async function presenceOf(candidates: SavedCandidate[], checks: SavedFileChecks): Promise<Presence> {
   let missing: Presence | undefined;
   let unchecked: Presence | undefined;

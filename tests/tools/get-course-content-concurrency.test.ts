@@ -30,7 +30,8 @@ function setup(roots: unknown[] | Promise<unknown[]>, structureFor: (moduleId: n
   let handler: (args: unknown) => Promise<any>;
   const server = { registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => { handler = fn; } };
   registerGetCourseContent(server as any, apiClient as any);
-  return { call: async () => JSON.parse((await handler!({ courseId: COURSE_ID })).content[0].text), apiClient };
+  const raw = () => handler!({ courseId: COURSE_ID });
+  return { raw, call: async () => JSON.parse((await raw()).content[0].text) };
 }
 
 describe("get_course_content reads sibling modules together", () => {
@@ -51,10 +52,8 @@ describe("get_course_content reads sibling modules together", () => {
     const roots = Promise.withResolvers<unknown[]>();
     const read = vi.fn(() => [topic(10)]);
     const failure = new ApiError(401, "/content/userprogress/", "Session expired");
-    const { apiClient } = setup(roots.promise, read, Promise.reject(failure));
-    const registerTool = vi.fn();
-    registerGetCourseContent({ registerTool } as never, apiClient as never);
-    const reply = registerTool.mock.calls[0][2]({ courseId: COURSE_ID });
+    const { raw } = setup(roots.promise, read, Promise.reject(failure));
+    const reply = raw();
     await new Promise<void>(resolve => setImmediate(resolve));
     roots.resolve([mod(1)]);
     expect((await reply).isError).toBe(true);

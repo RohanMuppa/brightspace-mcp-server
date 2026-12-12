@@ -349,7 +349,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - `ContentService` topics (embedded video) carry `embeddedMedia: true` and a `note`. The note says `download_file` cannot fetch them.
 - Module descriptions are Markdown. Embedded links are kept, with a plain-text fallback.
 - A module that links course files from its description also carries `courseFiles`. These are the paths to pass to `download_file` as `coursePath`.
-- A module whose contents could not be read, and that the parent listing did not embed, has these fields:
+- If a module read fails and the parent supplied no children, the module has these fields:
   - `children: null`.
   - `childrenUnavailable: { status, reason }`.
   - It is kept under any `typeFilter` or `modifiedSince`.
@@ -609,7 +609,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - **It writes, but only the server's own record** (`saved-topics.json`). It never writes, moves or deletes a course file, and takes no download folder. So it is not read-only (`readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`).
 - Arguments (`courseId` required, then exactly one of these; naming none, or more than one, is an `invalidInput` error and writes nothing):
   - `topics`: a list of `{ topicId, path? }`, 1 to 1000.
-    - `path` is the absolute path of the student's own copy. It must exist and be a file now, or that item is refused.
+    - `path` is the absolute path of the student's own copy. It must name an existing regular file. Give the original path if the file or a parent folder is a symbolic link.
     - A network or device path (starting with `\\` or `//`, including `\\?\` and `\\.\`) is refused without being opened, so a prompt-injected request cannot make Windows contact another host. This is a string test, the same on every platform. A mapped drive letter (`Z:\`) is allowed: a string cannot tell it from a local drive.
     - Without `path`, the topic is marked saved with no file behind it.
   - `allUnsaved: true`: marks every topic that is unsaved right now. Never a default, and the agent must ask the student first. It is refused, with nothing marked, when the saved records or the table of contents could not be read in full, because "unsaved" is then unknown.

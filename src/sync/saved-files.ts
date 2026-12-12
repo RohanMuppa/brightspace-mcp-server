@@ -58,10 +58,10 @@ export class SavedFileChecks {
     // macOS exposes its temporary folders through these system aliases.
     if (process.platform === "darwin") folder = folder.replace(/^\/(var|tmp)(?=\/|$)/, "/private/$1");
     const parent = path.dirname(folder);
-    if (folder === parent) return;
     let check = this.folders.get(folder);
     if (!check) {
-      check = this.requireFolder(parent).then(async () => {
+      const ready = folder === parent ? Promise.resolve() : this.requireFolder(parent);
+      check = ready.then(async () => {
         if (!(await fs.lstat(folder)).isDirectory()) throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
       });
       this.folders.set(folder, check);

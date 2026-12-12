@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MANIFEST_NAME } from "../../src/sync/manifest.js";
-import { markTopics, useLedgerFile } from "../../src/sync/saved-topics.js";
+import { registerMarkCourseFilesSaved } from "../../src/tools/mark-course-files-saved.js";
+import { useLedgerFile } from "../../src/sync/saved-topics.js";
 import { registerDownloadCourseFiles } from "../../src/tools/download-course-files.js";
 import { registerDownloadFile, settleSavedTopicRecords } from "../../src/tools/download-file.js";
 import { registerGetWhatsNew } from "../../src/tools/get-whats-new.js";
@@ -41,7 +42,7 @@ it("recognises two renamed saves in one folder and notices a later deletion", as
   const { filePath } = await call(registerDownloadFile, { downloadPath: root, customFilename: "Week one.pdf", topicId: 10 });
   const other = path.join(root, "B.pdf");
   await fs.writeFile(other, pdf("b"));
-  await markTopics(fake.client.origin, courseId, [{ topicId: 11, path: other, size: pdf("b").length }]);
+  await call(registerMarkCourseFilesSaved, { topics: [{ topicId: 11, path: other }] });
   await fs.rename(filePath, path.join(root, "Week-one.pdf"));
   const renamed = path.join(root, "Reading.pdf");
   await fs.rename(other, renamed);
