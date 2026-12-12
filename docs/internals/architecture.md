@@ -100,7 +100,8 @@ Named here are the files you are most likely to need. Every folder is listed; no
 | `src/setup/args.ts` | `setup`'s flags and modes (wizard, `--prepare`, `--sign-in`) |
 | `src/setup/presets.ts` | School presets (`--purdue`, ...) and lookup by URL |
 | `src/setup/config.ts` | Saved-settings merge shared by every mode |
-| `src/setup/clients.ts` | The AI apps setup registers in (one list for wizard and prepare) |
+| `src/setup/clients.ts` | App discovery, JSON registration and the shared list of clients for the wizard and prepare |
+| `src/setup/codex-config.ts` | Reads and edits the Brightspace table in Codex TOML when the CLI is unavailable |
 | `src/setup/prepare.ts` | `setup --prepare`: no-prompt install steps for agents, with a JSON result |
 
 ### `src/auth/`: sign-in and saved sessions
@@ -139,7 +140,7 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/api/version-discovery.ts` | Resolves per-product API versions |
 | `src/api/version-cache.ts` | `api-versions-<hash>.json`: the discovered versions kept on disk for 24 hours, checked before use |
 | `src/api/paginate.ts` | Bookmark pagination, bounded by a page ceiling |
-| `src/api/enrollments.ts` | The course-list path, the course filter and the grade-rows path that the course-wide tools and the runtime warm-up share, in one place so the cache keys match; builds the warm-up's reads |
+| `src/api/enrollments.ts` | `readEnrollments` follows every bookmark. The tools and warm-up share the first page, grade and news paths so their cache keys match |
 | `src/api/retry.ts` | Retry with backoff, jitter and Retry-After |
 | `src/api/cache.ts` | In-memory response cache |
 | `src/api/rate-limiter.ts` | Token-bucket limiter, a wide backstop for long jobs |
@@ -188,6 +189,10 @@ What each tool takes and returns is in [docs/reference/tools.md](../reference/to
 | `src/tools/index.ts` | Tool registry |
 | `src/tools/schemas.ts` | Zod input schemas for every tool |
 | `src/tools/get-*.ts`, `src/tools/search-course.ts`, `src/tools/sign-in.ts`, `src/tools/sign-out.ts` | One file per tool |
+| `src/tools/read-tools.ts` | Registers read-only handlers with typed input, debug logging and the standard error response |
+| `src/tools/course-reads.ts` | Keeps enrollment order and separates successful, pending and failed course reads for assignments, announcements and grades |
+| `src/tools/dropbox.ts` | Assignment folder responses, permission errors and submission details for the instructor tools |
+| `src/tools/download-folder.ts` | Checks the destination of a single file or calendar export |
 | `src/tools/tool-helpers.ts` | Shared helpers, and the text a tool answers with when sign-in is pending or failed |
 | `src/tools/mfa-relay.ts` | Sends an MFA challenge to the client as a progress notification while the call is still running |
 | `src/tools/mfa-prompt.ts` | When the client can show an elicitation, asks it in the chat to approve the sign-in, instead of sending the user away with "call again" |
@@ -218,7 +223,7 @@ Read [downloads.md](downloads.md) before changing anything here.
 | `src/sync/names.ts` | Cross-platform name sanitising and duplicate numbering |
 | `src/sync/cleanup.ts` | Removes `.download-<uuid>.part` files a killed run left behind |
 | `src/sync/summary.ts` | The compact plain-text summary of a sync result |
-| `src/sync/sync-cli.ts` | `sync` argument parsing, output, exit codes and `--notify` |
+| `src/sync/sync-cli.ts` | `sync` output, exit codes and `--notify`, plus the course flags shared with `schedule` |
 | `src/sync/schedule-cli.ts` | `schedule` (macOS): a per-user launchd agent that runs `sync --notify` daily; `--list`, `--remove`. launchctl and the filesystem are injected for tests |
 | `src/sync/errors.ts` | `SyncInputError`: a bad argument, as opposed to a failed request |
 
@@ -269,7 +274,7 @@ The server uses the v2 TypeScript SDK: `@modelcontextprotocol/server` for `McpSe
   - **The tool listing and answers are the older ones** (`keepLegacyWire` runs on both eras). A 2026-07-28 listing differs only in leaving off `execution` (the revision has no such field), and a result carries `_meta` with the server's identity. `tests/contract/mcp-surface-2026-07-28.test.ts` compares the listing with `tools-list.json`, and each answer with `tools-call.json`.
   - **The sign-in prompt is different on this era:** a question sent to the client mid-call is not available, so the tool answers "input required" and the client retries. See [Sign-in](sign-in.md#approval-prompt-on-2026-07-28-input-required).
   - **Why:** an app that is already installed must not see a new protocol, new tool listing or new error text because the SDK underneath changed, and an app on the new revision must get the same tools (#498, phase 2 step 3).
-- **The handler's second argument is `ctx`, not `extra`.** The v1 names map as: `extra._meta.progressToken` is `ctx.mcpReq._meta.progressToken`, `extra.signal` is `ctx.mcpReq.signal`, `extra.sendNotification(n)` is `ctx.mcpReq.notify(n)`, `extra.requestId` is `ctx.mcpReq.id`. Tool handlers here are typed `any`, so the compiler does not catch a stale name: `tests/sync/download-course-files-tool.test.ts` and `tests/tools/mfa-relay.test.ts` do.
+- **The handler's second argument is `ctx`, not `extra`.** The v1 names map as: `extra._meta.progressToken` is `ctx.mcpReq._meta.progressToken`, `extra.signal` is `ctx.mcpReq.signal`, `extra.sendNotification(n)` is `ctx.mcpReq.notify(n)`, `extra.requestId` is `ctx.mcpReq.id`. Some handlers still take `ctx` as `any`. `tests/sync/download-course-files-tool.test.ts` and `tests/tools/mfa-relay.test.ts` catch stale names in those handlers.
 - **`src/tools/legacy-wire.ts` holds the v1 wire differences back.**
   - v2 lists tool schemas as JSON Schema 2020-12 (v1: draft-07), and leaves `execution` off a listed tool (v1: `{ taskSupport: "forbidden" }`).
   - v2 answers an unknown or disabled tool as a protocol error, and a bad argument in other words (v1: an error result reading `MCP error -32602: ...`).
@@ -350,7 +355,7 @@ The `skills/` folder at the repository root holds the skills the server serves (
 3. Export it from `src/tools/index.ts`.
 4. Register it in `src/server.ts`, next to the other `register*` calls.
 5. Add it to [docs/reference/tools.md](../reference/tools.md) and to the README's tool list. `tests/docs/doc-coverage.test.ts` fails until both name it.
-6. If it only reads, give its config `annotations: { readOnlyHint: true }`.
+6. Use `readTools(server).registerTool` for reads that can log their arguments and use the standard error handler. It sets the read-only hint and infers arguments from the schema. Register other tools directly and set their annotations explicitly.
 
 Rules a new tool must follow:
 

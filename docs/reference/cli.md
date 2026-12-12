@@ -50,7 +50,7 @@ The step-by-step install an agent follows, including the `--prepare --json` resu
 
 For Antigravity, setup prefers the [current global config](https://antigravity.google/docs/mcp/) at `~/.gemini/config/mcp_config.json` when its directory exists and falls back to `~/.gemini/antigravity/mcp_config.json` for older installations.
 
-For Codex, setup uses the `codex` CLI when available and falls back to `config.toml` in `$CODEX_HOME` (or `~/.codex`) when the directory exists without the CLI on `PATH`.
+For Codex, setup uses the `codex` CLI when available. If the CLI is missing from `PATH` and the Codex directory exists, setup checks `config.toml` in `$CODEX_HOME` (or `~/.codex`).
 
 The `config.toml` fallback edits only a plain `[mcp_servers.brightspace]` table. If `brightspace` is written another way (dotted keys such as `brightspace.command = "npx"`, or an inline table such as `mcp_servers = { ... }`), setup reports that entry as different and leaves the file alone, and `--replace` fails with a message asking you to rewrite it as a table. A `config.toml` that is a symlink is written through to the file it points at.
 
