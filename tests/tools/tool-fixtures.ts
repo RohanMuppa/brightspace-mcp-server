@@ -55,3 +55,24 @@ export function deferred<T>() {
   const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
   return { promise, resolve, reject };
 }
+
+/** Hold every request until all have started, then answer in reverse listing order. */
+export function reverseReplies(ids: number[]) {
+  const started: number[] = [];
+  const answered: number[] = [];
+  const replies = new Map(ids.map(id => [id, deferred<void>()]));
+  const finished = deferred<void>();
+  function wait(id: number) {
+    started.push(id);
+    // Subscribe before releasing any reply, including the last request to arrive.
+    const response = replies.get(id)!.promise.then(() => {
+      answered.push(id);
+      if (answered.length === ids.length) finished.resolve();
+    });
+    if (started.length === ids.length) {
+      for (const reply of [...replies.values()].reverse()) reply.resolve();
+    }
+    return response;
+  }
+  return { wait, started, answered, finished: finished.promise };
+}

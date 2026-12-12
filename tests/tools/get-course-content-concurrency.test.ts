@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { moduleFields, moduleTree } from "./content-fixtures.js";
+import { reverseReplies } from "./tool-fixtures.js";
 import { ApiError } from "../../src/api/index.js";
 
 /**
@@ -15,20 +16,16 @@ const topic = (id: number) => ({ ...moduleFields, Id: id, Title: `Topic ${id}`, 
 describe("get_course_content reads sibling modules together", () => {
   it("has every module's structure request in flight before any answers, and keeps listing order", async () => {
     const ids = [1, 2, 3, 4, 5];
-    let started = 0;
-    let release!: () => void;
-    const allStarted = new Promise<void>((resolve) => { release = resolve; });
+    const replies = reverseReplies(ids);
     const { read } = moduleTree(COURSE_ID, ids.map(mod), async (moduleId) => {
-      if (++started === ids.length) release();
-      await allStarted;
-      // Later modules answer first.
-      await new Promise((resolve) => setTimeout(resolve, (ids.length - moduleId) * 5));
+      await replies.wait(moduleId);
       return [topic(moduleId * 100)];
     });
 
     const result = await read();
 
-    expect(started).toBe(ids.length);
+    expect(replies.started).toHaveLength(ids.length);
+    expect(replies.answered).toEqual([5, 4, 3, 2, 1]);
     const list = result.contentTree;
     expect(list.map((m: any) => m.id)).toEqual(ids);
     expect(list.map((m: any) => m.children[0].id)).toEqual(ids.map((id) => id * 100));
