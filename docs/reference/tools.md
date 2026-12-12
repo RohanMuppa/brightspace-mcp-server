@@ -53,10 +53,14 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Code: `src/tools/get-my-grades.ts`.
 - Arguments: `courseId` (optional). Omit it for grades in all enrolled courses.
+- After any successful grade read, the response includes `gradeCoverage: "apiOnly"` and a `gradeCoverageNote`. Each course read successfully has a `gradeUrl`, including a course with an empty `grades` list. For a single course, all three fields are at the top level.
+  - The tool keeps zeros and null scores as Brightspace returns them. A zero alone cannot distinguish a posted grade from a placeholder.
+  - For a missing-credit check, verify the rows in the browser at `gradeUrl`. A missing row or zero does not establish that a submission was missed.
+  - **Why:** Brightspace can include a zero in a category total while omitting the corresponding row from the student API (#543).
 - Single course: a 403 keeps the plain error-result shape. The error text names the course's gradebook URL, so the student can open grades directly.
-- All courses: the `courses` array is unchanged. Three more arrays can appear:
+- An all-course response includes `courses` and `restrictedCourses`. It can also include `failedCourses` and `hiddenCourseIds`.
   - `restrictedCourses` (`[{ courseId, courseName, gradeUrl }]`) lists courses where the grade API answers 403. This is an institutional access policy, not a missing enrollment. These courses are no longer silently dropped.
-  - `failedCourses` (`[{ courseId, courseName, gradeUrl }]`) lists any other per-course failure (404, 5xx, network error). It comes with a `notice`. Both arrays are present only when something failed. A course is never missing without a trace (#245).
+  - `failedCourses` (`[{ courseId, courseName, gradeUrl }]`) lists any other per-course failure (404, 5xx, network error). It comes with a `notice`. Only failed requests add this array. The response always includes `restrictedCourses`, even when empty (#245).
   - `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their grades were not read. It comes with a `notice` that names the settings and tells the agent to call again with that `courseId`, which bypasses the settings.
   - `hiddenCourseIds` is present only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`. **Why:** the agent never sees the settings, so a hidden course read as one with no grades (#486).
 - `gradeUrl` is the course gradebook deep link from `gradebookUrl()` in `src/utils/deep-links.ts`.
@@ -330,11 +334,15 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `moduleTitle` (optional). A case-insensitive substring match on module titles at any depth. See [moduleTitle at any depth](#moduletitle-at-any-depth).
   - `maxDepth` (1 to 10, optional). Depth 1 returns top-level modules with direct children only. It counts from the course root, also when `moduleTitle` is set, so a nested match deeper than `maxDepth` is not found.
   - `modifiedSince` (optional). See [lastModified and modifiedSince](#lastmodified-and-modifiedsince).
+- The response and each module the tool stops expanding at `maxDepth` or the safety limit of 12 carry `truncated: true`. A skipped module keeps `children: []` even when it contains topics. A module whose own listing returned an empty array has no truncation flag.
+  - The `notice` explains that `topicCount` and `moduleCount` count only returned items. Omit `maxDepth` to expand the outline. If the safety limit still cuts it short, check Brightspace.
+  - Both `typeFilter` and `modifiedSince` keep skipped modules because their contents are unknown. A title filter can exclude the skipped module, but the response still warns that deeper titles may match.
+  - **Why:** A depth-limited outline hid 22 file topics behind a module that appeared empty (#542).
 - Modules and topics carry `lastModified`.
 - A module is kept when any descendant topic matches, even if the module's own timestamp does not match. The module's `children` array shows only the topics that matched.
 - A kept module that lost children to `modifiedSince` says so. `hiddenByFilter` is `[{ id, title, type, lastModified }]`, one entry per dropped direct-child topic (`type` is the topic's `topicType`, such as `file` or `link`). `hiddenModulesByFilter` is the number of dropped direct-child modules. Modules are only counted, to keep the response bounded.
   - Both fields are absent when nothing was dropped.
-  - A module with nothing newer is left out entirely.
+  - A module with nothing newer is left out when the tool checked all its children.
   - The topics inside a dropped module are listed nowhere. Only the parent's `hiddenModulesByFilter` counts it, or just `filteredOut` for a root module.
   **Why:** `lastModified` is when the instructor last edited an item, not when it became visible. A PDF uploaded weeks before release, then un-hidden, keeps its old date and no `startDate`, so no date filter can return it. An agent told a student HW12 had no problems PDF (course 1632232, 2026-11-19). The tool description and the response `notice` tell an agent never to conclude a file is absent from a `modifiedSince` result.
 - A module or topic that is not available now carries `isAvailable`, `availabilityStatus` (`available`, `not_yet_open`, `ended`, `hidden` or `locked`), `availabilityMessage`, and `startDate` and `endDate` when known. The release window includes restrictions inherited from enclosing modules. With none of these fields, the item is available now.
@@ -350,10 +358,10 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 #### moduleTitle at any depth
 
-- Each module whose title matches is returned in `contentTree` with its full subtree and a `path` such as `Homeworks > HW12`. A top-level match has `path` equal to its title and is returned as before.
+- Each module whose title matches is returned in `contentTree` with its subtree up to the depth limit and a `path` such as `Homeworks > HW12`. A top-level match has `path` equal to its title and is returned as before.
 - The walk does not descend into a match, so a matching module inside another match is listed once, within its parent.
 - Matching needs the tree below the root modules, so the call builds the full tree (the same fetches and cache entries as a call without `moduleTitle`) and then picks matches. A `moduleTitle` call therefore costs what the full tree costs, not less.
-- When nothing matches, `contentTree` is `[]` and a `notice` says no module title matched at any level, that the module is not empty or missing because of that, and to try `search_course`. With `maxDepth` set, the notice says only the first N levels were checked and to retry without `maxDepth`.
+- When nothing matches, `contentTree` is `[]` and a `notice` says no module title matched at any level, that the module is not empty or missing because of that, and to try `search_course`. If the depth limit stopped the search, the notice explains how to check deeper modules.
 - A module whose contents could not be read may hold the match. The notice counts every unreadable module in the full tree that is not inside a returned match, says a match may be inside one, and says to try again. This also applies when other matches were found.
   **Why:** `moduleTitle: "HW12"` returned an empty tree although "Homeworks > HW12" existed, because only root modules were matched (course 1632232, 2026-11-19).
 
@@ -892,9 +900,9 @@ The server serves six skills over MCP, using the Skills extension (SEP-2640, ext
 | `sign-in-help` | What to tell the student and what to call next when sign-in needs the phone, shows an approval number, has a stale session, or fails (each sign-in message and its fix) |
 | `download-course` | Saving a whole course with `download_course_files`: choose a folder, preview, the whole-course options, and how to report what could not be read |
 | `weekly-briefing` | A 7-day rollup across all courses: due dates, calendar events, new announcements and grade changes, with what could not be read named |
-| `grade-check` | Reading grades with assignments and rubric feedback, flagging missing or ungraded items, what-if estimates, and never treating an unread course as having no grades |
+| `grade-check` | Checking grades against assignments and rubrics, verifying missing credit in the browser, and estimating scores |
 | `study-plan` | A study plan for the next N days from due dates and calendar events |
-| `course-summary` | A one-course rollup of syllabus, content outline, assignments and grades |
+| `course-summary` | A summary of the syllabus, content, assignments and grades for one course, including any limits on the outline |
 
 - **Who sees them:** only a client on protocol 2026-07-28 that supports the extension. Claude Code 2.1.331 or newer loads them. A client that opens with `initialize` (any older revision) is not offered them, and sees the same capabilities as before.
 - **How a client reads them:** `skills/list` and `skills/get` return each skill's name, description and file digests. `resources/read` returns a file at `skill://<name>/SKILL.md`. The server declares `resources` for this.
