@@ -161,3 +161,20 @@ it("does not recheck another topic's recorded file during a rename search", asyn
   expect(await call(registerGetWhatsNew)).toMatchObject({ savedCount: 2, complete: true });
   expect(stats.mock.calls.filter(([file]) => file === second.filePath)).toHaveLength(1);
 });
+
+it("treats an unavailable drive root as unchecked rather than reporting a deletion", async () => {
+  const drive = path.parse(root).root;
+  const recorded = path.join(drive, "Lecture.pdf");
+  await fs.mkdir(path.join(root, "state"));
+  await fs.writeFile(path.join(root, "state", "saved-topics.json"), JSON.stringify({
+    version: 1, schools: { [fake.client.origin]: { courses: { 42: { 10: { path: recorded, size: 5 } } } } },
+  }));
+  const realStat = fs.lstat;
+  vi.spyOn(fs, "lstat").mockImplementation(async (file, options) => {
+    if (file === drive || file === recorded) throw Object.assign(new Error("offline"), { code: "ENOENT" });
+    return realStat(file, options);
+  });
+  expect(await call(registerGetWhatsNew)).toMatchObject({
+    savedFileMissing: [], complete: false, couldNotCheck: [{ topicId: 10 }],
+  });
+});

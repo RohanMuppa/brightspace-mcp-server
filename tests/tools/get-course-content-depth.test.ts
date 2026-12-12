@@ -87,6 +87,16 @@ describe("get_course_content depth limits (#542)", () => {
     expect(full).not.toHaveProperty("truncated");
   });
 
+  it("reports a failed expansion even if the outline embedded an empty list", async () => {
+    const result = await read([mod(1)], {
+      1: [mod(2, [])], 2: Object.assign(new Error("Offline"), { status: 503 }),
+    }, { typeFilter: "file" });
+    expect(result.contentTree[0].children[0]).toMatchObject({
+      children: null, childrenUnavailable: { status: 503 },
+    });
+    expect(result.notice).toMatch(/couldn't be read/);
+  });
+
   it("keeps a cutoff under title, type and date filters", async () => {
     const result = await read([mod(1)], course, {
       maxDepth: 1, moduleTitle: "Module 2", typeFilter: "file", modifiedSince: "2026-01-01T00:00:00Z",
