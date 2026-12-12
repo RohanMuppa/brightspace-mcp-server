@@ -496,6 +496,14 @@ describe("search_course when signing in is unavailable", () => {
     expect(result.content[0].text).toMatch(/Authentication expired/);
   });
 
+  it("names content skipped at the depth limit when the tree repeats a module", async () => {
+    const { call } = setup({ moduleStructures: { [MODULE_ID]: [ROOT_MODULE] } });
+    const result = await call({ courseId: COURSE_ID, query: "midterm review" });
+    const body = JSON.parse(result.content[0].text);
+    expect(body.note).toMatch(/content.*depth limit/);
+    expect(body.results.length).toBeGreaterThan(0);
+  });
+
   it("notes the modules whose contents couldn't be searched (#405)", async () => {
     const { call } = setup({
       moduleStructures: { [MODULE_ID]: () => { throw new ApiError(500, "/content/modules/10/structure/", "boom"); } },
