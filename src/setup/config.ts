@@ -12,16 +12,13 @@ import { configStoreExists, loadConfigStore, type ConfigStoreData } from "../uti
 // ── URL validation ─────────────────────────────────────────────────
 
 export function normalizeUrl(input: string): string {
-  let url = input.trim();
-  // Strip trailing slashes
-  url = url.replace(/\/+$/, "");
-  // Auto-prepend https://
-  if (!/^https?:\/\//i.test(url)) {
-    url = `https://${url}`;
-  }
-  // Upgrade http:// to https://
-  url = url.replace(/^http:\/\//i, "https://");
-  return url;
+  const url = input.trim().replace(/\/+$/, "");
+  return /^https?:\/\//i.test(url) ? url.replace(/^http:\/\//i, "https://") : `https://${url}`;
+}
+
+export function schoolOrigin(input: string): string | undefined {
+  const url = normalizeUrl(input);
+  return isValidUrl(url) ? new URL(url).origin : undefined;
 }
 
 export function isValidUrl(url: string): boolean {

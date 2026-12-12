@@ -1,11 +1,11 @@
+import "./browser-challenge-fixture.js";
+import { browserConfig, fakeBrowser, mocks } from "./browser-fixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { BrowserAuth } from "../../src/auth/browser-auth.js";
 import { acquireProcessLock } from "../../src/auth/auth-lock.js";
-import type { OnMfaChallenge } from "../../src/auth/sso-flow.js";
-import type { AppConfig } from "../../src/types/index.js";
 
 /**
  * Issue #199: several server processes can share one session store, and only
@@ -15,44 +15,22 @@ import type { AppConfig } from "../../src/types/index.js";
  * publishes its challenge, and a contender hands it back with the error.
  */
 
-const mocks = vi.hoisted(() => ({
-  load: vi.fn(), save: vi.fn(), launch: vi.fn(), mint: vi.fn(),
-  announce: undefined as OnMfaChallenge | undefined,
-  automatic: undefined as (() => void) | undefined,
-}));
-vi.mock("../../src/auth/browser-state-store.js", () => ({
-  BrowserStateStore: class { load = mocks.load; save = mocks.save; },
-}));
-vi.mock("playwright", () => ({ chromium: { launch: mocks.launch } }));
-vi.mock("../../src/auth/token-mint.js", () => ({ mintAccessToken: mocks.mint }));
-vi.mock("../../src/auth/sso-flow.js", async (importActual) => ({
-  ...await importActual<typeof import("../../src/auth/sso-flow.js")>(),
-  createSSOFlow: (_config: unknown, _code: unknown, onMfaChallenge?: OnMfaChallenge, onAutomaticPending?: () => void) => {
-    mocks.announce = onMfaChallenge;
-    mocks.automatic = onAutomaticPending;
-    return { hasCredentials: () => true, login: vi.fn() };
-  },
-}));
-
 let directory: string;
 
 function newAuth(): BrowserAuth {
-  const config = {
-    baseUrl: "https://school.example", sessionDir: directory, tokenTtl: 3600,
-    headless: true, username: "student", password: "dummy", courseFilter: {},
-  } as AppConfig;
-  return new BrowserAuth(config, { onMfaChallenge: () => {} });
+  return new BrowserAuth(browserConfig(directory), { onMfaChallenge: () => {} });
 }
 
-/** A sign-in that shows `number` (null: a challenge without one) and waits until `approve` is called. */
-async function ownerAtChallenge(number: string | null): Promise<{ approve: () => void; finished: Promise<unknown> }> {
+/** The owner waits for approval after reporting its progress. Null means a challenge without a number. */
+async function ownerAtChallenge(number: string | null | undefined) {
   const auth = newAuth();
   let approve!: () => void;
   let challenged!: () => void;
   const approved = new Promise<void>((resolve) => { approve = resolve; });
   const atChallenge = new Promise<void>((resolve) => { challenged = resolve; });
   vi.spyOn(auth as any, "navigateAndLogin").mockImplementation(async () => {
-    mocks.announce?.(number);
+    if (number === undefined) mocks.automatic?.();
+    else mocks.announce?.(number);
     challenged();
     await approved;
     return true;
@@ -63,31 +41,10 @@ async function ownerAtChallenge(number: string | null): Promise<{ approve: () =>
   return { approve, finished };
 }
 
-/** A sign-in answering its own verification code, parked until `approve` is called. */
-async function ownerAnsweringItsOwnCode(): Promise<{ approve: () => void; finished: Promise<unknown> }> {
-  const auth = newAuth();
-  let approve!: () => void;
-  let reported!: () => void;
-  const approved = new Promise<void>((resolve) => { approve = resolve; });
-  const atProgress = new Promise<void>((resolve) => { reported = resolve; });
-  vi.spyOn(auth as any, "navigateAndLogin").mockImplementation(async () => {
-    mocks.automatic?.();
-    reported();
-    await approved;
-    return true;
-  });
-  vi.spyOn(auth as any, "harvestSessionMaterial").mockResolvedValue({ cookieHeader: "d2lSessionVal=aaa", csrfToken: "xsrf-1" });
-  const finished = auth.authenticate({ automatic: true });
-  await atProgress;
-  return { approve, finished };
-}
-
 beforeEach(async () => {
   vi.resetAllMocks();
   directory = await fs.mkdtemp(path.join(os.tmpdir(), "brightspace-shared-challenge-test-"));
-  const page = { on: vi.fn(), removeListener: vi.fn() };
-  const context = { newPage: vi.fn(async () => page), close: vi.fn(async () => {}), storageState: vi.fn(async () => ({ cookies: [], origins: [] })) };
-  mocks.launch.mockResolvedValue({ newContext: vi.fn(async () => context), close: vi.fn(async () => {}) });
+  mocks.launch.mockResolvedValue(fakeBrowser().browser);
   mocks.load.mockResolvedValue(undefined);
   mocks.mint.mockResolvedValue({ ok: true, accessToken: "minted-jwt" });
   vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
@@ -126,7 +83,7 @@ describe("a sign-in that finds another sign-in holding the lock", () => {
     // An automatic verification-code sign-in has nothing on anyone's phone to
     // approve. Published through the same lock-directory file as a number
     // match, so a contender relays "still signing in" instead.
-    const owner = await ownerAnsweringItsOwnCode();
+    const owner = await ownerAtChallenge(undefined);
 
     await vi.waitFor(() => expect(newAuth().authenticate({ automatic: true }))
       .rejects.toMatchObject({ code: "AUTH_IN_PROGRESS", challenge: { kind: "automatic" } }));

@@ -58,15 +58,16 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 
 **Where it is enforced:**
 
+- `folderProblem` in `src/tools/download-folder.ts` checks absolute paths, folder existence and the destination policy for single-file downloads and calendar exports. Only the default calendar folder can be created during export.
 - `assertAllowedDestination` in `src/utils/download-helpers.ts` runs first in `secureDownload` and in `secureStreamDownload`.
   **Why:** every write to disk starts there, so the rule is enforced once for all tools.
-- `export_due_dates_calendar` (the `.ics` file) does not go through these helpers. It calls `sensitiveDestination` before it reads Brightspace and again before it writes, and writes with `writeFileAtomic`. Its text is not a course file, but its folder is chosen through the AI client, so the same rule applies.
+- `export_due_dates_calendar` (the `.ics` file) does not go through these helpers. It calls `folderProblem` before it reads Brightspace and again before it writes with `writeFileAtomic`. Its text is not a course file, but its folder is chosen through the AI client, so the same rule applies.
 - Tools that write through these helpers: `download_file`, `download_dropbox_submission_file` and `download_course_files`. The `sync` command also writes through them. `get_syllabus` uses `secureDownload`. The others use `secureStreamDownload`.
 - The sync checks the destination before it takes the lock or creates any folder.
 
 ## One file: download_file
 
-`download_file` is in `src/tools/download-file.ts`. It has two response modes. The mode follows `downloadPath`. Inline mode is the default.
+`download_file` is in `src/tools/download-file.ts`. It has two response modes. The mode follows `downloadPath`. Inline mode is the default. For assignment and announcement attachments, `downloadAttachment` checks the requested file against its parent listing and applies the size limit before fetching the bytes.
 
 ### Disk mode (`downloadPath` given)
 
@@ -102,6 +103,8 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 - The response is a text block of JSON metadata, followed by content. The metadata has `mode: "inline"`, `filename`, `originalFilename`, `mimeType`, `size` and `representation`.
   - PDF: text extracted by `pdf-extractor.ts`. With no text layer, `representation` is `pdf_text_extraction_failed`, and the note asks for `downloadPath`.
   - `.docx`, `.xlsx` and `.pptx`: text read by `zip-extract.ts` (`officeDocumentText`). With no text, `representation` is `office_text_extraction_failed`.
+  - XLSX extraction resolves shared strings while walking worksheet rows. The strings and worksheets share one inflation budget. Repeated references can expand the text further, so the reader keeps at most 400,001 characters. The extra character lets the inline response report truncation.
+  - For validated text whose original filename ends in `.ipynb`, `src/utils/notebook-text.ts` reads the top-level `cells` array before the plain-text fallback. The result is `extracted_text`. The same helper reads notebooks in `src/tools/attachment-reader.ts`. It joins source fragments without inserting newlines, preserves cell numbers and reports how many malformed cells it skipped. See [notebook results](../reference/tools.md#download_file).
   - `image/jpeg`, `image/png`, `image/gif` and `image/webp`: an `ImageContent` block, with `representation: "image"`. An image over 3.5 MB (`INLINE_IMAGE_MAX_SIZE`) is not sent as an image. It gets `binary_description_only`.
   - `text/plain`, `text/csv`, `text/html` and `application/json`: the text, decoded as UTF-8, with `representation: "text"`.
   - Anything else, such as zip, legacy Office, SVG, video or audio: `binary_description_only`, with a note to use disk mode.
@@ -152,7 +155,7 @@ Special cases:
 - **No magic bytes.** A file is text if it decodes as UTF-8 and has no NUL byte.
   - HTML starts with `<!doctype html` or `<html`.
   - SVG without a prolog starts with `<svg` or `<!doctype svg`.
-  - Anything else is refused with `undetectableType`.
+  - Other valid UTF-8 text, including notebook JSON, defaults to `text/plain`. Invalid UTF-8 or a NUL byte gives `undetectableType`.
   - On disk, the file is streamed through the same checks. Only the first 64 characters are kept for the sniff.
 - **Empty bodies.** The in-memory and on-disk checks refuse a 0-byte body with `empty`. `get_syllabus` then says the attachment is empty on Brightspace.
   **Why:** the UTF-8 fallback would otherwise accept an empty body as `text/plain` and write a zero-byte file. The in-memory check used to say `undetectableType`, so a 0-byte syllabus read as "format could not be identified" (#436).
@@ -336,7 +339,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 - The phases run inside the same `runSync` call as the Content loop, after it, in `src/sync/submissions-sync.ts` and `src/sync/announcements-sync.ts`.
 - Every file goes through one `saveOne` closure in `course-sync.ts`, which the Content loop also uses. It owns the checks: existing file, ownership, the path budget, the file and byte caps, dry run, duplicate, empty, retries and the sign-in stop. `downloadOne` takes an `open` function, so a topic, a submission file and an attachment share what happens after the request.
   **Why:** a second set of caps and checks would drift from the first. One `maxFiles` and one byte budget cover the whole call.
-- A phase checks `stopped()` before its first request and before each folder. If the run had stopped, or the file cap was reached, it returns `notRun` and reads nothing. If a stop lands on its list request, it is `notRun` too. A folder it was inside when a stop hit is `foldersPartlySaved` and gets no `feedback.md`.
+- Both phases use `readPhase` and `attachmentSaver` in `src/sync/submissions-sync.ts`. A phase checks `notRunReason()` before its first request and before each folder. If the run had stopped, or the file cap was reached, it returns `notRun` and reads nothing. If a stop lands on its list request, it is `notRun` too. A folder it was inside when a stop hit is `foldersPartlySaved` and gets no `feedback.md`.
   **Why:** a phase that reads nothing must not come back as "0 assignments read", which is what "there are none" looks like (review of #470).
 - `feedback.md` goes through `saveText`. It is not a download, so it does not use the file cap, but it respects stop and cancel.
 - A file listed but not saved is described by what it was in `feedback.md`: could not be saved, empty on Brightspace (0 bytes), or not saved yet because the run stopped.

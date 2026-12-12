@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -13,41 +13,41 @@ import { serverCommand, type CommandRunner } from "../../src/utils/mcp-client-cl
 
 let home: string;
 const silent = () => {};
-const savedClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
 
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "clients-"));
-  // Claude Code's registration is read from here, never the real ~/.claude.json.
-  process.env.CLAUDE_CONFIG_DIR = home;
+  // Keep both clients in the temporary home even when the test runner sets CODEX_HOME.
+  vi.stubEnv("CODEX_HOME", undefined);
+  vi.stubEnv("CLAUDE_CONFIG_DIR", home);
 });
 afterEach(() => {
   fs.rmSync(home, { recursive: true, force: true });
-  if (savedClaudeConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-  else process.env.CLAUDE_CONFIG_DIR = savedClaudeConfigDir;
+  vi.unstubAllEnvs();
 });
 
 /** A machine with no CLI apps installed. */
 const noCli: CommandRunner = () => ({ status: null, stdout: "" });
 
+const detect = (runCommand = noCli) => detectMcpClients({ platform: "darwin", home, runCommand, warn: silent });
 const desktopConfig = () => path.join(home, "Library", "Application Support", "Claude", "claude_desktop_config.json");
 const readServers = (file: string) => JSON.parse(fs.readFileSync(file, "utf-8")).mcpServers;
 
 describe("detectMcpClients", () => {
   it("always lists Claude Desktop, marked detected only when its folder exists", () => {
-    const [before] = detectMcpClients({ platform: "darwin", home, runCommand: noCli, warn: silent });
+    const [before] = detect();
     expect(before).toMatchObject({ id: "claude-desktop", detected: false });
 
     fs.mkdirSync(path.dirname(desktopConfig()), { recursive: true });
-    const [after] = detectMcpClients({ platform: "darwin", home, runCommand: noCli, warn: silent });
+    const [after] = detect();
     expect(after.detected).toBe(true);
   });
 
   it("lists Cursor and Antigravity only when their folders exist", () => {
-    expect(detectMcpClients({ platform: "darwin", home, runCommand: noCli, warn: silent }).map((t) => t.id))
+    expect(detect().map((t) => t.id))
       .toEqual(["claude-desktop"]);
     fs.mkdirSync(path.join(home, ".cursor"));
     fs.mkdirSync(path.join(home, ".gemini", "antigravity"), { recursive: true });
-    expect(detectMcpClients({ platform: "darwin", home, runCommand: noCli, warn: silent }).map((t) => t.id))
+    expect(detect().map((t) => t.id))
       .toEqual(["claude-desktop", "cursor", "antigravity"]);
   });
 
@@ -55,12 +55,11 @@ describe("detectMcpClients", () => {
     const current = path.join(home, ".gemini", "config", "mcp_config.json");
     const legacy = path.join(home, ".gemini", "antigravity", "mcp_config.json");
     fs.mkdirSync(path.dirname(current), { recursive: true });
-    const options = { platform: "darwin" as const, home, runCommand: noCli, warn: silent };
-    expect(detectMcpClients(options).some((target) => target.id === "antigravity")).toBe(true);
+    expect(detect().some((target) => target.id === "antigravity")).toBe(true);
 
     fs.mkdirSync(path.dirname(legacy), { recursive: true });
     fs.writeFileSync(legacy, "{}");
-    const target = detectMcpClients(options).find((client) => client.id === "antigravity");
+    const target = detect().find((client) => client.id === "antigravity");
     expect(target?.write(false)).toBe(true);
     expect(readServers(current).brightspace).toBeDefined();
     expect(fs.readFileSync(legacy, "utf8")).toBe("{}");
@@ -83,13 +82,14 @@ describe("detectMcpClients", () => {
 
   it("lists a CLI app only when its command runs", () => {
     const onlyClaude: CommandRunner = (command) => ({ status: command === "claude" ? 0 : null, stdout: "" });
-    const ids = detectMcpClients({ platform: "darwin", home, runCommand: onlyClaude, warn: silent }).map((t) => t.id);
+    const ids = detect(onlyClaude).map((t) => t.id);
     expect(ids).toEqual(["claude-desktop", "claude-code"]);
   });
 });
 
 describe("getClaudeDesktopConfigPath on Windows", () => {
   const winEnv = () => ({ APPDATA: path.join(home, "Roaming"), LOCALAPPDATA: path.join(home, "Local") });
+  const configPath = () => getClaudeDesktopConfigPath("win32", home, winEnv());
   const legacy = () => path.join(home, "Roaming", "Claude", "claude_desktop_config.json");
   const dataRoot = () => path.join(home, "Local", "Claude-Data");
   const pkg = (name: string, withConfig = true) => {
@@ -108,13 +108,13 @@ describe("getClaudeDesktopConfigPath on Windows", () => {
   };
 
   it("uses %APPDATA%\\Claude when there is no Claude-Data folder", () => {
-    expect(getClaudeDesktopConfigPath("win32", home, winEnv())).toBe(legacy());
+    expect(configPath()).toBe(legacy());
   });
 
   it("uses the Claude-Data package folder the app moved its data to", () => {
     const relocated = pkg("claude_pzs8sxrjxfjjc");
     marker("claude_pzs8sxrjxfjjc");
-    expect(getClaudeDesktopConfigPath("win32", home, winEnv())).toBe(relocated);
+    expect(configPath()).toBe(relocated);
   });
 
   it("prefers the package the marker names over a more recently written one", () => {
@@ -123,7 +123,7 @@ describe("getClaudeDesktopConfigPath on Windows", () => {
     age(named, 3600);
     age(other, 0);
     marker("claude_aaa");
-    expect(getClaudeDesktopConfigPath("win32", home, winEnv())).toBe(named);
+    expect(configPath()).toBe(named);
   });
 
   it("without a marker, picks the package whose config was written last", () => {
@@ -131,12 +131,12 @@ describe("getClaudeDesktopConfigPath on Windows", () => {
     const newer = pkg("claude_bbb");
     age(older, 3600);
     age(newer, 0);
-    expect(getClaudeDesktopConfigPath("win32", home, winEnv())).toBe(newer);
+    expect(configPath()).toBe(newer);
   });
 
   it("uses a lone package folder that has no config yet", () => {
     const fresh = pkg("claude_pzs8sxrjxfjjc", false);
-    expect(getClaudeDesktopConfigPath("win32", home, winEnv())).toBe(fresh);
+    expect(configPath()).toBe(fresh);
   });
 
   it("registers into the relocated config and keeps the app's own settings", () => {
@@ -159,7 +159,7 @@ describe("getClaudeDesktopConfigPath on Windows", () => {
 describe("registerAll", () => {
   const desktop = () => {
     fs.mkdirSync(path.dirname(desktopConfig()), { recursive: true });
-    return detectMcpClients({ platform: "darwin", home, runCommand: noCli, warn: silent });
+    return detect();
   };
 
   it("adds a missing entry, then reports it current", () => {
@@ -201,7 +201,7 @@ describe("registerAll", () => {
       if (args[0] === "--version") return { status: command === "claude" ? 0 : null, stdout: "" };
       return { status: 1, stdout: "" };
     };
-    const targets = detectMcpClients({ platform: "darwin", home, runCommand: runner, warn: silent })
+    const targets = detect(runner)
       .filter((t) => t.id === "claude-code");
 
     const [result] = registerAll(targets, { replace: false });
@@ -210,14 +210,21 @@ describe("registerAll", () => {
     expect(calls.some((c) => c.join(" ").startsWith("claude mcp add --scope user brightspace"))).toBe(true);
   });
 
-  it("registers Codex in config.toml when the CLI is unavailable and ~/.codex exists", () => {
-    const codexDir = path.join(home, ".codex");
-    const configToml = path.join(codexDir, "config.toml");
-    fs.mkdirSync(codexDir, { recursive: true });
-    fs.writeFileSync(configToml, "# user comment\n[mcp_servers.other]\ncommand = \"npx\"\nargs = [\"-y\", \"other\"]\n", { mode: 0o600 });
-
-    const targets = detectMcpClients({ platform: "darwin", home, env: {}, runCommand: noCli, warn: silent })
+  function codexConfig(text: string, custom = false, mode?: number) {
+    const dir = path.join(home, custom ? "custom-codex" : ".codex");
+    const configToml = path.join(dir, "config.toml");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(configToml, text, { mode });
+    const env = custom ? { CODEX_HOME: dir } : {};
+    const targets = detectMcpClients({ platform: "darwin", home, env, runCommand: noCli, warn: silent })
       .filter((t) => t.id === "codex");
+    return { configToml, targets };
+  }
+
+  it("registers Codex in config.toml when the CLI is unavailable and ~/.codex exists", () => {
+    const { configToml, targets } = codexConfig(
+      '# user comment\n[mcp_servers.other]\ncommand = "npx"\nargs = ["-y", "other"]\n', false, 0o600,
+    );
     expect(targets).toHaveLength(1);
 
     expect(registerAll(targets, { replace: false })[0]).toMatchObject({ id: "codex", outcome: "added" });
@@ -232,37 +239,14 @@ describe("registerAll", () => {
   });
 
   it("leaves a different Codex config.toml entry unless replace, and drops subtables on replace", () => {
-    const codexHome = path.join(home, "custom-codex");
-    const configToml = path.join(codexHome, "config.toml");
-    fs.mkdirSync(codexHome, { recursive: true });
-    fs.writeFileSync(
-      configToml,
-      [
-        "[mcp_servers.brightspace]",
-        'command = "node"',
-        'args = ["/old/build/index.js"]',
-        "",
-        "[mcp_servers.brightspace.env]",
-        'TOKEN = "keep-private"',
-        "",
-        "[projects.\"/tmp/app\"]",
-        'trust_level = "trusted"',
-        "",
-      ].join("\n"),
-    );
-
-    const targets = detectMcpClients({
-      platform: "darwin",
-      home,
-      env: { CODEX_HOME: codexHome },
-      runCommand: noCli,
-      warn: silent,
-    }).filter((t) => t.id === "codex");
+    const { configToml, targets } = codexConfig([
+      "[mcp_servers.brightspace]", 'command = "node"', 'args = ["/old/build/index.js"]', "",
+      "[mcp_servers.brightspace.env]", 'TOKEN = "keep-private"', "",
+      '[projects."/tmp/app"]', 'trust_level = "trusted"', "",
+    ].join("\n"), true);
 
     expect(registerAll(targets, { replace: false })[0]).toMatchObject({
-      id: "codex",
-      outcome: "different_left",
-      current: "node [1 argument hidden]",
+      id: "codex", outcome: "different_left", current: "node [1 argument hidden]",
     });
 
     expect(registerAll(targets, { replace: true })[0]).toMatchObject({ id: "codex", outcome: "replaced" });
@@ -274,9 +258,6 @@ describe("registerAll", () => {
   });
 
   it("preserves a shared-server Codex config.toml entry unless replace", () => {
-    const codexDir = path.join(home, ".codex");
-    const configToml = path.join(codexDir, "config.toml");
-    fs.mkdirSync(codexDir, { recursive: true });
     const original = [
       "[mcp_servers.brightspace]",
       'type = "streamable_http"',
@@ -284,10 +265,7 @@ describe("registerAll", () => {
       'bearer_token_env_var = "D2L_HTTP_TOKEN"',
       "",
     ].join("\n");
-    fs.writeFileSync(configToml, original);
-
-    const targets = detectMcpClients({ platform: "darwin", home, env: {}, runCommand: noCli, warn: silent })
-      .filter((t) => t.id === "codex");
+    const { configToml, targets } = codexConfig(original);
 
     expect(registerAll(targets, { replace: false })[0]).toMatchObject({
       id: "codex",

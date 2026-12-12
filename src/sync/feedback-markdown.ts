@@ -86,25 +86,17 @@ const DANGEROUS = new Set(["&", "<", ">", "[", "]", "`", "@", "\\", "|"]);
 const ALNUM = /[\p{L}\p{N}]/u;
 const NAMED: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 
-/** Which characters of `text` are written as references. One pass. */
-function referenceFlags(text: string): Uint8Array {
-  const flags = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (DANGEROUS.has(c)) flags[i] = 1;
-    else if (c === "/" && text[i + 1] === "/") flags[i] = 1;
-    else if (c === "." && i >= 3 && text.slice(i - 3, i).toLowerCase() === "www" && !ALNUM.test(text[i - 4] ?? " ")) flags[i] = 1;
-  }
-  return flags;
+function needsReference(text: string, i: number): boolean {
+  const c = text[i];
+  return DANGEROUS.has(c) || (c === "/" && text[i + 1] === "/") ||
+    (c === "." && i >= 3 && text.slice(i - 3, i).toLowerCase() === "www" && !ALNUM.test(text[i - 4] ?? " "));
 }
 
-/** `text` with the characters above as numeric character references. */
 function escapeText(text: string): string {
-  const flags = referenceFlags(text);
   let out = "";
   let from = 0;
   for (let i = 0; i < text.length; i++) {
-    if (!flags[i]) continue;
+    if (!needsReference(text, i)) continue;
     out += `${text.slice(from, i)}${NAMED[text[i]] ?? `&#${text.charCodeAt(i)};`}`;
     from = i + 1;
   }
@@ -166,12 +158,11 @@ function neutralise(text: string): string {
 /** A name as a JSON string. The same characters are written as \u escapes, which stay valid JSON, and the line is never started by remote text. */
 function quote(value: string): string {
   const text = stripControls(value).slice(0, MAX_NAME_CHARS);
-  const flags = referenceFlags(text);
   let out = '"';
   for (let i = 0; i < text.length; ) {
     // By code point, so an emoji is one character and never a pair of escaped halves.
     const c = String.fromCodePoint(text.codePointAt(i)!);
-    const escape = flags[i] === 1 || c === "\u2028" || c === "\u2029" || c === "\u0085";
+    const escape = needsReference(text, i) || c === "\u2028" || c === "\u2029" || c === "\u0085";
     out += escape ? `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}` : JSON.stringify(c).slice(1, -1);
     i += c.length;
   }
@@ -196,8 +187,7 @@ function cell(value: string | number | undefined): string {
  * Runs on neutralised text, where there is no markup of our own to disturb.
  */
 function lineStart(line: string): string {
-  if (/^[ \t]/.test(line)) return `&#${line.charCodeAt(0)};${line.slice(1)}`;
-  if (/^[#~]/.test(line) || /^[-+*_=]+(?=\s|$)/.test(line)) return `&#${line.charCodeAt(0)};${line.slice(1)}`;
+  if (/^[ \t#~]/.test(line) || /^[-+*_=]+(?=\s|$)/.test(line)) return `&#${line.charCodeAt(0)};${line.slice(1)}`;
   const numbered = /^\d{1,9}([.)])(?=\s|$)/.exec(line);
   if (numbered) return `${line.slice(0, numbered[0].length - 1)}&#${numbered[1].charCodeAt(0)};${line.slice(numbered[0].length)}`;
   return line;
@@ -247,9 +237,9 @@ const total = (n: NotSaved | undefined): number => (n ? n.failed + n.empty + n.n
 function notSavedParts(n: NotSaved, listed: boolean): string[] {
   const by = listed ? " listed by Brightspace" : "";
   const parts: string[] = [];
-  if (n.failed > 0) parts.push(listed ? `${n.failed}${by} could not be saved` : `${n.failed} could not be saved`);
+  if (n.failed > 0) parts.push(`${n.failed}${by} could not be saved`);
   if (n.empty > 0) parts.push(listed ? `${n.empty}${by} ${n.empty === 1 ? "is" : "are"} empty (0 bytes), so there is nothing to save` : `${n.empty} empty on Brightspace (0 bytes)`);
-  if (n.notYet > 0) parts.push(listed ? `${n.notYet}${by} not saved yet because the run stopped` : `${n.notYet} not saved yet because the run stopped`);
+  if (n.notYet > 0) parts.push(`${n.notYet}${by} not saved yet because the run stopped`);
   return parts;
 }
 
@@ -297,9 +287,8 @@ export function renderFeedbackMarkdown(doc: FeedbackDocInput): string {
     if (doc.filesNotSaved && total(doc.filesNotSaved) > 0) lines.push(`- Files not saved: ${notSavedParts(doc.filesNotSaved, false).join("; ")}`);
   }
 
-  const head = lines.splice(0, lines.length);
-  const text = lines;
-  text.push("", "## Feedback");
+  const head = lines;
+  const text = ["", "## Feedback"];
   if (!feedback.known) text.push(unknownText(feedback.reason));
   else if (!graded) text.push("Not graded yet, or no feedback released.");
   else if (feedback.text && feedback.text.trim() !== "") text.push(...blockquote(feedback.text));
@@ -336,15 +325,12 @@ export function renderFeedbackMarkdown(doc: FeedbackDocInput): string {
   const room = MAX_FILE_BYTES - bytes([...head, ...tail]) - 2 * bytes(note);
   const rubricShare = Math.min(bytes(rubrics), Math.floor(room / 2));
   const fit = (list: string[], budget: number): string[] => {
-    const kept: string[] = [];
     let left = budget;
-    for (const line of list) {
-      const size = Buffer.byteLength(line) + 1;
-      if (size > left) break;
-      kept.push(line);
-      left -= size;
+    for (const [index, line] of list.entries()) {
+      left -= Buffer.byteLength(line) + 1;
+      if (left < 0) return list.slice(0, index);
     }
-    return kept;
+    return list;
   };
   const keptText = fit(text, room - rubricShare);
   const keptRubrics = fit(rubrics, room - bytes(keptText));

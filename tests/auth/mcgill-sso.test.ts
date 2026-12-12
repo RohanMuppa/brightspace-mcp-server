@@ -26,24 +26,13 @@ describe("McGill sign-in entry point", () => {
     expect(goto).toHaveBeenCalledWith(`${MCGILL_URL}/d2l/lp/auth/saml/login`, expect.any(Object));
   });
 
-  it("does not navigate once already past the login page", async () => {
+  it.each([
+    ["does not navigate once already past the login page", "https://login.microsoftonline.com/common/login"],
+    ["does not navigate when the host is not McGill, even with a /d2l/login path", "https://mycourses2.mcgill.ca.example.com/d2l/login"],
+    ["does not navigate from an http:// page even on the McGill host and login path", "http://mycourses2.mcgill.ca/d2l/login"],
+  ])("%s", async (_, url) => {
     const goto = vi.fn(async () => {});
-    const page = { url: () => "https://login.microsoftonline.com/common/login", goto };
-    await new McgillSSOFlow({ baseUrl: MCGILL_URL }).prepareLogin(page as never);
-    expect(goto).not.toHaveBeenCalled();
-  });
-
-  it("does not navigate when the host is not McGill, even with a /d2l/login path", async () => {
-    const goto = vi.fn(async () => {});
-    const page = { url: () => "https://mycourses2.mcgill.ca.example.com/d2l/login", goto };
-    await new McgillSSOFlow({ baseUrl: MCGILL_URL }).prepareLogin(page as never);
-    expect(goto).not.toHaveBeenCalled();
-  });
-
-  it("does not navigate from an http:// page even on the McGill host and login path", async () => {
-    const goto = vi.fn(async () => {});
-    const page = { url: () => "http://mycourses2.mcgill.ca/d2l/login", goto };
-    await new McgillSSOFlow({ baseUrl: MCGILL_URL }).prepareLogin(page as never);
+    await new McgillSSOFlow({ baseUrl: MCGILL_URL }).prepareLogin({ url: () => url, goto } as never);
     expect(goto).not.toHaveBeenCalled();
   });
 

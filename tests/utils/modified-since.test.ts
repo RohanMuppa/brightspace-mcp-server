@@ -4,28 +4,15 @@ import { matchesModifiedSince } from "../../src/utils/modified-since.js";
 describe("matchesModifiedSince", () => {
   const cutoff = new Date("2026-09-15T00:00:00.000Z");
 
-  it("matches a timestamp at exactly the cutoff", () => {
-    expect(matchesModifiedSince("2026-09-15T00:00:00.000Z", cutoff)).toBe(true);
-  });
-
-  it("matches a timestamp after the cutoff", () => {
-    expect(matchesModifiedSince("2026-09-20T00:00:00.000Z", cutoff)).toBe(true);
-  });
-
-  it("excludes a timestamp before the cutoff", () => {
-    expect(matchesModifiedSince("2026-09-01T00:00:00.000Z", cutoff)).toBe(false);
-  });
-
-  it("includes a null timestamp rather than dropping it", () => {
-    expect(matchesModifiedSince(null, cutoff)).toBe(true);
-  });
-
-  it("includes an undefined timestamp rather than dropping it", () => {
-    expect(matchesModifiedSince(undefined, cutoff)).toBe(true);
-  });
-
-  it("includes an unparseable timestamp rather than dropping it", () => {
-    expect(matchesModifiedSince("not-a-date", cutoff)).toBe(true);
+  it.each([
+    ["matches a timestamp at exactly the cutoff", "2026-09-15T00:00:00.000Z", true],
+    ["matches a timestamp after the cutoff", "2026-09-20T00:00:00.000Z", true],
+    ["excludes a timestamp before the cutoff", "2026-09-01T00:00:00.000Z", false],
+    ["includes a null timestamp rather than dropping it", null, true],
+    ["includes an undefined timestamp rather than dropping it", undefined, true],
+    ["includes an unparseable timestamp rather than dropping it", "not-a-date", true],
+  ])("%s", (_, timestamp, expected) => {
+    expect(matchesModifiedSince(timestamp, cutoff)).toBe(expected);
   });
 
   it("compares across timezone offsets correctly", () => {

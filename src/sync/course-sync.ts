@@ -25,12 +25,12 @@ import { log } from "../utils/logger.js";
 import { SyncInputError } from "./errors.js";
 import { removeStalePartials } from "./cleanup.js";
 import { acquireSyncLock } from "./lock.js";
-import { SyncManifest, unchangedSinceSync, type ManifestEntry } from "./manifest.js";
-import type { NotRunReason, PhaseContext, SaveOutcome, SaveSpec, TextSpec, TextStatus } from "./extras-types.js";
+import { SyncManifest, isRecord, unchangedSinceSync, type ManifestEntry } from "./manifest.js";
+import type { PhaseContext, SaveOutcome, SaveSpec, TextSpec } from "./extras-types.js";
 import { emptyAssignmentsOutcome, syncAssignments, type AssignmentsOutcome } from "./submissions-sync.js";
 import { emptyAnnouncementsOutcome, syncAnnouncements, type AnnouncementsOutcome } from "./announcements-sync.js";
 import { recordSyncRoot } from "./saved-topics.js";
-import { NameSet, fileNameFromTopic, foldKey, sanitizeComponent, splitExtension } from "./names.js";
+import { MAX_NAME_CHARS, NameSet, fileNameFromTopic, foldKey, sanitizeComponent, splitExtension } from "./names.js";
 
 export { SyncInputError } from "./errors.js";
 
@@ -156,14 +156,11 @@ export interface PlannedFile {
 }
 
 /** Longest name a synced file or folder gets before any path budget applies. */
-export const FULL_NAME_CHARS = 150;
+export const FULL_NAME_CHARS = MAX_NAME_CHARS;
 /** The name cap for each table-of-contents record; a record not in the map gets FULL_NAME_CHARS. */
 type NameCaps = ReadonlyMap<object, number>;
 
 type TopicKind = "file" | "link" | "media" | "broken" | "other";
-
-const record = (value: unknown): Record<string, unknown> | null =>
-  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 
 function classify(topic: Record<string, unknown>): TopicKind {
   if (topic.IsBroken === true) return "broken";
@@ -214,21 +211,38 @@ export function planFiles(toc: unknown, moduleId: number | undefined, caps: Name
   const typeCounts: Record<string, number> = Object.create(null);
   const topicIds = new Set<number>();
 
-  const addTopics = (topics: unknown, segments: string[], sources: object[], names: NameSet): void => {
-    if (!Array.isArray(topics)) {
-      if (topics !== undefined && topics !== null) unreadEntries++;
+  function* entries(value: unknown, depth = 0): Generator<Record<string, unknown>> {
+    if (!Array.isArray(value)) {
+      if (value != null) unreadEntries++;
       return;
     }
-    for (const raw of topics) {
+    if (depth >= MAX_DEPTH) {
+      truncated ||= value.length > 0;
+      return;
+    }
+    for (const raw of value) {
       if (++nodes > MAX_TOC_NODES) {
         truncated = true;
         return;
       }
-      const topic = record(raw);
-      if (!topic) {
-        unreadEntries++;
-        continue;
-      }
+      if (isRecord(raw)) yield raw;
+      else unreadEntries++;
+    }
+  }
+
+  const walk = (container: Record<string, unknown>, segments: string[], sources: object[]): void => {
+    const names = new NameSet();
+    if (!sources.length) for (const name of reserved) names.add(name, true);
+    // Reserve module names before files. Descend only after this level's topics have been counted.
+    const children: Array<{ module: Record<string, unknown>; folder: string }> = [];
+    for (const module of entries(container.Modules, sources.length)) {
+      modulesSeen++;
+      const title = typeof module.Title === "string" ? module.Title : "";
+      const cap = capOf(module);
+      const fallback = sanitizeComponent(`Module ${String(module.ModuleId ?? module.Id ?? "")}`.trim(), "Module", cap);
+      children.push({ module, folder: names.add(sanitizeComponent(title, fallback, cap), true, cap) });
+    }
+    for (const topic of entries(container.Topics)) {
       topicsSeen++;
       // "File" or "File/1": the identifier, then the numeric TopicType only when the table gives one. Neither is "unknown".
       const identifier = typePart(topic.TypeIdentifier, 40) || "unknown";
@@ -255,49 +269,17 @@ export function planFiles(toc: unknown, moduleId: number | undefined, caps: Name
         sources: [...sources, topic],
       });
     }
+    for (const { module, folder } of children) walk(module, [...segments, folder], [...sources, module]);
   };
 
-  const walk = (container: Record<string, unknown>, segments: string[], sources: object[], depth: number): void => {
-    const names = new NameSet(FULL_NAME_CHARS);
-    // The folders the extras already use (a recorded root that no Content has been saved under): a module that
-    // would share one takes the next free name instead. Content already saved is never moved.
-    if (depth === 0) for (const name of reserved) names.add(name, true);
-    const children: Array<{ module: Record<string, unknown>; segments: string[] }> = [];
-    if (container.Modules !== undefined && container.Modules !== null && !Array.isArray(container.Modules)) unreadEntries++;
-    if (Array.isArray(container.Modules)) {
-      // Only a level that really holds modules past the limit is cut off, not one that ends in an empty list.
-      if (depth >= MAX_DEPTH) truncated ||= container.Modules.length > 0;
-      else {
-        for (const raw of container.Modules) {
-          if (++nodes > MAX_TOC_NODES) {
-            truncated = true;
-            break;
-          }
-          const module = record(raw);
-          if (!module) {
-            unreadEntries++;
-            continue;
-          }
-          modulesSeen++;
-          const title = typeof module.Title === "string" ? module.Title : "";
-          const cap = capOf(module);
-          const folder = names.add(sanitizeComponent(title, sanitizeComponent(`Module ${String(module.ModuleId ?? module.Id ?? "")}`.trim(), "Module", cap), cap), true, cap);
-          children.push({ module, segments: [...segments, folder] });
-        }
-      }
+  if (isRecord(toc)) {
+    let root = toc;
+    if (moduleId !== undefined) {
+      const found = findModule(toc, moduleId, 0);
+      if (!found) throw new SyncInputError(`Module ${moduleId} is not in this course's table of contents.`);
+      root = { Modules: [found] };
     }
-    // Folder names are taken before file names, so a file can never claim a module's name.
-    addTopics(container.Topics, segments, sources, names);
-    for (const child of children) walk(child.module, child.segments, [...sources, child.module], depth + 1);
-  };
-
-  const root = record(toc);
-  if (root && moduleId === undefined) {
-    walk(root, [], [], 0);
-  } else if (root) {
-    const found = findModule(root, moduleId!, 0);
-    if (!found) throw new SyncInputError(`Module ${moduleId} is not in this course's table of contents.`);
-    walk({ Modules: [found] }, [], [], 0);
+    walk(root, [], []);
   }
   return { files, nonFiles, truncated, modulesSeen, topicsSeen, unreadEntries, typeCounts, topicIds };
 }
@@ -314,10 +296,11 @@ function planWithinBudget(toc: unknown, moduleId: number | undefined, rootLength
   for (let round = 0; round < 6 && Number.isFinite(budget); round++) {
     let shortened = false;
     for (const file of plan.files) {
-      const length = rootLength + 1 + [...file.segments, file.name].join("/").length;
+      const parts = [...file.segments, file.name];
+      const length = rootLength + 1 + parts.join("/").length;
       if (length <= budget) continue;
       // Scaled from the longest name actually on the path, and always below it, so every round makes progress.
-      const longestName = Math.max(...[...file.segments, file.name].map((name) => Array.from(name).length));
+      const longestName = Math.max(...parts.map((name) => Array.from(name).length));
       const scaled = Math.floor((longestName * (budget - rootLength)) / (length - rootLength));
       const next = Math.max(MIN_NAME_CHARS, Math.min(longestName - 1, scaled));
       for (const source of file.sources) {
@@ -335,9 +318,8 @@ function planWithinBudget(toc: unknown, moduleId: number | undefined, rootLength
 
 function findModule(container: Record<string, unknown>, moduleId: number, depth: number): Record<string, unknown> | null {
   if (!Array.isArray(container.Modules) || depth > MAX_DEPTH) return null;
-  for (const raw of container.Modules) {
-    const module = record(raw);
-    if (!module) continue;
+  for (const module of container.Modules) {
+    if (!isRecord(module)) continue;
     if (Number(module.ModuleId ?? module.Id) === moduleId) return module;
     const inner = findModule(module, moduleId, depth + 1);
     if (inner) return inner;
@@ -465,10 +447,7 @@ function describeFailure(error: unknown): string {
     return `Brightspace answered ${error.status}${note}`;
   }
   if (error instanceof NetworkError) return "Could not connect to Brightspace";
-  if (error instanceof DownloadError) {
-    const first = sanitizeError(error).content[0];
-    return first.type === "text" ? first.text : "Could not save the file";
-  }
+  if (error instanceof DownloadError) return textOf(error, "Could not save the file");
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   if (code === "ENAMETOOLONG") return "The path is too long for this filesystem";
   if (code === "EILSEQ") return "The file system does not accept this file or folder name";
@@ -485,9 +464,9 @@ type Outcome =
 
 const sleepFor = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-const textOf = (error: unknown): string => {
+const textOf = (error: unknown, fallback = "Sign in to Brightspace and try again."): string => {
   const first = sanitizeError(error).content[0];
-  return first.type === "text" ? first.text : "Sign in to Brightspace and try again.";
+  return first.type === "text" ? first.text : fallback;
 };
 
 /**
@@ -570,40 +549,38 @@ async function runSync(
       nonFiles: { link: 0, media: 0, broken: 0, other: 0, unavailable: 0 },
     };
 
-    const extras = {
-      assignments: options.includeSubmissions === true || options.includeAssignmentFiles === true
-        ? { submissions: options.includeSubmissions === true, assignmentFiles: options.includeAssignmentFiles === true }
-        : undefined,
-      announcements: options.includeAnnouncementFiles === true,
+    const included = {
+      submissions: options.includeSubmissions === true,
+      assignmentFiles: options.includeAssignmentFiles === true,
+      announcementFiles: options.includeAnnouncementFiles === true,
     };
-    if (extras.assignments || extras.announcements) {
-      result.included = {
-        submissions: options.includeSubmissions === true,
-        assignmentFiles: options.includeAssignmentFiles === true,
-        announcementFiles: options.includeAnnouncementFiles === true,
-      };
-    }
-    /** A stop before the Content was even read: the extra phases did not run either, and must say so rather than show nothing. */
-    const stoppedBeforeRead = (): SyncResult => {
-      if (extras.assignments) result.assignments = { ...emptyAssignmentsOutcome(), notRun: result.stopped as NotRunReason };
-      if (extras.announcements) result.announcements = { ...emptyAnnouncementsOutcome(), notRun: result.stopped as NotRunReason };
-      return result;
+    const assignments = included.submissions || included.assignmentFiles;
+    const announcements = included.announcementFiles;
+    if (assignments || announcements) result.included = included;
+
+    const { signal } = stop;
+    const halted = (): boolean => {
+      if (signal.aborted) result.stopped ??= signal.reason === "deadline" ? "deadline" : "cancelled";
+      return result.stopped !== undefined;
+    };
+    const handleStop = (error: unknown): boolean => {
+      if (signal.aborted) return halted();
+      if (!isAuthUnavailable(error)) return false;
+      result.stopped ??= "auth";
+      result.authError = textOf(error);
+      return true;
     };
 
     // Read once, and fresh: a cached copy would hide what the instructor added since the last run.
     let toc: unknown;
     try {
-      toc = await apiClient.get<unknown>(apiClient.le(courseId, "/content/toc"), { signal: stop.signal });
+      toc = await apiClient.get<unknown>(apiClient.le(courseId, "/content/toc"), { signal });
     } catch (error) {
-      if (stop.signal.aborted) {
-        // Cancelled or out of time before the course was even read: nothing was attempted.
-        result.stopped = stop.signal.reason === "deadline" ? "deadline" : "cancelled";
-        return stoppedBeforeRead();
-      }
-      if (!isAuthUnavailable(error)) throw error;
-      result.stopped = "auth";
-      result.authError = textOf(error);
-      return stoppedBeforeRead();
+      if (!handleStop(error)) throw error;
+      // The extra phases read nothing, so their zero counts must not imply that nothing was available.
+      if (assignments) result.assignments = { ...emptyAssignmentsOutcome(), notRun: result.stopped };
+      if (announcements) result.announcements = { ...emptyAnnouncementsOutcome(), notRun: result.stopped };
+      return result;
     }
     const manifest = await SyncManifest.load(root);
     // Folders the extras use, from earlier runs. A Content module is never moved: only one with nothing saved under
@@ -620,113 +597,99 @@ async function runSync(
     let total = plan.files.length;
     let done = 0;
     const emit = (event: Omit<SyncProgress, "done" | "total">): void => onProgress?.({ ...event, done, total });
-    const fail = (rel: string, error: string): void => {
+    const fail = (rel: string, error: string) => {
       result.failed.push({ path: rel, error });
       emit({ type: "failed", path: rel, error });
+      return { status: "failed", rel } as const;
     };
-    const stopWith = (reason: StopReason): void => {
-      result.stopped ??= reason;
+    const skip = (rel: string) => {
+      result.skippedExisting++;
+      emit({ type: "skipped", path: rel });
+      return { status: "skipped", rel } as const;
     };
-    const abortedReason = (): StopReason => (stop.signal.reason === "deadline" ? "deadline" : "cancelled");
+    const preview = (rel: string) => {
+      result.planned!.push(rel);
+      emit({ type: "planned", path: rel });
+      return { status: "planned", rel } as const;
+    };
+    const notAttempted = (rel: string): SaveOutcome => {
+      result.notAttempted++;
+      return { status: "notAttempted", rel };
+    };
+    const empty = (rel: string): SaveOutcome => {
+      result.emptyOnBrightspace++;
+      emit({ type: "empty", path: rel });
+      return { status: "empty", rel };
+    };
+    const overBudget = (rel: string) => Number.isFinite(budget) && root.length + 1 + rel.length > budget;
+    const tooLong = (rel: string) => fail(rel, `The path is too long (over ${budget} characters)`);
 
     let attempted = 0;
     let totalBytes = 0;
     let unsaved = 0;
     let lastSaved = Date.now();
 
-    /**
-     * One file, from the plan to the disk: the checks and the caps are the same
-     * for a Content topic and for an assignment or announcement file, so there is
-     * one copy of them. `done`, `attempted` and `totalBytes` are the run's, shared.
-     */
-    const saveOne = async (spec: SaveSpec): Promise<SaveOutcome> => {
-      let segments = spec.segments;
-      let name = spec.name;
-      let dir: string | null = null;
-      let present = false;
-      let owned = false;
-      // The file is still exactly what the sync wrote: only then may replace overwrite it.
-      let untouched = false;
-      let ownedEntry: ManifestEntry | undefined;
+    // A deleted download falls back to its planned name. A deleted feedback file
+    // stays at its recorded path, so an unrelated feedback.md never takes its place.
+    const destinationFor = async (spec: SaveSpec | TextSpec) => {
+      const text = "content" in spec;
+      const { segments } = spec;
+      let { name } = spec;
+      let rel = [...segments, name].join("/");
       try {
-        // A file this sync wrote is found again wherever it ended up and whatever it was named.
-        const entry = spec.prior;
-        if (entry) {
-          const parts = entry.path.split("/");
-          const entryName = parts.pop()!;
-          const entryDir = await locateFolder(root, parts, false);
-          const onDisk = entryDir ? await lstatOrNull(path.join(entryDir, entryName)) : null;
-          if (entryDir && onDisk?.isFile()) {
-            segments = parts;
-            name = entryName;
-            dir = entryDir;
-            present = owned = true;
-            untouched = unchangedSinceSync(entry, onDisk);
-            ownedEntry = entry;
+        if (spec.prior) {
+          const parts = spec.prior.path.split("/");
+          const priorName = parts.pop()!;
+          if (text) rel = spec.prior.path;
+          const dir = await locateFolder(root, parts, false);
+          const stat = dir ? await lstatOrNull(path.join(dir, priorName)) : null;
+          if (stat?.isFile() || (text && !stat)) {
+            return { dir, segments: parts, name: priorName, rel: spec.prior.path, present: !!stat, owned: stat };
+          }
+          if (text && stat) {
+            if (stat.isSymbolicLink()) return fail(rel, "A symbolic link is in the way");
+            return fail(rel, stat.isDirectory() ? "A folder with this name is in the way" : "Something that is not a regular file is in the way");
           }
         }
-        if (!owned) {
-          dir = await locateFolder(root, segments, false);
-          const found = dir === null ? null : await lstatOrNull(path.join(dir, name));
-          if (found?.isDirectory()) {
-            const blocked = [...segments, name].join("/");
-            fail(blocked, "A folder with this name is in the way");
-            return { status: "failed", rel: blocked };
-          }
-          if (found) {
-            if (spec.ownedByOther?.([...segments, name].join("/"))) {
-              // The planned name is another file's (something added ahead of it shifted the numbering).
-              name = await freeNumberedName(dir!, name, 2);
-            } else {
-              present = true;
-            }
-          }
+        const dir = await locateFolder(root, segments, false);
+        const found = dir ? await lstatOrNull(path.join(dir, name)) : null;
+        if (found?.isDirectory()) return fail(rel, "A folder with this name is in the way");
+        if (found && text) return skip(rel);
+        if (found && !text && spec.ownedByOther?.(rel)) {
+          // A new topic shifted the numbering. Never claim another topic's file.
+          name = await freeNumberedName(dir!, name, 2);
+          return { dir, segments, name, rel: [...segments, name].join("/"), present: false, owned: null };
         }
+        return { dir, segments, name, rel, present: !!found, owned: null };
       } catch (error) {
-        const bad = [...segments, name].join("/");
-        fail(bad, error instanceof RefusedFolder ? error.message : "Could not open the destination folder");
-        return { status: "failed", rel: bad };
+        return fail(rel, error instanceof RefusedFolder ? error.message : "Could not open the destination folder");
       }
+    };
 
-      const rel = [...segments, name].join("/");
-      if (Number.isFinite(budget) && root.length + 1 + rel.length > budget) {
-        fail(rel, `The path is too long (over ${budget} characters)`);
-        return { status: "failed", rel };
-      }
-      // Present and not (or no longer) exactly what this sync wrote: the user's own file, edited or not ours.
-      if (present && (existing === "skip" || (existing === "replace" && !untouched))) {
-        result.skippedExisting++;
-        emit({ type: "skipped", path: rel });
-        return { status: "skipped", rel };
-      }
-      if (attempted >= maxFiles) {
-        result.notAttempted++;
-        return { status: "notAttempted", rel };
-      }
+    /** All downloads share attempts, byte limits, retries and manifest batches. */
+    const saveOne = async (spec: SaveSpec): Promise<SaveOutcome> => {
+      const target = await destinationFor(spec);
+      if ("status" in target) return target;
+      const { dir, segments, name, rel, present, owned } = target;
+      if (overBudget(rel)) return tooLong(rel);
+      const untouched = owned && spec.prior && unchangedSinceSync(spec.prior, owned);
+      if (present && (existing === "skip" || (existing === "replace" && !untouched))) return skip(rel);
+      if (attempted >= maxFiles) return notAttempted(rel);
 
       // keep_both saves beside the existing file; replace overwrites only what this sync wrote.
-      const saveAs = present && existing === "keep_both" ? await freeNumberedName(dir!, name, 1) : name;
+      const compare = present && existing === "keep_both";
+      const saveAs = compare ? await freeNumberedName(dir!, name, 1) : name;
       attempted++;
-      if (dryRun) {
-        const plannedPath = [...segments, saveAs].join("/");
-        result.planned!.push(plannedPath);
-        emit({ type: "planned", path: plannedPath });
-        return { status: "planned", rel: plannedPath };
-      }
+      if (dryRun) return preview([...segments, saveAs].join("/"));
 
       try {
         const outcome = await withBackoff(
           () => downloadOne(spec.open, {
-            root, dir, segments, name, saveAs,
-            replace: present && untouched && existing === "replace",
-            replaceEntry: ownedEntry,
-            compare: present && existing === "keep_both",
+            root, dir, segments, name, saveAs, compare, signal,
+            replaceEntry: existing === "replace" && untouched ? spec.prior : undefined,
             remainingBytes: maxTotalBytes - totalBytes,
-            signal: stop.signal,
           }),
-          delays,
-          sleep,
-          stop.signal,
+          delays, sleep, signal,
         );
         if (outcome.kind === "saved") {
           const saved = [...segments, outcome.savedName].join("/");
@@ -743,122 +706,49 @@ async function runSync(
             lastSaved = Date.now();
           }
           emit({ type: "downloaded", path: saved, bytes: outcome.bytes });
-          if (totalBytes >= maxTotalBytes) stopWith("max_total_bytes");
+          if (totalBytes >= maxTotalBytes) result.stopped ??= "max_total_bytes";
           return { status: "saved", rel: saved };
-        } else if (outcome.kind === "duplicate") {
-          result.skippedExisting++;
-          emit({ type: "skipped", path: rel });
+        }
+        if (outcome.kind === "duplicate") {
+          skip(rel);
           return { status: "duplicate", rel };
-        } else if (outcome.kind === "empty") {
-          result.emptyOnBrightspace++;
-          emit({ type: "empty", path: rel });
-          return { status: "empty", rel };
-        } else if (outcome.kind === "overBudget") {
-          stopWith("max_total_bytes");
-          result.notAttempted++;
-          return { status: "notAttempted", rel };
+        }
+        if (outcome.kind === "empty") return empty(rel);
+        if (outcome.kind === "overBudget") {
+          result.stopped ??= "max_total_bytes";
+          return notAttempted(rel);
         }
         result.nonFiles.unavailable++;
         emit({ type: "unavailable", path: rel });
         return { status: "unavailable", rel };
       } catch (error) {
-        if (stop.signal.aborted) {
-          stopWith(abortedReason());
-          result.notAttempted++;
-          return { status: "notAttempted", rel };
-        } else if (isAuthUnavailable(error)) {
-          stopWith("auth");
-          result.authError = textOf(error);
-          result.notAttempted++;
-          return { status: "notAttempted", rel };
-        } else if (error instanceof DownloadError && error.kind === "empty") {
-          result.emptyOnBrightspace++;
-          emit({ type: "empty", path: rel });
-          return { status: "empty", rel };
-        } else if (error instanceof RefusedFolder) {
-          fail(rel, error.message);
-        } else {
-          log("WARN", `Course sync: ${rel} failed`, error);
-          fail(rel, describeFailure(error));
-        }
-        return { status: "failed", rel };
+        if (handleStop(error)) return notAttempted(rel);
+        if (error instanceof DownloadError && error.kind === "empty") return empty(rel);
+        if (error instanceof RefusedFolder) return fail(rel, error.message);
+        log("WARN", `Course sync: ${rel} failed`, error);
+        return fail(rel, describeFailure(error));
       }
     };
 
-    /** A small text file the sync renders itself (feedback.md): written when new, refreshed when the render changed and the file is still as written. */
-    const saveText = async (spec: TextSpec): Promise<{ status: TextStatus; rel: string }> => {
+    const saveText: PhaseContext["saveText"] = async (spec) => {
       const hash = createHash("sha256").update(spec.content).digest("hex");
-      let segments = spec.segments;
-      let name = spec.name;
-      let dir: string | null = null;
-      let owned = false;
-      let ownedStat: { size: number; mtimeMs: number } | undefined;
-      try {
-        const prior = spec.prior;
-        let tracked = false;
-        if (prior) {
-          // The sync's own file is found at the path it recorded. If the student deleted it, it is written
-          // there again; an untracked file elsewhere never takes its place.
-          const parts = prior.path.split("/");
-          const priorName = parts.pop()!;
-          segments = parts;
-          name = priorName;
-          tracked = true;
-          dir = await locateFolder(root, parts, false);
-          const onDisk = dir ? await lstatOrNull(path.join(dir, priorName)) : null;
-          if (onDisk?.isFile()) {
-            owned = true;
-            ownedStat = onDisk;
-          } else if (onDisk) {
-            // Say what is there: a link or a folder, not "a folder" for both.
-            fail(prior.path, onDisk.isSymbolicLink() ? "A symbolic link is in the way" : onDisk.isDirectory() ? "A folder with this name is in the way" : "Something that is not a regular file is in the way");
-            return { status: "failed", rel: prior.path };
-          }
-        }
-        if (!owned && !tracked) {
-          dir = await locateFolder(root, segments, false);
-          const found = dir === null ? null : await lstatOrNull(path.join(dir, name));
-          if (found?.isDirectory()) {
-            const blocked = [...segments, name].join("/");
-            fail(blocked, "A folder with this name is in the way");
-            return { status: "failed", rel: blocked };
-          }
-          if (found) {
-            // Not written by this sync (the student's own, or a manifest an older server rewrote): left alone.
-            const own = [...segments, name].join("/");
-            result.skippedExisting++;
-            emit({ type: "skipped", path: own });
-            return { status: "skipped", rel: own };
-          }
-        }
-      } catch (error) {
-        const bad = [...segments, name].join("/");
-        fail(bad, error instanceof RefusedFolder ? error.message : "Could not open the destination folder");
-        return { status: "failed", rel: bad };
-      }
-
-      const rel = [...segments, name].join("/");
+      const location = await destinationFor(spec);
+      if ("status" in location) return location;
+      const { segments, name, rel, dir, owned } = location;
       let saveAs = name;
-      if (owned) {
-        if (spec.prior!.hash === hash) return { status: "unchanged", rel };
+      if (owned && spec.prior) {
+        if (spec.prior.hash === hash) return { status: "unchanged", rel };
         // The student edited it since the sync wrote it: theirs now. keep_both writes the new text to a copy beside it
         // and tracks that copy, so later refreshes update the copy in place; skip and replace leave it alone.
-        if (!unchangedSinceSync({ path: rel, bytes: 0, size: spec.prior!.size, mtimeMs: spec.prior!.mtimeMs }, ownedStat!)) {
+        if (!unchangedSinceSync(spec.prior, owned)) {
           // A tracked copy ("feedback (2).md") that was itself edited is left alone too: there is never a third copy.
           if (existing !== "keep_both" || name !== spec.name) return { status: "edited", rel };
           saveAs = await freeNumberedName(dir!, name, 2);
         }
       }
       const target = [...segments, saveAs].join("/");
-      if (Number.isFinite(budget) && root.length + 1 + target.length > budget) {
-        fail(target, `The path is too long (over ${budget} characters)`);
-        return { status: "failed", rel: target };
-      }
-      if (dryRun) {
-        result.planned!.push(target);
-        emit({ type: "planned", path: target });
-        return { status: "planned", rel: target };
-      }
+      if (overBudget(target)) return tooLong(target);
+      if (dryRun) return preview(target);
       try {
         const folder = await locateFolder(root, segments, true);
         await writeFileAtomic(path.join(folder!, saveAs), spec.content);
@@ -870,125 +760,87 @@ async function runSync(
         return { status: owned && saveAs === name ? "refreshed" : "written", rel: target };
       } catch (error) {
         log("WARN", `Course sync: ${target} failed`, error);
-        fail(target, error instanceof RefusedFolder ? error.message : describeFailure(error));
-        return { status: "failed", rel: target };
+        return fail(target, error instanceof RefusedFolder ? error.message : describeFailure(error));
       }
     };
 
     try {
-    for (const file of plan.files) {
-      done++;
-      if (!result.stopped && stop.signal.aborted) stopWith(abortedReason());
-      if (result.stopped) {
-        result.notAttempted++;
-        continue;
-      }
-      await saveOne({
-        segments: file.segments,
-        name: file.name,
-        prior: manifest.get(courseId, file.topicId),
-        ownedByOther: (candidate) => {
-          const owner = manifest.ownerOf(courseId, candidate);
-          return owner !== undefined && owner !== file.topicId;
-        },
-        open: (signal) => openContentTopic(apiClient, courseId, file.topicId, signal),
-        onSaved: (entry) => manifest.set(courseId, file.topicId, entry),
-      });
-    }
-
-    /**
-     * The top-level folders for the extras: the name recorded by an earlier run, else the first one that is
-     * free. Content keeps every name it has; a Content module called "Assignments" is never renamed, so the
-     * assignments go to "Assignments (2)". The choice is recorded, so it is the same on every later run.
-     */
-    const extraRoots = async (): Promise<{ assignments: string; announcements: string }> => {
-      const taken = new Set<string>();
-      for (const file of plan.files) taken.add(foldKey(file.segments[0] ?? file.name));
-      for (const [, entry] of manifest.entries(courseId)) taken.add(foldKey(entry.path.split("/")[0]));
-      // A root chosen for the first time also avoids whatever is already in the destination, a file, folder or link,
-      // judged the way names are compared everywhere else (case and Unicode folded), on every platform: a folder
-      // synced on Linux may be opened on macOS or Windows later, where "assignments" and "Assignments" are one folder.
-      // A recorded root is reused as it is. A destination that cannot be listed (or is not there yet) adds nothing:
-      // the Content path reports a destination it cannot use.
-      if (manifest.extrasRoot(courseId, "assignments") === undefined || manifest.extrasRoot(courseId, "announcements") === undefined) {
-        try {
-          for (const entry of await fs.readdir(root)) taken.add(foldKey(entry));
-        } catch {
-          // Nothing to avoid that can be seen.
+      for (const file of plan.files) {
+        done++;
+        if (halted()) {
+          result.notAttempted++;
+          continue;
         }
+        await saveOne({
+          segments: file.segments,
+          name: file.name,
+          prior: manifest.get(courseId, file.topicId),
+          ownedByOther: (candidate) => {
+            const owner = manifest.ownerOf(courseId, candidate);
+            return owner !== undefined && owner !== file.topicId;
+          },
+          open: (signal) => openContentTopic(apiClient, courseId, file.topicId, signal),
+          onSaved: (entry) => manifest.set(courseId, file.topicId, entry),
+        });
       }
-      const pick = (base: string, kind: "assignments" | "announcements"): string => {
-        const recorded = manifest.extrasRoot(courseId, kind);
-        if (recorded !== undefined) return recorded;
-        for (let n = 1; ; n++) {
-          const candidate = n === 1 ? base : `${base} (${n})`;
-          if (!taken.has(foldKey(candidate))) return candidate;
-        }
-      };
-      return { assignments: pick("Assignments", "assignments"), announcements: pick("Announcements", "announcements") };
-    };
 
-    if (extras.assignments || extras.announcements) {
-      const roots = await extraRoots();
-      if (!dryRun) {
-        if (extras.assignments && manifest.extrasRoot(courseId, "assignments") === undefined) manifest.setExtrasRoot(courseId, "assignments", roots.assignments);
-        if (extras.announcements && manifest.extrasRoot(courseId, "announcements") === undefined) manifest.setExtrasRoot(courseId, "announcements", roots.announcements);
-      }
-      const context: PhaseContext = {
-        apiClient,
-        courseId,
-        signal: stop.signal,
-        dryRun,
-        existing,
-        manifest,
-        stopped: () => {
-          if (!result.stopped && stop.signal.aborted) stopWith(abortedReason());
-          return result.stopped !== undefined || attempted >= maxFiles;
-        },
-        halted: () => {
-          if (!result.stopped && stop.signal.aborted) stopWith(abortedReason());
-          return result.stopped !== undefined;
-        },
-        notRunReason: () => {
-          if (!result.stopped && stop.signal.aborted) stopWith(abortedReason());
-          return result.stopped ?? (attempted >= maxFiles ? "max_files" : undefined);
-        },
-        budget,
-        rootLength: root.length,
-        roots,
-        timeZone: options.timeZone ?? localTimezone(),
-        handleStop: (error) => {
-          if (stop.signal.aborted) {
-            stopWith(abortedReason());
-            return true;
+      /**
+       * The top-level folders for the extras: the name recorded by an earlier run, else the first one that is
+       * free. Content keeps every name it has; a Content module called "Assignments" is never renamed, so the
+       * assignments go to "Assignments (2)". The choice is recorded, so it is the same on every later run.
+       */
+      const extraRoots = async (): Promise<PhaseContext["roots"]> => {
+        const taken = new Set<string>();
+        for (const file of plan.files) taken.add(foldKey(file.segments[0] ?? file.name));
+        for (const [, entry] of manifest.entries(courseId)) taken.add(foldKey(entry.path.split("/")[0]));
+        // A root chosen for the first time also avoids whatever is already in the destination, a file, folder or link,
+        // judged the way names are compared everywhere else (case and Unicode folded), on every platform: a folder
+        // synced on Linux may be opened on macOS or Windows later, where "assignments" and "Assignments" are one folder.
+        // A recorded root is reused as it is. A destination that cannot be listed (or is not there yet) adds nothing:
+        // the Content path reports a destination it cannot use.
+        if (manifest.extrasRoot(courseId, "assignments") === undefined || manifest.extrasRoot(courseId, "announcements") === undefined) {
+          try {
+            for (const entry of await fs.readdir(root)) taken.add(foldKey(entry));
+          } catch {
+            // Nothing to avoid that can be seen.
           }
-          if (isAuthUnavailable(error)) {
-            stopWith("auth");
-            result.authError = textOf(error);
-            return true;
+        }
+        const pick = (base: string, kind: "assignments" | "announcements"): string => {
+          const recorded = manifest.extrasRoot(courseId, kind);
+          if (recorded !== undefined) return recorded;
+          for (let n = 1; ; n++) {
+            const candidate = n === 1 ? base : `${base} (${n})`;
+            if (!taken.has(foldKey(candidate))) return candidate;
           }
-          return false;
-        },
-        saveFile: async (spec) => {
-          total++;
-          done++;
-          if (!result.stopped && stop.signal.aborted) stopWith(abortedReason());
-          if (result.stopped) {
-            result.notAttempted++;
-            return { status: "notAttempted", rel: [...spec.segments, spec.name].join("/") };
-          }
-          return saveOne(spec);
-        },
-        saveText,
-        touch: () => manifest.touch(),
+        };
+        return { assignments: pick("Assignments", "assignments"), announcements: pick("Announcements", "announcements") };
       };
-      if (extras.assignments) {
-        result.assignments = await syncAssignments(context, extras.assignments);
+
+      if (assignments || announcements) {
+        const roots = await extraRoots();
+        if (!dryRun) {
+          if (assignments && manifest.extrasRoot(courseId, "assignments") === undefined) manifest.setExtrasRoot(courseId, "assignments", roots.assignments);
+          if (announcements && manifest.extrasRoot(courseId, "announcements") === undefined) manifest.setExtrasRoot(courseId, "announcements", roots.announcements);
+        }
+        const context: PhaseContext = {
+          apiClient, courseId, signal, dryRun, manifest,
+          notRunReason: () => halted() ? result.stopped : attempted >= maxFiles ? "max_files" : undefined,
+          budget,
+          rootLength: root.length,
+          roots,
+          timeZone: options.timeZone ?? localTimezone(),
+          handleStop,
+          saveFile: async (spec) => {
+            total++;
+            done++;
+            if (halted()) return notAttempted([...spec.segments, spec.name].join("/"));
+            return saveOne(spec);
+          },
+          saveText,
+        };
+        if (assignments) result.assignments = await syncAssignments(context, included);
+        if (announcements) result.announcements = await syncAnnouncements(context);
       }
-      if (extras.announcements) {
-        result.announcements = await syncAnnouncements(context);
-      }
-    }
     } finally {
       try {
         await manifest.save();
@@ -1019,7 +871,6 @@ async function downloadOne(
     segments: string[];
     name: string;
     saveAs: string;
-    replace: boolean;
     /** The manifest entry the file was judged unchanged against; checked again just before the overwrite. */
     replaceEntry?: ManifestEntry;
     compare: boolean;
@@ -1054,26 +905,27 @@ async function downloadOne(
   }
 
   const dir = await locateFolder(where.root, where.segments, true);
+  const { replaceEntry } = where;
   let result: Awaited<ReturnType<typeof secureStreamDownload>>;
   try {
     result = await secureStreamDownload({
-    targetDir: dir!,
-    filename: where.saveAs,
-    verbatimName: true,
-    originalFilename: parseContentDispositionFilename(response.headers.get("Content-Disposition") ?? "") ?? undefined,
-    body: response.body,
-    // The run's remaining byte budget caps the stream itself, so the limit holds when the server states no Content-Length.
-    maxBytes: Math.min(DISK_MAX_FILE_SIZE, where.remainingBytes),
-    expectedBytes: expected,
-    replaceExisting: where.replace,
-    // Minutes can pass between planning and the rename: an edit made meanwhile turns the replace into a copy beside the file.
-    replaceGuard: where.replace && where.replaceEntry
-      ? async (existingPath) => {
-          const now = await lstatOrNull(existingPath);
-          return now === null || (now.isFile() && unchangedSinceSync(where.replaceEntry!, now));
-        }
-      : undefined,
-    signal: where.signal,
+      targetDir: dir!,
+      filename: where.saveAs,
+      verbatimName: true,
+      originalFilename: parseContentDispositionFilename(response.headers.get("Content-Disposition") ?? "") ?? undefined,
+      body: response.body,
+      // The run's remaining byte budget caps the stream itself, so the limit holds when the server states no Content-Length.
+      maxBytes: Math.min(DISK_MAX_FILE_SIZE, where.remainingBytes),
+      expectedBytes: expected,
+      replaceExisting: !!replaceEntry,
+      // Minutes can pass between planning and the rename: an edit made meanwhile turns the replace into a copy beside the file.
+      replaceGuard: replaceEntry
+        ? async (existingPath) => {
+            const now = await lstatOrNull(existingPath);
+            return now === null || (now.isFile() && unchangedSinceSync(replaceEntry, now));
+          }
+        : undefined,
+      signal: where.signal,
     });
   } catch (error) {
     if (error instanceof DownloadError && error.kind === "tooLarge" && where.remainingBytes < DISK_MAX_FILE_SIZE) return { kind: "overBudget" };

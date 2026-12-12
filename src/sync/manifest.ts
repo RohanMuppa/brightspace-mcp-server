@@ -34,7 +34,7 @@ export interface ManifestEntry {
  * entry with no recorded state (or one written by hand) matches nothing, so
  * neither is ever overwritten.
  */
-export function unchangedSinceSync(entry: ManifestEntry, stat: { size: number; mtimeMs: number }): boolean {
+export function unchangedSinceSync(entry: ManifestEntry | FeedbackEntry, stat: { size: number; mtimeMs: number }): boolean {
   return entry.size !== undefined && entry.mtimeMs !== undefined && stat.size === entry.size && Math.abs(stat.mtimeMs - entry.mtimeMs) < 1;
 }
 
@@ -82,10 +82,18 @@ function validRelativePath(value: unknown): value is string {
   return value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
-const bare = <T>(): Record<string, T> => Object.create(null);
+export const bare = <T>(): Record<string, T> => Object.create(null);
 
-const plainObject = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Only digit keys from an on-disk course or topic map can become ids. */
+export function* idEntries(value: unknown): Generator<[string, Record<string, unknown>]> {
+  if (!isRecord(value)) return;
+  for (const [id, entry] of Object.entries(value)) {
+    if (ID_KEY.test(id) && isRecord(entry)) yield [id, entry];
+  }
+}
 
 function readEntry(entry: unknown): ManifestEntry | null {
   const { path: rel, bytes, size, mtimeMs } = (entry ?? {}) as Partial<ManifestEntry>;
@@ -95,7 +103,7 @@ function readEntry(entry: unknown): ManifestEntry | null {
 
 /** A root is one folder name: no separator, and a valid relative path. */
 function validRoot(value: unknown): value is string {
-  return typeof value === "string" && validRelativePath(value) && !value.includes("/");
+  return validRelativePath(value) && !value.includes("/");
 }
 
 /** A record's folder sits directly under its root, so a record can only ever point inside the extras root. */
@@ -107,15 +115,15 @@ function validDir(value: unknown, root: string | undefined): value is string {
 
 /** True when at least one record has a valid `dir` directly under `root`. Records elsewhere are dropped one by one. */
 function anyUnder(records: unknown, root: string): boolean {
-  if (!plainObject(records)) return false;
-  return Object.entries(records).some(([id, raw]) => ID_KEY.test(id) && plainObject(raw) && validDir(raw.dir, root));
+  for (const [, raw] of idEntries(records)) if (validDir(raw.dir, root)) return true;
+  return false;
 }
 
 const inside = (dir: string, rel: string): boolean => rel.startsWith(`${dir}/`);
 
 function readFiles(value: unknown, dir: string): Record<string, ManifestEntry> {
   const files = bare<ManifestEntry>();
-  if (!plainObject(value)) return files;
+  if (!isRecord(value)) return files;
   for (const [key, entry] of Object.entries(value)) {
     const read = FILE_KEY.test(key) ? readEntry(entry) : null;
     if (read && inside(dir, read.path)) files[key] = read;
@@ -124,7 +132,7 @@ function readFiles(value: unknown, dir: string): Record<string, ManifestEntry> {
 }
 
 function readFeedback(value: unknown, dir: string): FeedbackEntry | undefined {
-  if (!plainObject(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const { path: rel, size, mtimeMs, hash } = value;
   if (!validRelativePath(rel) || !inside(dir, rel) || typeof size !== "number" || !Number.isFinite(size)) return undefined;
   if (typeof mtimeMs !== "number" || !Number.isFinite(mtimeMs) || typeof hash !== "string" || !/^[0-9a-f]{64}$/i.test(hash)) return undefined;
@@ -150,17 +158,11 @@ export class SyncManifest {
     try {
       const parsed = JSON.parse(await fs.readFile(manifest.file, "utf8"));
       const courses = parsed?.courses;
-      if (courses && typeof courses === "object" && !Array.isArray(courses)) {
-        for (const [courseId, topics] of Object.entries(courses as Record<string, unknown>)) {
-          // Ids are numbers: any other key ("__proto__", "constructor") is not a course.
-          if (!ID_KEY.test(courseId) || !topics || typeof topics !== "object" || Array.isArray(topics)) continue;
-          for (const [topicId, entry] of Object.entries(topics as Record<string, unknown>)) {
-            if (!ID_KEY.test(topicId)) continue;
-            const { path: rel, bytes, size, mtimeMs } = (entry ?? {}) as Partial<ManifestEntry>;
-            if (validRelativePath(rel) && typeof bytes === "number" && Number.isFinite(bytes)) {
-              const state = Number.isFinite(size) && Number.isFinite(mtimeMs) ? { size, mtimeMs } : {};
-              (manifest.courses[courseId] ??= {})[topicId] = { path: rel, bytes, ...state };
-            }
+      if (isRecord(courses)) {
+        for (const [courseId, topics] of idEntries(courses)) {
+          for (const [topicId, raw] of idEntries(topics)) {
+            const entry = readEntry(raw);
+            if (entry) (manifest.courses[courseId] ??= {})[topicId] = entry;
           }
         }
       } else {
@@ -178,9 +180,7 @@ export class SyncManifest {
   }
 
   private readExtras(extras: unknown): void {
-    if (!plainObject(extras)) return;
-    for (const [courseId, record] of Object.entries(extras)) {
-      if (!ID_KEY.test(courseId) || !plainObject(record)) continue;
+    for (const [courseId, record] of idEntries(extras)) {
       const mine = this.course(courseId);
       if (validRoot(record.assignmentsRoot)) mine.assignmentsRoot = record.assignmentsRoot;
       if (validRoot(record.announcementsRoot)) mine.announcementsRoot = record.announcementsRoot;
@@ -188,17 +188,11 @@ export class SyncManifest {
       // the fixed name is adopted when any record of a kind sits directly under it, and only those records are kept.
       if (mine.assignmentsRoot === undefined && anyUnder(record.assignments, "Assignments")) mine.assignmentsRoot = "Assignments";
       if (mine.announcementsRoot === undefined && anyUnder(record.announcements, "Announcements")) mine.announcementsRoot = "Announcements";
-      if (plainObject(record.assignments)) {
-        for (const [folderId, raw] of Object.entries(record.assignments)) {
-          if (!ID_KEY.test(folderId) || !plainObject(raw) || !validDir(raw.dir, mine.assignmentsRoot)) continue;
-          const feedback = readFeedback(raw.feedback, raw.dir);
-          mine.assignments[folderId] = { dir: raw.dir, ...(feedback ? { feedback } : {}), files: readFiles(raw.files, raw.dir) };
-        }
-      }
-      if (plainObject(record.announcements)) {
-        for (const [newsId, raw] of Object.entries(record.announcements)) {
-          if (!ID_KEY.test(newsId) || !plainObject(raw) || !validDir(raw.dir, mine.announcementsRoot)) continue;
-          mine.announcements[newsId] = { dir: raw.dir, files: readFiles(raw.files, raw.dir) };
+      for (const kind of ["assignments", "announcements"] as const) {
+        for (const [id, raw] of idEntries(record[kind])) {
+          if (!validDir(raw.dir, mine[`${kind}Root`])) continue;
+          const feedback = kind === "assignments" && readFeedback(raw.feedback, raw.dir);
+          mine[kind][id] = { dir: raw.dir, ...(feedback ? { feedback } : {}), files: readFiles(raw.files, raw.dir) };
         }
       }
     }
@@ -210,14 +204,11 @@ export class SyncManifest {
 
   /** The top-level folder this course's assignments or announcements go in, as recorded by an earlier run. */
   extrasRoot(courseId: number, kind: "assignments" | "announcements"): string | undefined {
-    const course = this.extras[String(courseId)];
-    return kind === "assignments" ? course?.assignmentsRoot : course?.announcementsRoot;
+    return this.extras[courseId]?.[`${kind}Root`];
   }
 
   setExtrasRoot(courseId: number, kind: "assignments" | "announcements", name: string): void {
-    const course = this.course(courseId);
-    if (kind === "assignments") course.assignmentsRoot = name;
-    else course.announcementsRoot = name;
+    this.course(courseId)[`${kind}Root`] = name;
     this.changed = true;
   }
 
@@ -279,7 +270,7 @@ export class SyncManifest {
 
   set(courseId: number, topicId: number, entry: ManifestEntry): void {
     const index = this.ownersOf(courseId);
-    const previous = this.courses[String(courseId)]?.[String(topicId)];
+    const previous = this.get(courseId, topicId);
     if (previous && index.get(foldKey(previous.path)) === topicId) index.delete(foldKey(previous.path));
     index.set(foldKey(entry.path), topicId);
     (this.courses[String(courseId)] ??= {})[String(topicId)] = entry;

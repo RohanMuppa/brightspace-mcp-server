@@ -4,11 +4,12 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { ApiError } from "../api/errors.js";
 import { GetAvailableGroupsSchema } from "./schemas.js";
-import { toolResponse, toolResponseWithNotice, sanitizeError, isAuthUnavailable, authPendingNotice } from "./tool-helpers.js";
+import { toolResponse, toolResponseWithNotice, isAuthUnavailable, authPendingNotice } from "./tool-helpers.js";
 import { fetchCurrentUserId } from "./group-membership.js";
 import { resolveCoursesWithHidden, type CourseRef } from "./resolve-courses.js";
 import { log } from "../utils/logger.js";
@@ -152,111 +153,99 @@ async function fetchCourseGroups(
   return result;
 }
 
-/**
- * Register get_available_groups tool
- */
 export function registerGetAvailableGroups(
   server: McpServer,
   apiClient: D2LApiClient,
   config: AppConfig
 ): void {
-  server.registerTool(
-    "get_available_groups",
-    {
-      title: "Get Available Groups",
-      annotations: { readOnlyHint: true },
-      description:
-        "List the groups the current user can still join themselves (self-enrollment), with spots left " +
-        "and when sign-up closes. Use this when a student asks which project or lab groups are open. " +
-        "This tool only reads; joining happens in Brightspace under Groups > Available Groups.",
-      inputSchema: GetAvailableGroupsSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_available_groups tool called", { args });
-        const { courseId, includeOlder } = GetAvailableGroupsSchema.parse(args);
-        const now = Date.now();
-        const myId = await fetchCurrentUserId(apiClient);
-        const { courses: enrolled, hidden } = await resolveCoursesWithHidden(apiClient, config, courseId);
-        // Some schools give courses a start date but never an end date and never
-        // close them, so every past course still counts as active and its old
-        // sign-ups without an expiry still look open. The start date is the only
-        // signal of which courses are current.
-        const courses = courseId || includeOlder ? enrolled : enrolled.filter((course) => {
-          const start = course.startDate ? Date.parse(course.startDate) : NaN;
-          return Number.isFinite(start) && start >= now - RECENT_COURSE_MS;
-        });
-        const olderSkipped = enrolled.length - courses.length;
+  readTools(server).registerTool("get_available_groups", {
+    title: "Get Available Groups",
+    annotations: { readOnlyHint: true },
+    inputSchema: GetAvailableGroupsSchema,
+    description:
+      "List the groups the current user can still join themselves (self-enrollment), with spots left " +
+      "and when sign-up closes. Use this when a student asks which project or lab groups are open. " +
+      "This tool only reads; joining happens in Brightspace under Groups > Available Groups.",
+  },
+  async ({ courseId, includeOlder }) => {
+    const now = Date.now();
+    const myId = await fetchCurrentUserId(apiClient);
+    const { courses: enrolled, hidden } = await resolveCoursesWithHidden(apiClient, config, courseId);
+    // Some schools give courses a start date but never an end date and never
+    // close them, so every past course still counts as active and its old
+    // sign-ups without an expiry still look open. The start date is the only
+    // signal of which courses are current.
+    const courses = courseId || includeOlder ? enrolled : enrolled.filter((course) => {
+      const start = course.startDate ? Date.parse(course.startDate) : NaN;
+      return Number.isFinite(start) && start >= now - RECENT_COURSE_MS;
+    });
+    const olderSkipped = enrolled.length - courses.length;
 
-        const unreadCategories: UnreadCategory[] = [];
-        const results = await Promise.allSettled(
-          courses.map((course) => fetchCourseGroups(apiClient, course, myId, now, unreadCategories)));
-        const pendingCourseIds: number[] = [];
-        const failedCourseIds: number[] = [];
-        let firstAuthError: unknown = null;
-        const found = results.flatMap((result, i) => {
-          if (result.status === "fulfilled") return [result.value];
-          if (isAuthUnavailable(result.reason)) {
-            if (courseId) throw result.reason;
-            pendingCourseIds.push(courses[i].id);
-            firstAuthError ??= result.reason;
-          } else {
-            if (courseId) throw result.reason;
-            failedCourseIds.push(courses[i].id);
-            log("DEBUG", "get_available_groups: skipping course after fetch failure", result.reason);
-          }
-          return [];
-        });
-
-        // A course with nothing open is left out so the list stays about choices.
-        const withChoices = found.filter((c) => c.categories.length > 0 || c.alreadyInGroup.length > 0 || c.unreadCategories);
-        const openGroups = withChoices.reduce((n, c) => n + c.categories.reduce((m, cat) => m + cat.groups.length, 0), 0);
-        log("INFO", `get_available_groups: ${openGroups} open groups across ${courses.length} course(s)`);
-
-        const notes: string[] = [];
-        if (withChoices.length === 0) notes.push("No group sign-ups are open in these courses right now.");
-        if (olderSkipped > 0) {
-          notes.push(`Checked the courses that started in the last 12 months; pass includeOlder: true to also check the other ${olderSkipped}.`);
-        }
-        if (failedCourseIds.length > 0) {
-          notes.push(`Couldn't read groups for course(s) ${failedCourseIds.join(", ")}, so open sign-ups there aren't listed.`);
-        }
-        // Without a reason attached, a bare unreadCategories list reads like a
-        // category with nothing open, so name each one and say why it's there (#433).
-        const shownCourseIds = new Set(withChoices.map((c) => c.courseId));
-        const unread = unreadCategories.filter((u) => shownCourseIds.has(u.courseId));
-        if (unread.length > 0) {
-          const where = unread.map((u) => `"${u.name}" in course ${u.courseId}: ${unreadReason(u.status)}`).join("; ");
-          notes.push(
-            `Couldn't read the groups in these open sign-ups, so any open groups there aren't listed ` +
-            `(see unreadCategories): ${where}. Don't report them as full or closed; ` +
-            "check Groups > Available Groups in Brightspace."
-          );
-        }
-        // A course the settings removed was never asked for its groups. The
-        // agent never sees those settings, so say which courses they hid
-        // rather than let one read as a course with nothing open (#499).
-        if (hidden) {
-          notes.push(
-            `${hidden.ids.length} enrolled course(s) (${hidden.ids.join(", ")}) are hidden by this ` +
-              `server's course settings (${hidden.settings.join(", ")}), so their groups were not checked. ` +
-              "Do not tell the user those courses have no open sign-ups or that they are not in them: call " +
-              "get_available_groups again with that courseId, which reads a hidden course."
-          );
-        }
-        const data = {
-          coursesChecked: courses.length,
-          courses: withChoices,
-          ...(hidden ? { hiddenCourseIds: hidden.ids } : {}),
-          ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
-          ...(pendingCourseIds.length > 0 ? { authPending: true, unavailableCourseIds: pendingCourseIds } : {}),
-        };
-        return pendingCourseIds.length > 0
-          ? toolResponseWithNotice(data, authPendingNotice(firstAuthError))
-          : toolResponse(data);
-      } catch (error) {
-        return sanitizeError(error);
+    const unreadCategories: UnreadCategory[] = [];
+    const results = await Promise.allSettled(
+      courses.map((course) => fetchCourseGroups(apiClient, course, myId, now, unreadCategories)));
+    const pendingCourseIds: number[] = [];
+    const failedCourseIds: number[] = [];
+    let firstAuthError: unknown = null;
+    const found = results.flatMap((result, i) => {
+      if (result.status === "fulfilled") return [result.value];
+      if (isAuthUnavailable(result.reason)) {
+        if (courseId) throw result.reason;
+        pendingCourseIds.push(courses[i].id);
+        firstAuthError ??= result.reason;
+      } else {
+        if (courseId) throw result.reason;
+        failedCourseIds.push(courses[i].id);
+        log("DEBUG", "get_available_groups: skipping course after fetch failure", result.reason);
       }
+      return [];
+    });
+
+    // A course with nothing open is left out so the list stays about choices.
+    const withChoices = found.filter((c) => c.categories.length > 0 || c.alreadyInGroup.length > 0 || c.unreadCategories);
+    const openGroups = withChoices.reduce((n, c) => n + c.categories.reduce((m, cat) => m + cat.groups.length, 0), 0);
+    log("INFO", `get_available_groups: ${openGroups} open groups across ${courses.length} course(s)`);
+
+    const notes: string[] = [];
+    if (withChoices.length === 0) notes.push("No group sign-ups are open in these courses right now.");
+    if (olderSkipped > 0) {
+      notes.push(`Checked the courses that started in the last 12 months; pass includeOlder: true to also check the other ${olderSkipped}.`);
     }
-  );
+    if (failedCourseIds.length > 0) {
+      notes.push(`Couldn't read groups for course(s) ${failedCourseIds.join(", ")}, so open sign-ups there aren't listed.`);
+    }
+    // Without a reason attached, a bare unreadCategories list reads like a
+    // category with nothing open, so name each one and say why it's there (#433).
+    const shownCourseIds = new Set(withChoices.map((c) => c.courseId));
+    const unread = unreadCategories.filter((u) => shownCourseIds.has(u.courseId));
+    if (unread.length > 0) {
+      const where = unread.map((u) => `"${u.name}" in course ${u.courseId}: ${unreadReason(u.status)}`).join("; ");
+      notes.push(
+        `Couldn't read the groups in these open sign-ups, so any open groups there aren't listed ` +
+        `(see unreadCategories): ${where}. Don't report them as full or closed; ` +
+        "check Groups > Available Groups in Brightspace."
+      );
+    }
+    // A course the settings removed was never asked for its groups. The
+    // agent never sees those settings, so say which courses they hid
+    // rather than let one read as a course with nothing open (#499).
+    if (hidden) {
+      notes.push(
+        `${hidden.ids.length} enrolled course(s) (${hidden.ids.join(", ")}) are hidden by this ` +
+          `server's course settings (${hidden.settings.join(", ")}), so their groups were not checked. ` +
+          "Do not tell the user those courses have no open sign-ups or that they are not in them: call " +
+          "get_available_groups again with that courseId, which reads a hidden course."
+      );
+    }
+    const data = {
+      coursesChecked: courses.length,
+      courses: withChoices,
+      ...(hidden ? { hiddenCourseIds: hidden.ids } : {}),
+      ...(notes.length > 0 ? { note: notes.join(" ") } : {}),
+      ...(pendingCourseIds.length > 0 ? { authPending: true, unavailableCourseIds: pendingCourseIds } : {}),
+    };
+    return pendingCourseIds.length > 0
+      ? toolResponseWithNotice(data, authPendingNotice(firstAuthError))
+      : toolResponse(data);
+  });
 }

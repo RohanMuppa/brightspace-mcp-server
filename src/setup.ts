@@ -12,7 +12,6 @@
  */
 
 import * as readline from "node:readline";
-import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { getConfigStorePath } from "./utils/config-store.js";
@@ -22,7 +21,7 @@ import { askShortcutQuestion, type ShortcutIO } from "./utils/two-factor-shortcu
 import { DOCTOR_COMMAND, prepareCommand, signInCommand } from "./utils/commands.js";
 import { serverCommand } from "./utils/mcp-client-cli.js";
 import { parseSetupArgs, SETUP_USAGE, type SetupArgs } from "./setup/args.js";
-import { buildConfigToSave, isValidUrl, normalizeUrl, readExistingConfig, sameSchool, savedUsername } from "./setup/config.js";
+import { buildConfigToSave, isValidUrl, normalizeUrl, readExistingConfig, sameSchool, savedUsername, schoolOrigin } from "./setup/config.js";
 import { detectMcpClients, isChatGPTInstalled, type McpClientTarget } from "./setup/clients.js";
 import { presetForBaseUrl, type SchoolPreset } from "./setup/presets.js";
 import { formatPrepare, runPrepare } from "./setup/prepare.js";
@@ -38,7 +37,7 @@ const green = (s: string) => `\x1b[32m${s}\x1b[0m`;
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 const yellow = (s: string) => `\x1b[33m${s}\x1b[0m`;
 
-const thisDir = path.dirname(fileURLToPath(import.meta.url));
+const yes = (answer: string) => /^y(es)?$/i.test(answer);
 
 /**
  * The school preset named by a flag such as `--purdue`, anywhere on the
@@ -50,6 +49,18 @@ export function presetForArgv(argv: string[] = process.argv): SchoolPreset | und
 }
 
 // ── Readline helpers ───────────────────────────────────────────────
+
+function terminal(): readline.Interface {
+  return readline.createInterface({ input: process.stdin, output: process.stdout });
+}
+
+async function askUntilValid(read: () => Promise<string | undefined>, warning: string): Promise<string> {
+  for (;;) {
+    const answer = await read();
+    if (answer) return answer;
+    console.log(yellow(warning));
+  }
+}
 
 function ask(rl: readline.Interface, question: string): Promise<string> {
   return new Promise((resolve) => {
@@ -97,10 +108,7 @@ export function readPasswordInput(password: string, chunk: string): PasswordInpu
  */
 function askPassword(prompt: string): Promise<string> {
   return new Promise((resolve) => {
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: process.stdout,
-    });
+    const rl = terminal();
 
     // Mute the built-in echo
     const origWrite = process.stdout.write.bind(process.stdout);
@@ -214,7 +222,7 @@ export async function registerWithClient(
   if (existing.state === "shared_http") {
     log(green(`  ${target.name} uses the shared Brightspace server at ${existing.url}.`));
     const switchBack = await askLine(`  Switch it back to its own copy per chat (${serverCommand().join(" ")})? (yes/no): `);
-    if (!/^y(es)?$/i.test(switchBack)) {
+    if (!yes(switchBack)) {
       log(dim(`  Kept ${target.name} on the shared server.`));
       return true;
     }
@@ -224,7 +232,7 @@ export async function registerWithClient(
     log(yellow(`  ${target.name} has "brightspace" pointing at:`));
     log(`    ${existing.current}`);
     const replace = await askLine(`  Replace it with ${serverCommand().join(" ")}? (yes/no): `);
-    if (!/^y(es)?$/i.test(replace)) {
+    if (!yes(replace)) {
       log(dim(`  Left ${target.name} unchanged.`));
       return false;
     }
@@ -245,17 +253,9 @@ export async function registerWithClient(
 }
 
 function runAuth(): Promise<boolean> {
-  const scriptPath = path.resolve(thisDir, "auth-cli.js");
-
+  const scriptPath = fileURLToPath(new URL("./auth-cli.js", import.meta.url));
   return new Promise((resolve) => {
-    const child = spawn(
-      process.execPath,
-      [scriptPath],
-      {
-        env: { ...process.env },
-        stdio: "inherit",
-      },
-    );
+    const child = spawn(process.execPath, [scriptPath], { env: { ...process.env }, stdio: "inherit" });
     child.once("error", () => resolve(false));
     child.once("close", (code) => resolve(code === 0));
   });
@@ -263,10 +263,8 @@ function runAuth(): Promise<boolean> {
 
 function printChatGPTInstructions(): void {
   if (!isChatGPTInstalled()) return;
-  const isWindows = process.platform === "win32";
-  const mcpJson = isWindows
-    ? `{\n  "command": "cmd",\n  "args": ["/c", "npx", "-y", "brightspace-mcp-server@latest"]\n}`
-    : `{\n  "command": "npx",\n  "args": ["-y", "brightspace-mcp-server@latest"]\n}`;
+  const [command, ...args] = serverCommand();
+  const mcpJson = `{\n  "command": "${command}",\n  "args": ["${args.join('", "')}"]\n}`;
   console.log(yellow("  ChatGPT Desktop detected."));
   console.log(dim("  ChatGPT doesn't support automatic MCP config — add it manually:"));
   console.log(dim("  1. Open ChatGPT Desktop → Settings → Tools → Add MCP tool → Add manually"));
@@ -280,14 +278,10 @@ function printChatGPTInstructions(): void {
 
 async function prepare(args: SetupArgs): Promise<void> {
   const result = await runPrepare(args);
-  const lines = formatPrepare(result);
-  if (args.json) {
-    // stdout carries only the JSON an agent parses.
-    for (const line of lines) console.error(line);
-    console.log(JSON.stringify(result, null, 2));
-  } else {
-    for (const line of lines) console.log(line);
-  }
+  // In JSON mode stdout is reserved for the result.
+  const print = args.json ? console.error : console.log;
+  for (const line of formatPrepare(result)) print(line);
+  if (args.json) console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.state === "ready_for_sign_in" || result.state === "signed_in" ? 0 : 1;
 }
 
@@ -305,23 +299,17 @@ async function interactive(args: SetupArgs): Promise<void> {
   const saved = readExistingConfig();
 
   // ── School ───────────────────────────────────────────────────────
-  let baseUrl = args.preset?.baseUrl;
+  let baseUrl = args.preset?.baseUrl ?? (args.url ? schoolOrigin(args.url) : undefined);
   if (!baseUrl && args.url) {
-    const normalized = normalizeUrl(args.url);
-    if (!isValidUrl(normalized)) {
-      console.error(`"${args.url}" isn't a valid Brightspace address. Pass it like --url purdue.brightspace.com`);
-      process.exitCode = 2;
-      return;
-    }
-    baseUrl = new URL(normalized).origin;
+    console.error(`"${args.url}" isn't a valid Brightspace address. Pass it like --url purdue.brightspace.com`);
+    process.exitCode = 2;
+    return;
   }
-  if (!baseUrl && mode === "sign-in") {
-    if (!saved?.baseUrl) {
-      console.error(`No school is saved yet. Run ${prepareCommand()} with your school's flag first, or pass the flag here.`);
-      process.exitCode = 2;
-      return;
-    }
-    baseUrl = saved.baseUrl;
+  if (mode === "sign-in") baseUrl ??= saved?.baseUrl;
+  if (mode === "sign-in" && !baseUrl) {
+    console.error(`No school is saved yet. Run ${prepareCommand()} with your school's flag first, or pass the flag here.`);
+    process.exitCode = 2;
+    return;
   }
   let preset = args.preset ?? (baseUrl ? presetForBaseUrl(baseUrl)?.preset : undefined);
   const carried = baseUrl && saved && sameSchool(saved.baseUrl, baseUrl) ? saved : null;
@@ -337,10 +325,11 @@ async function interactive(args: SetupArgs): Promise<void> {
       // A locked store: ask for the password, and saving it reports the problem.
     }
   }
+  let campus = args.campus ?? (mode === "sign-in" ? carried?.campus : undefined);
   const plan = planQuestions(mode, {
     baseUrl,
     campusNeeded: Boolean(preset?.campusPrompt),
-    campus: args.campus ?? (mode === "sign-in" ? carried?.campus : undefined),
+    campus,
     username: knownUsername,
     passwordSaved,
   });
@@ -358,42 +347,28 @@ async function interactive(args: SetupArgs): Promise<void> {
   console.log("  Click in this window, then type your answer to each question and press Enter.");
   console.log("");
 
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
+  const rl = terminal();
 
   // ── Step 1: Brightspace URL ──────────────────────────────────────
   if (!plan.askUrl && baseUrl) {
     console.log(dim(`  Brightspace URL: ${baseUrl}`));
-    console.log("");
   } else {
     console.log(dim("  Your school's Brightspace address — the web address you open to see your courses."));
-    while (!baseUrl) {
-      const raw = await ask(
-        rl,
-        "What is your Brightspace address? (e.g., purdue.brightspace.com): ",
-      );
-      const normalized = normalizeUrl(raw);
-      if (!raw || !isValidUrl(normalized)) {
-        console.log(yellow("  Please enter a valid address, like purdue.brightspace.com"));
-        continue;
-      }
-      baseUrl = normalized;
-    }
+    baseUrl = await askUntilValid(async () => {
+      const raw = await ask(rl, "What is your Brightspace address? (e.g., purdue.brightspace.com): ");
+      const url = normalizeUrl(raw);
+      return raw && isValidUrl(url) ? url : undefined;
+    }, "  Please enter a valid address, like purdue.brightspace.com");
     preset ??= presetForBaseUrl(baseUrl)?.preset;
     console.log(dim(`  → ${baseUrl}`));
-    console.log("");
   }
+  console.log("");
 
   // ── Campus (shared multi-campus instances only) ──────────────────
-  let campus = args.campus ?? (mode === "sign-in" ? carried?.campus ?? "" : "");
   if (plan.askCampus && preset?.campusPrompt) {
     console.log(dim("  Several campuses share this Brightspace site."));
-    while (!campus) {
-      campus = await ask(rl, `${preset.campusPrompt} `);
-      if (!campus) console.log(yellow("  Campus is required for automatic sign-in."));
-    }
+    const prompt = `${preset.campusPrompt} `;
+    campus = await askUntilValid(() => ask(rl, prompt), "  Campus is required for automatic sign-in.");
     console.log(dim(`  → ${campus}`));
     console.log("");
   }
@@ -404,17 +379,9 @@ async function interactive(args: SetupArgs): Promise<void> {
     const usernamePrompt = preset
       ? `What is your ${preset.usernameLabel}? `
       : "What username do you use to sign in to Brightspace? ";
-    if (preset?.usernameHint) {
-      console.log(dim(`  ${preset.usernameHint}`));
-    } else {
-      console.log(dim("  The same username you type on your school's Brightspace sign-in page."));
-    }
-    while (!username) {
-      username = await ask(rl, usernamePrompt);
-      if (!username) {
-        console.log(yellow("  Username is required."));
-      }
-    }
+    const hint = preset?.usernameHint || "The same username you type on your school's Brightspace sign-in page.";
+    console.log(dim(`  ${hint}`));
+    username = await askUntilValid(() => ask(rl, usernamePrompt), "  Username is required.");
   } else {
     console.log(dim(`  Username: ${username}`));
   }
@@ -426,7 +393,7 @@ async function interactive(args: SetupArgs): Promise<void> {
   let keepPassword = false;
   if (plan.password === "keep-or-ask") {
     const answer = await ask(rl, `  A password is already saved for ${username}. Keep it? (yes/no) [yes]: `);
-    keepPassword = !answer || /^y(es)?$/i.test(answer);
+    keepPassword = !answer || yes(answer);
     console.log("");
   }
 
@@ -436,32 +403,19 @@ async function interactive(args: SetupArgs): Promise<void> {
   let password = "";
   if (!keepPassword) {
     console.log(dim("  The password you use to sign in. It won't be shown as you type — asterisks stand in for each character."));
-    const passwordPrompt = preset
-      ? `What is your ${preset.name} password? `
-      : "What is your Brightspace password? ";
-    while (!password) {
-      password = await askPassword(passwordPrompt);
-      if (!password) {
-        console.log(yellow("  Password is required."));
-      }
-    }
+    const prompt = `What is your ${preset?.name ?? "Brightspace"} password? `;
+    password = await askUntilValid(() => askPassword(prompt), "  Password is required.");
     console.log("");
   }
 
   // Re-open readline for remaining prompts
-  let rl2 = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
+  let rl2 = terminal();
   const configuredClients: string[] = [];
 
   // ── Step 4: MFA info ─────────────────────────────────────────────
   console.log(dim("  Your school may ask you to approve the sign-in a second way — on your phone, with a code, or something else."));
-  if (preset) {
-    console.log(dim(`  ${preset.mfaNote}`));
-  } else {
-    console.log(dim("  You'll be prompted to approve the sign-in on your phone during auth."));
-  }
+  const mfaNote = preset?.mfaNote ?? "You'll be prompted to approve the sign-in on your phone during auth.";
+  console.log(dim(`  ${mfaNote}`));
   console.log("");
   // Only two outcomes exist: a hidden browser or a visible one. Which kind of
   // MFA you have is detected at sign-in time, so offering "approve a prompt"
@@ -473,11 +427,10 @@ async function interactive(args: SetupArgs): Promise<void> {
   const savedHeadless = saved?.headless;
   const savedRememberMfa = saved?.rememberMfa;
   const defaultMfaChoice = savedHeadless === false ? "2" : "1";
-  let mfaChoice = "";
-  while (!/^[12]$/.test(mfaChoice)) {
-    mfaChoice = await ask(rl2, `  Choose 1 or 2 [${defaultMfaChoice}]: `) || defaultMfaChoice;
-    if (!/^[12]$/.test(mfaChoice)) console.log(yellow("  Please enter 1 or 2."));
-  }
+  const mfaChoice = await askUntilValid(async () => {
+    const choice = await ask(rl2, `  Choose 1 or 2 [${defaultMfaChoice}]: `) || defaultMfaChoice;
+    return /^[12]$/.test(choice) ? choice : undefined;
+  }, "  Please enter 1 or 2.");
   const headless = mfaChoice !== "2";
   console.log(dim(headless
     ? "  Sign-in will run in the background."
@@ -503,7 +456,7 @@ async function interactive(args: SetupArgs): Promise<void> {
       try {
         return await askPassword(prompt);
       } finally {
-        rl2 = readline.createInterface({ input: process.stdin, output: process.stdout });
+        rl2 = terminal();
       }
     },
     print: (line, tone = "plain") => console.log(toneOf[tone](line)),
@@ -552,7 +505,7 @@ async function interactive(args: SetupArgs): Promise<void> {
   if (plan.registerApps) {
     for (const target of detectMcpClients()) {
       const answer = await ask(rl2, target.question);
-      if (/^y(es)?$/i.test(answer) && await registerWithClient(target, (question) => ask(rl2, question))) {
+      if (yes(answer) && await registerWithClient(target, (question) => ask(rl2, question))) {
         configuredClients.push(target.name);
       }
       console.log("");
@@ -562,11 +515,7 @@ async function interactive(args: SetupArgs): Promise<void> {
 
   // ── Step 7: Sign in ──────────────────────────────────────────────
   const retry = signInCommand(baseUrl);
-  let signInNow = true;
-  if (plan.confirmSignIn) {
-    const authNow = await ask(rl2, "Sign in now, so everything is ready to go? (yes/no): ");
-    signInNow = /^y(es)?$/i.test(authNow);
-  }
+  const signInNow = !plan.confirmSignIn || yes(await ask(rl2, "Sign in now, so everything is ready to go? (yes/no): "));
   rl2.close();
   let signedIn = false;
   if (signInNow) {
@@ -574,11 +523,9 @@ async function interactive(args: SetupArgs): Promise<void> {
     console.log(dim("  Signing you in..."));
     console.log("");
     signedIn = await runAuth();
-    if (signedIn) {
-      console.log(green("\n  Signed in!"));
-    } else {
-      console.log(yellow(`\n  Sign-in didn't finish. To try again, run: ${retry}`));
-    }
+    console.log(signedIn
+      ? green("\n  Signed in!")
+      : yellow(`\n  Sign-in didn't finish. To try again, run: ${retry}`));
   } else {
     console.log(dim(`  You can sign in later by running: ${retry}`));
   }

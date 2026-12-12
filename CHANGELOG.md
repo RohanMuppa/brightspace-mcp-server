@@ -6,6 +6,19 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.2.1 (2026-12-12)
+
+- Maintenance release. Your tools, saved settings, sign-in and downloads work the same way. No setup changes are needed.
+
+<!-- refactor/reduce-mcp-code through 9e8ecd0, unreleased. Shared HTTP handling, course reads, sign-in messages, download checks and test fixtures remove duplication. Assignment and module tests control reply order after timers fired out of order on macOS Node 22 in #550. -->
+
+## 8.2.0 (2026-12-12)
+
+- Excel attachments and course files now show cell addresses, numbers and inline text. A spreadsheet could previously show only its labels.
+- If Brightspace denies access to course progress or returns a response that isn't a list, `get_course_content` reports completion as unknown. It could previously mark every topic unfinished.
+- All-day events stay on the calendar and upcoming list until midnight in the server's local time zone. They could disappear hours early or linger into the next day.
+- You can read the instructions and code in a Jupyter notebook (`.ipynb`) from course content, assignments or announcements. The server shows the cells in order without running code. It leaves out saved output and keeps the complete notebook when you save it to disk.
+
 ## 8.1.0 (2026-12-10)
 
 8.1.0 changes no tool name, argument or setting. `get_assignments` adds fields.

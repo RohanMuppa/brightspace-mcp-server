@@ -10,38 +10,41 @@ import { writeFileAtomic, writeFileAtomicSync } from "../../src/utils/atomic-wri
  * session or config file. Stage to a sibling temp file, then rename.
  */
 
-const tmpDir = async () => fs.mkdtemp(path.join(os.tmpdir(), "bmcp-atomic-"));
+async function targetFile(name: string) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bmcp-atomic-"));
+  return path.join(dir, name);
+}
+
+async function expectNoStaging(target: string) {
+  const files = await fs.readdir(path.dirname(target));
+  expect(files.filter((name) => name.includes(".tmp-"))).toEqual([]);
+}
 const isWindows = process.platform === "win32";
 
 describe("writeFileAtomic", () => {
   it("writes the content and leaves no temp file behind", async () => {
-    const dir = await tmpDir();
-    const target = path.join(dir, "session.json");
+    const target = await targetFile("session.json");
     await writeFileAtomic(target, '{"a":1}');
     expect(await fs.readFile(target, "utf-8")).toBe('{"a":1}');
-    const leftovers = (await fs.readdir(dir)).filter((n) => n.includes(".tmp-"));
-    expect(leftovers).toEqual([]);
+    await expectNoStaging(target);
   });
 
   it("replaces an existing file completely", async () => {
-    const dir = await tmpDir();
-    const target = path.join(dir, "config.json");
+    const target = await targetFile("config.json");
     await writeFileAtomic(target, "a much longer first payload that must vanish");
     await writeFileAtomic(target, "short");
     expect(await fs.readFile(target, "utf-8")).toBe("short");
   });
 
   it.skipIf(isWindows)("applies the requested mode", async () => {
-    const dir = await tmpDir();
-    const target = path.join(dir, "secret");
+    const target = await targetFile("secret");
     await writeFileAtomic(target, "x", { mode: 0o600 });
     const mode = (await fs.stat(target)).mode & 0o777;
     expect(mode).toBe(0o600);
   });
 
   it("retries a rename that fails transiently", async () => {
-    const dir = await tmpDir();
-    const target = path.join(dir, "retry.json");
+    const target = await targetFile("retry.json");
     let calls = 0;
     const renameImpl = vi.fn(async (from: string, to: string) => {
       calls++;
@@ -56,16 +59,14 @@ describe("writeFileAtomic", () => {
   });
 
   it("gives up after repeated failures and cleans up the temp file", async () => {
-    const dir = await tmpDir();
-    const target = path.join(dir, "never.json");
+    const target = await targetFile("never.json");
     const renameImpl = vi.fn(async () => {
       throw Object.assign(new Error("locked"), { code: "EBUSY" });
     });
     await expect(
       writeFileAtomic(target, "x", { renameImpl, sleep: async () => {} })
     ).rejects.toThrow("locked");
-    const leftovers = (await fs.readdir(dir)).filter((n) => n.includes(".tmp-"));
-    expect(leftovers).toEqual([]);
+    await expectNoStaging(target);
     expect(fsSync.existsSync(target)).toBe(false);
   });
 
@@ -73,8 +74,7 @@ describe("writeFileAtomic", () => {
     // A write that dies partway — ENOSPC, EIO — used to leave its temp file
     // behind, and the names are random, so every failure orphaned another
     // copy next to the config or session file it was staging.
-    const dir = await tmpDir();
-    const target = path.join(dir, "session.json");
+    const target = await targetFile("session.json");
     async function* dyingSource() {
       yield "half of an encrypted record";
       throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
@@ -84,14 +84,12 @@ describe("writeFileAtomic", () => {
       writeFileAtomic(target, dyingSource() as unknown as string, { mode: 0o600 })
     ).rejects.toThrow("no space left on device");
 
-    const leftovers = (await fs.readdir(dir)).filter((n) => n.includes(".tmp-"));
-    expect(leftovers).toEqual([]);
+    await expectNoStaging(target);
     expect(fsSync.existsSync(target)).toBe(false);
   });
 
   it("does not retry a non-transient error", async () => {
-    const dir = await tmpDir();
-    const target = path.join(dir, "enoent.json");
+    const target = await targetFile("enoent.json");
     const renameImpl = vi.fn(async () => {
       throw Object.assign(new Error("gone"), { code: "ENOENT" });
     });
@@ -104,23 +102,21 @@ describe("writeFileAtomic", () => {
 
 describe("writeFileAtomicSync", () => {
   it("writes the content and leaves no temp file behind", async () => {
-    const dir = await tmpDir();
-    const target = path.join(dir, "config.json");
+    const target = await targetFile("config.json");
     writeFileAtomicSync(target, "{}\n", { mode: 0o600 });
     expect(fsSync.readFileSync(target, "utf-8")).toBe("{}\n");
-    const leftovers = fsSync.readdirSync(dir).filter((n) => n.includes(".tmp-"));
+    const leftovers = fsSync.readdirSync(path.dirname(target)).filter((n) => n.includes(".tmp-"));
     expect(leftovers).toEqual([]);
   });
 
   it("cleans up the staged file when the write itself fails", async () => {
-    const dir = await tmpDir();
-    const target = path.join(dir, "config.json");
+    const target = await targetFile("config.json");
 
     expect(() =>
       writeFileAtomicSync(target, { not: "writable" } as unknown as string, { mode: 0o600 })
     ).toThrow();
 
-    const leftovers = fsSync.readdirSync(dir).filter((n) => n.includes(".tmp-"));
+    const leftovers = fsSync.readdirSync(path.dirname(target)).filter((n) => n.includes(".tmp-"));
     expect(leftovers).toEqual([]);
     expect(fsSync.existsSync(target)).toBe(false);
   });

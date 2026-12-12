@@ -19,12 +19,11 @@ import {
   readMySubmissions,
   submissionFileUrl,
   type DropboxFeedback,
-  type DropboxSubmission,
 } from "../utils/dropbox-submissions.js";
 import { renderFeedbackMarkdown, type FeedbackDocInput, type NotSaved, type RubricDoc } from "./feedback-markdown.js";
 import type { NotRunReason, PhaseContext, SaveOutcome } from "./extras-types.js";
-import type { AssignmentRecord } from "./manifest.js";
-import { NameSet, foldKey, sanitizeComponent } from "./names.js";
+import { isRecord, type AssignmentRecord, type AnnouncementRecord } from "./manifest.js";
+import { MAX_NAME_CHARS as NAME_CHARS, NameSet, foldKey, sanitizeComponent } from "./names.js";
 
 export interface AssignmentsOptions {
   /** The student's own files, feedback.md and feedback attachments. */
@@ -87,7 +86,6 @@ export const emptyAssignmentsOutcome = (folder = "Assignments"): AssignmentsOutc
   unknown: [],
 });
 
-const NAME_CHARS = 150;
 const MIN_NAME_CHARS = 16;
 /** The longest sub-folder name ("submission files"). */
 const SUB_FOLDER_CHARS = 16;
@@ -97,9 +95,6 @@ const ASSIGNMENT_FILES = "assignment files";
 const FEEDBACK_FILES = "feedback files";
 export const NO_FILE_LIST = "Brightspace's answer had no file list";
 const ODD_FILE_LIST = "Brightspace listed a file in a shape the sync does not read";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
 
 export const positiveId = (value: unknown): number | null => {
   const id = Number(value);
@@ -132,69 +127,103 @@ export function nameCaps(ctx: Pick<PhaseContext, "budget" | "rootLength">, root:
   return { dir, file: Math.min(NAME_CHARS, Math.max(MIN_NAME_CHARS, left - dir)) };
 }
 
-/** What is already recorded for a folder, so new names never take a recorded file's name. */
-function reserveRecorded(names: NameSet, record: AssignmentRecord | undefined, folder: string): void {
-  if (!record) return;
-  const prefix = `${record.dir}/${folder}/`;
-  for (const entry of Object.values(record.files)) {
-    if (entry.path.startsWith(prefix) && !entry.path.slice(prefix.length).includes("/")) names.add(entry.path.slice(prefix.length));
-  }
-}
-
-interface Wanted {
-  key: string;
+interface Attachment {
   fileId: number;
   fileName: string;
+}
+
+interface Wanted extends Attachment {
+  key: string;
   url: string;
 }
 
-type FileList = { files: Array<{ fileId: number; fileName: string }> } | { unreadable: string };
+type FileList = { files: Attachment[] } | { unreadable: string };
 
-/** An absent list is unknown; only a present, empty list is "none". */
-const readFileList = (value: unknown): FileList => {
+/** An absent list is unknown. Only a present, empty list is "none". */
+export function readFileList(value: unknown, malformed = ODD_FILE_LIST): FileList {
   if (!Array.isArray(value)) return { unreadable: NO_FILE_LIST };
-  const files: Array<{ fileId: number; fileName: string }> = [];
+  const files: Attachment[] = [];
   for (const raw of value) {
-    const fileId = isRecord(raw) ? positiveId(raw.FileId) : null;
-    if (fileId === null) return { unreadable: ODD_FILE_LIST };
-    files.push({ fileId, fileName: typeof (raw as Record<string, unknown>).FileName === "string" ? ((raw as Record<string, unknown>).FileName as string) : `File ${fileId}` });
+    if (!isRecord(raw)) return { unreadable: malformed };
+    const fileId = positiveId(raw.FileId);
+    if (fileId === null) return { unreadable: malformed };
+    files.push({ fileId, fileName: typeof raw.FileName === "string" ? raw.FileName : `File ${fileId}` });
   }
   return { files };
-};
+}
+
+/** Both optional phases read fresh, with the same cancellation and unknown-list rules. */
+export async function readPhase(ctx: PhaseContext, kind: keyof PhaseContext["roots"], out: Pick<AssignmentsOutcome, "notRun" | "listUnreadable">) {
+  const { apiClient, courseId, manifest, signal } = ctx;
+  const stopped = ctx.notRunReason();
+  if (stopped) {
+    out.notRun = stopped;
+    return;
+  }
+  const assignments = kind === "assignments";
+  let raw: unknown;
+  try {
+    const url = apiClient.le(courseId, assignments ? "/dropbox/folders/" : "/news/");
+    raw = await apiClient.get<unknown>(url, { signal });
+  } catch (error) {
+    // A 404 means the course has no such tool. Other failures leave the list unknown.
+    if (ctx.handleStop(error)) out.notRun = ctx.notRunReason() ?? "cancelled";
+    else if ((error as { status?: unknown } | null)?.status !== 404) out.listUnreadable = describeRead(error);
+    return;
+  }
+  const entries = isRecord(raw) ? raw.Objects : raw;
+  if (!Array.isArray(entries)) {
+    out.listUnreadable = "Brightspace answered in a shape the sync does not read";
+    return;
+  }
+  const root = ctx.roots[kind];
+  const dirNames = new NameSet();
+  const records = assignments ? manifest.assignmentRecords(courseId) : manifest.announcementRecords(courseId);
+  for (const [, record] of records) {
+    const parts = record.dir.split("/");
+    if (parts.length === 2 && parts[0] === root) dirNames.add(parts[1], true);
+  }
+  const caps = nameCaps(ctx, root, assignments ? SUB_FOLDER_CHARS : 0);
+  return { entries, caps, dirNames };
+}
+
+/** Reserve recorded names in this directory before allocating names for new files. */
+export function attachmentSaver(ctx: PhaseContext, record: AssignmentRecord | AnnouncementRecord, cap: number, folder?: string) {
+  const segments = record.dir.split("/");
+  if (folder) segments.push(folder);
+  const prefix = `${segments.join("/")}/`;
+  const names = new NameSet();
+  for (const { path } of Object.values(record.files)) {
+    const name = path.slice(prefix.length);
+    if (path.startsWith(prefix) && !name.includes("/")) names.add(name);
+  }
+  return (file: Attachment, key: string, url: () => string): Promise<SaveOutcome> => {
+    const clean = sanitizeComponent(file.fileName, `File ${file.fileId}`, cap);
+    const prior = record.files[key];
+    // Assignment keys span several subfolders. Their paths must not collide across submissions.
+    const taken = folder && new Set(Object.entries(record.files).filter(([k]) => k !== key).map(([, entry]) => foldKey(entry.path)));
+    return ctx.saveFile({
+      segments,
+      name: prior ? clean : names.add(clean, false, cap),
+      prior,
+      ownedByOther: taken ? (candidate) => taken.has(foldKey(candidate)) : undefined,
+      open: async (signal) => ({ response: await ctx.apiClient.getRaw(url(), { signal }) }),
+      onSaved: (entry) => {
+        record.files[key] = entry;
+        ctx.manifest.touch();
+      },
+    });
+  };
+}
 
 export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOptions): Promise<AssignmentsOutcome> {
   const root = ctx.roots.assignments;
   const out = emptyAssignmentsOutcome(root);
   const { apiClient, courseId, manifest } = ctx;
 
-  const notRun = (): AssignmentsOutcome => {
-    out.notRun = ctx.notRunReason() ?? "cancelled";
-    return out;
-  };
-  if (ctx.stopped()) return notRun();
-
-  let raw: unknown;
-  try {
-    raw = await apiClient.get<unknown>(apiClient.le(courseId, "/dropbox/folders/"), { signal: ctx.signal });
-  } catch (error) {
-    if (ctx.handleStop(error)) return notRun();
-    // A 404 is how Brightspace says the course has no Assignments tool: known, and not unreadable.
-    if ((error as { status?: unknown } | null)?.status !== 404) out.listUnreadable = describeRead(error);
-    return out;
-  }
-  const entries = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw.Objects) ? raw.Objects : null;
-  if (entries === null) {
-    out.listUnreadable = "Brightspace answered in a shape the sync does not read";
-    return out;
-  }
-
-  // Folder names under the root. Recorded folders keep their name even when the assignment is renamed.
-  const dirNames = new NameSet(NAME_CHARS);
-  for (const [, record] of manifest.assignmentRecords(courseId)) {
-    const parts = record.dir.split("/");
-    if (parts.length === 2 && parts[0] === root) dirNames.add(parts[1], true);
-  }
-  const caps = nameCaps(ctx, root, SUB_FOLDER_CHARS);
+  const phase = await readPhase(ctx, "assignments", out);
+  if (!phase) return out;
+  const { entries, dirNames, caps } = phase;
   /** A stop that ends the work in a folder: not a cap, which only matters when a file was actually left. */
   const hardStop = (): boolean => ["auth", "cancelled", "deadline"].includes(ctx.notRunReason() ?? "");
 
@@ -215,7 +244,7 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
       });
       continue;
     }
-    if (ctx.stopped()) {
+    if (ctx.notRunReason()) {
       out.foldersNotReached++;
       continue;
     }
@@ -224,34 +253,29 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
     const unknown = (what: UnknownWhat, reason: string) => out.unknown.push({ folderId, name, what, reason });
 
     try {
-      const finished = await oneAssignment();
-      if (finished) {
+      if (await oneAssignment(folderId)) {
         out.folders++;
         if (isGroup) out.groupFolders++;
       } else out.foldersPartlySaved++;
     } catch (error) {
-      if (ctx.handleStop(error)) {
-        out.foldersPartlySaved++;
-        continue;
-      }
+      out.foldersPartlySaved++;
+      if (ctx.handleStop(error)) continue;
       log("WARN", `Course sync: assignment ${folderId} could not be saved`, error);
       unknown("submissions", "Unexpected error");
-      out.foldersPartlySaved++;
     }
 
     /** Returns false when the run stopped before the folder was finished. */
-    async function oneAssignment(): Promise<boolean> {
-      const existingRecord = manifest.findAssignment(courseId, folderId!);
-      let dirRel = existingRecord?.dir;
-      if (!dirRel) dirRel = `${root}/${dirNames.add(sanitizeComponent(name, `Assignment ${folderId}`, caps.dir), true, caps.dir)}`;
+    async function oneAssignment(folderId: number): Promise<boolean> {
+      const existingRecord = manifest.findAssignment(courseId, folderId);
+      const dirRel = existingRecord?.dir || `${root}/${dirNames.add(sanitizeComponent(name, `Assignment ${folderId}`, caps.dir), true, caps.dir)}`;
       const dirSegments = dirRel.split("/");
-      const record: AssignmentRecord = ctx.dryRun ? existingRecord ?? { dir: dirRel, files: Object.create(null) } : manifest.assignment(courseId, folderId!);
+      const record: AssignmentRecord = ctx.dryRun ? existingRecord ?? { dir: dirRel, files: Object.create(null) } : manifest.assignment(courseId, folderId);
       if (!ctx.dryRun) {
         record.dir = dirRel;
-        ctx.touch();
+        ctx.manifest.touch();
       }
 
-      const mine = options.submissions ? await readMySubmissions(apiClient, courseId, folderId!, { signal: ctx.signal }) : undefined;
+      const mine = options.submissions ? await readMySubmissions(apiClient, courseId, folderId, { signal: ctx.signal }) : undefined;
       if (mine && hardStop()) return false;
       if (mine?.known && mine.submissions.length === 0) out.notSubmitted++;
       if (mine && !mine.known) unknown("submissions", describeStatus(mine.status));
@@ -259,7 +283,7 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
       let feedback: Awaited<ReturnType<typeof readMyFeedback>> | undefined;
       let feedbackUnknown: string | undefined;
       if (mine) {
-        feedback = await readMyFeedback(apiClient, courseId, { Id: folderId!, GroupTypeId: isGroup ? Number(rawFolder.GroupTypeId) : null }, mine, { signal: ctx.signal });
+        feedback = await readMyFeedback(apiClient, courseId, { Id: folderId, GroupTypeId: isGroup ? Number(rawFolder.GroupTypeId) : null }, mine, { signal: ctx.signal });
         if (hardStop()) return false;
         if (feedback.status === "restricted") feedbackUnknown = describeStatus(403);
         else if (feedback.status === "error") feedbackUnknown = "Brightspace did not return the feedback";
@@ -275,30 +299,15 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
 
       let incomplete = false;
       const saveGroup = async (folder: string, wanted: Wanted[], count: () => void): Promise<{ listed: string[]; notSaved: NotSaved }> => {
-        const names = new NameSet(NAME_CHARS);
-        reserveRecorded(names, existingRecord, folder);
-        const otherPaths = (key: string) => new Set(Object.entries(record.files).filter(([k]) => k !== key).map(([, e]) => foldKey(e.path)));
+        const save = attachmentSaver(ctx, record, caps.file, folder);
         const listed: string[] = [];
         const notSaved: NotSaved = { failed: 0, empty: 0, notYet: 0 };
         for (const file of wanted) {
-          const clean = sanitizeComponent(file.fileName, `File ${file.fileId}`, caps.file);
-          const planned = record.files[file.key] ? clean : names.add(clean, false, caps.file);
-          const taken = otherPaths(file.key);
-          const result: SaveOutcome = await ctx.saveFile({
-            segments: [...dirSegments, folder],
-            name: planned,
-            prior: record.files[file.key],
-            ownedByOther: (candidate) => taken.has(foldKey(candidate)),
-            open: async (signal) => ({ response: await apiClient.getRaw(file.url, { signal }) }),
-            onSaved: (entry) => {
-              record.files[file.key] = entry;
-              ctx.touch();
-            },
-          });
+          const result = await save(file, file.key, () => file.url);
           if (result.status === "saved") count();
           if (result.status === "notAttempted") incomplete = true;
           if (["saved", "skipped", "duplicate", "planned"].includes(result.status)) {
-            listed.push(result.rel.startsWith(`${dirRel}/`) ? result.rel.slice(dirRel!.length + 1) : result.rel);
+            listed.push(result.rel.startsWith(`${dirRel}/`) ? result.rel.slice(dirRel.length + 1) : result.rel);
           } else if (result.status === "empty") notSaved.empty++;
           else if (result.status === "notAttempted") notSaved.notYet++;
           else notSaved.failed++;
@@ -307,12 +316,11 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
       };
 
       // The student's own files.
-      let myFiles: string[] = [];
+      let submitted: Awaited<ReturnType<typeof saveGroup>> | undefined;
       let myFilesUnknown: string | undefined;
-      let myNotSaved: NotSaved = { failed: 0, empty: 0, notYet: 0 };
       if (mine?.known) {
         const wanted: Wanted[] = [];
-        for (const submission of mine.submissions as DropboxSubmission[]) {
+        for (const submission of mine.submissions) {
           const submissionId = isRecord(submission) ? positiveId(submission.Id) : null;
           if (submissionId === null) {
             myFilesUnknown ??= "a submission had no usable id";
@@ -326,69 +334,51 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
             continue;
           }
           for (const file of list.files) {
-            wanted.push({ key: `sub:${submissionId}:${file.fileId}`, ...file, url: submissionFileUrl(apiClient, courseId, folderId!, submissionId, file.fileId) });
+            wanted.push({ key: `sub:${submissionId}:${file.fileId}`, ...file, url: submissionFileUrl(apiClient, courseId, folderId, submissionId, file.fileId) });
           }
         }
-        const saved = await saveGroup(isGroup ? GROUP_FILES : MY_FILES, wanted, () => out.submissionFilesDownloaded++);
-        myFiles = saved.listed;
-        myNotSaved = saved.notSaved;
+        submitted = await saveGroup(isGroup ? GROUP_FILES : MY_FILES, wanted, () => out.submissionFilesDownloaded++);
       }
 
-      // The instructor's attachments.
-      let assignmentFiles: string[] | { known: false; reason: string } | undefined;
-      let assignmentNotSaved: NotSaved = { failed: 0, empty: 0, notYet: 0 };
-      if (options.assignmentFiles) {
-        const list = readFileList(rawFolder.Attachments);
-        if ("unreadable" in list) {
-          unknown("attachments", list.unreadable);
-          assignmentFiles = { known: false, reason: list.unreadable };
-        } else {
-          const wanted = list.files.map((file): Wanted => ({ key: `asg:${file.fileId}`, ...file, url: apiClient.le(courseId, `/dropbox/folders/${folderId}/attachments/${file.fileId}`) }));
-          const saved = await saveGroup(ASSIGNMENT_FILES, wanted, () => out.assignmentFilesDownloaded++);
-          assignmentFiles = saved.listed;
-          assignmentNotSaved = saved.notSaved;
-        }
-      }
-
-      // The feedback's attachments. Only released feedback has any. The route is documented but unverified on a live school, so any trouble is unknown.
-      const released = feedback?.feedback != null && feedback.feedback.IsGraded !== false;
-      let feedbackFiles: string[] | { known: false; reason: string } = [];
-      let feedbackNotSaved: NotSaved = { failed: 0, empty: 0, notYet: 0 };
-      if (feedback) {
-        if (feedbackUnknown) feedbackFiles = { known: false, reason: feedbackUnknown };
-        else if (released) {
-          const list = readFileList((feedback.feedback as DropboxFeedback).Files);
-          if ("unreadable" in list) {
-            feedbackFiles = { known: false, reason: list.unreadable };
-            unknown("feedbackFiles", list.unreadable);
-          } else if (list.files.length > 0) {
-            let myId: number | undefined;
-            let why: string | undefined;
-            if (isGroup) why = "group feedback attachments are not fetched";
-            else {
-              try {
-                myId = await fetchCurrentUserId(apiClient, ctx.signal);
-              } catch (error) {
-                if (ctx.handleStop(error)) return false;
-                why = describeRead(error);
-              }
-            }
-            if (why !== undefined || myId === undefined) {
-              feedbackFiles = { known: false, reason: why ?? "Brightspace did not say who is signed in" };
-              unknown("feedbackFiles", feedbackFiles.reason);
-            } else {
-              const wanted = list.files.map((file): Wanted => ({
-                key: `fb:${file.fileId}`,
-                ...file,
-                url: apiClient.le(courseId, `/dropbox/folders/${folderId}/feedback/user/${myId}/attachments/${file.fileId}`),
-              }));
-              const saved = await saveGroup(FEEDBACK_FILES, wanted, () => out.feedbackFilesDownloaded++);
-              feedbackFiles = saved.listed;
-              feedbackNotSaved = saved.notSaved;
-            }
+      const assessment = feedback?.feedback;
+      const released = assessment != null && assessment.IsGraded !== false;
+      const saveAttachments = async (what: "attachments" | "feedbackFiles", raw: unknown) => {
+        const unreadable = (reason: string) => {
+          unknown(what, reason);
+          return { listed: { known: false as const, reason }, notSaved: undefined };
+        };
+        const list = readFileList(raw);
+        if ("unreadable" in list) return unreadable(list.unreadable);
+        const isFeedback = what === "feedbackFiles";
+        let route = `/dropbox/folders/${folderId}`;
+        // The feedback route is unverified on a live school. A failed lookup leaves the files unknown.
+        if (isFeedback) {
+          if (!list.files.length) return { listed: [], notSaved: undefined };
+          if (isGroup) return unreadable("group feedback attachments are not fetched");
+          try {
+            const myId = await fetchCurrentUserId(apiClient, ctx.signal);
+            if (myId === undefined) return unreadable("Brightspace did not say who is signed in");
+            route += `/feedback/user/${myId}`;
+          } catch (error) {
+            if (ctx.handleStop(error)) return;
+            return unreadable(describeRead(error));
           }
         }
-      }
+        const wanted = list.files.map((file) => ({
+          key: `${isFeedback ? "fb" : "asg"}:${file.fileId}`,
+          ...file,
+          url: apiClient.le(courseId, `${route}/attachments/${file.fileId}`),
+        }));
+        return isFeedback
+          ? saveGroup(FEEDBACK_FILES, wanted, () => out.feedbackFilesDownloaded++)
+          : saveGroup(ASSIGNMENT_FILES, wanted, () => out.assignmentFilesDownloaded++);
+      };
+
+      const attachments = options.assignmentFiles ? await saveAttachments("attachments", rawFolder.Attachments) : undefined;
+      const feedbackFiles = feedbackUnknown
+        ? { listed: { known: false as const, reason: feedbackUnknown }, notSaved: undefined }
+        : released ? await saveAttachments("feedbackFiles", assessment.Files) : { listed: [], notSaved: undefined };
+      if (!feedbackFiles) return false;
 
       // A folder the run stopped in the middle of is partly saved: no feedback.md, so it never claims to be complete.
       if (hardStop() || incomplete) return false;
@@ -397,7 +387,7 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
       if (mine && feedback) {
         const latest = [...mine.submissions].sort((a, b) => Date.parse(String(a?.SubmissionDate)) - Date.parse(String(b?.SubmissionDate)) || 0);
         const doc: FeedbackDocInput = {
-          folderId: folderId!,
+          folderId,
           timeZone: ctx.timeZone,
           name,
           isGroup,
@@ -406,21 +396,22 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
           submissions: mine.known
             ? { known: true, items: latest.map((s) => ({ date: String(s?.SubmissionDate ?? ""), by: s?.SubmittedBy?.DisplayName ?? null })) }
             : { known: false, reason: describeStatus(mine.status) },
-          files: myFiles,
+          files: submitted?.listed ?? [],
           ...(myFilesUnknown ? { filesUnknown: myFilesUnknown } : {}),
-          filesNotSaved: myNotSaved,
+          filesNotSaved: submitted?.notSaved,
           feedback: feedbackUnknown
             ? { known: false, reason: feedbackUnknown }
             : {
                 known: true,
-                score: typeof feedback.feedback?.Score === "number" ? feedback.feedback.Score : null,
-                text: feedbackText(feedback.feedback?.Feedback),
+                score: typeof assessment?.Score === "number" ? assessment.Score : null,
+                text: feedbackText(assessment?.Feedback),
                 rubrics: rubricsOf(feedback.feedback, rawFolder),
                 released,
               },
-          feedbackFiles,
-          feedbackFilesNotSaved: feedbackNotSaved,
-          ...(assignmentFiles !== undefined ? { assignmentFiles, assignmentFilesNotSaved: assignmentNotSaved } : {}),
+          feedbackFiles: feedbackFiles.listed,
+          feedbackFilesNotSaved: feedbackFiles.notSaved,
+          assignmentFiles: attachments?.listed,
+          assignmentFilesNotSaved: attachments?.notSaved,
         };
         const written = await ctx.saveText({
           segments: dirSegments,
@@ -429,7 +420,7 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
           prior: record.feedback,
           onWritten: (entry) => {
             record.feedback = entry;
-            ctx.touch();
+            ctx.manifest.touch();
           },
         });
         if (written.status === "written") out.feedbackWritten++;

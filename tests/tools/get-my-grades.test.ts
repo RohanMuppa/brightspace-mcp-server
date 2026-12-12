@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
+import { ApiError } from "../../src/api/errors.js";
 import { registerGetMyGrades } from "../../src/tools/get-my-grades.js";
-import type { AppConfig } from "../../src/types/index.js";
+import {
+  COURSE_A, COURSE_B, enrollments, enrollmentPage, withFilter, mfaPending, forbidden, body,
+  courseTool,
+} from "./course-tool-fixtures.js";
 
 /**
  * The all-courses branch of get_my_grades resolves its course list from the
@@ -10,44 +14,7 @@ import type { AppConfig } from "../../src/types/index.js";
  * user configured activeOnly:false to ask for them.
  */
 
-const COURSE_A = { Id: 101, Name: "CS 180", Code: "cs180" };
-const COURSE_B = { Id: 202, Name: "MA 261", Code: "ma261" };
-
-function makeConfig(activeOnly: boolean): AppConfig {
-  return {
-    baseUrl: "https://brightspace.example.edu",
-    sessionDir: "/tmp/nope",
-    tokenTtl: 3600,
-    headless: true,
-    courseFilter: { activeOnly },
-  } as AppConfig;
-}
-
-type Responder = (path: string) => unknown;
-
-function setup(respond: Responder, config: AppConfig = makeConfig(true)) {
-  const requested: string[] = [];
-  const apiClient = {
-    lp: (p: string) => `/d2l/api/lp/1.0${p}`,
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      requested.push(path);
-      return respond(path);
-    }),
-  };
-
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerGetMyGrades(server as any, apiClient as any, config);
-  return { call: (args: unknown) => handler!(args), requested };
-}
-
-const parse = (result: any) => JSON.parse(result.content[0].text);
+const setup = courseTool(registerGetMyGrades);
 
 const grade = (name: string) => ({
   GradeObjectIdentifier: name,
@@ -63,19 +30,14 @@ const grade = (name: string) => ({
   ReleasedDate: null,
 });
 
-const enrollmentPage = (
-  course: typeof COURSE_A,
-  isActive: boolean,
-  bookmark?: string
-) => ({
-  Items: [
-    {
-      OrgUnit: course,
-      Access: { ClasslistRoleName: "Student", IsActive: isActive, LastAccessed: null },
-    },
-  ],
-  PagingInfo: { HasMoreItems: bookmark !== undefined, Bookmark: bookmark ?? "" },
-});
+async function examGrades() {
+  const { call } = setup(path => {
+    if (path.includes("/enrollments/")) return enrollmentPage(COURSE_A, true);
+    if (path.includes(`/${COURSE_A.Id}/grades/`)) return [grade("Exam 1")];
+    return [];
+  });
+  return body(await call({}));
+}
 
 describe("get_my_grades all-courses course resolution", () => {
   it("returns grades for courses on every page of enrollments", async () => {
@@ -90,11 +52,8 @@ describe("get_my_grades all-courses course resolution", () => {
       return [];
     });
 
-    const payload = parse(await call({}));
-    expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual([
-      COURSE_A.Id,
-      COURSE_B.Id,
-    ]);
+    const payload = body(await call({}));
+    expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual([COURSE_A.Id, COURSE_B.Id]);
   });
 
   it("honours a configured activeOnly:false instead of forcing isActive=true", async () => {
@@ -107,13 +66,11 @@ describe("get_my_grades all-courses course resolution", () => {
       }
       if (path.includes(`/${COURSE_B.Id}/grades/`)) return [grade("Final")];
       return [];
-    }, makeConfig(false));
+    }, withFilter({ activeOnly: false }));
 
-    const payload = parse(await call({}));
+    const payload = body(await call({}));
     expect(requested[0]).not.toContain("isActive=true");
-    expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual([
-      COURSE_B.Id,
-    ]);
+    expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual([COURSE_B.Id]);
   });
 
   it("keeps asking for isActive=true under the default policy", async () => {
@@ -129,44 +86,21 @@ describe("get_my_grades all-courses course resolution", () => {
   it("returns a single course's grades without touching enrollments", async () => {
     const { call, requested } = setup(() => [grade("Homework 1")]);
 
-    const payload = parse(await call({ courseId: COURSE_A.Id }));
+    const payload = body(await call({ courseId: COURSE_A.Id }));
     expect(payload.courseId).toBe(COURSE_A.Id);
     expect(payload.grades).toHaveLength(1);
     expect(requested.some((p) => p.includes("/enrollments/"))).toBe(false);
   });
 });
 
-/**
- * A sign-in that has not finished is not an empty gradebook. AGENTS.md forbids
- * turning a previously successful `{grades: []}` response into an error, so
- * the tool keeps the success envelope and adds an explicit authPending/notice
- * pair a caller can check instead.
- */
-
-import { AuthProcessError } from "../../src/auth/auth-runner.js";
-import { ApiError } from "../../src/api/errors.js";
-
-const mfaPending = () => new AuthProcessError("mfaPending", "MFA approval pending");
-
 describe("get_my_grades courses hidden by the course settings", () => {
-  const twoCourses = (path: string) => {
-    if (path.includes("/enrollments/")) {
-      return {
-        Items: [COURSE_A, COURSE_B].map((course) => ({
-          OrgUnit: course,
-          Access: { ClasslistRoleName: "Student", IsActive: true, LastAccessed: null },
-        })),
-      };
-    }
-    return [grade("Exam 1")];
-  };
-  const withFilter = (filter: Partial<AppConfig["courseFilter"]>) =>
-    ({ ...makeConfig(true), courseFilter: { activeOnly: true, ...filter } }) as AppConfig;
+  const twoCourses = (path: string) =>
+    path.includes("/enrollments/") ? enrollments(COURSE_A, COURSE_B) : [grade("Exam 1")];
 
   it("names an excluded course instead of letting it read as a course with no grades", async () => {
     const { call, requested } = setup(twoCourses, withFilter({ excludeCourseIds: [COURSE_B.Id] }));
 
-    const payload = parse(await call({}));
+    const payload = body(await call({}));
     expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual([COURSE_A.Id]);
     expect(payload.hiddenCourseIds).toEqual([COURSE_B.Id]);
     expect(payload.notice).toContain("D2L_EXCLUDE_COURSES");
@@ -179,7 +113,7 @@ describe("get_my_grades courses hidden by the course settings", () => {
   it("adds nothing when the settings hide no course", async () => {
     const { call } = setup(twoCourses, withFilter({ excludeCourseIds: [999] }));
 
-    const payload = parse(await call({}));
+    const payload = body(await call({}));
     expect(payload.hiddenCourseIds).toBeUndefined();
     expect(payload.notice).toBeUndefined();
   });
@@ -190,71 +124,53 @@ describe("get_my_grades courses hidden by the course settings", () => {
       return [grade("Final")];
     }, withFilter({ excludeCourseIds: [COURSE_A.Id] }));
 
-    const payload = parse(await call({}));
+    const payload = body(await call({}));
     expect(payload.hiddenCourseIds).toBeUndefined();
   });
 });
 
+/**
+ * A sign-in that has not finished is not an empty gradebook. AGENTS.md forbids
+ * turning a previously successful `{grades: []}` response into an error, so
+ * the tool keeps the success envelope and adds an explicit authPending/notice
+ * pair a caller can check instead.
+ */
+
 describe("get_my_grades while sign-in is pending", () => {
-  it("reports authPending for a single course instead of an empty list read as success", async () => {
-    const { call } = setup(() => {
-      throw mfaPending();
-    });
-
-    const result = await call({ courseId: COURSE_A.Id });
-
-    expect(result.isError).toBeUndefined();
-    const parsed = parse(result);
-    expect(parsed).toMatchObject({ courseId: COURSE_A.Id, grades: [], authPending: true });
-    expect(parsed.notice).toContain("Approve the sign-in request");
-  });
-
-  it("reports authPending when the grades route is rejected with 401", async () => {
-    const { call } = setup((path) => {
+  it.each([
+    ["for a single course instead of an empty list read as success", () => { throw mfaPending(); }, "Approve the sign-in request"],
+    ["when the grades route is rejected with 401", (path: string) => {
       if (path.includes("/grades/")) throw new ApiError(401, path, "expired");
       return [];
-    });
-
-    const result = await call({ courseId: COURSE_A.Id });
-
+    }, "Authentication expired"],
+  ])("reports authPending %s", async (_label, respond, message) => {
+    const result = await setup(respond).call({ courseId: COURSE_A.Id });
     expect(result.isError).toBeUndefined();
-    const parsed = parse(result);
+    const parsed = body(result);
     expect(parsed).toMatchObject({ courseId: COURSE_A.Id, grades: [], authPending: true });
-    expect(parsed.notice).toContain("Authentication expired");
+    expect(parsed.notice).toContain(message);
   });
 
+  const failB = (failure: (path: string) => Error) => setup(path => {
+    if (path.includes("/enrollments/")) {
+      return { Items: [COURSE_A, COURSE_B].map(OrgUnit => ({ OrgUnit, Access: { IsActive: true } })) };
+    }
+    if (path.includes(`/${COURSE_B.Id}/grades/`)) throw failure(path);
+    return [grade("Exam 1")];
+  }).call({});
+
   it("still returns the other course when a non-auth failure hits one course", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("/enrollments/")) {
-        return { Items: [{ OrgUnit: COURSE_A, Access: { IsActive: true } }, { OrgUnit: COURSE_B, Access: { IsActive: true } }] };
-      }
-      if (path.includes(`/${COURSE_B.Id}/grades/`)) {
-        throw new ApiError(403, path, "Forbidden");
-      }
-      return [grade("Exam 1")];
-    });
-
-    const result = await call({});
-
+    const result = await failB(path => new ApiError(403, path, "Forbidden"));
     expect(result.isError).toBeUndefined();
-    const parsed = parse(result);
+    const parsed = body(result);
     expect(parsed.authPending).toBeUndefined();
     expect(parsed.courses.map((c: any) => c.courseId)).toEqual([COURSE_A.Id]);
   });
 
   it("keeps the courses that answered when only one course's sign-in is pending", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("/enrollments/")) {
-        return { Items: [{ OrgUnit: COURSE_A, Access: { IsActive: true } }, { OrgUnit: COURSE_B, Access: { IsActive: true } }] };
-      }
-      if (path.includes(`/${COURSE_B.Id}/grades/`)) throw mfaPending();
-      return [grade("Exam 1")];
-    });
-
-    const result = await call({});
-
+    const result = await failB(mfaPending);
     expect(result.isError).toBeUndefined();
-    const parsed = parse(result);
+    const parsed = body(result);
     expect(parsed.authPending).toBe(true);
     expect(parsed.unavailableCourseIds).toEqual([COURSE_B.Id]);
 
@@ -276,32 +192,24 @@ describe("get_my_grades while sign-in is pending", () => {
  * carries exactly the courses that 403'd, each with a link back into the
  * Brightspace gradebook; `courses` itself is unchanged.
  */
-const forbidden = () => Object.assign(new Error("Forbidden"), { status: 403 });
 
 describe("get_my_grades grade-restricted courses", () => {
   it("lists a 403'd course in restrictedCourses and leaves courses otherwise unchanged", async () => {
     const { call } = setup((path) => {
-      if (path.includes("/enrollments/")) {
-        return { Items: [enrollmentPage(COURSE_A, true).Items[0], enrollmentPage(COURSE_B, true).Items[0]] };
-      }
+      if (path.includes("/enrollments/")) return enrollments(COURSE_A, COURSE_B);
       if (path.includes(`/${COURSE_A.Id}/grades/`)) throw forbidden();
       if (path.includes(`/${COURSE_B.Id}/grades/`)) return [grade("Quiz 2")];
       return [];
     });
 
-    const payload = parse(await call({}));
+    const payload = body(await call({}));
 
     expect(payload.courses).toMatchObject([
-      { courseId: COURSE_B.Id, courseName: COURSE_B.Name, grades: [grade("Quiz 2")].map((gv) => ({
-        name: gv.GradeObjectName,
-        displayGrade: gv.DisplayedGrade,
-        pointsNumerator: gv.PointsNumerator,
-        pointsDenominator: gv.PointsDenominator,
-        weightedNumerator: gv.WeightedNumerator,
-        weightedDenominator: gv.WeightedDenominator,
-        comments: null,
-        lastModified: gv.LastModified,
-      })) },
+      { courseId: COURSE_B.Id, courseName: COURSE_B.Name, grades: [{
+        name: "Quiz 2", displayGrade: "95 %", pointsNumerator: 95, pointsDenominator: 100,
+        weightedNumerator: null, weightedDenominator: null, comments: null,
+        lastModified: "2026-09-01T00:00:00.000Z",
+      }] },
     ]);
     expect(payload.restrictedCourses).toEqual([
       {
@@ -313,13 +221,7 @@ describe("get_my_grades grade-restricted courses", () => {
   });
 
   it("emits an empty restrictedCourses array, not an omitted field, when nothing 403'd", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("/enrollments/")) return enrollmentPage(COURSE_A, true);
-      if (path.includes(`/${COURSE_A.Id}/grades/`)) return [grade("Exam 1")];
-      return [];
-    });
-
-    const payload = parse(await call({}));
+    const payload = await examGrades();
 
     expect(payload).toHaveProperty("restrictedCourses");
     expect(payload.restrictedCourses).toEqual([]);
@@ -348,25 +250,21 @@ describe("get_my_grades grade-restricted courses", () => {
  * out by allSettled, so the course disappeared with nothing saying so (#245).
  */
 describe("get_my_grades courses whose grades fail to load", () => {
-  const twoCourses = (failure: () => never) =>
+  const twoCourses = (failure: Error) =>
     setup((path) => {
-      if (path.includes("/enrollments/")) {
-        return { Items: [enrollmentPage(COURSE_A, true).Items[0], enrollmentPage(COURSE_B, true).Items[0]] };
-      }
-      if (path.includes(`/${COURSE_B.Id}/grades/`)) failure();
+      if (path.includes("/enrollments/")) return enrollments(COURSE_A, COURSE_B);
+      if (path.includes(`/${COURSE_B.Id}/grades/`)) throw failure;
       if (path.includes("/grades/")) return [grade("Exam 1")];
       return [];
     });
 
   it("lists a course whose grades answer 500 in failedCourses instead of dropping it", async () => {
-    const { call } = twoCourses(() => {
-      throw new ApiError(500, "/grades/", "Internal Server Error");
-    });
+    const { call } = twoCourses(new ApiError(500, "/grades/", "Internal Server Error"));
 
     const result = await call({});
 
     expect(result.isError).toBeUndefined();
-    const payload = parse(result);
+    const payload = body(result);
     expect(payload.courses.map((c: any) => c.courseId)).toEqual([COURSE_A.Id]);
     expect(payload.restrictedCourses).toEqual([]);
     expect(payload.failedCourses).toEqual([
@@ -381,23 +279,15 @@ describe("get_my_grades courses whose grades fail to load", () => {
   });
 
   it("keeps a course whose grade request dies on the network", async () => {
-    const { call } = twoCourses(() => {
-      throw new TypeError("fetch failed");
-    });
+    const { call } = twoCourses(new TypeError("fetch failed"));
 
-    const payload = parse(await call({}));
+    const payload = body(await call({}));
 
     expect(payload.failedCourses.map((c: any) => c.courseId)).toEqual([COURSE_B.Id]);
   });
 
   it("leaves failedCourses and notice out when every course answered", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("/enrollments/")) return enrollmentPage(COURSE_A, true);
-      if (path.includes(`/${COURSE_A.Id}/grades/`)) return [grade("Exam 1")];
-      return [];
-    });
-
-    const payload = parse(await call({}));
+    const payload = await examGrades();
 
     expect(payload).not.toHaveProperty("failedCourses");
     expect(payload).not.toHaveProperty("notice");
@@ -407,13 +297,7 @@ describe("get_my_grades courses whose grades fail to load", () => {
     const COURSE_C = { Id: 303, Name: "PHYS 172", Code: "phys172" };
     const { call } = setup((path) => {
       if (path.includes("/enrollments/")) {
-        return {
-          Items: [
-            enrollmentPage(COURSE_A, true).Items[0],
-            enrollmentPage(COURSE_B, true).Items[0],
-            enrollmentPage(COURSE_C, true).Items[0],
-          ],
-        };
+        return enrollments(COURSE_A, COURSE_B, COURSE_C);
       }
       if (path.includes(`/${COURSE_B.Id}/grades/`)) throw mfaPending();
       if (path.includes(`/${COURSE_C.Id}/grades/`)) throw new ApiError(404, path, "Not Found");
@@ -421,7 +305,7 @@ describe("get_my_grades courses whose grades fail to load", () => {
       return [];
     });
 
-    const payload = parse(await call({}));
+    const payload = body(await call({}));
 
     expect(payload.authPending).toBe(true);
     expect(payload.unavailableCourseIds).toEqual([COURSE_B.Id]);
@@ -446,22 +330,24 @@ describe("get_my_grades quiz feedback source", () => {
 
   const respond = (grades: unknown[], quizzes: unknown = { Objects: [QUIZ] }) => (path: string) => {
     if (path.includes("/enrollments/")) return enrollmentPage(COURSE_A, true);
-    if (path.includes("/quizzes/")) return quizzes;
+    if (path.includes("/quizzes/")) {
+      if (quizzes instanceof Error) throw quizzes;
+      return quizzes;
+    }
     return grades;
   };
 
-  it("links a quiz grade to its quiz page", async () => {
-    const { call } = setup(respond([quizGrade]));
+  const singleGrade = async (row: object) =>
+    body(await setup(respond([row])).call({ courseId: COURSE_A.Id })).grades[0];
 
-    const [row] = parse(await call({ courseId: COURSE_A.Id })).grades;
+  it("links a quiz grade to its quiz page", async () => {
+    const row = await singleGrade(quizGrade);
 
     expect(row.feedbackUrl).toBe(quizUrl);
   });
 
   it("notes that feedback may exist on the quiz when the gradebook has no comment", async () => {
-    const { call } = setup(respond([quizGrade]));
-
-    const [row] = parse(await call({ courseId: COURSE_A.Id })).grades;
+    const row = await singleGrade(quizGrade);
 
     expect(row.comments).toBeNull();
     expect(row.feedbackNote).toMatch(/LockDown Browser/);
@@ -469,9 +355,7 @@ describe("get_my_grades quiz feedback source", () => {
 
   it("omits the note when the gradebook already carries a comment", async () => {
     const commented = { ...quizGrade, Comments: { Text: "Nice work", Html: "<p>Nice work</p>" } };
-    const { call } = setup(respond([commented]));
-
-    const [row] = parse(await call({ courseId: COURSE_A.Id })).grades;
+    const row = await singleGrade(commented);
 
     expect(row.feedbackNote).toBeUndefined();
   });
@@ -479,23 +363,20 @@ describe("get_my_grades quiz feedback source", () => {
   it("links quiz grades in the all-courses result too", async () => {
     const { call } = setup(respond([quizGrade]));
 
-    const [row] = parse(await call({})).courses[0].grades;
+    const [row] = body(await call({})).courses[0].grades;
 
     expect(row.feedbackUrl).toBe(quizUrl);
   });
 
   it("keeps a gradebook source when no quiz is linked", async () => {
-    const { call } = setup(respond([grade("Homework 1")]));
-
-    const [row] = parse(await call({ courseId: COURSE_A.Id })).grades;
+    const row = await singleGrade(grade("Homework 1"));
 
     expect(row.feedbackUrl).toBe("https://brightspace.example.edu/d2l/lms/grades/my_grades/main.d2l?ou=101");
     expect(row.feedbackNote).toBeUndefined();
   });
 
   it("keeps quiz sources and normalized HTML comments together", async () => {
-    const { call } = setup(respond([{ ...quizGrade, Comments: { Text: "", Html: "<p><strong>Good</strong> evidence</p>" } }]));
-    const [row] = parse(await call({ courseId: COURSE_A.Id })).grades;
+    const row = await singleGrade({ ...quizGrade, Comments: { Text: "", Html: "<p><strong>Good</strong> evidence</p>" } });
     expect(row).toMatchObject({ comments: "**Good** evidence", feedbackUrl: quizUrl, feedbackStatus: "retrieved", gradeObjectId: "5001" });
     expect(row.feedbackNote).toBeUndefined();
     expect(row.feedbackStatusNote).toBeUndefined();
@@ -503,11 +384,11 @@ describe("get_my_grades quiz feedback source", () => {
 
   it("still returns grades when the quiz list is refused", async () => {
     const { call } = setup((path) => {
-      if (path.includes("/quizzes/")) throw Object.assign(new Error("Forbidden"), { status: 403 });
+      if (path.includes("/quizzes/")) throw forbidden();
       return [quizGrade];
     });
 
-    const payload = parse(await call({ courseId: COURSE_A.Id }));
+    const payload = body(await call({ courseId: COURSE_A.Id }));
 
     expect(payload.grades.map((g: { name: string }) => g.name)).toEqual(["Midterm"]);
     expect(payload.quizzesUnavailable).toBe(true);
@@ -515,13 +396,7 @@ describe("get_my_grades quiz feedback source", () => {
   });
 
   it("names the course whose quiz list failed in the all-courses result", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("/enrollments/")) return enrollmentPage(COURSE_A, true);
-      if (path.includes("/quizzes/")) throw Object.assign(new Error("Bad Gateway"), { status: 502 });
-      return [quizGrade];
-    });
-
-    const payload = parse(await call({}));
+    const payload = body(await setup(respond([quizGrade], Object.assign(new Error("Bad Gateway"), { status: 502 }))).call({}));
 
     expect(payload.courses[0]).toMatchObject({ courseId: COURSE_A.Id, quizzesUnavailable: true });
     expect(payload.courses[0].grades.map((g: { name: string }) => g.name)).toEqual(["Midterm"]);
@@ -530,13 +405,7 @@ describe("get_my_grades quiz feedback source", () => {
   });
 
   it("flags a failed quiz list even for a course with no grade rows", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("/enrollments/")) return enrollmentPage(COURSE_A, true);
-      if (path.includes("/quizzes/")) throw Object.assign(new Error("Forbidden"), { status: 403 });
-      return [];
-    });
-
-    const payload = parse(await call({}));
+    const payload = body(await setup(respond([], forbidden())).call({}));
 
     expect(payload.courses[0]).toMatchObject({ courseId: COURSE_A.Id, grades: [], quizzesUnavailable: true });
     expect(payload.notice).toContain(String(COURSE_A.Id));
@@ -562,8 +431,8 @@ describe("get_my_grades quiz feedback source", () => {
   it("adds no quiz notice when the quiz list loads", async () => {
     const { call } = setup(respond([quizGrade]));
 
-    const single = parse(await call({ courseId: COURSE_A.Id }));
-    const all = parse(await call({}));
+    const single = body(await call({ courseId: COURSE_A.Id }));
+    const all = body(await call({}));
 
     expect(single.quizzesUnavailable).toBeUndefined();
     expect(single.notice).toBeUndefined();
@@ -577,7 +446,7 @@ describe("get_my_grades public instructor feedback", () => {
     const { call } = setup((path) => path.includes("/enrollments/")
       ? enrollmentPage(COURSE_A, true)
       : [{ ...grade("Quiz"), Comments: { Text: "", Html: "<p><strong>Good</strong> reasoning.</p>" } }]);
-    const result = parse(await call(all ? {} : { courseId: COURSE_A.Id }));
+    const result = body(await call(all ? {} : { courseId: COURSE_A.Id }));
     const row = all ? result.courses[0].grades[0] : result.grades[0];
     expect(row).toMatchObject({ comments: "**Good** reasoning.", feedbackStatus: "retrieved", gradeObjectId: "Quiz" });
     expect(row.feedbackUrl).toContain("ou=101");
@@ -586,7 +455,7 @@ describe("get_my_grades public instructor feedback", () => {
 
   it("does not confuse absent public comments with absent published feedback or expose private comments", async () => {
     const { call } = setup(() => [{ ...grade("Quiz"), PrivateComments: { Text: "private", Html: "<p>private</p>" } }]);
-    const result = parse(await call({ courseId: COURSE_A.Id }));
+    const result = body(await call({ courseId: COURSE_A.Id }));
     expect(result.grades[0]).toMatchObject({ comments: null, feedbackStatus: "unavailable" });
     expect(result.grades[0].feedbackStatusNote).toContain("do not interpret null as no feedback");
     expect(JSON.stringify(result)).not.toContain("private");
@@ -595,12 +464,9 @@ describe("get_my_grades public instructor feedback", () => {
 
 describe("get_my_grades request order", () => {
   const COURSES = [COURSE_A, COURSE_B, { Id: 303, Name: "PHYS 172", Code: "phys172" }];
-  const enrollments = {
-    Items: COURSES.map((c) => ({ OrgUnit: c, Access: { ClasslistRoleName: "Student", IsActive: true, LastAccessed: null } })),
-    PagingInfo: { HasMoreItems: false },
-  };
+  const page = { ...enrollments(...COURSES), PagingInfo: { HasMoreItems: false } };
   const answer = (path: string) => {
-    if (path.includes("/enrollments/")) return enrollments;
+    if (path.includes("/enrollments/")) return page;
     if (path.includes("/quizzes/")) return { Objects: [], Next: null };
     return [grade("Exam 1")];
   };
@@ -620,18 +486,18 @@ describe("get_my_grades request order", () => {
   it("answers in course order", async () => {
     const { call } = setup(answer);
 
-    const payload = parse(await call({}));
+    const payload = body(await call({}));
 
     expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual(COURSES.map((c) => c.Id));
   });
 
   it("keeps the other courses when one grade read is refused", async () => {
     const { call } = setup((path) => {
-      if (path.includes(`/${COURSE_B.Id}/grades/`)) throw Object.assign(new Error("Forbidden"), { status: 403 });
+      if (path.includes(`/${COURSE_B.Id}/grades/`)) throw forbidden();
       return answer(path);
     });
 
-    const payload = parse(await call({}));
+    const payload = body(await call({}));
 
     expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual([COURSE_A.Id, 303]);
     expect(payload.restrictedCourses.map((c: { courseId: number }) => c.courseId)).toEqual([COURSE_B.Id]);

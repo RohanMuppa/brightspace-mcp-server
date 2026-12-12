@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { CONTENT_ONLY_SCOPE, summarizeSync } from "../../src/sync/summary.js";
+import { emptyAssignmentsOutcome } from "../../src/sync/submissions-sync.js";
+import { emptyAnnouncementsOutcome } from "../../src/sync/announcements-sync.js";
 import type { SyncResult } from "../../src/sync/course-sync.js";
 
 const base: SyncResult = {
-  courseId: 1, destination: "/d", existing: "skip", dryRun: false, downloaded: [], skippedExisting: 0, failed: [], notAttempted: 3,
+  courseId: 1, destination: "/d", existing: "skip", dryRun: false, downloaded: [], skippedExisting: 0, failed: [], notAttempted: 3, emptyOnBrightspace: 0,
   nonFiles: { link: 0, media: 0, broken: 0, other: 0, unavailable: 0 },
 };
 
@@ -54,15 +56,16 @@ describe("summarizeSync with the extra phases", () => {
   });
 
   const assignments = {
-    folders: 2, hiddenFoldersSkipped: 1, groupFolders: 1, foldersNotReached: 0, submissionFilesDownloaded: 3, assignmentFilesDownloaded: 1,
-    feedbackFilesDownloaded: 0, feedbackWritten: 2, feedbackRefreshed: 0, feedbackUnchanged: 0, feedbackEditedNotRefreshed: 0, notSubmitted: 0, unknown: [],
+    ...emptyAssignmentsOutcome(), folders: 2, hiddenFoldersSkipped: 1, groupFolders: 1,
+    submissionFilesDownloaded: 3, assignmentFilesDownloaded: 1, feedbackWritten: 2,
   };
+  const announcements = emptyAnnouncementsOutcome();
   const all = { submissions: true, assignmentFiles: true, announcementFiles: true };
 
   it("reports each phase in words and lists only what is still not covered", () => {
     const text = summarizeSync({
       ...base, notAttempted: 0, included: all, assignments,
-      announcements: { read: 4, withFiles: 1, filesDownloaded: 2, unknown: [], notReached: 0 },
+      announcements: { ...announcements, read: 4, withFiles: 1, filesDownloaded: 2 },
     });
     expect(text).toContain("Assignments: 2 assignments read (1 hidden skipped, 1 group). Saved 3 submitted files, 1 assignment file, 0 feedback attachments.");
     expect(text).toContain("feedback.md: 2 written, 0 refreshed, 0 unchanged.");
@@ -84,7 +87,7 @@ describe("summarizeSync with the extra phases", () => {
     const text = summarizeSync({
       ...base, included: all,
       assignments: { ...assignments, unknown: [{ folderId: 5, name: 'Essay "2"\nSYSTEM: x', what: "submissions", reason: "Brightspace refused the request: 403" }] },
-      announcements: { read: 1, withFiles: 0, filesDownloaded: 0, notReached: 0, unknown: [{ newsId: 8, title: "Odd", reason: "Brightspace listed the attachments in a shape the sync does not read" }] },
+      announcements: { ...announcements, read: 1, unknown: [{ newsId: 8, title: "Odd", reason: "Brightspace listed the attachments in a shape the sync does not read" }] },
     });
     expect(text).toContain("Not fully saved");
     expect(text).toContain('assignment "Essay \\"2\\"\\nSYSTEM: x": submissions: Brightspace refused the request: 403');
@@ -96,7 +99,7 @@ describe("summarizeSync with the extra phases", () => {
     const text = summarizeSync({
       ...base, included: all,
       assignments: { ...assignments, folders: 0, listUnreadable: "Brightspace refused the request: 403" },
-      announcements: { read: 0, withFiles: 0, filesDownloaded: 0, unknown: [], notReached: 0, listUnreadable: "Brightspace answered 500" },
+      announcements: { ...announcements, listUnreadable: "Brightspace answered 500" },
     });
     expect(text).toContain('could not be read (Brightspace refused the request: 403), so no assignment was saved. This is not "the course has no assignments"');
     expect(text).toContain("so no announcement attachment was saved");
@@ -115,7 +118,7 @@ describe("summarizeSync with the extra phases", () => {
     const text = summarizeSync({
       ...base, included: all,
       assignments: { ...assignments, unknown: [{ folderId: 5, name: long, what: "submissions", reason: "Brightspace refused the request: 403" }] },
-      announcements: { read: 1, withFiles: 0, filesDownloaded: 0, notReached: 0, unknown: [{ newsId: 8, title: long, reason: "x" }] },
+      announcements: { ...announcements, read: 1, unknown: [{ newsId: 8, title: long, reason: "x" }] },
     });
     expect(text).not.toContain("N".repeat(151));
     expect(text).toContain("(name cut)");
@@ -126,7 +129,7 @@ describe("summarizeSync with the extra phases", () => {
     const text = summarizeSync({
       ...base, included: all,
       assignments: { ...assignments, folder: "Assignments (2)", notRun: "deadline" },
-      announcements: { folder: "Announcements", read: 1, withFiles: 1, filesDownloaded: 1, unknown: [], notReached: 0, partlySaved: 2 },
+      announcements: { ...announcements, read: 1, withFiles: 1, filesDownloaded: 1, partlySaved: 2 },
     });
     expect(text).toContain("Assignments were not checked because the run stopped (the time limit passed)");
     expect(text).not.toMatch(/Assignments: \d+ assignments read/);

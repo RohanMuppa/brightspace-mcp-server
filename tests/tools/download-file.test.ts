@@ -1,4 +1,7 @@
+import { buildZip, minimalPdf } from "../file-fixtures.js";
+import { cfbBuffer, fileResponse, largePdfStream, pdfBuffer } from "../download-fixtures.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { toolHandler, le, parse, textOf } from "./tool-fixtures.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -20,39 +23,6 @@ const {
 
 const COURSE = 101;
 
-/** A buffer file-type recognises as a PDF, so the allowlist lets it through. */
-function pdfBuffer(): Buffer {
-  return Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(512)]);
-}
-
-/** The smallest one-page PDF that really renders the given text (mirrors tests/utils/pdf-extractor.test.ts). */
-function minimalPdf(text: string): Buffer {
-  const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-  ];
-
-  let pdf = "%PDF-1.4\n";
-  const offsets: number[] = [];
-  objects.forEach((body, index) => {
-    offsets.push(pdf.length);
-    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
-  });
-
-  const xrefOffset = pdf.length;
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const offset of offsets) {
-    pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-
-  return Buffer.from(pdf, "latin1");
-}
-
 /** A buffer file-type recognises as a JPEG purely from its header bytes. */
 function jpegBuffer(): Buffer {
   return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(256)]);
@@ -66,69 +36,13 @@ function jpegBuffer(): Buffer {
  * `totalSize` since detection returns as soon as it sees the IDAT header.
  */
 function pngBuffer(totalSize: number): Buffer {
-  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-
-  const ihdrHeader = Buffer.alloc(8);
-  ihdrHeader.writeUInt32BE(13, 0);
-  ihdrHeader.write("IHDR", 4, "latin1");
-  const ihdrDataAndCrc = Buffer.alloc(13 + 4); // contents unchecked by file-type
-
-  const idatHeader = Buffer.alloc(8);
-  idatHeader.writeUInt32BE(0, 0);
-  idatHeader.write("IDAT", 4, "latin1");
-
-  const head = Buffer.concat([signature, ihdrHeader, ihdrDataAndCrc, idatHeader]);
-  return Buffer.concat([head, Buffer.alloc(Math.max(0, totalSize - head.length))]);
-}
-
-/**
- * Build a minimal real ZIP archive (stored entries, no compression) so
- * file-type's own zip scanner — not just our in-repo zip-extract.ts reader —
- * recognises it. Mirrors the helper in tests/utils/zip-extract.test.ts.
- */
-function buildZip(entries: Array<{ name: string; content: Buffer }>): Buffer {
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
-  let offset = 0;
-
-  for (const entry of entries) {
-    const name = Buffer.from(entry.name, "utf-8");
-
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(0, 8); // stored, no compression
-    local.writeUInt32LE(0, 14); // crc, unchecked by either reader
-    local.writeUInt32LE(entry.content.length, 18);
-    local.writeUInt32LE(entry.content.length, 22);
-    local.writeUInt16LE(name.length, 26);
-    local.writeUInt16LE(0, 28);
-    const localBlock = Buffer.concat([local, name, entry.content]);
-
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(0, 10);
-    central.writeUInt32LE(0, 16);
-    central.writeUInt32LE(entry.content.length, 20);
-    central.writeUInt32LE(entry.content.length, 24);
-    central.writeUInt16LE(name.length, 28);
-    central.writeUInt32LE(offset, 42);
-    centrals.push(Buffer.concat([central, name]));
-
-    locals.push(localBlock);
-    offset += localBlock.length;
-  }
-
-  const centralBlock = Buffer.concat(centrals);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(centralBlock.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-
-  return Buffer.concat([...locals, centralBlock, eocd]);
+  const signature = Buffer.from("89504e470d0a1a0a", "hex");
+  const ihdr = Buffer.alloc(8 + 13 + 4); // Header, data, CRC
+  ihdr.writeUInt32BE(13);
+  ihdr.write("IHDR", 4);
+  const idat = Buffer.alloc(8);
+  idat.write("IDAT", 4);
+  return Buffer.concat([signature, ihdr, idat], Math.max(totalSize, signature.length + ihdr.length + idat.length));
 }
 
 /**
@@ -165,10 +79,6 @@ function plainZipBuffer(): Buffer {
   return buildZip([{ name: "readme.txt", content: Buffer.from("just a zip, nothing office about it") }]);
 }
 
-function toArrayBuffer(buf: Buffer): ArrayBuffer {
-  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-}
-
 interface Setup {
   /** Content-Disposition header returned for a content-topic download. */
   disposition?: string;
@@ -185,67 +95,40 @@ interface Setup {
   pageContentType?: string;
 }
 
-/**
- * A PDF of `megabytes` MB delivered in 1 MB chunks, so a test can push a file
- * past the old 50 MB cap without ever holding it in one buffer.
- */
-function largePdfStream(megabytes: number): ReadableStream<Uint8Array> {
-  const chunk = new Uint8Array(1024 * 1024);
-  let sent = 0;
-  return new ReadableStream({
-    pull(controller) {
-      if (sent === megabytes) return controller.close();
-      controller.enqueue(sent === 0 ? Buffer.concat([Buffer.from("%PDF-1.4\n"), chunk.subarray(9)]) : chunk);
-      sent += 1;
-    },
-  });
-}
-
 function setup({ disposition, submissions, newsItem, contentLength, body = pdfBuffer(), pageResponse, pageContentType }: Setup) {
+  const headers: Record<string, string> = disposition ? { "Content-Disposition": disposition } : {};
   const rawRequested: string[] = [];
-
   const pageRequested: string[] = [];
   const apiClient = {
     origin: "https://purdue.brightspace.com",
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
+    le,
     getPageRaw: vi.fn(async (p: string) => {
       pageRequested.push(p);
       if (pageResponse === null) return null;
-      return new Response(body instanceof Buffer ? toArrayBuffer(body) : body, {
-        status: 200,
-        headers: {
-          ...(disposition ? { "Content-Disposition": disposition } : {}),
-          ...(pageContentType ? { "Content-Type": pageContentType } : {}),
-        },
-      });
+      return fileResponse(body, pageContentType ? { ...headers, "Content-Type": pageContentType } : headers);
     }),
     get: vi.fn(async (p: string) => (p.includes("/news/") ? newsItem : submissions)),
     getRaw: vi.fn(async (p: string) => {
       rawRequested.push(p);
-      return new Response(body instanceof Buffer ? toArrayBuffer(body) : body, {
-        status: 200,
-        headers: {
-          ...(disposition ? { "Content-Disposition": disposition } : {}),
-          ...(contentLength !== undefined ? { "Content-Length": String(contentLength) } : {}),
-        },
-      });
+      return fileResponse(body, contentLength === undefined ? headers : { ...headers, "Content-Length": String(contentLength) });
     }),
   };
 
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerDownloadFile(server as any, apiClient as any);
-  return { call: (args: unknown) => handler!(args), rawRequested, pageRequested };
+  return { call: toolHandler(registerDownloadFile, apiClient), rawRequested, pageRequested };
 }
 
-const parse = (result: any) => JSON.parse(result.content[0].text);
-const textOf = (result: any) =>
-  result.content.map((c: any) => c.text ?? "").join("\n");
+const lecture = 'attachment; filename="Lecture 7.pdf"';
+const topic = { courseId: COURSE, topicId: 7 };
+const file = (FileId: number, FileName: string, Size = 1024) => ({ FileId, FileName, Size });
+
+function inline(name: string, body: Buffer, overrides: object = {}) {
+  const disposition = `attachment; filename="${name}"`;
+  return setup({ disposition, body }).call({ ...topic, ...overrides });
+}
+
+function saveTopic(options: Setup, overrides: object = {}) {
+  return setup(options).call({ ...topic, downloadPath: targetDir, ...overrides });
+}
 
 let root: string;
 let targetDir: string;
@@ -273,37 +156,27 @@ async function walk(dir: string, prefix = ""): Promise<string[]> {
 
 describe("parseContentDispositionFilename", () => {
   it("reads quoted, bare and RFC 5987 forms, preferring the extended one", () => {
-    expect(parseContentDispositionFilename('attachment; filename="report.pdf"')).toBe(
-      "report.pdf"
-    );
-    expect(parseContentDispositionFilename("attachment; filename=Lecture 7.pdf")).toBe(
-      "Lecture 7.pdf"
-    );
-    expect(
-      parseContentDispositionFilename("attachment; filename*=UTF-8''Lecture%207.pdf")
-    ).toBe("Lecture 7.pdf");
-    expect(
-      parseContentDispositionFilename(
-        "attachment; filename=\"a.pdf\"; filename*=UTF-8''b.pdf"
-      )
-    ).toBe("b.pdf");
+    for (const [header, expected] of [
+      ['attachment; filename="report.pdf"', "report.pdf"],
+      ["attachment; filename=Lecture 7.pdf", "Lecture 7.pdf"],
+      ["attachment; filename*=UTF-8''Lecture%207.pdf", "Lecture 7.pdf"],
+      [`attachment; filename="a.pdf"; filename*=UTF-8''b.pdf`, "b.pdf"],
+    ]) {
+      expect(parseContentDispositionFilename(header)).toBe(expected);
+    }
     expect(parseContentDispositionFilename("inline")).toBeNull();
   });
 
   // Not a bug in the parser — the point is that it faithfully hands the
   // separators on, so whatever writes the file is the thing that has to be safe.
   it("passes a traversal-shaped name through verbatim", () => {
-    expect(parseContentDispositionFilename('attachment; filename="../../pwned.pdf"')).toBe(
-      "../../pwned.pdf"
-    );
+    expect(parseContentDispositionFilename('attachment; filename="../../pwned.pdf"')).toBe("../../pwned.pdf");
   });
 });
 
 describe("download_file: filenames from Brightspace stay inside the download directory", () => {
   it("does not write above the download directory for a traversing Content-Disposition", async () => {
-    const { call } = setup({ disposition: 'attachment; filename="../../pwned.pdf"' });
-
-    const result = await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir });
+    const result = await saveTopic({ disposition: 'attachment; filename="../../pwned.pdf"' });
 
     // Nothing may exist outside a/b, whether the download succeeded under a
     // sanitized name or was refused outright.
@@ -313,21 +186,12 @@ describe("download_file: filenames from Brightspace stay inside the download dir
 
     if (!result.isError) {
       const reported = parse(result).filePath as string;
-      expect(
-        path.resolve(reported).startsWith(path.resolve(targetDir) + path.sep)
-      ).toBe(true);
+      expect(path.resolve(reported).startsWith(path.resolve(targetDir) + path.sep)).toBe(true);
     }
   });
 
   it("does not write above the download directory for a traversing customFilename", async () => {
-    const { call } = setup({ disposition: 'attachment; filename="notes.pdf"' });
-
-    await call({
-      courseId: COURSE,
-      topicId: 7,
-      downloadPath: targetDir,
-      customFilename: "../../custom.pdf",
-    });
+    await saveTopic({ disposition: 'attachment; filename="notes.pdf"' }, { customFilename: "../../custom.pdf" });
 
     const written = await walk(root);
     expect(written).not.toContain("custom.pdf");
@@ -337,9 +201,7 @@ describe("download_file: filenames from Brightspace stay inside the download dir
   it("does not write into a subdirectory named by the remote filename", async () => {
     // path.join would happily aim at a/b/sub/nested.pdf, which does not exist,
     // and the raw ENOENT surfaced as "An unexpected error occurred".
-    const { call } = setup({ disposition: 'attachment; filename="sub/nested.pdf"' });
-
-    const result = await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir });
+    const result = await saveTopic({ disposition: 'attachment; filename="sub/nested.pdf"' });
 
     expect(textOf(result)).not.toContain("An unexpected error occurred");
     if (!result.isError) {
@@ -348,11 +210,7 @@ describe("download_file: filenames from Brightspace stay inside the download dir
   });
 
   it("still saves an ordinary file under its own name and reports it", async () => {
-    const { call } = setup({ disposition: 'attachment; filename="Lecture 7.pdf"' });
-
-    const payload = parse(
-      await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir })
-    );
+    const payload = parse(await saveTopic({ disposition: lecture }));
 
     expect(payload.success).toBe(true);
     expect(payload.filePath).toBe(path.join(targetDir, "Lecture 7.pdf"));
@@ -362,17 +220,13 @@ describe("download_file: filenames from Brightspace stay inside the download dir
   });
 
   it("decodes a filename* name once, so a real %25 in the name survives (#436)", async () => {
-    const { call } = setup({ disposition: "attachment; filename*=UTF-8''a%2525b.pdf" });
-
-    const payload = parse(await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir }));
+    const payload = parse(await saveTopic({ disposition: "attachment; filename*=UTF-8''a%2525b.pdf" }));
 
     expect(payload.filePath).toBe(path.join(targetDir, "a%25b.pdf"));
   });
 
   it("still keeps a decoded filename* name inside the download directory", async () => {
-    const { call } = setup({ disposition: "attachment; filename*=UTF-8''..%2F..%2Fpwned.pdf" });
-
-    const result = await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir });
+    const result = await saveTopic({ disposition: "attachment; filename*=UTF-8''..%2F..%2Fpwned.pdf" });
 
     const written = await walk(root);
     expect(written).not.toContain("pwned.pdf");
@@ -382,16 +236,10 @@ describe("download_file: filenames from Brightspace stay inside the download dir
 
   it("appends a counter rather than overwriting an existing file", async () => {
     await fs.writeFile(path.join(targetDir, "Lecture 7.pdf"), "already here");
-    const { call } = setup({ disposition: 'attachment; filename="Lecture 7.pdf"' });
-
-    const payload = parse(
-      await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir })
-    );
+    const payload = parse(await saveTopic({ disposition: lecture }));
 
     expect(path.basename(payload.filePath)).toBe("Lecture 7(1).pdf");
-    expect(await fs.readFile(path.join(targetDir, "Lecture 7.pdf"), "utf-8")).toBe(
-      "already here"
-    );
+    expect(await fs.readFile(path.join(targetDir, "Lecture 7.pdf"), "utf-8")).toBe("already here");
   });
 });
 
@@ -400,21 +248,11 @@ describe("download_file: filenames from Brightspace stay inside the download dir
  * application/x-cfb because the type check only looked at customFilename.
  */
 describe("download_file: legacy Office originals under a modern customFilename", () => {
-  function cfbBuffer(): Buffer {
-    const buf = Buffer.alloc(2048);
-    Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(buf, 0);
-    return buf;
-  }
+  const saveLegacy = (name: string, customFilename: string) =>
+    saveTopic({ disposition: `attachment; filename="${name}"`, body: cfbBuffer() }, { customFilename });
 
   it("saves a legacy .xls under its true extension and says a compatible reader is needed", async () => {
-    const { call } = setup({ disposition: 'attachment; filename="grades_2009.xls"', body: cfbBuffer() });
-
-    const result = await call({
-      courseId: COURSE,
-      topicId: 7,
-      downloadPath: targetDir,
-      customFilename: "Grades.xlsx",
-    });
+    const result = await saveLegacy("grades_2009.xls", "Grades.xlsx");
 
     expect(result.isError).toBeFalsy();
     const payload = parse(result);
@@ -426,25 +264,14 @@ describe("download_file: legacy Office originals under a modern customFilename",
   });
 
   it("keeps the caller's name when it already matches the legacy type", async () => {
-    const { call } = setup({ disposition: 'attachment; filename="grades_2009.xls"', body: cfbBuffer() });
-
-    const payload = parse(
-      await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir, customFilename: "Grades.xls" })
-    );
+    const payload = parse(await saveLegacy("grades_2009.xls", "Grades.xls"));
 
     expect(payload.filePath).toBe(path.join(targetDir, "Grades.xls"));
     expect(payload.note).toBeUndefined();
   });
 
   it("still refuses a CFB installer however the caller names it", async () => {
-    const { call } = setup({ disposition: 'attachment; filename="setup.msi"', body: cfbBuffer() });
-
-    const result = await call({
-      courseId: COURSE,
-      topicId: 7,
-      downloadPath: targetDir,
-      customFilename: "Grades.xlsx",
-    });
+    const result = await saveLegacy("setup.msi", "Grades.xlsx");
 
     expect(result.isError).toBe(true);
     expect(await walk(root)).toEqual([]);
@@ -453,38 +280,28 @@ describe("download_file: legacy Office originals under a modern customFilename",
   it("identifies the legacy type inline too", async () => {
     const { call } = setup({ disposition: 'attachment; filename="grades_2009.xls"', body: cfbBuffer() });
 
-    const result = await call({ courseId: COURSE, topicId: 7, customFilename: "Grades.xlsx" });
+    const result = await call({ ...topic, customFilename: "Grades.xlsx" });
 
     expect(result.isError).toBeFalsy();
     expect(parse(result).mimeType).toBe("application/vnd.ms-excel");
   });
 });
 
+async function saveSubmission(submissions: unknown, fileId = 22, folderId = 5) {
+  const { call, rawRequested } = setup({ submissions });
+  const result = await call({ courseId: COURSE, folderId, fileId, downloadPath: targetDir });
+  return { result, rawRequested };
+}
+
 describe("download_file: dropbox submissions", () => {
-  const submission = (id: number, files: unknown[]) => ({ Id: id, Files: files });
-  const file = (fileId: number, fileName: string, size = 1024) => ({
-    FileId: fileId,
-    FileName: fileName,
-    Size: size,
-  });
+  const submission = (Id: number, Files?: unknown[]) => ({ Id, Files });
+  const attempts = () => [submission(900, [file(11, "draft.pdf")]), submission(901, [file(22, "final.pdf")])];
 
   it("finds a file in a later submission, not just the first", async () => {
     // A resubmitted assignment answers with one entry per submission. Reading
     // only submissions[0] reported "not found" for a file the API had just
     // returned, and would have downloaded it under the wrong submission id.
-    const { call, rawRequested } = setup({
-      submissions: [
-        submission(900, [file(11, "draft.pdf")]),
-        submission(901, [file(22, "final.pdf")]),
-      ],
-    });
-
-    const result = await call({
-      courseId: COURSE,
-      folderId: 5,
-      fileId: 22,
-      downloadPath: targetDir,
-    });
+    const { result, rawRequested } = await saveSubmission(attempts());
 
     expect(result.isError).toBeUndefined();
     expect(parse(result).originalFilename).toBe("final.pdf");
@@ -493,19 +310,7 @@ describe("download_file: dropbox submissions", () => {
   });
 
   it("lists every submission's files when the id really is absent", async () => {
-    const { call } = setup({
-      submissions: [
-        submission(900, [file(11, "draft.pdf")]),
-        submission(901, [file(22, "final.pdf")]),
-      ],
-    });
-
-    const result = await call({
-      courseId: COURSE,
-      folderId: 5,
-      fileId: 99,
-      downloadPath: targetDir,
-    });
+    const { result } = await saveSubmission(attempts(), 99);
 
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("draft.pdf");
@@ -513,16 +318,7 @@ describe("download_file: dropbox submissions", () => {
   });
 
   it("does not crash on a submission that carries no Files array", async () => {
-    const { call } = setup({
-      submissions: [submission(900, undefined as any), submission(901, [file(22, "final.pdf")])],
-    });
-
-    const result = await call({
-      courseId: COURSE,
-      folderId: 5,
-      fileId: 22,
-      downloadPath: targetDir,
-    });
+    const { result } = await saveSubmission([submission(900), submission(901, [file(22, "final.pdf")])]);
 
     expect(textOf(result)).not.toContain("An unexpected error occurred");
     expect(parse(result).originalFilename).toBe("final.pdf");
@@ -530,19 +326,14 @@ describe("download_file: dropbox submissions", () => {
 });
 
 describe("download_file: own submission in the EntityDropbox shape", () => {
-  const file = (fileId: number, fileName: string, size = 1024) => ({ FileId: fileId, FileName: fileName, Size: size });
-  const inner = (id: number, files: unknown[]) => ({
-    Id: id,
-    SubmittedBy: { Identifier: "7", DisplayName: "Student" },
-    SubmissionDate: "2026-11-01T10:00:00.000Z",
-    Comment: null,
-    Files: files,
+  const inner = (Id: number, Files: unknown[]) => ({
+    Id, Files, SubmittedBy: { Identifier: "7", DisplayName: "Student" },
+    SubmissionDate: "2026-11-01T10:00:00.000Z", Comment: null,
   });
   const entity = (subs: unknown[]) => ({ Entity: { EntityId: 7, EntityType: "User" }, Status: 1, Feedback: null, Submissions: subs });
 
   it("finds a file one level down and uses the inner submission id in the URL", async () => {
-    const { call, rawRequested } = setup({ submissions: [entity([inner(777, [file(61716234, "report.pdf")])])] });
-    const result = await call({ courseId: COURSE, folderId: 1619079, fileId: 61716234, downloadPath: targetDir });
+    const { result, rawRequested } = await saveSubmission([entity([inner(777, [file(61716234, "report.pdf")])])], 61716234, 1619079);
     expect(result.isError).toBeUndefined();
     expect(parse(result).originalFilename).toBe("report.pdf");
     expect(rawRequested[0]).toContain("/dropbox/folders/1619079/submissions/777/files/61716234");
@@ -550,109 +341,76 @@ describe("download_file: own submission in the EntityDropbox shape", () => {
   });
 
   it("finds a file in the second of two nested submissions", async () => {
-    const { call, rawRequested } = setup({
-      submissions: [entity([inner(700, [file(11, "draft.pdf")]), inner(701, [file(22, "final.pdf")])])],
-    });
-    const result = await call({ courseId: COURSE, folderId: 5, fileId: 22, downloadPath: targetDir });
+    const { result, rawRequested } = await saveSubmission([entity([inner(700, [file(11, "draft.pdf")]), inner(701, [file(22, "final.pdf")])])]);
     expect(parse(result).originalFilename).toBe("final.pdf");
     expect(rawRequested[0]).toContain("/submissions/701/files/22");
     expect(rawRequested[0]).not.toContain("/download");
   });
 
   it("says there are no files, not an empty list, when nested submissions carry none", async () => {
-    const { call } = setup({ submissions: [entity([inner(700, [])])] });
-    const result = await call({ courseId: COURSE, folderId: 5, fileId: 22, downloadPath: targetDir });
+    const { result } = await saveSubmission([entity([inner(700, [])])]);
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("no files");
     expect(textOf(result)).not.toContain("Available files:");
   });
 
   it("reads an entity with no submissions as no submissions", async () => {
-    const { call } = setup({ submissions: [entity([])] });
-    const result = await call({ courseId: COURSE, folderId: 5, fileId: 22, downloadPath: targetDir });
+    const { result } = await saveSubmission([entity([])]);
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("No submissions found");
   });
 
   it("still reads the flat shape", async () => {
-    const { call, rawRequested } = setup({ submissions: [inner(900, [file(22, "final.pdf")])] });
-    const result = await call({ courseId: COURSE, folderId: 5, fileId: 22, downloadPath: targetDir });
+    const { result, rawRequested } = await saveSubmission([inner(900, [file(22, "final.pdf")])]);
     expect(parse(result).originalFilename).toBe("final.pdf");
     expect(rawRequested[0]).toContain("/submissions/900/files/22");
     expect(rawRequested[0]).not.toContain("/download");
   });
 
   it("reads a { Objects } wrapper too", async () => {
-    const { call } = setup({ submissions: { Objects: [entity([inner(900, [file(22, "final.pdf")])])] } });
-    const result = await call({ courseId: COURSE, folderId: 5, fileId: 22, downloadPath: targetDir });
+    const { result } = await saveSubmission({ Objects: [entity([inner(900, [file(22, "final.pdf")])])] });
     expect(parse(result).originalFilename).toBe("final.pdf");
   });
 });
 
 describe("download_file: announcement attachments", () => {
-  const newsItem = (attachments: unknown[]) => ({ Id: 55, Title: "Field notes", Attachments: attachments });
-  const file = (fileId: number, fileName: string, size = 1024) => ({
-    FileId: fileId,
-    FileName: fileName,
-    Size: size,
-  });
+  const prompts = () => file(77, "prompts.pdf");
+  const overLimit = 3 * 1024 * 1024 * 1024;
+
+  async function saveNews(attachments: unknown[], options: Setup = {}, args: object = { fileId: 77 }) {
+    const newsItem = { Id: 55, Title: "Field notes", Attachments: attachments };
+    const { call, rawRequested } = setup({ newsItem, ...options });
+    const result = await call({ courseId: COURSE, newsId: 55, ...args, downloadPath: targetDir });
+    return { result, rawRequested };
+  }
 
   it("saves the attachment under the download directory from the news attachment endpoint", async () => {
-    const { call, rawRequested } = setup({
-      newsItem: newsItem([file(77, "prompts.pdf")]),
-      disposition: 'attachment; filename="prompts.pdf"',
-    });
-
-    const payload = parse(
-      await call({ courseId: COURSE, newsId: 55, fileId: 77, downloadPath: targetDir })
-    );
-
+    const { result, rawRequested } = await saveNews([prompts()], { disposition: 'attachment; filename="prompts.pdf"' });
+    const payload = parse(result);
     expect(payload.filePath).toBe(path.join(targetDir, "prompts.pdf"));
     expect(rawRequested).toEqual(["/d2l/api/le/1.0/101/news/55/attachments/77"]);
   });
 
   it("does not write above the download directory for a traversing Content-Disposition", async () => {
-    const { call } = setup({
-      newsItem: newsItem([file(77, "prompts.pdf")]),
-      disposition: 'attachment; filename="../../pwned.pdf"',
-    });
-
-    await call({ courseId: COURSE, newsId: 55, fileId: 77, downloadPath: targetDir });
-
+    await saveNews([prompts()], { disposition: 'attachment; filename="../../pwned.pdf"' });
     const written = await walk(root);
     expect(written.filter((f) => !f.startsWith("a/b/"))).toEqual([]);
   });
 
   it("refuses an attachment whose listed size is over the limit without downloading it", async () => {
-    const { call, rawRequested } = setup({
-      newsItem: newsItem([file(77, "huge.pdf", 3 * 1024 * 1024 * 1024)]),
-    });
-
-    const result = await call({ courseId: COURSE, newsId: 55, fileId: 77, downloadPath: targetDir });
-
+    const { result, rawRequested } = await saveNews([file(77, "huge.pdf", overLimit)]);
     expect(textOf(result)).toContain("File too large");
     expect(rawRequested).toEqual([]);
   });
 
   it("refuses a download whose Content-Length is over the limit", async () => {
-    const { call } = setup({
-      newsItem: newsItem([file(77, "prompts.pdf")]),
-      contentLength: 3 * 1024 * 1024 * 1024,
-    });
-
-    const result = await call({ courseId: COURSE, newsId: 55, fileId: 77, downloadPath: targetDir });
-
+    const { result } = await saveNews([prompts()], { contentLength: overLimit });
     expect(textOf(result)).toContain("File too large");
     expect(await walk(root)).toEqual([]);
   });
 
   it("names the announcement's files when the fileId is not one of them", async () => {
-    const { call } = setup({
-      newsItem: newsItem([file(77, "prompts.pdf"), file(78, "rubric.docx")]),
-    });
-
-    const result = await call({ courseId: COURSE, newsId: 55, fileId: 99, downloadPath: targetDir });
-
+    const { result } = await saveNews([prompts(), file(78, "rubric.docx")], {}, { fileId: 99 });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain(
       "File ID 99 not found on this announcement. Available files: prompts.pdf (ID: 77), rubric.docx (ID: 78)"
@@ -660,10 +418,7 @@ describe("download_file: announcement attachments", () => {
   });
 
   it("asks for fileId when newsId is given alone", async () => {
-    const { call } = setup({ newsItem: newsItem([file(77, "prompts.pdf")]) });
-
-    const result = await call({ courseId: COURSE, newsId: 55, downloadPath: targetDir });
-
+    const { result } = await saveNews([prompts()], {}, {});
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("newsId and fileId");
   });
@@ -676,46 +431,31 @@ describe("download_file: announcement attachments", () => {
  */
 describe("download_file: files over 50 MB", () => {
   it("saves a content file larger than 50 MB to disk at its full size", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="Lecture 12.pdf"',
-      contentLength: 60 * 1024 * 1024,
-      body: largePdfStream(60),
-    });
-
-    const payload = parse(await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir }));
+    const payload = parse(await saveTopic({
+      disposition: 'attachment; filename="Lecture 12.pdf"', contentLength: 60 * 1024 * 1024, body: largePdfStream(60),
+    }));
 
     expect((await fs.stat(path.join(targetDir, "Lecture 12.pdf"))).size).toBe(60 * 1024 * 1024);
     expect(payload).toMatchObject({ success: true, fileSize: 60 * 1024 * 1024, mimeType: "application/pdf" });
   });
 
   it("downloads a submission file whose listed size is over 50 MB", async () => {
-    const { call } = setup({
-      submissions: [{ Id: 900, Files: [{ FileId: 22, FileName: "recording.pdf", Size: 150 * 1024 * 1024 }] }],
-    });
-
-    const result = await call({ courseId: COURSE, folderId: 5, fileId: 22, downloadPath: targetDir });
+    const { result } = await saveSubmission([{ Id: 900, Files: [{ FileId: 22, FileName: "recording.pdf", Size: 150 * 1024 * 1024 }] }]);
 
     expect(parse(result).filePath).toBe(path.join(targetDir, "recording.pdf"));
   });
 
   it("leaves no partial file behind when the type check refuses a streamed download", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="setup.pdf"',
-      body: Buffer.concat([Buffer.from("MZ"), Buffer.alloc(4096, 0xff)]),
-    });
-
-    await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir });
+    const body = Buffer.concat([Buffer.from("MZ"), Buffer.alloc(4096, 0xff)]);
+    await saveTopic({ disposition: 'attachment; filename="setup.pdf"', body });
 
     expect(await walk(root)).toEqual([]);
   });
 
   it("still refuses a file over 50 MB inline, pointing at downloadPath", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="Lecture 12.pdf"',
-      contentLength: 150 * 1024 * 1024,
-    });
+    const { call } = setup({ disposition: 'attachment; filename="Lecture 12.pdf"', contentLength: 150 * 1024 * 1024 });
 
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await call({ ...topic });
 
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("downloadPath");
@@ -726,13 +466,9 @@ describe("download_file: files over 50 MB", () => {
     ["Content-Length: 1", 1],
   ])("stops reading an inline body past 50 MB with %s", async (_label, contentLength) => {
     const { stream, state } = oversizeBody();
-    const { call } = setup({
-      disposition: 'attachment; filename="Lecture 12.pdf"',
-      contentLength,
-      body: stream,
-    });
+    const { call } = setup({ disposition: 'attachment; filename="Lecture 12.pdf"', contentLength, body: stream });
 
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await call({ ...topic });
 
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("File too large");
@@ -751,11 +487,7 @@ describe("download_file: files over 50 MB", () => {
  */
 describe("download_file: inline mode (downloadPath omitted)", () => {
   it("includes a mode: \"disk\" field alongside the existing disk-mode response shape", async () => {
-    const { call } = setup({ disposition: 'attachment; filename="Lecture 7.pdf"' });
-
-    const payload = parse(
-      await call({ courseId: COURSE, topicId: 7, downloadPath: targetDir })
-    );
+    const payload = parse(await saveTopic({ disposition: lecture }));
 
     // Everything the pre-existing contract promised is still there...
     expect(payload.success).toBe(true);
@@ -767,12 +499,7 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
   });
 
   it("returns extracted text for a PDF when downloadPath is omitted", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="Lecture 7.pdf"',
-      body: minimalPdf("Homework 3 is due Friday"),
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await inline("Lecture 7.pdf", minimalPdf("Homework 3 is due Friday"));
 
     expect(result.isError).toBeUndefined();
     expect(result.content.every((c: any) => c.type === "text")).toBe(true);
@@ -784,12 +511,7 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
   });
 
   it("returns an ImageContent block for an image when downloadPath is omitted", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="diagram.jpg"',
-      body: jpegBuffer(),
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await inline("diagram.jpg", jpegBuffer());
 
     expect(result.isError).toBeUndefined();
     const metadata = parse(result);
@@ -805,28 +527,18 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
   });
 
   it("refuses a file over the inline size cap with a clear error, suggesting disk mode", async () => {
-    const oversize = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(11 * 1024 * 1024)]);
-    const { call } = setup({
-      disposition: 'attachment; filename="huge.pdf"',
-      body: oversize,
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const oversize = pdfBuffer(11 * 1024 * 1024);
+    const result = await inline("huge.pdf", oversize);
 
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("too large for inline delivery");
     expect(textOf(result)).toContain("downloadPath");
   });
 
-  it("still enforces the allowlist inline", async () => {
+  it.each(["tool.exe", "lab.ipynb"])("still enforces the allowlist inline for %s", async (name) => {
     // An executable's magic bytes (MZ header) — not on ALLOWED_MIME_TYPES.
     const exe = Buffer.concat([Buffer.from([0x4d, 0x5a, 0x90, 0x00]), Buffer.alloc(256)]);
-    const { call } = setup({
-      disposition: 'attachment; filename="tool.exe"',
-      body: exe,
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await inline(name, exe);
 
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("not on the allowed download list");
@@ -846,12 +558,7 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
   });
 
   it("serializes the inline metadata block as compact JSON, not pretty-printed", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="Lecture 7.pdf"',
-      body: minimalPdf("Office hours are Tuesdays"),
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await inline("Lecture 7.pdf", minimalPdf("Office hours are Tuesdays"));
 
     const metadataText = result.content[0].text;
     expect(metadataText).not.toContain("\n");
@@ -862,12 +569,7 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
   it("appends the update notice in inline mode just like disk mode", async () => {
     vi.mocked(getUpdateNotice).mockReturnValueOnce("Update available: v2.0.0 to v2.1.0.");
 
-    const { call } = setup({
-      disposition: 'attachment; filename="Lecture 7.pdf"',
-      body: minimalPdf("Office hours are Tuesdays"),
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await inline("Lecture 7.pdf", minimalPdf("Office hours are Tuesdays"));
 
     expect(textOf(result)).toContain("Update available: v2.0.0 to v2.1.0.");
   });
@@ -876,12 +578,7 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
     // 4 MB clears INLINE_MAX_SIZE's 10 MB ceiling but should trip the
     // tighter image-only cap: base64 would otherwise push a 6-10 MB image
     // past the model API's ~5 MB image limit and fail the whole response.
-    const { call } = setup({
-      disposition: 'attachment; filename="diagram.png"',
-      body: pngBuffer(4 * 1024 * 1024),
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await inline("diagram.png", pngBuffer(4 * 1024 * 1024));
 
     expect(result.isError).toBeUndefined();
     const metadata = parse(result);
@@ -891,12 +588,7 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
   });
 
   it("still inlines a PNG under the image cap as an ImageContent block", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="small.png"',
-      body: pngBuffer(1024),
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await inline("small.png", pngBuffer(1024));
 
     expect(parse(result).representation).toBe("image");
     const imageBlock = result.content.find((c: any) => c.type === "image");
@@ -904,12 +596,7 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
   });
 
   it("extracts text from a DOCX when downloadPath is omitted", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="syllabus.docx"',
-      body: fakeDocxBuffer("Office hours are Tuesdays at 2pm"),
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await inline("syllabus.docx", fakeDocxBuffer("Office hours are Tuesdays at 2pm"));
 
     expect(result.isError).toBeUndefined();
     const metadata = parse(result);
@@ -921,13 +608,65 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
     expect(textOf(result)).toContain("Office hours are Tuesdays at 2pm");
   });
 
-  it("returns plain text verbatim for a text/plain file", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="notes.txt"',
-      body: Buffer.from("Office hours moved to Friday this week.", "utf-8"),
-    });
+  it("reads notebook source in order even when renamed, and saves the complete original on disk", async () => {
+    const body = Buffer.from(JSON.stringify({
+      cells: [
+        { cell_type: "markdown", source: ["# Lab\n", "Find the mean."] },
+        {
+          cell_type: "code",
+          source: ["if data:\n", "    print(mean(data))"],
+          outputs: [
+            { output_type: "display_data", data: { "image/png": "PLOT", "text/html": "HTML" } },
+            { output_type: "stream", text: "OLD_RESULT" },
+          ],
+        },
+        { cell_type: "raw", source: "Explain your answer." },
+      ],
+      metadata: { internal: "PRIVATE_METADATA" },
+      nbformat: 4,
+    }));
+    const { call } = setup({ disposition: 'attachment; filename="Lab.IPYNB"', body });
+    const result = await call({ ...topic, customFilename: "Lab.txt" });
 
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    expect(parse(result)).toMatchObject({ representation: "extracted_text", truncated: false, size: body.length });
+    expect(result.content[1].text).toContain([
+      "[Cell 1 (markdown)]\n# Lab\nFind the mean.",
+      "[Cell 2 (code)]\nif data:\n    print(mean(data))",
+      "[Cell 3 (raw)]\nExplain your answer.",
+    ].join("\n\n"));
+    expect(textOf(result)).not.toMatch(/PLOT|HTML|OLD_RESULT|PRIVATE_METADATA|cell_type/);
+    expect(await walk(root)).toEqual([]);
+
+    const saved = parse(await call({ ...topic, downloadPath: targetDir }));
+    expect(await fs.readFile(saved.filePath)).toEqual(body);
+  });
+
+  it("reports unreadable notebooks without returning raw JSON", async () => {
+    const result = await inline("Lab.ipynb", Buffer.from('{"cells": ['));
+    expect(parse(result)).toMatchObject({
+      representation: "notebook_text_extraction_failed",
+      note: expect.stringContaining("downloadPath"),
+    });
+    expect(result.content).toHaveLength(1);
+  });
+
+  it("caps notebook text after extraction", async () => {
+    const body = Buffer.from(JSON.stringify({ cells: [{ cell_type: "code", source: "x".repeat(400_001) + "END" }] }));
+    const result = await inline("Lab.ipynb", body);
+    expect(parse(result)).toMatchObject({ representation: "extracted_text", truncated: true });
+    expect(result.content[1].text).toContain("truncated at 400000 characters");
+    expect(result.content[1].text).not.toContain("END");
+  });
+
+  it("leaves ordinary JSON with a cells array verbatim", async () => {
+    const json = '{"cells":[{"cell_type":"code","source":"example"}]}';
+    const result = await inline("data.json", Buffer.from(json));
+    expect(parse(result).representation).toBe("text");
+    expect(result.content[1].text).toContain(json);
+  });
+
+  it("returns plain text verbatim for a text/plain file", async () => {
+    const result = await inline("notes.txt", Buffer.from("Office hours moved to Friday this week."));
 
     expect(result.isError).toBeUndefined();
     const metadata = parse(result);
@@ -939,12 +678,7 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
   });
 
   it("truncates extracted text at 400,000 characters and says so", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="notes.txt"',
-      body: Buffer.from("a".repeat(400_050), "utf-8"),
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await inline("notes.txt", Buffer.from("a".repeat(400_050)));
 
     const metadata = parse(result);
     expect(metadata.truncated).toBe(true);
@@ -953,12 +687,7 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
   });
 
   it("reports binary_description_only and points to downloadPath for a type with no inline representation", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="archive.zip"',
-      body: plainZipBuffer(),
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await inline("archive.zip", plainZipBuffer());
 
     expect(result.isError).toBeUndefined();
     const metadata = parse(result);
@@ -971,12 +700,7 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
   });
 
   it("reports pdf_text_extraction_failed for a PDF with no readable text layer", async () => {
-    const { call } = setup({
-      disposition: 'attachment; filename="scan.pdf"',
-      body: pdfBuffer(), // a bare %PDF-1.4 header with no real page content
-    });
-
-    const result = await call({ courseId: COURSE, topicId: 7 });
+    const result = await inline("scan.pdf", pdfBuffer()); // a bare %PDF-1.4 header with no real page content
 
     expect(result.isError).toBeUndefined();
     const metadata = parse(result);
@@ -987,35 +711,37 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
 });
 
 describe("download_file: instructor assignment attachments", () => {
-  const folders = (name = "instructions.pdf") => [{ Id: 5, IsHidden: false, Attachments: [{ FileId: 11, FileName: name, Size: 1024 }] }];
+  const folders = (name = "instructions.pdf", size = 1024) => [
+    { Id: 5, IsHidden: false, Attachments: [file(11, name, size)] },
+  ];
+  const attachment = { courseId: COURSE, folderId: 5, fileId: 11, source: "assignmentAttachment" };
+
   it.each(["instructions.pdf", "instructions.docx"])("saves %s without a student submission", async (name) => {
     const body = name.endsWith("docx") ? fakeDocxBuffer("Handout") : minimalPdf("Handout");
     const { call, rawRequested } = setup({ submissions: folders(name), body });
-    const result = await call({ courseId: COURSE, folderId: 5, fileId: 11, source: "assignmentAttachment", downloadPath: targetDir });
+    const result = await call({ ...attachment, downloadPath: targetDir });
     expect(parse(result).mode).toBe("disk");
     expect(await fs.readFile(parse(result).filePath)).toEqual(body);
     expect(rawRequested).toEqual([`/d2l/api/le/1.0/${COURSE}/dropbox/folders/5/attachments/11`]);
   });
   it("streams a large instructor handout using the upstream disk limit", async () => {
-    const listed = folders();
-    listed[0].Attachments[0].Size = 151 * 1024 * 1024;
+    const listed = folders("instructions.pdf", 151 * 1024 * 1024);
     const { call } = setup({ submissions: listed, body: largePdfStream(151) });
-    const result = await call({ courseId: COURSE, folderId: 5, fileId: 11, source: "assignmentAttachment", downloadPath: targetDir });
+    const result = await call({ ...attachment, downloadPath: targetDir });
     expect(parse(result).fileSize).toBe(151 * 1024 * 1024);
     expect((await fs.stat(parse(result).filePath)).size).toBe(151 * 1024 * 1024);
   });
   it("keeps the upstream inline cap for instructor handouts", async () => {
-    const listed = folders();
-    listed[0].Attachments[0].Size = 151 * 1024 * 1024;
+    const listed = folders("instructions.pdf", 151 * 1024 * 1024);
     const { call, rawRequested } = setup({ submissions: listed });
-    const result = await call({ courseId: COURSE, folderId: 5, fileId: 11, source: "assignmentAttachment" });
+    const result = await call({ ...attachment });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("downloadPath");
     expect(rawRequested).toEqual([]);
   });
   it("returns instructor DOCX text inline", async () => {
     const { call } = setup({ submissions: { Objects: folders("instructions.docx") }, body: fakeDocxBuffer("Assignment instructions") });
-    const result = await call({ courseId: COURSE, folderId: 5, fileId: 11, source: "assignmentAttachment" });
+    const result = await call({ ...attachment });
     expect(parse(result).mode).toBe("inline");
     expect(textOf(result)).toContain("Assignment instructions");
   });
@@ -1023,13 +749,13 @@ describe("download_file: instructor assignment attachments", () => {
     const listed = folders();
     if (fileId === 11) listed[0].IsHidden = true;
     const { call, rawRequested } = setup({ submissions: listed });
-    const result = await call({ courseId: COURSE, folderId: 5, fileId, source: "assignmentAttachment" });
+    const result = await call({ ...attachment, fileId });
     expect(result.isError).toBe(true);
     expect(rawRequested).toEqual([]);
   });
   it("rejects conflicting source identifiers", async () => {
     const { call, rawRequested } = setup({ submissions: folders() });
-    const result = await call({ courseId: COURSE, folderId: 5, fileId: 11, topicId: 7, source: "assignmentAttachment" });
+    const result = await call({ ...attachment, topicId: 7 });
     expect(result.isError).toBe(true);
     expect(rawRequested).toEqual([]);
   });
@@ -1039,10 +765,20 @@ describe("download_file: course file links (coursePath)", () => {
   const QUICKLINK = (id: number, file: string) =>
     `/d2l/common/dialogs/quickLink/quickLink.d2l?ou=${id}&type=coursefile&fileId=${encodeURIComponent(file)}`;
 
-  it("fetches a course file by its path through the cookie-authenticated quickLink and saves it", async () => {
-    const { call, pageRequested, rawRequested } = setup({});
+  async function savePath(coursePath: string, options: Setup = {}, args: object = {}) {
+    const { call, pageRequested, rawRequested } = setup(options);
+    const result = await call({ courseId: COURSE, coursePath, downloadPath: targetDir, ...args });
+    return { result, pageRequested, rawRequested };
+  }
 
-    const result = await call({ courseId: COURSE, coursePath: "Notes/Lecture01.pdf", downloadPath: targetDir });
+  async function expectRejected(coursePath: string, args: object = {}) {
+    const { result, pageRequested } = await savePath(coursePath, {}, args);
+    expect(result.isError).toBe(true);
+    expect(pageRequested).toEqual([]);
+  }
+
+  it("fetches a course file by its path through the cookie-authenticated quickLink and saves it", async () => {
+    const { result, pageRequested, rawRequested } = await savePath("Notes/Lecture01.pdf");
 
     expect(pageRequested).toEqual([QUICKLINK(COURSE, "Notes/Lecture01.pdf")]);
     expect(rawRequested).toEqual([]);
@@ -1051,18 +787,15 @@ describe("download_file: course file links (coursePath)", () => {
   });
 
   it("accepts the quickLink URL a module description carries and resolves the same file", async () => {
-    const { call, pageRequested } = setup({});
     const link = `/d2l/common/dialogs/quickLink/quickLink.d2l?ou=${COURSE}&type=coursefile&fileId=Notes%2fLecture01.pdf`;
 
-    await call({ courseId: COURSE, coursePath: link, downloadPath: targetDir });
+    const { pageRequested } = await savePath(link);
 
     expect(pageRequested).toEqual([QUICKLINK(COURSE, "Notes/Lecture01.pdf")]);
   });
 
   it("honours customFilename", async () => {
-    const { call } = setup({});
-
-    await call({ courseId: COURSE, coursePath: "Notes/x.pdf", downloadPath: targetDir, customFilename: "Lecture 1 - Intro.pdf" });
+    await savePath("Notes/x.pdf", {}, { customFilename: "Lecture 1 - Intro.pdf" });
 
     expect(await walk(root)).toEqual(["a/b/Lecture 1 - Intro.pdf"]);
   });
@@ -1078,69 +811,51 @@ describe("download_file: course file links (coursePath)", () => {
   it.each(["../secret.pdf", "Notes/../../secret.pdf", "/etc/passwd", "https://evil.example/a.pdf", "Notes\\..\\a.pdf"])(
     "refuses the path %s without sending a request",
     async coursePath => {
-      const { call, pageRequested } = setup({});
-
-      const result = await call({ courseId: COURSE, coursePath, downloadPath: targetDir });
-
-      expect(result.isError).toBe(true);
-      expect(pageRequested).toEqual([]);
+      await expectRejected(coursePath);
     },
   );
 
   it("explains that the session cookie is missing instead of reporting a bare failure", async () => {
-    const { call } = setup({ pageResponse: null });
-
-    const result = await call({ courseId: COURSE, coursePath: "Notes/x.pdf", downloadPath: targetDir });
+    const { result } = await savePath("Notes/x.pdf", { pageResponse: null });
 
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(/sign in|re-authenticate/i);
   });
 
   it("tells a bearer-token-only user how to supply a session cookie", async () => {
-    const { call } = setup({ pageResponse: null });
-
-    const result = await call({ courseId: COURSE, coursePath: "Notes/x.pdf", downloadPath: targetDir });
+    const { result } = await savePath("Notes/x.pdf", { pageResponse: null });
 
     expect(textOf(result)).toContain("D2L_SESSION_COOKIE");
   });
 
   it("treats a plain path whose file name mentions quickLink.d2l as a path, not a URL", async () => {
-    const { call, pageRequested } = setup({});
-
-    await call({ courseId: COURSE, coursePath: "Notes/quickLink.d2l-guide.pdf", downloadPath: targetDir });
+    const { pageRequested } = await savePath("Notes/quickLink.d2l-guide.pdf");
 
     expect(pageRequested).toEqual([QUICKLINK(COURSE, "Notes/quickLink.d2l-guide.pdf")]);
   });
 
   it("accepts an absolute quickLink URL on this Brightspace", async () => {
-    const { call, pageRequested } = setup({});
     const link = `https://purdue.brightspace.com/d2l/common/dialogs/quickLink/quickLink.d2l?ou=${COURSE}&type=coursefile&fileId=Notes%2fa.pdf`;
 
-    await call({ courseId: COURSE, coursePath: link, downloadPath: targetDir });
+    const { pageRequested } = await savePath(link);
 
     expect(pageRequested).toEqual([QUICKLINK(COURSE, "Notes/a.pdf")]);
   });
 
   it("refuses an absolute quickLink URL on another Brightspace", async () => {
-    const { call, pageRequested } = setup({});
     const link = "https://other.brightspace.com/d2l/common/dialogs/quickLink/quickLink.d2l?type=coursefile&fileId=Notes%2fa.pdf";
 
-    const result = await call({ courseId: COURSE, coursePath: link, downloadPath: targetDir });
-
-    expect(result.isError).toBe(true);
-    expect(pageRequested).toEqual([]);
+    await expectRejected(link);
   });
 
   it.each([
     ["disk", {}],
     ["inline", { downloadPath: undefined as string | undefined }],
   ])("refuses to hand back a Brightspace web page as the file (%s)", async (_mode, extra) => {
-    const { call } = setup({
+    const { result } = await savePath("Notes/Lecture01.pdf", {
       body: Buffer.from("<!DOCTYPE html><html><body>File not found</body></html>"),
       pageContentType: "text/html; charset=utf-8",
-    });
-
-    const result = await call({ courseId: COURSE, coursePath: "Notes/Lecture01.pdf", downloadPath: targetDir, ...extra });
+    }, extra);
 
     expect(result.isError).toBe(true);
     expect(textOf(result)).toMatch(/web page instead of the course file/);
@@ -1148,12 +863,10 @@ describe("download_file: course file links (coursePath)", () => {
   });
 
   it("still downloads a course file that really is HTML", async () => {
-    const { call } = setup({
+    const { result } = await savePath("Labs/handout.html", {
       body: Buffer.from("<!DOCTYPE html><html><body>Lab handout</body></html>"),
       pageContentType: "text/html",
     });
-
-    const result = await call({ courseId: COURSE, coursePath: "Labs/handout.html", downloadPath: targetDir });
 
     expect(parse(result).mode).toBe("disk");
   });
@@ -1165,9 +878,7 @@ describe("download_file: course file links (coursePath)", () => {
     // An old imported course links files with backslashes; Brightspace serves them as folders.
     ["/content/enforced/101-T2M/csfiles\\home_dir\\externalFiles\\CoE logo(1).jpg", "csfiles/home_dir/externalFiles/CoE logo(1).jpg"],
   ])("accepts the /content/enforced href get_assignments returns (%s)", async (href, filePath) => {
-    const { call, pageRequested } = setup({});
-
-    const result = await call({ courseId: COURSE, coursePath: href, downloadPath: targetDir });
+    const { result, pageRequested } = await savePath(href);
 
     expect(result.isError).toBeFalsy();
     expect(pageRequested).toEqual([QUICKLINK(COURSE, filePath)]);
@@ -1183,21 +894,11 @@ describe("download_file: course file links (coursePath)", () => {
     ["malformed encoding", "/content/enforced/101-X/a%zz.pdf"],
     ["a backslash '..' escape", "/content/enforced/101-X/..\\202-Y\\a.pdf"],
   ])("refuses a /content/enforced href naming %s without sending a request", async (_why, href) => {
-    const { call, pageRequested } = setup({});
-
-    const result = await call({ courseId: COURSE, coursePath: href, downloadPath: targetDir });
-
-    expect(result.isError).toBe(true);
-    expect(pageRequested).toEqual([]);
+    await expectRejected(href);
   });
 
   it("cannot be combined with topicId", async () => {
-    const { call, pageRequested } = setup({});
-
-    const result = await call({ courseId: COURSE, coursePath: "Notes/x.pdf", topicId: 5, downloadPath: targetDir });
-
-    expect(result.isError).toBe(true);
-    expect(pageRequested).toEqual([]);
+    await expectRejected("Notes/x.pdf", { topicId: 5 });
   });
 });
 
@@ -1227,7 +928,7 @@ describe("download_file: disk destinations must already exist (#333)", () => {
     const { call, rawRequested } = setup({ disposition: 'attachment; filename="notes.pdf"' });
     const missing = path.join(targetDir, "missing");
 
-    const result = await call({ courseId: COURSE, topicId: 7, downloadPath: missing });
+    const result = await call({ ...topic, downloadPath: missing });
 
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain(`Download directory does not exist: ${missing}`);

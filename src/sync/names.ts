@@ -11,7 +11,7 @@
 import path from "node:path";
 
 /** Longest name, in characters, that a synced file or folder gets. */
-const MAX_NAME_CHARS = 150;
+export const MAX_NAME_CHARS = 150;
 /** Filesystems cap a name at 255 bytes; this leaves room for " (99)" and the downloader's own checks. */
 const MAX_NAME_BYTES = 240;
 const MAX_EXTENSION_CHARS = 20;

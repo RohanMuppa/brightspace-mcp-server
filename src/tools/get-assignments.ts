@@ -7,13 +7,14 @@
 import { isSubmission, newestFirst, readMyFeedback, readMySubmissions, type DropboxSubmission } from "../utils/dropbox-submissions.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
-import { fetchAllItems, fetchAllObjects } from "../api/paginate.js";
-import { myEnrollmentsPath } from "../api/enrollments.js";
+import { fetchAllObjects } from "../api/paginate.js";
+import { filterEnrollments, readEnrollments } from "../api/enrollments.js";
 import { GetAssignmentsSchema } from "./schemas.js";
 import { toolResponse, sanitizeError, isAuthUnavailable, authPendingNotice, throwIfCredentialRejected } from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
+import { readCourses, pendingNotice } from "./course-reads.js";
 import { log } from "../utils/logger.js";
-import { applyCourseFilter, coursesHiddenBySettings } from "../utils/course-filter.js";
+import { coursesHiddenBySettings } from "../utils/course-filter.js";
 import { contentTopicUrl, gradebookUrl, quizUrl, submissionHistoryUrl } from "../utils/deep-links.js";
 import { assignmentLinkResolver } from "./assignment-links.js";
 import { dueIn } from "../utils/due-in.js";
@@ -135,22 +136,6 @@ function bestAttemptScore(attempts: QuizAttemptData[] | null): number | null {
     .map((a) => a.Score)
     .filter((score): score is number => typeof score === "number");
   return scores.length > 0 ? Math.max(...scores) : null;
-}
-
-interface EnrollmentItem {
-  OrgUnit: {
-    Id: number;
-    Name: string;
-    Code: string;
-  };
-  Access: {
-    ClasslistRoleName: string;
-    IsActive: boolean;
-    CanAccess?: boolean;
-    StartDate: string | null;
-    EndDate: string | null;
-    LastAccessed: string | null;
-  };
 }
 
 // D2L gradebook types
@@ -1204,90 +1189,15 @@ export function registerGetAssignments(
         }
 
         // All courses case
-        // First, fetch enrolled courses. isActive=true is the configured
-        // policy, not a constant: with activeOnly off the user asked to see
-        // past courses, and the server would otherwise drop them before
-        // applyCourseFilter ever saw them.
-        const enrollmentPath = myEnrollmentsPath(apiClient, config.courseFilter.activeOnly);
-        // myenrollments is bookmark-paged; reading only the first page hides
-        // every course past it, and with it every assignment they carry.
-        const enrollmentItems = await fetchAllItems<EnrollmentItem>(
-          apiClient,
-          enrollmentPath,
-          { ttl: DEFAULT_CACHE_TTLS.enrollments }
+        const enrollmentItems = await readEnrollments(apiClient, config.courseFilter.activeOnly);
+        const { enrolled, visible: filteredEnrollments } = filterEnrollments(enrollmentItems, config.courseFilter);
+
+        const { courses, pending, unreadCourses } = await readCourses(
+          "get_assignments", filteredEnrollments, async (course) => ({
+            ...course,
+            ...await fetchCourseInventory(apiClient, course.courseId, config.baseUrl),
+          })
         );
-
-        // Apply course filter
-        const enrolled = enrollmentItems.map((item) => ({
-          id: item.OrgUnit.Id,
-          name: item.OrgUnit.Name,
-          code: item.OrgUnit.Code,
-          isActive: item.Access.IsActive,
-          canAccess: item.Access.CanAccess,
-          startDate: item.Access.StartDate,
-          endDate: item.Access.EndDate,
-          ...item,
-        }));
-        const filteredEnrollments = applyCourseFilter(enrolled, config.courseFilter);
-
-        // Fetch assignments for each course (handle 403s gracefully)
-        const assignmentPromises = filteredEnrollments.map(async (item) => {
-          try {
-            const inventory = await fetchCourseInventory(apiClient, item.OrgUnit.Id, config.baseUrl);
-
-            return {
-              courseId: item.OrgUnit.Id,
-              courseName: item.OrgUnit.Name,
-              ...inventory,
-            };
-          } catch (error: any) {
-            // A pending sign-in only means this course's routes never
-            // answered — it says nothing about the other courses, whose
-            // requests may already have gone out independently. Mark this one
-            // rather than failing the whole call and losing every course that
-            // *did* answer.
-            if (isAuthUnavailable(error)) {
-              log(
-                "DEBUG",
-                `get_assignments: sign-in pending for course ${item.OrgUnit.Id} (${item.OrgUnit.Name})`
-              );
-              return {
-                courseId: item.OrgUnit.Id,
-                courseName: item.OrgUnit.Name,
-                authPending: true as const,
-                authError: error,
-              };
-            }
-            throw error;
-          }
-        });
-
-        const results = await Promise.allSettled(assignmentPromises);
-        const settled = results
-          .filter((r): r is PromiseFulfilledResult<any> => r.status === "fulfilled")
-          .map((r) => r.value);
-
-        // A course whose inventory failed (a 403 on a past course, a 5xx, a
-        // malformed payload) is not a course with nothing due. It stays out
-        // of `courses`, as before, and is named here instead.
-        // **Why:** these courses used to vanish with no trace, so "what's
-        // due?" silently skipped a class (#447).
-        const unreadCourses = results.flatMap((result, index) => {
-          if (result.status !== "rejected") return [];
-          const item = filteredEnrollments[index];
-          const status = typeof result.reason?.status === "number" ? result.reason.status : null;
-          log(
-            "INFO",
-            `get_assignments: could not read course ${item.OrgUnit.Id} (${item.OrgUnit.Name})`,
-            result.reason
-          );
-          return [{ courseId: item.OrgUnit.Id, courseName: item.OrgUnit.Name, status }];
-        });
-
-        const pending = settled.filter((c) => c.authPending);
-        const courses = settled
-          .filter((c) => !c.authPending)
-          .map(({ authPending: _authPending, authError: _authError, ...course }) => course);
 
         log(
           "INFO",
@@ -1311,15 +1221,9 @@ export function registerGetAssignments(
         };
         const notices: string[] = [];
         if (pending.length > 0) {
-          throwIfCredentialRejected(pending[0].authError);
           response.authPending = true;
           response.unavailableCourseIds = pending.map((c) => c.courseId);
-          notices.push(
-            "Sign-in to Brightspace is still in progress, so assignments for " +
-            `${pending.length} course(s) (${pending.map((c) => c.courseId).join(", ")}) could not be ` +
-            `fetched yet. ${authPendingNotice(pending[0].authError)} Call get_assignments again once ` +
-            "sign-in finishes."
-          );
+          notices.push(pendingNotice("get_assignments", pending));
         }
         if (unreadCourses.length > 0) {
           response.unreadCourses = unreadCourses;

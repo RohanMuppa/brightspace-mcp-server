@@ -1,17 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { Client } from "@modelcontextprotocol/client";
 import {
   CLIENT_CAPABILITIES_META_KEY,
   CLIENT_INFO_META_KEY,
   PROTOCOL_VERSION_META_KEY,
 } from "@modelcontextprotocol/server";
-import { D2LApiClient } from "../../src/api/client.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
-import { startHttpServer, type RunningHttpServer } from "../../src/http-server.js";
 import { currentApprovalPrompt } from "../../src/tools/mfa-relay.js";
 import { APPROVAL_SCHEMA, PROMPT_BUDGET_MS, signInWithApprovalPrompt } from "../../src/tools/mfa-prompt.js";
-import type { TokenManager } from "../../src/auth/token-manager.js";
-import type { AppConfig } from "../../src/types/index.js";
+import { TOKEN, approvalServer } from "./approval-server.js";
+import { stubVersions } from "./school.js";
 
 /**
  * The sign-in approval prompt for a client on 2026-07-28, over the shared HTTP
@@ -21,24 +19,13 @@ import type { AppConfig } from "../../src/types/index.js";
  * the clock is a fake Date, so the 55 s budget is crossed without waiting.
  */
 
-const TOKEN = "t".repeat(48);
-const config: AppConfig = {
-  baseUrl: "https://fake-brightspace.test",
-  sessionDir: "unused-session-dir",
-  tokenTtl: 3600,
-  headless: true,
-  courseFilter: { activeOnly: true },
-};
 const START = new Date("2026-11-28T12:00:00.000Z");
 const MESSAGE = (number: string) => `Open Microsoft Authenticator and enter ${number}, then accept this prompt to continue.`;
 
-type Action = "accept" | "decline" | "cancel";
 type Sent = { resultType?: string; inputRequests?: Record<string, any>; requestState?: string; content?: Array<{ text: string }>; isError?: boolean };
 
 describe("sign-in approval prompt on 2026-07-28", { timeout: 30_000 }, () => {
-  let running: RunningHttpServer | undefined;
-  const clients: Client[] = [];
-  const realFetch = globalThis.fetch;
+  const { start, close, connect } = approvalServer("2026-07-28");
   /** What each call's onAuthExpired did, in order. */
   let outcomes: string[];
   /** Every wait on the sign-in that a retry joined: the number and the deadline it was given. */
@@ -47,7 +34,6 @@ describe("sign-in approval prompt on 2026-07-28", { timeout: 30_000 }, () => {
   let release: Array<(signedIn: boolean) => void>;
   /** The same waits, by the number they are waiting on, so one chat's approval can be released alone. */
   let gates: Map<string, (signedIn: boolean) => void>;
-  let numbers: string[];
   let joinOutcome: (first: AuthProcessError) => Promise<boolean> | undefined;
 
   beforeEach(() => {
@@ -59,77 +45,43 @@ describe("sign-in approval prompt on 2026-07-28", { timeout: 30_000 }, () => {
     release = [];
     gates = new Map();
     joinOutcome = () => undefined;
-    vi.stubGlobal("fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const target = String(input instanceof Request ? input.url : input);
-      if (!target.startsWith(config.baseUrl)) return realFetch(input, init);
-      return new Response(JSON.stringify([{ ProductCode: "lp", LatestVersion: "1.56" }, { ProductCode: "le", LatestVersion: "1.91" }]), {
-        status: 200, headers: { "content-type": "application/json" },
-      });
-    }) as typeof fetch);
+    stubVersions();
   });
 
   afterEach(async () => {
     vi.useRealTimers();
-    vi.unstubAllGlobals();
-    await Promise.all(clients.splice(0).map((client) => client.close().catch(() => {})));
-    await running?.close();
-    running = undefined;
+    await close();
   });
 
   /**
    * A runtime whose sign-in stops on the next of `numbers` on every call, and
    * whose wait on it (joinApproval) finishes when `approve()` is called.
    */
-  async function listen(...queued: string[]) {
-    numbers = queued;
-    const tokenManager = { getToken: async () => null } as unknown as TokenManager;
-    const apiClient = new D2LApiClient({
-      baseUrl: config.baseUrl,
-      tokenManager,
-      onAuthExpired: async () => {
-        // A retry that resumes a parked wait is the same sign-in: it takes no new number.
-        const number = currentApprovalPrompt()?.roundTrip?.resume?.first.numberMatch ?? numbers.shift();
-        try {
-          await signInWithApprovalPrompt(
-            () => { runs += 1; return Promise.reject(new AuthProcessError("mfaPending", `enter ${number}`, number)); },
-            currentApprovalPrompt(),
-            (first, options) => {
-              joined.push({ number: first.numberMatch ?? "?", deadline: options.deadline });
-              return joinOutcome(first) ?? new Promise<boolean>((resolve) => {
-                release.push(resolve);
-                gates.set(first.numberMatch ?? "?", resolve);
-              });
-            },
-            // Each call is the retry of one already told this number: only a retry is prompted.
-            () => new AuthProcessError("mfaPending", `enter ${number}`, number),
-          );
-          outcomes.push(`signed in ${number}`);
-        } catch (error) {
-          outcomes.push((error as Error).message.includes("enter") ? `answered ${number}` : `answered ${number} with something else`);
-        }
-        return false;
-      },
+  async function listen(...numbers: string[]) {
+    const url = await start(async () => {
+      // A retry that resumes a parked wait is the same sign-in: it takes no new number.
+      const number = currentApprovalPrompt()?.roundTrip?.resume?.first.numberMatch ?? numbers.shift();
+      try {
+        await signInWithApprovalPrompt(
+          () => { runs += 1; return Promise.reject(new AuthProcessError("mfaPending", `enter ${number}`, number)); },
+          currentApprovalPrompt(),
+          (first, options) => {
+            joined.push({ number: first.numberMatch ?? "?", deadline: options.deadline });
+            return joinOutcome(first) ?? new Promise<boolean>((resolve) => {
+              release.push(resolve);
+              gates.set(first.numberMatch ?? "?", resolve);
+            });
+          },
+          // Each call is the retry of one already told this number: only a retry is prompted.
+          () => new AuthProcessError("mfaPending", `enter ${number}`, number),
+        );
+        outcomes.push(`signed in ${number}`);
+      } catch (error) {
+        outcomes.push((error as Error).message.includes("enter") ? `answered ${number}` : `answered ${number} with something else`);
+      }
+      return false;
     });
-    running = await startHttpServer({ runtime: { config, version: "test", tokenManager, apiClient }, token: TOKEN, port: 0 });
-    return { url: running.url, approve: () => release.splice(0).forEach((done) => done(true)) };
-  }
-
-  /** The SDK's own modern client, answering the question the way a chat would. */
-  async function connect(url: string, declare: Record<string, unknown> | undefined, answer?: (message: string) => Action) {
-    const client = new Client(
-      { name: "chat", version: "1" },
-      { capabilities: declare ? { elicitation: declare } : {}, versionNegotiation: { mode: { pin: "2026-07-28" } } },
-    );
-    const asked: string[] = [];
-    if (answer) {
-      client.setRequestHandler("elicitation/create", async (request) => {
-        asked.push(request.params.message);
-        return { action: answer(request.params.message) };
-      });
-    }
-    await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } } }));
-    clients.push(client);
-    return { client, asked };
+    return { url, approve: () => release.splice(0).forEach((done) => done(true)) };
   }
 
   /** One raw tools/call as a modern client sends it, retry fields included. */

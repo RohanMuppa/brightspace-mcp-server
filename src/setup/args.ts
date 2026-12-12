@@ -33,9 +33,6 @@ export interface SetupArgs {
 
 export type ParsedSetupArgs = { ok: true; args: SetupArgs } | { ok: false; error: string };
 
-const VALUE_FLAGS = new Set(["url", "username", "campus"]);
-const BOOLEAN_FLAGS = new Set(["prepare", "sign-in", "json", "replace", "no-browser-install", "help"]);
-
 export const SETUP_USAGE = `Usage: brightspace-mcp-server setup [--<school>] [options]
 
 Schools: ${Object.keys(SCHOOL_PRESETS).map((flag) => `--${flag}`).join(", ")}
@@ -81,34 +78,27 @@ export function parseSetupArgs(argv: string[] = process.argv): ParsedSetupArgs {
     const name = (eq === -1 ? token.slice(2) : token.slice(2, eq)).toLowerCase();
     const inline = eq === -1 ? undefined : token.slice(eq + 1);
 
-    if (VALUE_FLAGS.has(name)) {
+    if (name === "url" || name === "username" || name === "campus") {
       const value = inline ?? tokens[++i];
       if (value === undefined || value.startsWith("--") || !value.trim()) {
         return { ok: false, error: `--${name} needs a value.` };
       }
-      if (name === "url") args.url = value.trim();
-      else if (name === "username") args.username = value.trim();
-      else args.campus = value.trim();
+      args[name] = value.trim();
       continue;
     }
 
     if (inline !== undefined) return { ok: false, error: `--${name} does not take a value.` };
 
-    if (BOOLEAN_FLAGS.has(name)) {
-      if (name === "prepare") modes.push("prepare");
-      else if (name === "sign-in") modes.push("sign-in");
-      else if (name === "json") args.json = true;
-      else if (name === "replace") args.replace = true;
-      else if (name === "no-browser-install") args.installBrowser = false;
-      else args.help = true;
-      continue;
+    if (name === "prepare" || name === "sign-in") modes.push(name);
+    else if (name === "json" || name === "replace" || name === "help") args[name] = true;
+    else if (name === "no-browser-install") args.installBrowser = false;
+    else {
+      const preset = presetForFlag(name);
+      if (!preset) return { ok: false, error: `Unknown option: --${name}` };
+      if (args.preset && args.preset !== preset) return { ok: false, error: "Pass only one school flag." };
+      args.school = name;
+      args.preset = preset;
     }
-
-    const preset = presetForFlag(name);
-    if (!preset) return { ok: false, error: `Unknown option: --${name}` };
-    if (args.preset && args.preset !== preset) return { ok: false, error: "Pass only one school flag." };
-    args.school = name;
-    args.preset = preset;
   }
 
   if (modes.length > 1) return { ok: false, error: "Use either --prepare or --sign-in, not both." };

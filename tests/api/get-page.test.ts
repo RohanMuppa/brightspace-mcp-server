@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { D2LApiClient } from "../../src/api/client.js";
 import type { TokenManager } from "../../src/auth/token-manager.js";
 import type { TokenData } from "../../src/types/index.js";
+import { BASE_URL, EXPIRED_STUB, token } from "./fixtures.js";
 
 /**
  * Brightspace web pages (an LTI quickLink, a tool launch) check the session
@@ -10,14 +11,9 @@ import type { TokenData } from "../../src/types/index.js";
  */
 
 const SESSION_COOKIE = "d2lSessionVal=abc; d2lSecureSessionVal=def";
-const EXPIRED_STUB =
-  '<html><head><script>window.location.replace("/d2l/login?sessionExpired=1");</script></head></html>';
 
 const browserToken = (overrides: Partial<TokenData> = {}): TokenData => ({
-  accessToken: "eyJ.jwt.sig",
-  capturedAt: Date.now(),
-  expiresAt: Date.now() + 3_600_000,
-  source: "browser",
+  ...token("eyJ.jwt.sig"),
   cookieHeader: SESSION_COOKIE,
   ...overrides,
 });
@@ -27,7 +23,7 @@ function makeClient(token: TokenData) {
   global.fetch = fetchMock as unknown as typeof fetch;
   const tokenManager = { getToken: vi.fn(async () => token) } as unknown as TokenManager;
   const onAuthExpired = vi.fn(async () => true);
-  const client = new D2LApiClient({ baseUrl: "https://purdue.brightspace.com", tokenManager, onAuthExpired });
+  const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager, onAuthExpired });
   return { client, fetchMock, onAuthExpired };
 }
 

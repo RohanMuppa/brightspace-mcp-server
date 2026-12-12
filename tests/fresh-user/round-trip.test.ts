@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -9,7 +9,7 @@ import {
   getStoredTotpUri,
   setStoredPassword,
 } from "../../src/auth/credential-store.js";
-import { createHarness, type Harness } from "./harness.js";
+import type { Harness } from "./harness.js";
 import {
   BASE_URL,
   CLAUDE_LOCAL_ENTRY,
@@ -18,24 +18,26 @@ import {
   LITERAL_HEADER_SECRET,
   mainServiceEntries,
   PASSWORD,
-  seedRealSetup,
+  seeded,
+  setup,
   TOTP,
   USERNAME,
   world,
 } from "./fixtures.js";
 
 const PREFIX = "Brightspace MCP: ";
-let harness: Harness | undefined;
 
-function setup(options?: { withClis?: boolean }): Harness {
-  harness = createHarness(options);
-  return harness;
+const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf-8"));
+
+function reset(h: Harness, ...flags: string[]) {
+  h.answers.push("reset");
+  return h.run(...flags);
 }
 
-afterEach(() => {
-  if (harness) fs.rmSync(harness.root, { recursive: true, force: true });
-  harness = undefined;
-});
+function restore(h: Harness) {
+  h.answers.push("restore");
+  return h.run("--restore");
+}
 
 function snapshotDir(h: Harness) {
   return path.join(h.home, ".brightspace-mcp", "fresh-user-snapshot");
@@ -51,19 +53,17 @@ function expectCleanOutput(h: Harness) {
 
 describe.skipIf(process.platform === "win32")("fresh-user round trip", { timeout: 30_000 }, () => {
   it("sets aside every app entry, file and credential except the authenticator key, then puts each one back exactly", async () => {
-    const h = setup();
-    const s = await seedRealSetup(h);
+    const { h, ...s } = await seeded();
     const valuesBefore = h.backend.values();
 
-    h.answers.push("reset");
-    expect(await h.run()).toBe(0);
+    expect(await reset(h)).toBe(0);
     expectCleanOutput(h);
 
-    const desktop = JSON.parse(fs.readFileSync(s.desktopFile, "utf-8"));
+    const desktop = readJson(s.desktopFile);
     expect(desktop.mcpServers).toEqual({ other: { command: "other-server" } });
     expect(desktop.theme).toBe("dark");
     expect(fs.statSync(s.desktopFile).mode & 0o777).toBe(0o640);
-    expect(JSON.parse(fs.readFileSync(s.cursorFile, "utf-8")).mcpServers).toEqual({});
+    expect(readJson(s.cursorFile).mcpServers).toEqual({});
     expect(h.codexRegistry()).toEqual({});
     const claude = h.claudeJson();
     expect(claude.mcpServers).toEqual({ other: { command: "other" } });
@@ -100,14 +100,13 @@ describe.skipIf(process.platform === "win32")("fresh-user round trip", { timeout
     expect(h.text()).toContain("Microsoft");
 
     h.out.length = 0;
-    h.answers.push("restore");
-    expect(await h.run("--restore")).toBe(0);
+    expect(await restore(h)).toBe(0);
     expectCleanOutput(h);
     for (const call of h.calls().filter((c) => c.cmd === "claude")) expect(call.args.join(" ")).not.toContain(LITERAL_HEADER_SECRET);
 
-    expect(JSON.parse(fs.readFileSync(s.desktopFile, "utf-8"))).toEqual(JSON.parse(s.desktopBytes.toString()));
+    expect(readJson(s.desktopFile)).toEqual(JSON.parse(s.desktopBytes.toString()));
     expect(fs.statSync(s.desktopFile).mode & 0o777).toBe(0o640);
-    expect(JSON.parse(fs.readFileSync(s.cursorFile, "utf-8")).mcpServers.brightspace).toEqual(DESKTOP_ENTRY);
+    expect(readJson(s.cursorFile).mcpServers.brightspace).toEqual(DESKTOP_ENTRY);
     expect(h.codexRegistry()).toEqual(s.codexBefore);
     expect(h.claudeJson().mcpServers.brightspace).toEqual(CLAUDE_USER_ENTRY);
     expect(h.claudeJson().projects[s.projectDir].mcpServers.brightspace).toEqual(CLAUDE_LOCAL_ENTRY);
@@ -127,14 +126,12 @@ describe.skipIf(process.platform === "win32")("fresh-user round trip", { timeout
   });
 
   it("keeps what the retest made as a backup and puts the original back", async () => {
-    const h = setup();
-    const s = await seedRealSetup(h);
-    h.answers.push("reset");
-    expect(await h.run()).toBe(0);
+    const { h, ...s } = await seeded();
+    expect(await reset(h)).toBe(0);
 
     // What a new-user install would leave behind.
     const newDesktopEntry = { command: "node", args: ["new.js"] };
-    const desktop = JSON.parse(fs.readFileSync(s.desktopFile, "utf-8"));
+    const desktop = readJson(s.desktopFile);
     desktop.mcpServers.brightspace = newDesktopEntry;
     fs.writeFileSync(s.desktopFile, JSON.stringify(desktop));
     fs.writeFileSync(s.configFile, JSON.stringify({ baseUrl: BASE_URL, username: USERNAME, campus: "new" }));
@@ -150,22 +147,21 @@ describe.skipIf(process.platform === "win32")("fresh-user round trip", { timeout
     fs.writeFileSync(h.claudeJsonPath, JSON.stringify(claude));
 
     h.out.length = 0;
-    h.answers.push("restore");
-    expect(await h.run("--restore")).toBe(0);
+    expect(await restore(h)).toBe(0);
     expectCleanOutput(h);
 
     const backup = path.join(h.home, ".brightspace-mcp", "fresh-user-2026-12-02T10-00-00-000Z.bak");
-    expect(JSON.parse(fs.readFileSync(path.join(backup, "config.json"), "utf-8")).campus).toBe("new");
+    expect(readJson(path.join(backup, "config.json")).campus).toBe("new");
     expect(fs.existsSync(path.join(backup, "session", "new-session.json"))).toBe(true);
-    expect(JSON.parse(fs.readFileSync(path.join(backup, "claude-desktop-brightspace.json"), "utf-8"))).toEqual(newDesktopEntry);
-    expect(JSON.parse(fs.readFileSync(path.join(backup, "claude-code-user-brightspace.json"), "utf-8")).args).toEqual(["new"]);
+    expect(readJson(path.join(backup, "claude-desktop-brightspace.json"))).toEqual(newDesktopEntry);
+    expect(readJson(path.join(backup, "claude-code-user-brightspace.json")).args).toEqual(["new"]);
     expect(h.text()).toContain(`Kept the one the retest made at ${path.join(backup, "config.json")}`);
     expect(h.text()).toContain("credential-store service brightspace-mcp-server.fresh-user-bak");
     expect(await h.backend.getPassword("brightspace-mcp-server.fresh-user-bak", credentialAccounts("password", BASE_URL, USERNAME)[0])).toBe("a-new-made-up-password");
 
     expect(fs.readFileSync(s.configFile)).toEqual(s.configBytes);
     expect(fs.existsSync(path.join(s.accountDir, "session.json"))).toBe(true);
-    expect(JSON.parse(fs.readFileSync(s.desktopFile, "utf-8")).mcpServers.brightspace).toEqual(DESKTOP_ENTRY);
+    expect(readJson(s.desktopFile).mcpServers.brightspace).toEqual(DESKTOP_ENTRY);
     expect(h.claudeJson().mcpServers.brightspace).toEqual(CLAUDE_USER_ENTRY);
     expect(await getStoredPassword(BASE_URL, USERNAME, h.backend)).toBe(PASSWORD);
     expect(fs.readFileSync(antigravity)).toEqual(antigravityBytes);
@@ -173,105 +169,85 @@ describe.skipIf(process.platform === "win32")("fresh-user round trip", { timeout
   });
 
   it("needs no backup when the retest saved the same value", async () => {
-    const h = setup();
-    const s = await seedRealSetup(h);
-    h.answers.push("reset");
-    await h.run();
+    const { h, ...s } = await seeded();
+    await reset(h);
     fs.copyFileSync(path.join(snapshotDir(h), "config.json"), s.configFile);
     await setStoredPassword(BASE_URL, USERNAME, PASSWORD, h.backend);
-    h.answers.push("restore");
-    expect(await h.run("--restore")).toBe(0);
+    expect(await restore(h)).toBe(0);
     expect(h.text()).not.toContain("fresh-user-bak");
     expect(fs.existsSync(path.join(h.home, ".brightspace-mcp", "fresh-user-2026-12-02T10-00-00-000Z.bak", "config.json"))).toBe(false);
   });
 
   it("--sign-in-only keeps every app entry", async () => {
-    const h = setup();
-    const s = await seedRealSetup(h);
-    h.answers.push("reset");
-    expect(await h.run("--sign-in-only")).toBe(0);
+    const { h, ...s } = await seeded();
+    expect(await reset(h, "--sign-in-only")).toBe(0);
     expect(fs.readFileSync(s.desktopFile)).toEqual(s.desktopBytes);
     expect(h.codexRegistry()).toEqual(s.codexBefore);
     expect(h.claudeJson()).toEqual(s.claudeBefore);
     expect(fs.existsSync(s.configFile)).toBe(false);
     expect(fs.existsSync(s.sessionRoot)).toBe(false);
     expect(mainServiceEntries(h)).toBe(1);
-    h.answers.push("restore");
-    expect(await h.run("--restore")).toBe(0);
+    expect(await restore(h)).toBe(0);
     expect(await getStoredTotpUri(BASE_URL, USERNAME, h.backend)).toBe(TOTP);
   });
 
   it.each([[], ["--sign-in-only"], ["--keep-keychain"]])("never touches the saved authenticator key (%j)", async (...flags) => {
-    const h = setup();
-    await seedRealSetup(h);
-    h.answers.push("reset");
-    expect(await h.run(...flags)).toBe(0);
+    const { h } = await seeded();
+    expect(await reset(h, ...flags)).toBe(0);
     expect(await getStoredTotpUri(BASE_URL, USERNAME, h.backend)).toBe(TOTP);
-    const manifest = JSON.parse(fs.readFileSync(path.join(snapshotDir(h), "manifest.json"), "utf-8"));
+    const manifest = readJson(path.join(snapshotDir(h), "manifest.json"));
     expect(manifest.items.some((i: { secretKind?: string }) => i.secretKind !== undefined && i.secretKind !== "password" && i.secretKind !== "session-key")).toBe(false);
-    h.answers.push("restore");
-    expect(await h.run("--restore")).toBe(0);
+    expect(await restore(h)).toBe(0);
     expect(await getStoredTotpUri(BASE_URL, USERNAME, h.backend)).toBe(TOTP);
     expect(new Set(h.backend.services())).toEqual(new Set([CREDENTIAL_SERVICE]));
   });
 
   it("--keep-keychain leaves the credential store alone", async () => {
-    const h = setup();
-    await seedRealSetup(h);
+    const { h } = await seeded();
     const before = [...h.backend.entries.entries()];
-    h.answers.push("reset");
-    expect(await h.run("--keep-keychain")).toBe(0);
+    expect(await reset(h, "--keep-keychain")).toBe(0);
     expect([...h.backend.entries.entries()]).toEqual(before);
   });
 
   it("refuses a second reset until the first is restored", async () => {
-    const h = setup();
-    await seedRealSetup(h);
-    h.answers.push("reset");
-    await h.run();
+    const { h } = await seeded();
+    await reset(h);
     const before = world(h);
     h.out.length = 0;
-    h.answers.push("reset");
-    expect(await h.run()).toBe(2);
+    expect(await reset(h)).toBe(2);
     expect(h.text()).toContain("Run `brightspace-mcp-server fresh-user --restore` first");
     expect(world(h)).toEqual(before);
   });
 
   it("leaves an invalid JSON file byte-identical and keeps the snapshot until it can restore", async () => {
-    const h = setup();
-    const s = await seedRealSetup(h);
+    const { h, ...s } = await seeded();
     const antigravity = path.join(h.home, ".gemini", "antigravity", "mcp_config.json");
     fs.mkdirSync(path.dirname(antigravity), { recursive: true });
     fs.writeFileSync(antigravity, "{ \"mcpServers\": { \"brightspace\": ");
-    h.answers.push("reset");
-    expect(await h.run()).toBe(0);
+    expect(await reset(h)).toBe(0);
     expect(fs.readFileSync(antigravity, "utf-8")).toBe("{ \"mcpServers\": { \"brightspace\": ");
     expect(h.text()).toContain("Leaving Antigravity alone");
 
     fs.writeFileSync(s.desktopFile, "not json at all");
     h.out.length = 0;
-    h.answers.push("restore");
-    expect(await h.run("--restore")).toBe(1);
+    expect(await restore(h)).toBe(1);
     expect(fs.readFileSync(s.desktopFile, "utf-8")).toBe("not json at all");
     expect(h.text()).toContain("Could not put back Claude Desktop entry");
     expect(fs.existsSync(path.join(snapshotDir(h), "manifest.json"))).toBe(true);
     expect(await getStoredPassword(BASE_URL, USERNAME, h.backend)).toBe(PASSWORD);
 
     fs.writeFileSync(s.desktopFile, "{}");
-    h.answers.push("restore");
-    expect(await h.run("--restore")).toBe(0);
-    expect(JSON.parse(fs.readFileSync(s.desktopFile, "utf-8")).mcpServers.brightspace).toEqual(DESKTOP_ENTRY);
+    expect(await restore(h)).toBe(0);
+    expect(readJson(s.desktopFile).mcpServers.brightspace).toEqual(DESKTOP_ENTRY);
     expect(fs.existsSync(snapshotDir(h))).toBe(false);
   });
 
   it("leaves a Codex entry the CLI could not add back exactly", async () => {
-    const h = setup();
-    await seedRealSetup(h);
+    const { h } = await seeded();
     const registry = h.codexRegistry() as Record<string, any>;
     registry.brightspace.transport.env = { D2L_USERNAME: USERNAME };
     h.writeCodexRegistry(registry);
-    h.answers.push("reset");
-    expect(await h.run()).toBe(0);
+    expect(await reset(h)).toBe(0);
     expect(h.codexRegistry()).toEqual(registry);
     expect(h.text()).toContain("Leaving the Codex entry registered");
   });
@@ -284,40 +260,32 @@ describe.skipIf(process.platform === "win32")("fresh-user round trip", { timeout
       enabled_tools: null, disabled_tools: null, startup_timeout_sec: null, tool_timeout_sec: null,
     };
     h.writeCodexRegistry({ brightspace: entry });
-    h.answers.push("reset");
-    expect(await h.run()).toBe(0);
+    expect(await reset(h)).toBe(0);
     expect(h.codexRegistry()).toEqual({});
-    h.answers.push("restore");
-    expect(await h.run("--restore")).toBe(0);
+    expect(await restore(h)).toBe(0);
     expect(h.codexRegistry()).toEqual({ brightspace: entry });
   });
 
   it("says so and leaves entries when the client CLI is not installed", async () => {
-    const h = setup({ withClis: false });
-    await seedRealSetup(h);
-    h.answers.push("reset");
-    expect(await h.run("--dry-run")).toBe(0);
+    const { h } = await seeded({ withClis: false });
+    expect(await reset(h, "--dry-run")).toBe(0);
     expect(h.text()).toContain("Leaving Claude Code alone: it has an entry but the claude command is not installed.");
   });
 
   it("reports a step that failed, and --restore finishes the job", async () => {
-    const h = setup();
-    const s = await seedRealSetup(h);
+    const { h, ...s } = await seeded();
     h.env.FAKE_CODEX_FAIL_REMOVE = "1";
-    h.answers.push("reset");
-    expect(await h.run()).toBe(1);
+    expect(await reset(h)).toBe(1);
     expect(h.text()).toContain("Could not set aside Codex entry");
     expect(h.text()).toContain("fresh-user --restore");
     delete h.env.FAKE_CODEX_FAIL_REMOVE;
-    h.answers.push("restore");
-    expect(await h.run("--restore")).toBe(0);
+    expect(await restore(h)).toBe(0);
     expect(h.codexRegistry()).toEqual(s.codexBefore);
     expect(fs.existsSync(snapshotDir(h))).toBe(false);
   });
 
   it("refuses while a shared server or a sign-in uses the session", async () => {
-    const h = setup();
-    const s = await seedRealSetup(h);
+    const { h, ...s } = await seeded();
     const runtime = path.join(s.accountDir, "shared-runtime", "abc");
     fs.mkdirSync(runtime, { recursive: true });
     fs.writeFileSync(path.join(runtime, "state.json"), JSON.stringify({ pid: process.pid, url: "http://127.0.0.1:1/mcp", token: "t" }));

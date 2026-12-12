@@ -1,21 +1,21 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
-import os from "node:os";
+import { tempRoot } from "./harness.js";
 import path from "node:path";
 import { MANIFEST_NAME, SyncManifest } from "../../src/sync/manifest.js";
 
 const HASH = "a".repeat(64);
 let dir: string;
 beforeEach(async () => {
-  dir = await fs.mkdtemp(path.join(os.tmpdir(), "manifest-extras-"));
-});
-afterEach(async () => {
-  await fs.rm(dir, { recursive: true, force: true });
+  dir = await tempRoot("manifest-extras-");
 });
 
 const file = () => path.join(dir, MANIFEST_NAME);
 const readJson = async () => JSON.parse(await fs.readFile(file(), "utf8"));
-const writeJson = (value: unknown) => fs.writeFile(file(), JSON.stringify(value));
+async function loadJson(value: unknown) {
+  await fs.writeFile(file(), JSON.stringify(value));
+  return SyncManifest.load(dir);
+}
 
 /** A manifest with the extras roots for course 42 set, as the sync does before it records anything. */
 async function withRoots(): Promise<SyncManifest> {
@@ -71,8 +71,7 @@ describe("SyncManifest extras", () => {
   });
 
   it("loads an old-format manifest (courses only) with no extras", async () => {
-    await writeJson({ version: 1, courses: { 42: { 10: { path: "a.pdf", bytes: 1 } } } });
-    const manifest = await SyncManifest.load(dir);
+    const manifest = await loadJson({ version: 1, courses: { 42: { 10: { path: "a.pdf", bytes: 1 } } } });
     expect(manifest.unreadable).toBeUndefined();
     expect(manifest.get(42, 10)?.path).toBe("a.pdf");
     expect(manifest.findAssignment(42, 1)).toBeUndefined();
@@ -112,8 +111,7 @@ describe("SyncManifest extras", () => {
     });
     (good.extras as any)["__proto__"] = { assignments: { "1": { dir: "Assignments/X", files: {} } } };
     (good.extras as any).constructor = { assignments: {} };
-    await writeJson(good);
-    const manifest = await SyncManifest.load(dir);
+    const manifest = await loadJson(good);
     expect(Object.keys(manifest.findAssignment(42, 5)!.files)).toEqual(["sub:3:11"]);
     expect(manifest.findAssignment(42, 6)).toBeUndefined();
     expect(manifest.findAssignment(Number("__proto__"), 1)).toBeUndefined();
@@ -129,8 +127,7 @@ describe("SyncManifest extras", () => {
     course.assignments["10"] = { dir: "Announcements/Essay", files: {} };
     course.assignments["11"] = { dir: "Assignments/Ok2", files: { "asg:1": { path: "Content/Week 1/Notes.pdf", bytes: 1 } }, feedback: { path: "Week 1/feedback.md", size: 1, mtimeMs: 1, hash: HASH } };
     course.announcements["8"] = { dir: "Assignments/Wrong", files: {} };
-    await writeJson(bad);
-    const manifest = await SyncManifest.load(dir);
+    const manifest = await loadJson(bad);
     for (const id of [7, 8, 9, 10]) expect(manifest.findAssignment(42, id)).toBeUndefined();
     expect(manifest.findAnnouncement(42, 8)).toBeUndefined();
     // A record under the root keeps only the paths inside its own folder.
@@ -139,10 +136,9 @@ describe("SyncManifest extras", () => {
   });
 
   it("rejects every record when the course has no recorded root, or the root is not one folder name", async () => {
-    for (const roots of [{ assignmentsRoot: undefined }, { assignmentsRoot: "A/B" }, { assignmentsRoot: ".." }, { assignmentsRoot: "" }, { assignmentsRoot: 5 }, { assignmentsRoot: "back\\slash" }]) {
+    for (const assignmentsRoot of [undefined, "A/B", "..", "", 5, "back\\slash"]) {
       // The records are not under the fixed 5.2.21 name either, so nothing is adopted.
-      await writeJson(record({ ...roots, assignments: { "5": { dir: "Weeks/Ok", files: {} } } }));
-      const manifest = await SyncManifest.load(dir);
+      const manifest = await loadJson(record({ assignmentsRoot, assignments: { "5": { dir: "Weeks/Ok", files: {} } } }));
       expect(manifest.findAssignment(42, 5)).toBeUndefined();
       expect(manifest.extrasRoot(42, "assignments")).toBeUndefined();
     }
@@ -159,8 +155,7 @@ describe("SyncManifest extras", () => {
     ["files of the wrong type", { "42": { assignmentsRoot: "Assignments", assignments: { "5": { dir: "Assignments/A", files: [] } } } }],
     ["entries of the wrong type", { "42": { assignmentsRoot: "Assignments", assignments: { "5": { dir: "Assignments/A", files: { "asg:1": { path: 5, bytes: "x" }, "asg:2": null } } } } }],
   ])("reads %s as extras that hold nothing, and the Content entries still load", async (_label, extras) => {
-    await writeJson({ version: 1, courses: { "42": { "10": { path: "a.pdf", bytes: 1 } } }, extras });
-    const manifest = await SyncManifest.load(dir);
+    const manifest = await loadJson({ version: 1, courses: { "42": { "10": { path: "a.pdf", bytes: 1 } } }, extras });
     expect(manifest.get(42, 10)?.path).toBe("a.pdf");
     expect(manifest.unreadable).toBeUndefined();
     for (const id of [5, 6, 7, 8]) {
@@ -181,8 +176,7 @@ describe("SyncManifest extras", () => {
     await manifest.save();
     const parsed = await readJson();
     // What a 5.2.19 server writes: only version and courses.
-    await writeJson({ version: parsed.version, courses: parsed.courses });
-    const later = await SyncManifest.load(dir);
+    const later = await loadJson({ version: parsed.version, courses: parsed.courses });
     expect(later.unreadable).toBeUndefined();
     expect(later.findAssignment(42, 5)).toBeUndefined();
     expect(later.extrasRoot(42, "assignments")).toBeUndefined();
@@ -217,8 +211,7 @@ describe("records made by 5.2.21, which kept no root", () => {
   const rec = (dirName: string) => ({ dir: dirName, files: { "sub:3:11": { path: `${dirName}/my files/a.pdf`, bytes: 1 } } });
 
   it("adopts the fixed 5.2.21 name as the root when every record sits under it", async () => {
-    await writeJson(old({ "5": rec("Assignments/Essay"), "6": rec("Assignments/Lab") }, { "8": { dir: "Announcements/2026-10-01 Hi", files: {} } }));
-    const manifest = await SyncManifest.load(dir);
+    const manifest = await loadJson(old({ "5": rec("Assignments/Essay"), "6": rec("Assignments/Lab") }, { "8": { dir: "Announcements/2026-10-01 Hi", files: {} } }));
     expect(manifest.extrasRoot(42, "assignments")).toBe("Assignments");
     expect(manifest.extrasRoot(42, "announcements")).toBe("Announcements");
     expect(manifest.findAssignment(42, 5)?.files["sub:3:11"].path).toBe("Assignments/Essay/my files/a.pdf");
@@ -227,8 +220,7 @@ describe("records made by 5.2.21, which kept no root", () => {
   });
 
   it("adopts per record: records under the fixed name are kept, the others are dropped one by one", async () => {
-    await writeJson(old({ "5": rec("Assignments/Essay"), "6": rec("Week 1/Lab"), "7": rec("Assignments/Deep/er") }));
-    const manifest = await SyncManifest.load(dir);
+    const manifest = await loadJson(old({ "5": rec("Assignments/Essay"), "6": rec("Week 1/Lab"), "7": rec("Assignments/Deep/er") }));
     expect(manifest.extrasRoot(42, "assignments")).toBe("Assignments");
     expect(manifest.findAssignment(42, 5)).toBeDefined();
     expect(manifest.findAssignment(42, 6)).toBeUndefined();
@@ -236,34 +228,31 @@ describe("records made by 5.2.21, which kept no root", () => {
   });
 
   it("adopts nothing when no record sits under the fixed name", async () => {
-    await writeJson(old({ "6": rec("Week 1/Lab") }));
-    const manifest = await SyncManifest.load(dir);
+    const manifest = await loadJson(old({ "6": rec("Week 1/Lab") }));
     expect(manifest.extrasRoot(42, "assignments")).toBeUndefined();
     expect(manifest.findAssignment(42, 6)).toBeUndefined();
   });
 
   it.each([["Assignments (2)/Essay"], ["Announcements/Essay"], ["Assignments/A/B"], ["assignments/Essay"]])("does not adopt a record at %s", async (dirName) => {
-    await writeJson(old({ "5": rec(dirName) }));
-    expect((await SyncManifest.load(dir)).findAssignment(42, 5)).toBeUndefined();
+    expect((await loadJson(old({ "5": rec(dirName) }))).findAssignment(42, 5)).toBeUndefined();
   });
 
   it("applies the usual rules to the adopted records (paths outside the folder are dropped)", async () => {
-    await writeJson(old({ "5": { dir: "Assignments/Essay", files: { "sub:3:11": { path: "Elsewhere/a.pdf", bytes: 1 } } } }));
-    expect(Object.keys((await SyncManifest.load(dir)).findAssignment(42, 5)!.files)).toEqual([]);
+    const outside = { dir: "Assignments/Essay", files: { "sub:3:11": { path: "Elsewhere/a.pdf", bytes: 1 } } };
+    const manifest = await loadJson(old({ "5": outside }));
+    expect(Object.keys(manifest.findAssignment(42, 5)!.files)).toEqual([]);
   });
 
   it("a recorded root wins over the migration", async () => {
     const doc = old({ "5": rec("Assignments (2)/Essay") }) as any;
     doc.extras["42"].assignmentsRoot = "Assignments (2)";
-    await writeJson(doc);
-    const manifest = await SyncManifest.load(dir);
+    const manifest = await loadJson(doc);
     expect(manifest.extrasRoot(42, "assignments")).toBe("Assignments (2)");
     expect(manifest.findAssignment(42, 5)).toBeDefined();
   });
 
   it("writes the adopted root back on the next save", async () => {
-    await writeJson(old({ "5": rec("Assignments/Essay") }));
-    const manifest = await SyncManifest.load(dir);
+    const manifest = await loadJson(old({ "5": rec("Assignments/Essay") }));
     manifest.touch();
     await manifest.save();
     expect((await readJson()).extras["42"].assignmentsRoot).toBe("Assignments");

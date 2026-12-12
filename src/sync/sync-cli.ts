@@ -52,52 +52,52 @@ export interface ParsedSyncArgs {
   maxFiles?: number;
 }
 
-const FLAGS_WITH_VALUE = new Set(["--course", "--dest", "--existing", "--module", "--max-files"]);
-const FLAGS_ALONE = new Set(["--dry-run", "--json", "--notify", "--help"]);
+export function wholeNumber(value: string | undefined): number | undefined {
+  const n = Number(value);
+  return value !== undefined && /^\d+$/.test(value) && Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
 
-const wholeNumber = (value: string | undefined): number | null =>
-  value !== undefined && /^\d+$/.test(value) && Number(value) > 0 && Number.isSafeInteger(Number(value)) ? Number(value) : null;
-
-/** Read the arguments after `sync`. An `error` is a usage error. */
-export function parseSyncArgs(argv: string[]): ParsedSyncArgs | { help: true } | { error: string } {
-  const values = new Map<string, string>();
-  const flags = new Set<string>();
+export function courseFlags(argv: string[], values: string[], switches: string[]): Map<string, string> | { error: string } | { help: true } {
+  const flags = new Map<string, string>();
+  const withValue = ["--course", "--dest", "--existing", ...values];
   for (let i = 0; i < argv.length; i++) {
-    const [flag, inline] = argv[i].startsWith("--") && argv[i].includes("=")
-      ? [argv[i].slice(0, argv[i].indexOf("=")), argv[i].slice(argv[i].indexOf("=") + 1)]
-      : [argv[i], undefined];
-    if (FLAGS_ALONE.has(flag) && inline === undefined) {
-      flags.add(flag);
-    } else if (FLAGS_WITH_VALUE.has(flag)) {
-      const value = inline ?? argv[++i];
-      if (value === undefined || (inline === undefined && value.startsWith("--"))) return { error: `${flag} needs a value.` };
-      values.set(flag, value);
+    const arg = argv[i];
+    const eq = arg.startsWith("--") ? arg.indexOf("=") : -1;
+    const flag = eq < 0 ? arg : arg.slice(0, eq);
+    if (eq < 0 && (flag === "--help" || switches.includes(flag))) {
+      flags.set(flag, "");
+    } else if (withValue.includes(flag)) {
+      const value = eq < 0 ? argv[++i] : arg.slice(eq + 1);
+      if (value === undefined || (eq < 0 && value.startsWith("--"))) return { error: `${flag} needs a value.` };
+      flags.set(flag, value);
     } else {
       return { error: flag.startsWith("--") ? `Unknown option: ${flag}` : `Unexpected argument: ${flag}` };
     }
   }
-  if (flags.has("--help")) return { help: true };
+  return flags.has("--help") ? { help: true } : flags;
+}
 
-  const courseId = wholeNumber(values.get("--course"));
-  if (courseId === null) return { error: "--course must be a course id (a whole number)." };
-  const dest = values.get("--dest");
-  if (dest === undefined || dest.trim() === "") return { error: "--dest is required: the directory to save the course into." };
-  const existing = values.get("--existing") ?? "skip";
-  if (existing !== "skip" && existing !== "replace" && existing !== "keep_both") {
-    return { error: "--existing must be skip, replace or keep_both." };
-  }
-  let moduleId: number | undefined;
-  if (values.has("--module")) {
-    const parsed = wholeNumber(values.get("--module"));
-    if (parsed === null) return { error: "--module must be a module id (a whole number)." };
-    moduleId = parsed;
-  }
-  let maxFiles: number | undefined;
-  if (values.has("--max-files")) {
-    const parsed = wholeNumber(values.get("--max-files"));
-    if (parsed === null) return { error: "--max-files must be a whole number of at least 1." };
-    maxFiles = parsed;
-  }
+export function existingMode(flags: Map<string, string>): ExistingMode | { error: string } {
+  const mode = flags.get("--existing") ?? "skip";
+  return mode === "skip" || mode === "replace" || mode === "keep_both"
+    ? mode
+    : { error: "--existing must be skip, replace or keep_both." };
+}
+
+/** Read the arguments after `sync`. An `error` is a usage error. */
+export function parseSyncArgs(argv: string[]): ParsedSyncArgs | { help: true } | { error: string } {
+  const flags = courseFlags(argv, ["--module", "--max-files"], ["--dry-run", "--json", "--notify"]);
+  if (!(flags instanceof Map)) return flags;
+  const courseId = wholeNumber(flags.get("--course"));
+  if (!courseId) return { error: "--course must be a course id (a whole number)." };
+  const dest = flags.get("--dest");
+  if (!dest?.trim()) return { error: "--dest is required: the directory to save the course into." };
+  const existing = existingMode(flags);
+  if (typeof existing !== "string") return existing;
+  const moduleId = wholeNumber(flags.get("--module"));
+  if (!moduleId && flags.has("--module")) return { error: "--module must be a module id (a whole number)." };
+  const maxFiles = wholeNumber(flags.get("--max-files"));
+  if (!maxFiles && flags.has("--max-files")) return { error: "--max-files must be a whole number of at least 1." };
   return {
     courseId,
     destination: path.resolve(dest),
@@ -114,6 +114,11 @@ export interface SyncCliIO {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
 }
+
+export const processIO: SyncCliIO = {
+  stdout: (text) => void process.stdout.write(text),
+  stderr: (text) => void process.stderr.write(text),
+};
 
 export interface SyncCliDeps {
   /** The API client on the saved sign-in. */
@@ -210,15 +215,15 @@ export async function runSync(argv: string[], io: SyncCliIO, deps: SyncCliDeps):
     return code;
   };
 
-  const tell = args.notify ? (deps.notify ?? ((options: NotifyOptions) => notify(options))) : undefined;
+  const { json, notify: notifyRequested, ...options } = args;
+  const tell = notifyRequested ? (deps.notify ?? notify) : undefined;
   const signInNeeded = async (): Promise<void> => {
     await tell?.({ title: "Brightspace", message: "Brightspace sign-in needed" }).catch(() => {});
   };
 
   // sync does not wait for a sign-in: it reports "sign-in needed" and stops, so an
   // "Approve NN" notification for the attempt it abandons would only mislead.
-  const quietApprovals = args.notify;
-  if (quietApprovals) setApprovalNotificationsSuppressed(true);
+  if (notifyRequested) setApprovalNotificationsSuppressed(true);
   try {
     // Checked before anything is created: a refused destination must leave no folder behind.
     const protectedReason = await sensitiveDestination(args.destination);
@@ -230,12 +235,7 @@ export async function runSync(argv: string[], io: SyncCliIO, deps: SyncCliDeps):
     if (!args.dryRun) await fs.mkdir(args.destination, { recursive: true });
     const client = await deps.createClient();
     const result = await syncCourse(client, {
-      courseId: args.courseId,
-      destination: args.destination,
-      existing: args.existing,
-      moduleId: args.moduleId,
-      dryRun: args.dryRun,
-      maxFiles: args.maxFiles,
+      ...options,
       sleep: deps.sleep,
       signal: deps.signal,
       onProgress: (event) => {
@@ -243,7 +243,7 @@ export async function runSync(argv: string[], io: SyncCliIO, deps: SyncCliDeps):
         io.stderr(`${cleanLine(`${event.type} ${event.path}${detail}`)}\n`);
       },
     });
-    if (args.json) {
+    if (json) {
       io.stdout(`${JSON.stringify(result)}\n`);
       io.stderr(`${summarizeSync(result)}\n`);
     } else {
@@ -273,7 +273,7 @@ export async function runSync(argv: string[], io: SyncCliIO, deps: SyncCliDeps):
     const first = sanitizeError(error).content[0];
     return report(cleanLine(`Could not sync the course: ${first.type === "text" ? first.text : "unexpected error"}`), 1);
   } finally {
-    if (quietApprovals) setApprovalNotificationsSuppressed(false);
+    if (notifyRequested) setApprovalNotificationsSuppressed(false);
   }
 }
 
@@ -289,12 +289,8 @@ export async function main(version: string): Promise<void> {
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
-  const code = await runSync(process.argv.slice(3), {
-    stdout: (text) => void process.stdout.write(text),
-    stderr: (text) => void process.stderr.write(text),
-  }, {
+  process.exitCode = await runSync(process.argv.slice(3), processIO, {
     createClient: async () => createRuntime(await loadConfig({ credentials: true }), version).apiClient,
     signal: interrupt.signal,
   });
-  process.exitCode = code;
 }

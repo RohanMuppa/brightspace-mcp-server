@@ -3,6 +3,7 @@ import {
   registerGetAssignmentRubric,
   fetchAssignmentRubrics,
 } from "../../src/tools/get-assignment-rubric.js";
+import { body, captureTool, le } from "./course-tool-fixtures.js";
 import { ApiError } from "../../src/api/errors.js";
 import { CredentialRejectedError } from "../../src/api/index.js";
 
@@ -32,102 +33,66 @@ const rubric = (overrides: Record<string, unknown> = {}) => ({
   Name: "Lab 4 rubric",
   Description: { Text: "", Html: "" },
   ScoringMethod: 3,
-  CriteriaGroups: [
-    {
-      Name: "Analysis",
-      Levels: [
-        { Id: 8201, Name: "Excellent", Points: 5 },
-        { Id: 8202, Name: "Poor", Points: 0 },
+  CriteriaGroups: [{
+    Name: "Analysis",
+    Levels: [
+      { Id: 8201, Name: "Excellent", Points: 5 },
+      { Id: 8202, Name: "Poor", Points: 0 },
+    ],
+    Criteria: [{
+      Id: 8301,
+      Name: "Identifies issues",
+      Cells: [
+        { LevelId: 8201, Description: { Text: "", Html: "<p>Identifies <b>all</b> issues.</p>" }, Points: 5 },
+        { LevelId: 8202, Description: { Text: "Identifies few issues.", Html: "" }, Points: 0 },
       ],
-      Criteria: [
-        {
-          Id: 8301,
-          Name: "Identifies issues",
-          Cells: [
-            { LevelId: 8201, Description: { Text: "", Html: "<p>Identifies <b>all</b> issues.</p>" }, Points: 5 },
-            { LevelId: 8202, Description: { Text: "Identifies few issues.", Html: "" }, Points: 0 },
-          ],
-        },
-      ],
-    },
-  ],
+    }],
+  }],
   ...overrides,
 });
 
-function folderWith(assessment: Record<string, unknown> | null) {
-  return { Id: FOLDER, Assessment: assessment };
-}
+const folderWith = (Assessment: object | null) => ({ Id: FOLDER, Assessment });
+const inline = (row = rubric()) => folderWith({ Rubrics: [row] });
+const args = { courseId: COURSE, assignmentId: FOLDER };
 
-interface Setup {
-  folderResult: unknown | (() => never);
-  rubricsListResult?: unknown | (() => never);
-  feedbackResult?: unknown | (() => never);
-}
-
-function setup({ folderResult, rubricsListResult, feedbackResult }: Setup) {
+function setup(folder: unknown, rubrics: unknown = notFound, feedback: unknown = notFound) {
   const requested: string[] = [];
-  const apiClient = {
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      requested.push(path);
-      if (path.endsWith(`/dropbox/folders/${FOLDER}`)) {
-        if (typeof folderResult === "function") return (folderResult as () => never)();
-        return folderResult;
-      }
-      if (path.includes("/rubrics?objectType=Dropbox")) {
-        if (rubricsListResult === undefined) throw notFound();
-        if (typeof rubricsListResult === "function") return (rubricsListResult as () => never)();
-        return rubricsListResult;
-      }
-      if (path.endsWith(`/dropbox/folders/${FOLDER}/feedback/myFeedback/`)) {
-        if (feedbackResult === undefined) throw notFound();
-        if (typeof feedbackResult === "function") return (feedbackResult as () => never)();
-        return feedbackResult;
-      }
-      throw notFound();
-    }),
-  };
-
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerGetAssignmentRubric(server as any, apiClient as any);
-  return { call: (args: unknown) => handler!(args), requested, apiClient };
+  const resolve = (value: unknown) => typeof value === "function" ? value() : value;
+  const get = vi.fn(async (path: string) => {
+    requested.push(path);
+    if (path.endsWith(`/dropbox/folders/${FOLDER}`)) return resolve(folder);
+    if (path.includes("/rubrics?objectType=Dropbox")) return resolve(rubrics);
+    if (path.endsWith(`/dropbox/folders/${FOLDER}/feedback/myFeedback/`)) return resolve(feedback);
+    return notFound();
+  });
+  const { call } = captureTool(server => registerGetAssignmentRubric(server, { le, get } as any));
+  return { call, requested };
 }
 
-const parse = (result: any) => JSON.parse(result.content[0].text);
+async function read(...routes: Parameters<typeof setup>) {
+  const { call, requested } = setup(...routes);
+  return { payload: body(await call(args)), requested };
+}
 
 describe("get_assignment_rubric: folder with inline rubrics", () => {
   it("returns the full criteria/level/points table from Assessment.Rubrics", async () => {
-    const { call, requested } = setup({
-      folderResult: folderWith({ Rubrics: [rubric()] }),
-    });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
+    const { payload, requested } = await read(inline());
 
     expect(payload.rubrics).toHaveLength(1);
     const [r] = payload.rubrics;
     expect(r.rubricId).toBe(8001);
     expect(r.name).toBe("Lab 4 rubric");
     expect(r.scoringMethod).toBe(3);
-    expect(r.criteriaGroups).toEqual([
-      {
-        name: "Analysis",
-        criteria: [
-          {
-            name: "Identifies issues",
-            levels: [
-              { name: "Excellent", points: 5, description: "Identifies **all** issues." },
-              { name: "Poor", points: 0, description: "Identifies few issues." },
-            ],
-          },
+    expect(r.criteriaGroups).toEqual([{
+      name: "Analysis",
+      criteria: [{
+        name: "Identifies issues",
+        levels: [
+          { name: "Excellent", points: 5, description: "Identifies **all** issues." },
+          { name: "Poor", points: 0, description: "Identifies few issues." },
         ],
-      },
-    ]);
+      }],
+    }]);
     expect(r.totalPoints).toBe(5);
     expect(r.rubricAssessment).toBeUndefined();
 
@@ -137,35 +102,24 @@ describe("get_assignment_rubric: folder with inline rubrics", () => {
 
   it("omits totalPoints for a purely text rubric with no points anywhere", async () => {
     const textOnly = rubric({
-      CriteriaGroups: [
-        {
-          Name: "Writing",
-          Levels: [{ Id: 1, Name: "Good", Points: null }],
-          Criteria: [
-            {
-              Id: 2,
-              Name: "Clarity",
-              Cells: [{ LevelId: 1, Description: { Text: "Clear.", Html: "" }, Points: null }],
-            },
-          ],
-        },
-      ],
+      CriteriaGroups: [{
+        Name: "Writing",
+        Levels: [{ Id: 1, Name: "Good", Points: null }],
+        Criteria: [{
+          Id: 2,
+          Name: "Clarity",
+          Cells: [{ LevelId: 1, Description: { Text: "Clear.", Html: "" }, Points: null }],
+        }],
+      }],
     });
-    const { call } = setup({ folderResult: folderWith({ Rubrics: [textOnly] }) });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
+    const { payload } = await read(inline(textOnly));
     expect(payload.rubrics[0].totalPoints).toBeUndefined();
   });
 });
 
 describe("get_assignment_rubric: fallback to the rubrics endpoint", () => {
   it("asks /rubrics?objectType=Dropbox when the folder carries no embedded rubric", async () => {
-    const { call, requested } = setup({
-      folderResult: folderWith({ Rubrics: [] }),
-      rubricsListResult: [rubric()],
-    });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
+    const { payload, requested } = await read(folderWith({ Rubrics: [] }), [rubric()]);
 
     expect(payload.rubrics).toHaveLength(1);
     expect(payload.rubrics[0].rubricId).toBe(8001);
@@ -175,51 +129,33 @@ describe("get_assignment_rubric: fallback to the rubrics endpoint", () => {
   });
 
   it("also falls back when Assessment itself is missing", async () => {
-    const { call, requested } = setup({
-      folderResult: folderWith(null),
-      rubricsListResult: { Objects: [rubric()] },
-    });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
+    const { payload, requested } = await read(folderWith(null), { Objects: [rubric()] });
     expect(payload.rubrics).toHaveLength(1);
     expect(requested.some((p) => p.includes("/rubrics?objectType=Dropbox"))).toBe(true);
   });
 
   it("returns empty with a note when neither source has a rubric", async () => {
-    const { call } = setup({
-      folderResult: folderWith({ Rubrics: [] }),
-      // No rubricsListResult set -> the fallback 404s.
-    });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
+    const { payload } = await read(folderWith({ Rubrics: [] }));
     expect(payload.rubrics).toEqual([]);
     expect(payload.note).toMatch(/no rubric/i);
     expect(payload.rubricsUnreadable).toBeUndefined();
   });
 
   it("keeps the no-rubric note when the rubrics endpoint 403s", async () => {
-    const { call } = setup({
-      folderResult: folderWith({ Rubrics: [] }),
-      rubricsListResult: forbidden,
-    });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
+    const { payload } = await read(folderWith({ Rubrics: [] }), forbidden);
     expect(payload.rubrics).toEqual([]);
     expect(payload.note).toBe("This assignment has no rubric attached.");
     expect(payload.rubricsUnreadable).toBeUndefined();
   });
 
   it("never reports 'no rubric' when the rubrics endpoint fails with a 5xx", async () => {
-    const { call, requested } = setup({
-      folderResult: folderWith({ Rubrics: [] }),
-      rubricsListResult: () => {
-        throw new ApiError(503, "/rubrics", "Service Unavailable");
-      },
+    const { call, requested } = setup(folderWith({ Rubrics: [] }), () => {
+      throw new ApiError(503, "/rubrics", "Service Unavailable");
     });
 
-    const result = await call({ courseId: COURSE, assignmentId: FOLDER });
+    const result = await call(args);
     expect(result.isError).toBeFalsy();
-    const payload = parse(result);
+    const payload = body(result);
     expect(payload.rubrics).toEqual([]);
     expect(payload.rubricsUnreadable).toBe(true);
     expect(payload.note).not.toMatch(/has no rubric attached/i);
@@ -229,28 +165,20 @@ describe("get_assignment_rubric: fallback to the rubrics endpoint", () => {
   });
 
   it("never reports 'no rubric' when the rubrics endpoint has a network error", async () => {
-    const { call } = setup({
-      folderResult: folderWith(null),
-      rubricsListResult: () => {
-        throw new Error("socket hang up");
-      },
+    const { payload } = await read(folderWith(null), () => {
+      throw new Error("socket hang up");
     });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
     expect(payload.rubricsUnreadable).toBe(true);
     expect(payload.note).not.toMatch(/has no rubric attached/i);
   });
 
   it("passes a rejected credential through instead of hiding it", async () => {
     const guidance = "The pasted D2L_SESSION_COOKIE has expired. Copy a fresh pair.";
-    const { call } = setup({
-      folderResult: folderWith({ Rubrics: [] }),
-      rubricsListResult: () => {
-        throw new CredentialRejectedError("/rubrics", guidance);
-      },
+    const { call } = setup(folderWith({ Rubrics: [] }), () => {
+      throw new CredentialRejectedError("/rubrics", guidance);
     });
 
-    const result = await call({ courseId: COURSE, assignmentId: FOLDER });
+    const result = await call(args);
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toBe(guidance);
   });
@@ -258,102 +186,50 @@ describe("get_assignment_rubric: fallback to the rubrics endpoint", () => {
 
 describe("get_assignment_rubric: access failures never surface as errors", () => {
   it("403 on the folder returns empty rubrics with a permission-specific note", async () => {
-    const { call } = setup({ folderResult: forbidden });
+    const { call } = setup(forbidden);
 
-    const result = await call({ courseId: COURSE, assignmentId: FOLDER });
+    const result = await call(args);
     expect(result.isError).toBeFalsy();
-    const payload = parse(result);
+    const payload = body(result);
     expect(payload.rubrics).toEqual([]);
     expect(payload.note).toMatch(/permission/i);
   });
 
   it("404 on the folder returns empty rubrics with a not-found note", async () => {
-    const { call } = setup({ folderResult: notFound });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
+    const { payload } = await read(notFound);
     expect(payload.rubrics).toEqual([]);
     expect(payload.note).toMatch(/not found/i);
   });
 });
 
 describe("get_assignment_rubric: student's own outcome", () => {
-  it("merges myFeedback's RubricAssessments per criterion, additively", async () => {
-    const { call } = setup({
-      folderResult: folderWith({ Rubrics: [rubric()] }),
-      feedbackResult: {
-        Score: 5,
-        Feedback: null,
-        RubricAssessments: [
-          {
-            RubricId: 8001,
-            OverallOutcome: { LevelId: 8201, Score: 5, Feedback: { Text: "", Html: "<p>Nice work.</p>" } },
-            CriteriaOutcome: [
-              { CriterionId: 8301, LevelId: 8201, Score: 5, Feedback: { Text: "", Html: "" } },
-            ],
-          },
-        ],
-      },
+  // D2L documents flat overall fields, but some responses nest them in OverallOutcome.
+  const feedback = { Text: "", Html: "<p>Nice work.</p>" };
+  it.each([
+    ["merges myFeedback's RubricAssessments per criterion, additively",
+      { OverallOutcome: { LevelId: 8201, Score: 5, Feedback: feedback } }],
+    ["merges the documented flat OverallScore/OverallLevel/OverallFeedback shape",
+      { OverallScore: 5, OverallLevel: 8201, OverallFeedback: feedback }],
+  ])("%s", async (_title, outcome) => {
+    const { payload } = await read(inline(), notFound, {
+      Score: 5, Feedback: null,
+      RubricAssessments: [{
+        RubricId: 8001, ...outcome,
+        CriteriaOutcome: [{ CriterionId: 8301, LevelId: 8201, Score: 5, Feedback: { Text: "", Html: "" } }],
+      }],
     });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
-    const assessment = payload.rubrics[0].rubricAssessment;
-
-    expect(assessment).toEqual({
-      levelName: "Excellent",
-      score: 5,
-      feedback: "Nice work.",
-      criteria: [
-        { criterionName: "Identifies issues", levelName: "Excellent", score: 5 },
-      ],
-    });
-  });
-
-  it("merges the documented flat OverallScore/OverallLevel/OverallFeedback shape", async () => {
-    // D2L's documented Dropbox RubricAssessment carries the overall outcome
-    // as flat fields rather than a nested OverallOutcome object.
-    const { call } = setup({
-      folderResult: folderWith({ Rubrics: [rubric()] }),
-      feedbackResult: {
-        Score: 5,
-        Feedback: null,
-        RubricAssessments: [
-          {
-            RubricId: 8001,
-            OverallScore: 5,
-            OverallLevel: 8201,
-            OverallFeedback: { Text: "", Html: "<p>Nice work.</p>" },
-            CriteriaOutcome: [
-              { CriterionId: 8301, LevelId: 8201, Score: 5, Feedback: { Text: "", Html: "" } },
-            ],
-          },
-        ],
-      },
-    });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
-    const assessment = payload.rubrics[0].rubricAssessment;
-
-    expect(assessment).toEqual({
-      levelName: "Excellent",
-      score: 5,
-      feedback: "Nice work.",
-      criteria: [
-        { criterionName: "Identifies issues", levelName: "Excellent", score: 5 },
-      ],
+    expect(payload.rubrics[0].rubricAssessment).toEqual({
+      levelName: "Excellent", score: 5, feedback: "Nice work.",
+      criteria: [{ criterionName: "Identifies issues", levelName: "Excellent", score: 5 }],
     });
   });
 
   it("tolerates a flat-shape assessment with no CriteriaOutcome at all", async () => {
-    const { call } = setup({
-      folderResult: folderWith({ Rubrics: [rubric()] }),
-      feedbackResult: {
-        RubricAssessments: [
-          { RubricId: 8001, OverallScore: 5, OverallLevel: 8201, OverallFeedback: null },
-        ],
-      },
+    const { payload } = await read(inline(), notFound, {
+      RubricAssessments: [
+        { RubricId: 8001, OverallScore: 5, OverallLevel: 8201, OverallFeedback: null },
+      ],
     });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
     const assessment = payload.rubrics[0].rubricAssessment;
 
     expect(assessment.score).toBe(5);
@@ -362,34 +238,23 @@ describe("get_assignment_rubric: student's own outcome", () => {
   });
 
   it("omits rubricAssessment entirely when myFeedback has none", async () => {
-    const { call } = setup({
-      folderResult: folderWith({ Rubrics: [rubric()] }),
-      feedbackResult: { Score: null, Feedback: null, RubricAssessments: [] },
-    });
-
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
+    const { payload } = await read(inline(), notFound, { Score: null, Feedback: null, RubricAssessments: [] });
     expect(payload.rubrics[0].rubricAssessment).toBeUndefined();
   });
 
   it("never calls an unstable rubric-assessment route", async () => {
-    const { call, requested } = setup({
-      folderResult: folderWith({ Rubrics: [rubric()] }),
-      feedbackResult: { RubricAssessments: [] },
-    });
+    const { call, requested } = setup(inline(), notFound, { RubricAssessments: [] });
 
-    await call({ courseId: COURSE, assignmentId: FOLDER });
+    await call(args);
     expect(requested.some((p) => p.includes("/unstable/"))).toBe(false);
   });
 
   it("swallows a 403/404 on myFeedback but rethrows anything else (e.g. a network error)", async () => {
-    const { call } = setup({
-      folderResult: folderWith({ Rubrics: [rubric()] }),
-      feedbackResult: () => {
-        throw new Error("socket hang up");
-      },
+    const { call } = setup(inline(), notFound, () => {
+      throw new Error("socket hang up");
     });
 
-    const result = await call({ courseId: COURSE, assignmentId: FOLDER });
+    const result = await call(args);
     expect(result.isError).toBe(true);
   });
 });
@@ -404,50 +269,37 @@ describe("get_assignment_rubric: scoringMethodName", () => {
     ];
 
     for (const [value, name] of cases) {
-      const { call } = setup({
-        folderResult: folderWith({ Rubrics: [rubric({ ScoringMethod: value })] }),
-      });
-      const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
+      const { payload } = await read(inline(rubric({ ScoringMethod: value })));
       expect(payload.rubrics[0].scoringMethod).toBe(value);
       expect(payload.rubrics[0].scoringMethodName).toBe(name);
     }
   });
 
   it("omits scoringMethodName for an unrecognized value, keeping the raw number", async () => {
-    const { call } = setup({
-      folderResult: folderWith({ Rubrics: [rubric({ ScoringMethod: 99 })] }),
-    });
-    const payload = parse(await call({ courseId: COURSE, assignmentId: FOLDER }));
+    const { payload } = await read(inline(rubric({ ScoringMethod: 99 })));
     expect(payload.rubrics[0].scoringMethod).toBe(99);
     expect(payload.rubrics[0].scoringMethodName).toBeUndefined();
   });
 });
 
 describe("get_assignment_rubric: input validation", () => {
-  it("rejects a missing assignmentId", async () => {
-    const { call } = setup({ folderResult: folderWith({ Rubrics: [rubric()] }) });
-
-    const result = await call({ courseId: COURSE });
+  it.each([
+    ["assignmentId", { courseId: COURSE }, /assignmentId/i],
+    ["courseId", { assignmentId: FOLDER }, /courseId/i],
+  ])("rejects a missing %s", async (_key, incomplete, message) => {
+    const result = await setup(inline()).call(incomplete);
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toMatch(/assignmentId/i);
-  });
-
-  it("rejects a missing courseId", async () => {
-    const { call } = setup({ folderResult: folderWith({ Rubrics: [rubric()] }) });
-
-    const result = await call({ assignmentId: FOLDER });
-    expect(result.isError).toBe(true);
-    expect(result.content[0].text).toMatch(/courseId/i);
+    expect(result.content[0].text).toMatch(message);
   });
 });
 
 describe("fetchAssignmentRubrics (direct)", () => {
   it("is exported for reuse the way fetchCourseAssignments is", async () => {
     const apiClient = {
-      le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
+      le,
       get: vi.fn(async (path: string) => {
-        if (path.endsWith(`/dropbox/folders/${FOLDER}`)) return folderWith({ Rubrics: [rubric()] });
-        throw notFound();
+        if (path.endsWith(`/dropbox/folders/${FOLDER}`)) return inline();
+        return notFound();
       }),
     };
 

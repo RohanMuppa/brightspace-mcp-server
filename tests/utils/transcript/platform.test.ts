@@ -66,25 +66,12 @@ describe("extractKalturaIds", () => {
     expect(extractKalturaIds("https://983291-6.kaf.kaltura.com/browseandembed/index/media/entryid/1_abc/wid/_555")?.partnerId).toBe("555");
   });
 
-  it("reads entry_id and wid from an mwEmbedFrame-style URL", () => {
-    expect(
-      extractKalturaIds(
-        "https://cdnapisec.kaltura.com/html5/html5lib/v2.9/mwEmbedFrame.php?wid=_123456&entry_id=1_abcdefg"
-      )
-    ).toEqual({ partnerId: "123456", entryId: "1_abcdefg" });
-  });
-
-  it("reads a partner_id query param without the underscore prefix", () => {
-    expect(
-      extractKalturaIds("https://mediaspace.kaltura.com/embed?entryId=1_xyz&partner_id=789")
-    ).toEqual({ partnerId: "789", entryId: "1_xyz" });
-  });
-
-  it("reads entry ID from a /media/t/ path segment", () => {
-    expect(extractKalturaIds("https://mediaspace.kaltura.com/media/t/1_abc999?partnerId=555")).toEqual({
-      partnerId: "555",
-      entryId: "1_abc999",
-    });
+  it.each([
+    ["entry_id and wid from an mwEmbedFrame-style URL", "cdnapisec.kaltura.com/html5/html5lib/v2.9/mwEmbedFrame.php?wid=_123456&entry_id=1_abcdefg", "123456", "1_abcdefg"],
+    ["a partner_id query param without the underscore prefix", "mediaspace.kaltura.com/embed?entryId=1_xyz&partner_id=789", "789", "1_xyz"],
+    ["entry ID from a /media/t/ path segment", "mediaspace.kaltura.com/media/t/1_abc999?partnerId=555", "555", "1_abc999"],
+  ])("reads %s", (_, url, partnerId, entryId) => {
+    expect(extractKalturaIds("https://" + url)).toEqual({ partnerId, entryId });
   });
 
   it("returns null when either ID is missing", () => {
@@ -94,16 +81,12 @@ describe("extractKalturaIds", () => {
 });
 
 describe("extractYouTubeVideoId", () => {
-  it("reads the v= param from a watch URL", () => {
-    expect(extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s")).toBe("dQw4w9WgXcQ");
-  });
-
-  it("reads the path segment from a youtu.be short link", () => {
-    expect(extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
-  });
-
-  it("reads the path segment from an /embed/ URL", () => {
-    expect(extractYouTubeVideoId("https://www.youtube.com/embed/dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
+  it.each([
+    ["v= param from a watch URL", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s"],
+    ["path segment from a youtu.be short link", "https://youtu.be/dQw4w9WgXcQ"],
+    ["path segment from an /embed/ URL", "https://www.youtube.com/embed/dQw4w9WgXcQ"],
+  ])("reads the %s", (_, url) => {
+    expect(extractYouTubeVideoId(url)).toBe("dQw4w9WgXcQ");
   });
 
   it("returns null for a non-YouTube or unparseable URL", () => {

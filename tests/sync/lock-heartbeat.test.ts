@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
-import os from "node:os";
+import { tempRoot } from "./harness.js";
 import path from "node:path";
 import { LOCK_HEARTBEAT_MS, STALE_LOCK_MS, acquireSyncLock } from "../../src/sync/lock.js";
 import { LOCK_NAME } from "../../src/sync/manifest.js";
@@ -43,13 +43,10 @@ const MINUTE = 60_000;
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  root = await fs.mkdtemp(path.join(os.tmpdir(), "bs-lock-"));
+  root = await tempRoot("bs-lock-");
   clock = Date.parse("2026-11-29T10:00:00.000Z");
 });
-afterEach(async () => {
-  vi.useRealTimers();
-  await fs.rm(root, { recursive: true, force: true });
-});
+afterEach(() => { vi.useRealTimers(); });
 
 const startedAt = async (): Promise<number> => JSON.parse(await fs.readFile(path.join(root, LOCK_NAME), "utf8")).startedAt;
 

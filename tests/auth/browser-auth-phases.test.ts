@@ -1,10 +1,10 @@
+import "./browser-challenge-fixture.js";
+import { browserConfig, fakeBrowser, mocks } from "./browser-fixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { BrowserAuth } from "../../src/auth/browser-auth.js";
-import type { OnMfaChallenge } from "../../src/auth/sso-flow.js";
-import type { AppConfig } from "../../src/types/index.js";
 
 /**
  * A slow first sign-in can't be diagnosed from its total time alone, so the
@@ -14,34 +14,12 @@ import type { AppConfig } from "../../src/types/index.js";
  * phone.
  */
 
-const mocks = vi.hoisted(() => ({
-  load: vi.fn(), save: vi.fn(), launch: vi.fn(), mint: vi.fn(), login: vi.fn(),
-  announce: undefined as OnMfaChallenge | undefined,
-}));
-vi.mock("../../src/auth/browser-state-store.js", () => ({
-  BrowserStateStore: class { load = mocks.load; save = mocks.save; },
-}));
-vi.mock("playwright", () => ({ chromium: { launch: mocks.launch } }));
-vi.mock("../../src/auth/token-mint.js", () => ({ mintAccessToken: mocks.mint }));
-vi.mock("../../src/auth/sso-flow.js", async (importActual) => ({
-  ...await importActual<typeof import("../../src/auth/sso-flow.js")>(),
-  createSSOFlow: (_config: unknown, _code: unknown, onMfaChallenge?: OnMfaChallenge) => {
-    mocks.announce = onMfaChallenge;
-    return { hasCredentials: () => true, login: mocks.login };
-  },
-}));
-
-const BASE_URL = "https://school.example";
 let directory: string;
 let phases: Array<[string, number]>;
 let page: any;
 
 function newAuth(): BrowserAuth {
-  const config = {
-    baseUrl: BASE_URL, sessionDir: directory, tokenTtl: 3600,
-    headless: true, username: "student", password: "dummy", courseFilter: {},
-  } as AppConfig;
-  return new BrowserAuth(config, {
+  return new BrowserAuth(browserConfig(directory), {
     onMfaChallenge: () => {},
     onPhase: (phase, elapsedMs) => phases.push([phase, elapsedMs]),
   });
@@ -52,11 +30,11 @@ beforeEach(async () => {
   vi.useFakeTimers();
   phases = [];
   directory = await fs.mkdtemp(path.join(os.tmpdir(), "brightspace-phases-test-"));
-  page = { on: vi.fn(), removeListener: vi.fn() };
-  const context = { newPage: vi.fn(async () => page), close: vi.fn(async () => {}), storageState: vi.fn(async () => ({ cookies: [], origins: [] })) };
+  const fixture = fakeBrowser();
+  page = fixture.page;
   mocks.launch.mockImplementation(async () => {
     vi.advanceTimersByTime(2000);
-    return { newContext: vi.fn(async () => context), close: vi.fn(async () => {}) };
+    return fixture.browser;
   });
   mocks.load.mockResolvedValue(undefined);
   mocks.mint.mockImplementation(async () => {
@@ -71,6 +49,12 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await fs.rm(directory, { recursive: true, force: true });
 });
+
+function showCredentialPrompt(auth: BrowserAuth) {
+  vi.spyOn(auth as any, "hasMfaChallenge").mockResolvedValue(false);
+  vi.spyOn(auth as any, "hasCredentialPrompt").mockResolvedValue(true);
+  vi.spyOn(auth as any, "hasLiveSession").mockResolvedValue(true);
+}
 
 describe("BrowserAuth phase timings", () => {
   it("reports browser launch and token acquisition around a restored session", async () => {
@@ -87,9 +71,7 @@ describe("BrowserAuth phase timings", () => {
     const auth = newAuth();
     page.goto = vi.fn(async () => { vi.advanceTimersByTime(3000); return null; });
     vi.spyOn(auth as any, "awaitSilentSSO").mockImplementation(async () => { vi.advanceTimersByTime(4000); return false; });
-    vi.spyOn(auth as any, "hasMfaChallenge").mockResolvedValue(false);
-    vi.spyOn(auth as any, "hasCredentialPrompt").mockResolvedValue(true);
-    vi.spyOn(auth as any, "hasLiveSession").mockResolvedValue(true);
+    showCredentialPrompt(auth);
     mocks.login.mockImplementation(async () => {
       vi.advanceTimersByTime(5000);
       mocks.announce?.("47");
@@ -108,9 +90,7 @@ describe("BrowserAuth phase timings", () => {
     const auth = newAuth();
     page.goto = vi.fn(async () => null);
     vi.spyOn(auth as any, "awaitSilentSSO").mockResolvedValue(false);
-    vi.spyOn(auth as any, "hasMfaChallenge").mockResolvedValue(false);
-    vi.spyOn(auth as any, "hasCredentialPrompt").mockResolvedValue(true);
-    vi.spyOn(auth as any, "hasLiveSession").mockResolvedValue(true);
+    showCredentialPrompt(auth);
     mocks.login.mockImplementation(async () => { vi.advanceTimersByTime(6000); return true; });
 
     await (auth as any).navigateAndLogin(page);

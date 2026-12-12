@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { startupPhase } from "../../src/utils/startup-phase.js";
 
 /**
@@ -6,7 +6,7 @@ import { startupPhase } from "../../src/utils/startup-phase.js";
  * stalled if each slow startup step announces itself before it is awaited.
  */
 describe("startupPhase", () => {
-  let spy: ReturnType<typeof vi.spyOn>;
+  let spy: MockInstance<typeof console.error>;
   const printed = () => spy.mock.calls.map((c) => c.join(" "));
 
   beforeEach(() => {

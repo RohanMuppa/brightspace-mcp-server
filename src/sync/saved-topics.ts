@@ -25,7 +25,7 @@ import { getConfigStorePath } from "../utils/config-store.js";
 import { log } from "../utils/logger.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
 import { alive } from "./lock.js";
-import { SyncManifest } from "./manifest.js";
+import { SyncManifest, bare, idEntries, isRecord } from "./manifest.js";
 
 export const LEDGER_NAME = "saved-topics.json";
 /** A damaged ledger is moved to `<ledger>.corrupt-<time>`; readers report any such file until it is removed. */
@@ -79,14 +79,8 @@ class LedgerUnreadable extends Error {
   }
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 /** A course or topic id as a key: digits only, so "__proto__" and "constructor" are never keys. */
 const ID_KEY = /^\d+$/;
-
-/** A map with no prototype: a key read from the file can never reach Object.prototype. */
-const bare = <T>(): Record<string, T> => Object.create(null);
 
 function describeReadError(error: unknown): { message: string; corrupt: boolean } {
   if (error instanceof SyntaxError) return { message: "it is not valid JSON", corrupt: true };
@@ -114,11 +108,9 @@ async function readLedgerFile(file: string): Promise<LedgerFile> {
   for (const [origin, raw] of Object.entries(parsed.schools)) {
     if (!isRecord(raw)) continue;
     const record: SchoolRecord = { courses: bare(), syncRoots: bare() };
-    for (const [courseId, topics] of Object.entries(isRecord(raw.courses) ? raw.courses : {})) {
-      if (!ID_KEY.test(courseId) || !isRecord(topics)) continue;
-      for (const [topicId, entry] of Object.entries(topics)) {
-        if (!ID_KEY.test(topicId)) continue;
-        const { path: saved, marked, size, savedAt, lastModified } = (isRecord(entry) ? entry : {}) as Partial<SavedTopic>;
+    for (const [courseId, topics] of idEntries(raw.courses)) {
+      for (const [topicId, entry] of idEntries(topics)) {
+        const { path: saved, marked, size, savedAt, lastModified } = entry;
         const markedOnly = saved === undefined && marked === true;
         // A network or device path is dropped on load: re-statting one on every call would contact that host.
         if (!markedOnly && (typeof saved !== "string" || !path.isAbsolute(saved) || saved.includes("\u0000") || isNetworkOrDevicePath(saved))) continue;
@@ -299,13 +291,7 @@ export interface MarkItem {
   size?: number;
 }
 
-async function isFile(file: string): Promise<boolean> {
-  try {
-    return (await fs.stat(file)).isFile();
-  } catch {
-    return false;
-  }
-}
+const isFile = (file: string): Promise<boolean> => fs.stat(file).then((stat) => stat.isFile(), () => false);
 
 /**
  * Record topics the student already has. An existing record that has a path is kept, and reported, when the mark
@@ -323,8 +309,6 @@ export async function markTopics(
   const keptExisting: Array<{ topicId: number; path: string }> = [];
   if (items.length === 0) return { marked, keptExisting };
   await enqueueStrict(async (school) => {
-    marked.length = 0;
-    keptExisting.length = 0;
     const topics = (school.courses[String(courseId)] ??= bare());
     for (const item of items) {
       const existing = topics[String(item.topicId)];
@@ -369,8 +353,6 @@ export async function unmarkTopics(
   const removed: RemovedRecord[] = [];
   const notRecorded: number[] = [];
   await enqueueStrict((school) => {
-    removed.length = 0;
-    notRecorded.length = 0;
     const topics = school.courses[String(courseId)];
     for (const id of topicIds) {
       const entry = topics?.[String(id)];
@@ -384,13 +366,11 @@ export async function unmarkTopics(
   return { removed, notRecorded };
 }
 
-export interface SavedTopicRecord {
+export interface SavedTopicRecord extends Pick<SavedTopic, "size" | "lastModified"> {
   origin: string;
   courseId: number;
   topicId: number;
   path: string;
-  size: number;
-  lastModified?: string;
 }
 
 /** Remember where a topic was saved. Never throws. */
@@ -415,15 +395,9 @@ export function recordSyncRoot(origin: string, courseId: number, root: string): 
   }, origin, `sync folder for course ${courseId}`);
 }
 
-/** One place a topic was recorded as saved. */
-export interface SavedCandidate {
-  /** Absent for a topic marked saved without a file: the server never saw one. */
-  path?: string;
+/** A path can be absent when a student marks a topic saved without naming a file. */
+export interface SavedCandidate extends Partial<Omit<SavedTopic, "lastModified">> {
   source: "download_file" | "download_course_files";
-  /** The student said they have it (mark_course_files_saved). */
-  marked?: true;
-  size?: number;
-  savedAt?: string;
 }
 
 export interface Unreadable {

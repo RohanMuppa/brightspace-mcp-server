@@ -13,8 +13,7 @@ import { spawnSync } from "node:child_process";
 import { nodeVersionSupported, readSavedSessionToken, sessionDirFor } from "../utils/saved-session.js";
 import { discoverVersions } from "../api/version-discovery.js";
 import type { TokenData } from "../types/index.js";
-import type { ConfigStoreData } from "../utils/config-store.js";
-import { getConfigStorePath } from "../utils/config-store.js";
+import { type ConfigStoreData, getConfigStorePath } from "../utils/config-store.js";
 import { saveSecureConfig } from "../utils/secure-config.js";
 import {
   chromiumReady,
@@ -27,7 +26,7 @@ import {
 import { DOCTOR_COMMAND, prepareCommand, signInCommand } from "../utils/commands.js";
 import { runCommandWithoutPrompts } from "../utils/mcp-client-cli.js";
 import type { SetupArgs } from "./args.js";
-import { buildConfigToSave, isValidUrl, normalizeUrl, readExistingConfig, sameSchool } from "./config.js";
+import { buildConfigToSave, readExistingConfig, sameSchool, schoolOrigin } from "./config.js";
 import { detectMcpClients, registerAll, type McpClientTarget, type RegistrationOutcome } from "./clients.js";
 import { presetForBaseUrl } from "./presets.js";
 
@@ -105,10 +104,10 @@ function defaultPrepareDeps(json: boolean): PrepareDeps {
     configPath: getConfigStorePath,
     probeCredentialStore,
     discoverVersions,
-    chromiumStatus: () => chromiumStatus(),
-    installChromium: () => installChromium(),
+    chromiumStatus,
+    installChromium,
     detectClients: () => detectMcpClients({ runCommand: runCommandWithoutPrompts, warn: progress }),
-    getSessionToken: (baseUrl, sessionDir) => readSavedSessionToken(baseUrl, sessionDir),
+    getSessionToken: readSavedSessionToken,
     progress,
   };
 }
@@ -160,24 +159,13 @@ export async function runPrepare(args: SetupArgs, overrides: Partial<PrepareDeps
 
   // ── School ──
   const existing = deps.readExistingConfig();
-  let baseUrl: string | undefined;
-  let invalidUrl = false;
-  let schoolName: string | undefined;
-  if (args.preset) {
-    baseUrl = args.preset.baseUrl;
-    schoolName = args.preset.name;
-  } else if (args.url) {
-    const normalized = normalizeUrl(args.url);
-    if (isValidUrl(normalized)) baseUrl = new URL(normalized).origin;
-    else invalidUrl = true;
-    if (invalidUrl) steps.push(fail("school", `"${args.url}" isn't a valid Brightspace address — pass it like --url purdue.brightspace.com`));
-  } else if (existing?.baseUrl) {
-    baseUrl = existing.baseUrl;
-  }
+  const baseUrl = args.preset?.baseUrl ?? (args.url ? schoolOrigin(args.url) : existing?.baseUrl);
+  const schoolName = args.preset?.name ?? (baseUrl ? presetForBaseUrl(baseUrl)?.preset.name : undefined);
   if (baseUrl) {
-    schoolName ??= presetForBaseUrl(baseUrl)?.preset.name;
     steps.push(ok("school", schoolName ? `School: ${schoolName} (${baseUrl})` : `School: ${baseUrl}`));
-  } else if (!args.url) {
+  } else if (args.url) {
+    steps.push(fail("school", `"${args.url}" isn't a valid Brightspace address — pass it like --url purdue.brightspace.com`));
+  } else {
     steps.push(fail("school", "No school given — pass your school's flag (for example --purdue) or --url <your Brightspace address>"));
   }
 
@@ -221,10 +209,7 @@ export async function runPrepare(args: SetupArgs, overrides: Partial<PrepareDeps
     const config = buildConfigToSave(existing, {
       baseUrl,
       username: username ?? "",
-      // No password: the keychain is left exactly as it is.
-      password: undefined,
       headless: carried?.headless ?? true,
-      rememberMfa: undefined,
       campus,
     });
     if (!username) delete config.username;
@@ -288,34 +273,36 @@ export async function runPrepare(args: SetupArgs, overrides: Partial<PrepareDeps
   const state: PrepareState = !baseUrl ? "needs_input" : blocked ? "blocked" : signedIn ? "signed_in" : "ready_for_sign_in";
 
   const restartText = restart.length ? `Restart ${restart.join(", ")} so it loads the server. ` : "";
-  const next: PrepareResult["next"] =
-    state === "ready_for_sign_in"
-      ? {
-        command: signInCommand(baseUrl),
-        needsHuman: true,
-        instructions:
-          "Have the person run this in a terminal they can type in, not a background shell. It asks for their " +
-          "password (shown as asterisks) and how they confirm sign-in, then waits for their approval on their phone. " +
-          `It is finished when it prints "Setup complete!". Then run: ${DOCTOR_COMMAND} --json. ${restartText}`.trimEnd(),
-      }
-      : state === "signed_in"
-        ? {
-          command: `${DOCTOR_COMMAND} --json`,
-          needsHuman: false,
-          instructions: `Already signed in. ${restartText}Then ask it a question, such as "What's due this week?"`,
-        }
-        : state === "blocked"
-          ? {
-            command: prepareCommand(baseUrl),
-            needsHuman: false,
-            instructions: "Fix each ✗ step above, then run prepare again.",
-          }
-          : {
-            needsHuman: true,
-            instructions: invalidUrl
-              ? "The address given with --url isn't a valid Brightspace address. Ask the person for the address they open to see their courses, then run prepare again with --url <that address>."
-              : "Ask the person which school they're at, then run prepare again with its flag (for example --purdue) or --url <their Brightspace address>.",
-          };
+  let next: PrepareResult["next"];
+  if (state === "ready_for_sign_in") {
+    next = {
+      command: signInCommand(baseUrl),
+      needsHuman: true,
+      instructions:
+        "Have the person run this in a terminal they can type in, not a background shell. It asks for their " +
+        "password (shown as asterisks) and how they confirm sign-in, then waits for their approval on their phone. " +
+        `It is finished when it prints "Setup complete!". Then run: ${DOCTOR_COMMAND} --json. ${restartText}`.trimEnd(),
+    };
+  } else if (state === "signed_in") {
+    next = {
+      command: `${DOCTOR_COMMAND} --json`,
+      needsHuman: false,
+      instructions: `Already signed in. ${restartText}Then ask it a question, such as "What's due this week?"`,
+    };
+  } else if (state === "blocked") {
+    next = {
+      command: prepareCommand(baseUrl),
+      needsHuman: false,
+      instructions: "Fix each ✗ step above, then run prepare again.",
+    };
+  } else {
+    next = {
+      needsHuman: true,
+      instructions: args.url
+        ? "The address given with --url isn't a valid Brightspace address. Ask the person for the address they open to see their courses, then run prepare again with --url <that address>."
+        : "Ask the person which school they're at, then run prepare again with its flag (for example --purdue) or --url <their Brightspace address>.",
+    };
+  }
 
   return {
     state,
@@ -329,20 +316,16 @@ export async function runPrepare(args: SetupArgs, overrides: Partial<PrepareDeps
 
 /** The result as a person (or an agent without --json) reads it. */
 export function formatPrepare(result: PrepareResult): string[] {
+  const summary: Record<PrepareState, string> = {
+    ready_for_sign_in: "Ready for sign-in. The last step is for the person, in a terminal:",
+    signed_in: "Ready to use.",
+    blocked: "Not ready yet.",
+    needs_input: "Need the school first.",
+  };
   const lines = ["", "Brightspace MCP Server — prepare", ""];
   for (const step of result.steps) lines.push(`  ${step.line}`);
-  lines.push("");
-  if (result.state === "ready_for_sign_in") {
-    lines.push("Ready for sign-in. The last step is for the person, in a terminal:");
-  } else if (result.state === "signed_in") {
-    lines.push("Ready to use.");
-  } else if (result.state === "blocked") {
-    lines.push("Not ready yet.");
-  } else {
-    lines.push("Need the school first.");
-  }
+  lines.push("", summary[result.state]);
   if (result.next.command) lines.push(`  ${result.next.command}`);
-  lines.push(`  ${result.next.instructions}`);
-  lines.push("");
+  lines.push(`  ${result.next.instructions}`, "");
   return lines;
 }

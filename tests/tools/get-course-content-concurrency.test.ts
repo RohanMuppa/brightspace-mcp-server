@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
-import { registerGetCourseContent } from "../../src/tools/get-course-content.js";
+import { describe, it, expect } from "vitest";
+import { moduleFields, moduleTree } from "./content-fixtures.js";
+import { reverseReplies } from "./tool-fixtures.js";
 import { ApiError } from "../../src/api/index.js";
 
 /**
@@ -9,59 +10,34 @@ import { ApiError } from "../../src/api/index.js";
  */
 
 const COURSE_ID = 1632232;
-const base = {
-  ShortTitle: null, Description: null, ModuleStartDate: null, ModuleEndDate: null,
-  ModuleDueDate: null, IsHidden: false, IsLocked: false, LastModifiedDate: null,
-};
-const mod = (id: number) => ({ ...base, Id: id, Title: `Module ${id}`, Type: 0 });
-const topic = (id: number) => ({ ...base, Id: id, Title: `Topic ${id}`, Type: 1, TopicType: 1 });
-
-function setup(roots: unknown[], structureFor: (moduleId: number) => Promise<unknown> | unknown) {
-  const apiClient = {
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      if (path.endsWith("/content/userprogress/")) return [];
-      if (path.endsWith("/content/root/")) return roots;
-      const m = path.match(/\/content\/modules\/(\d+)\/structure\//);
-      if (m) return structureFor(Number(m[1]));
-      return [];
-    }),
-  };
-  let handler: (args: unknown) => Promise<any>;
-  const server = { registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => { handler = fn; } };
-  registerGetCourseContent(server as any, apiClient as any);
-  return { call: async () => JSON.parse((await handler!({ courseId: COURSE_ID })).content[0].text), apiClient };
-}
+const mod = (id: number) => ({ ...moduleFields, Id: id, Title: `Module ${id}`, Type: 0 });
+const topic = (id: number) => ({ ...moduleFields, Id: id, Title: `Topic ${id}`, Type: 1, TopicType: 1 });
 
 describe("get_course_content reads sibling modules together", () => {
   it("has every module's structure request in flight before any answers, and keeps listing order", async () => {
     const ids = [1, 2, 3, 4, 5];
-    let started = 0;
-    let release!: () => void;
-    const allStarted = new Promise<void>((resolve) => { release = resolve; });
-    const { call } = setup(ids.map(mod), async (moduleId) => {
-      if (++started === ids.length) release();
-      await allStarted;
-      // Later modules answer first.
-      await new Promise((resolve) => setTimeout(resolve, (ids.length - moduleId) * 5));
+    const replies = reverseReplies(ids);
+    const { read } = moduleTree(COURSE_ID, ids.map(mod), async (moduleId) => {
+      await replies.wait(moduleId);
       return [topic(moduleId * 100)];
     });
 
-    const result = await call();
+    const result = await read();
 
-    expect(started).toBe(ids.length);
+    expect(replies.started).toHaveLength(ids.length);
+    expect(replies.answered).toEqual([5, 4, 3, 2, 1]);
     const list = result.contentTree;
     expect(list.map((m: any) => m.id)).toEqual(ids);
     expect(list.map((m: any) => m.children[0].id)).toEqual(ids.map((id) => id * 100));
   }, 2000);
 
   it("keeps a module whose structure could not be read next to modules that were", async () => {
-    const { call } = setup([mod(1), mod(2), mod(3)], async (moduleId) => {
+    const { read } = moduleTree(COURSE_ID, [mod(1), mod(2), mod(3)], async (moduleId) => {
       if (moduleId === 2) throw new ApiError(403, "/x", "Forbidden");
       return [topic(moduleId * 100)];
     });
 
-    const result = await call();
+    const result = await read();
     const list = result.contentTree;
     expect(list.map((m: any) => m.id)).toEqual([1, 2, 3]);
     expect(list[1].children).toBeNull();
