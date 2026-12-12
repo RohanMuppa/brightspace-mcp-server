@@ -17,6 +17,7 @@ import {
   authPendingNotice,
   throwIfCredentialRejected,
 } from "./tool-helpers.js";
+import { readCourses, pendingNotice, type UnreadCourse } from "./course-reads.js";
 import { log } from "../utils/logger.js";
 import { coursesHiddenBySettings } from "../utils/course-filter.js";
 import { gradebookUrl, quizUrl } from "../utils/deep-links.js";
@@ -206,96 +207,22 @@ export function registerGetMyGrades(server: McpServer, apiClient: D2LApiClient, 
     });
     const quizReads = filteredEnrollments.map((item) => fetchQuizzes(apiClient, item.OrgUnit.Id));
 
-    // Fetch grades for each course (handle 403s gracefully)
-    const gradePromises = filteredEnrollments.map(async (item, index) => {
-      try {
-        // Both reads are already on their way. The quiz list is read even
-        // for a course with no grade rows: a list that fails must still
-        // come back as quizzesUnavailable, and waiting for the grade rows
-        // first made every course a two-step chain.
-        const [gradeValues, quizzes] = await Promise.all([gradeReads[index], quizReads[index]]);
-
-        const grades = toGradeItems(gradeValues, quizzes, config.baseUrl, item.OrgUnit.Id);
-
+    const { courses, pending, unreadCourses } = await readCourses(
+      "get_my_grades", filteredEnrollments, async (course, index) => {
+        // Even an empty gradebook must report a quiz list that failed.
+        const [values, quizzes] = await Promise.all([gradeReads[index], quizReads[index]]);
         return {
-          restricted: false as const,
-          courseId: item.OrgUnit.Id,
-          courseName: item.OrgUnit.Name,
-          grades,
-          ...(quizzes === null ? { quizzesUnavailable: true as const } : {}),
-        };
-      } catch (error: any) {
-        // A 403 means the tenant restricts the grade API for this course
-        // (an institutional policy, not missing access like a dropped
-        // past course). Rather than dropping the course with no trace,
-        // it is surfaced in a separate, purely additive
-        // `restrictedCourses` array; `courses` itself is unaffected.
-        if (error?.status === 403) {
-          log(
-            "DEBUG",
-            `get_my_grades: 403 Forbidden for course ${item.OrgUnit.Id} (${item.OrgUnit.Name}) - grade API access restricted`
-          );
-          return {
-            restricted: true as const,
-            courseId: item.OrgUnit.Id,
-            courseName: item.OrgUnit.Name,
-            gradeUrl: gradebookUrl(config.baseUrl, item.OrgUnit.Id),
-          };
-        }
-        // A pending sign-in only means this course's route never
-        // answered — it says nothing about the other courses, whose
-        // requests may already have gone out independently. Mark this one
-        // rather than failing the whole call and losing every course that
-        // *did* answer.
-        if (isAuthUnavailable(error)) {
-          log(
-            "DEBUG",
-            `get_my_grades: sign-in pending for course ${item.OrgUnit.Id} (${item.OrgUnit.Name})`
-          );
-          return {
-            courseId: item.OrgUnit.Id,
-            courseName: item.OrgUnit.Name,
-            authPending: true as const,
-            authError: error,
-          };
-        }
-        // Anything else (a 404, a 5xx, a dropped connection) still must
-        // not make the course vanish: the caller would read the result
-        // as every course's grades, with one silently missing (#245).
-        log(
-          "DEBUG",
-          `get_my_grades: grades unavailable for course ${item.OrgUnit.Id} (${item.OrgUnit.Name})`,
-          error
-        );
-        return {
-          failed: true as const,
-          courseId: item.OrgUnit.Id,
-          courseName: item.OrgUnit.Name,
-          gradeUrl: gradebookUrl(config.baseUrl, item.OrgUnit.Id),
+          ...course,
+          grades: toGradeItems(values, quizzes, config.baseUrl, course.courseId),
+          ...(quizzes === null ? { quizzesUnavailable: true } : {}),
         };
       }
-    });
-
-    const results = await Promise.allSettled(gradePromises);
-    const settled = results
-      .filter((r): r is PromiseFulfilledResult<any> => r.status === "fulfilled")
-      .map((r) => r.value);
-
-    const pending = settled.filter((c) => c.authPending);
-    const restrictedCourses = settled
-      .filter((c) => c.restricted)
-      .map(({ restricted: _restricted, ...rest }) => rest);
-    const failedCourses = settled
-      .filter((c) => c.failed)
-      .map(({ failed: _failed, ...rest }) => rest);
-    const courses = settled
-      .filter((c) => !c.authPending && !c.restricted && !c.failed)
-      .map(({ courseId, courseName, grades, quizzesUnavailable }) => ({
-        courseId,
-        courseName,
-        grades,
-        ...(quizzesUnavailable ? { quizzesUnavailable } : {}),
-      }));
+    );
+    // A school can restrict the grade API while the grades remain visible online.
+    const gradeLink = ({ courseId, courseName }: UnreadCourse) =>
+      ({ courseId, courseName, gradeUrl: gradebookUrl(config.baseUrl, courseId) });
+    const restrictedCourses = unreadCourses.filter((c) => c.status === 403).map(gradeLink);
+    const failedCourses = unreadCourses.filter((c) => c.status !== 403).map(gradeLink);
 
     log(
       "INFO",
@@ -323,15 +250,9 @@ export function registerGetMyGrades(server: McpServer, apiClient: D2LApiClient, 
     };
     const notices: string[] = [];
     if (pending.length > 0) {
-      throwIfCredentialRejected(pending[0].authError);
       response.authPending = true;
       response.unavailableCourseIds = pending.map((c) => c.courseId);
-      notices.push(
-        "Sign-in to Brightspace is still in progress, so grades for " +
-        `${pending.length} course(s) (${pending.map((c) => c.courseId).join(", ")}) could not be ` +
-        `fetched yet. ${authPendingNotice(pending[0].authError)} Call get_my_grades again once ` +
-        "sign-in finishes."
-      );
+      notices.push(pendingNotice("get_my_grades", pending));
     }
     // Only present when something failed, so the usual response shape
     // is unchanged; `courses` never includes these.

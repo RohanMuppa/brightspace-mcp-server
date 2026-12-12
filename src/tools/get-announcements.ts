@@ -10,6 +10,7 @@ import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { filterEnrollments, readEnrollments, courseNewsPath } from "../api/enrollments.js";
 import { GetAnnouncementsSchema } from "./schemas.js";
 import { toolResponse, toolResponseWithNotice, isAuthUnavailable, authPendingNotice, throwIfCredentialRejected } from "./tool-helpers.js";
+import { readCourses, pendingNotice, type UnreadCourse } from "./course-reads.js";
 import { log } from "../utils/logger.js";
 import { coursesHiddenBySettings } from "../utils/course-filter.js";
 import { matchesModifiedSince } from "../utils/modified-since.js";
@@ -20,12 +21,6 @@ function pageInfo(offset: number, count: number, returned: number, total: number
   const nextOffset = total !== null && offset + returned < total ? offset + returned : null;
   return { offset, count, returned, total, nextOffset, truncated: nextOffset !== null,
     coverageComplete: total !== null && unavailableCourseIds.length === 0, unavailableCourseIds };
-}
-
-interface UnreadCourse {
-  courseId: number;
-  courseName: string;
-  status: number | null;
 }
 
 // Preserve the original array in content[0] and existing auth notices, while
@@ -242,82 +237,13 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     const enrollmentItems = await readEnrollments(apiClient, config.courseFilter.activeOnly);
     const { enrolled, visible: filteredEnrollments } = filterEnrollments(enrollmentItems, config.courseFilter);
 
-    // Fetch announcements for each course (handle 403s gracefully)
-    const announcementPromises = filteredEnrollments.map(
-      async (item) => {
-        try {
-          const newsItems = await fetchCourseNews(apiClient, item.OrgUnit.Id);
-
-          return newsItems
-            .filter(isPublishedNewsItem)
-            .map((newsItem) => ({
-              ...mapNewsItem(newsItem),
-              courseId: item.OrgUnit.Id,
-              courseName: item.OrgUnit.Name,
-            }));
-        } catch (error: any) {
-          // 403 means no access (past course, etc). The course is left
-          // out of the list but named in unreadCourses below.
-          if (error?.status === 403) {
-            log(
-              "DEBUG",
-              `get_announcements: 403 Forbidden for course ${item.OrgUnit.Id} (${item.OrgUnit.Name}) - skipping`
-            );
-            return { unavailable: true as const, courseId: item.OrgUnit.Id, status: 403 };
-          }
-          // A pending sign-in only means this course's route never
-          // answered — it says nothing about the other courses, whose
-          // requests may already have gone out independently. Mark this
-          // one rather than failing the whole call and losing every
-          // course that *did* answer.
-          if (isAuthUnavailable(error)) {
-            log(
-              "DEBUG",
-              `get_announcements: sign-in pending for course ${item.OrgUnit.Id} (${item.OrgUnit.Name})`
-            );
-            return { authPending: true as const, courseId: item.OrgUnit.Id, authError: error };
-          }
-          throw error; // Re-throw other errors
-        }
+    const { courses, pending, unavailableCourseIds, unreadCourses } = await readCourses(
+      "get_announcements", filteredEnrollments, async (course) => {
+        const items = await fetchCourseNews(apiClient, course.courseId);
+        return items.filter(isPublishedNewsItem).map((item) => ({ ...mapNewsItem(item), ...course }));
       }
     );
-
-    const results = await Promise.allSettled(announcementPromises);
-    const settled = results
-      .filter(
-        (r): r is PromiseFulfilledResult<any> => r.status === "fulfilled"
-      )
-      .map((r) => r.value);
-
-    const pending = settled.filter(
-      (v): v is { authPending: true; courseId: number; authError: unknown } =>
-        !Array.isArray(v) && v?.authPending === true
-    );
-    const allAnnouncements = settled.filter((v): v is any[] => Array.isArray(v)).flat();
-    const unavailableCourseIds = results.flatMap((result, index) =>
-      result.status === "rejected" || (!Array.isArray(result.value) && result.value?.courseId)
-        ? [filteredEnrollments[index].OrgUnit.Id] : []
-    );
-
-    // A course whose news route failed (a 403, a 5xx, a network error) is
-    // not a course with no announcements. It stays out of the list and
-    // is named here, with a notice.
-    // **Why:** such a course was only a bare id in
-    // pagination.unavailableCourseIds, so "anything new?" read it as
-    // nothing new (#456).
-    const unreadCourses: UnreadCourse[] = results.flatMap((result, index) => {
-      const item = filteredEnrollments[index];
-      if (result.status === "rejected") {
-        log("INFO", `get_announcements: could not read course ${item.OrgUnit.Id} (${item.OrgUnit.Name})`, result.reason);
-        const status = typeof result.reason?.status === "number" ? result.reason.status : null;
-        return [{ courseId: item.OrgUnit.Id, courseName: item.OrgUnit.Name, status }];
-      }
-      if (!Array.isArray(result.value) && result.value?.unavailable === true) {
-        return [{ courseId: item.OrgUnit.Id, courseName: item.OrgUnit.Name, status: result.value.status }];
-      }
-      return [];
-    });
-
+    const allAnnouncements = courses.flat();
     const allMatched = cutoff
       ? allAnnouncements.filter((a) => matchesModifiedSince(a.lastModified, cutoff))
       : allAnnouncements;
@@ -340,16 +266,8 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     // always a bare array — a shape change would break every existing
     // caller — so a pending course adds a second content block carrying
     // the notice instead of changing content[0].
-    if (pending.length > 0) throwIfCredentialRejected(pending[0].authError);
     const notices: string[] = [];
-    if (pending.length > 0) {
-      notices.push(
-        "Sign-in to Brightspace is still in progress, so announcements for " +
-          `${pending.length} course(s) (${pending.map((c) => c.courseId).join(", ")}) could not be ` +
-          `fetched yet. ${authPendingNotice(pending[0].authError)} Call get_announcements again once ` +
-          "sign-in finishes."
-      );
-    }
+    if (pending.length > 0) notices.push(pendingNotice("get_announcements", pending));
     if (unreadCourses.length > 0) notices.push(unreadCoursesNotice(unreadCourses));
     // A course the settings removed was never asked for its news. The
     // agent never sees those settings, so say which courses they hid
