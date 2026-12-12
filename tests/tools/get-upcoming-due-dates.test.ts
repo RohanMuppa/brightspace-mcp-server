@@ -503,6 +503,7 @@ describe("get_upcoming_due_dates calendar events", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
   });
 
   const midterm = {
@@ -634,6 +635,8 @@ describe("get_upcoming_due_dates calendar events", () => {
   });
 
   it("keeps an all-day event happening today and marks it allDay (issue #221)", async () => {
+    vi.stubEnv("TZ", "America/Indiana/Indianapolis");
+    vi.setSystemTime(new Date("2026-09-03T03:59:59.999Z"));
     const { call } = setup((path) => {
       if (path.includes("/enrollments/")) return enrollments(COURSE_A);
       if (path.includes("/calendar/")) {
@@ -656,6 +659,15 @@ describe("get_upcoming_due_dates calendar events", () => {
               StartDay: "2026-08-24T00:00:00.000Z",
               EndDay: "2026-09-01T00:00:00.000Z",
             },
+            {
+              ...midterm,
+              CalendarEventId: 903,
+              Title: "Next week's break",
+              StartDateTime: null,
+              EndDateTime: null,
+              StartDay: "2026-09-10T00:00:00.000Z",
+              EndDay: null,
+            },
           ],
           Next: null,
         };
@@ -671,6 +683,22 @@ describe("get_upcoming_due_dates calendar events", () => {
         allDay: true,
       }),
     ]);
+    vi.setSystemTime(new Date("2026-09-03T04:00:00Z"));
+    expect(parse(await call({ daysAhead: 7 }))).toMatchObject([{ title: "Next week's break" }]);
+  });
+
+  it("keeps an event starting at the window's end east of UTC", async () => {
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    vi.setSystemTime(new Date("2026-09-02T15:00:00Z"));
+    const { call } = setup((path) => {
+      if (path.includes("/enrollments/")) return enrollments(COURSE_A);
+      if (path.includes("/calendar/")) {
+        return { Objects: [{ ...midterm, StartDateTime: null, EndDateTime: null, StartDay: "2026-09-04" }] };
+      }
+      return [];
+    });
+
+    expect(parse(await call({ daysAhead: 1 }))).toMatchObject([{ title: "Midterm", dueDate: "2026-09-04" }]);
   });
 });
 

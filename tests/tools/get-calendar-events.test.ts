@@ -310,6 +310,13 @@ describe("get_calendar_events", () => {
   });
 
   describe("all-day events (issue #221)", () => {
+    beforeEach(() => {
+      vi.stubEnv("TZ", "UTC");
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
     // All-day events carry days in StartDay/EndDay and no StartDateTime.
     const allDay = (id: number, title: string, startDay: string, endDay: string | null) =>
       event(id, title, "", { StartDateTime: null, EndDateTime: null, StartDay: startDay, EndDay: endDay });
@@ -333,6 +340,37 @@ describe("get_calendar_events", () => {
       const { call } = calendarOf(allDay(2, "Break", "2026-08-31T00:00:00.000Z", "2026-09-04T00:00:00.000Z"));
 
       expect(parse(await call({})).map((e: any) => e.title)).toEqual(["Break"]);
+    });
+
+    it.each([
+      ["America/Indiana/Indianapolis", "2026-12-11", "2026-12-12T05:00:00Z"],
+      ["America/Indiana/Indianapolis", "2026-03-08", "2026-03-09T04:00:00Z"],
+      ["America/Indiana/Indianapolis", "2026-11-01", "2026-11-02T05:00:00Z"],
+      ["UTC", "2026-12-11", "2026-12-12T00:00:00Z"],
+      ["Asia/Tokyo", "2026-12-11", "2026-12-11T15:00:00Z"],
+    ])("keeps the last day until midnight in %s on %s", async (zone, day, midnight) => {
+      vi.stubEnv("TZ", zone);
+      const lastDay = day + "T00:00:00.000Z";
+      const { call, requested } = calendarOf(allDay(1, "Exam day", lastDay, null));
+      const lastMoment = new Date(Date.parse(midnight) - 1).toISOString();
+      expect(parse(await call({ from: lastMoment }))).toMatchObject([{ title: "Exam day" }]);
+      const query = new URL(requested.find((p) => p.includes("/calendar/"))!, BASE).searchParams;
+      expect(Date.parse(query.get("startDateTime")!)).toBeLessThanOrEqual(Date.parse(lastDay));
+      expect(parse(await call({ from: midnight }))).toEqual([]);
+    });
+
+    it.each([
+      ["America/Indiana/Indianapolis", "2026-12-11T05:00:00Z"],
+      ["Asia/Tokyo", "2026-12-10T15:00:00Z"],
+    ])("includes a day only once the window reaches its local start in %s", async (zone, midnight) => {
+      vi.stubEnv("TZ", zone);
+      const day = "2026-12-11T00:00:00.000Z";
+      const { call, requested } = calendarOf(allDay(1, "Exam day", day, day), event(2, "Lab", midnight));
+      const from = new Date(Date.parse(midnight) - 1).toISOString();
+      expect(parse(await call({ from, to: from }))).toEqual([]);
+      expect(parse(await call({ from: midnight, to: midnight })).map((e: any) => e.id).sort()).toEqual([1, 2]);
+      const query = new URL(requested.at(-1)!, BASE).searchParams;
+      expect(Date.parse(query.get("endDateTime")!)).toBeGreaterThanOrEqual(Date.parse(day));
     });
 
     it("drops an all-day event whose last day was yesterday", async () => {
