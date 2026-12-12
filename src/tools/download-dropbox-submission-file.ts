@@ -12,29 +12,17 @@
 // download_file's disk mode) instead of writing the buffer directly as the
 // fork did.
 
-import { flattenDropboxSubmissions, submissionFileUrl } from "../utils/dropbox-submissions.js";
+import { type DropboxSubmission, flattenDropboxSubmissions, submissionFileUrl } from "../utils/dropbox-submissions.js";
+import type { Submissions } from "./dropbox.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
 import { DownloadDropboxSubmissionFileSchema } from "./schemas.js";
 import { toolResponse, sanitizeError, errorResponse } from "./tool-helpers.js";
-import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
+import { folderProblem } from "./download-folder.js";
 import { log } from "../utils/logger.js";
 import { validateContentId, DISK_MAX_FILE_SIZE } from "../utils/file-validator.js";
 import { secureStreamDownload, expectedLength } from "../utils/download-helpers.js";
 import { DownloadError } from "../utils/download-errors.js";
-import path from "node:path";
-import fs from "node:fs/promises";
-
-interface D2LSubmissionFile {
-  FileId: number;
-  FileName: string;
-  Size: number;
-}
-
-interface D2LSubmission {
-  Id: number;
-  Files: D2LSubmissionFile[];
-}
 
 /** The refusal for a file over the disk download cap. */
 function tooLargeResponse(bytes: number) {
@@ -76,40 +64,16 @@ export function registerDownloadDropboxSubmissionFile(
         validateContentId(submissionId);
         validateContentId(fileId);
 
-        if (!path.isAbsolute(downloadPath)) {
-          return errorResponse(
-            "downloadPath must be an absolute path (e.g., /Users/username/Downloads or C:\\Users\\username\\Downloads)", "invalidInput"
-          );
-        }
-
-        try {
-          const stats = await fs.stat(downloadPath);
-          if (!stats.isDirectory()) {
-            return errorResponse(`downloadPath is not a directory: ${downloadPath}`, "destination");
-          }
-        } catch (error: any) {
-          if (error?.code === "ENOENT") {
-            return errorResponse(`Download directory does not exist: ${downloadPath}. Create it, then retry, or choose an existing directory.`, "destination");
-          }
-          throw error;
-        }
-        const protectedReason = await sensitiveDestination(downloadPath);
-        if (protectedReason) {
-          return errorResponse(sensitiveDestinationMessage(downloadPath, protectedReason), "destination");
-        }
+        const refused = await folderProblem(downloadPath, "submission");
+        if (refused) return refused;
 
         // Fetch submission metadata to get the file list and validate fileId.
-        const submissionsPath = apiClient.le(
-          courseId,
-          `/dropbox/folders/${folderId}/submissions/`
-        );
+        const submissionsPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/submissions/`);
 
-        let targetFile: D2LSubmissionFile | null = null;
+        let targetFile: DropboxSubmission["Files"][number] | null = null;
         try {
-          const raw = await apiClient.get<{ Objects: D2LSubmission[] } | D2LSubmission[]>(
-            submissionsPath
-          );
-          const allSubmissions: D2LSubmission[] = flattenDropboxSubmissions(raw);
+          const raw = await apiClient.get<Submissions>(submissionsPath);
+          const allSubmissions: DropboxSubmission[] = flattenDropboxSubmissions(raw);
 
           const submission = allSubmissions.find((s) => s.Id === submissionId);
           if (!submission) {

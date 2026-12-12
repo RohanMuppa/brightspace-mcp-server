@@ -1,19 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { describe, expect, it, vi } from "vitest";
+import { approvalRelay } from "./approval-relay.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/client";
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from "@modelcontextprotocol/server";
-
-import { D2LApiClient } from "../../src/api/client.js";
-import { AuthProcessError } from "../../src/auth/auth-runner.js";
-import { runtimeDirectory, serveSharedRuntime, type SharedRuntime } from "../../src/shared-runtime.js";
-import { relaySharedRuntime } from "../../src/runtime-relay.js";
-import { currentApprovalPrompt } from "../../src/tools/mfa-relay.js";
-import { signInWithApprovalPrompt } from "../../src/tools/mfa-prompt.js";
-import type { TokenManager } from "../../src/auth/token-manager.js";
-import type { AppConfig } from "../../src/types/index.js";
 
 /**
  * A chat on 2026-07-28 through the stdio relay to the shared runtime. The relay
@@ -22,98 +10,9 @@ import type { AppConfig } from "../../src/types/index.js";
  * `_meta`, and the runtime serves it. A fake sign-in stands in for the browser.
  */
 const header = "x-brightspace-client-elicitation";
-const config = (sessionDir: string): AppConfig => ({
-  baseUrl: "https://fake-brightspace.test",
-  sessionDir,
-  tokenTtl: 3600,
-  headless: true,
-  courseFilter: { activeOnly: true },
-});
 
 describe("2026-07-28 through the relay", { timeout: 30_000 }, () => {
-  const realFetch = globalThis.fetch;
-  let sessionDir: string;
-  let dir: string;
-  let served: SharedRuntime[];
-  let outcomes: string[];
-  let release: Array<() => void>;
-  /** Every POST the relay sent the runtime: its headers and its body as text. */
-  let posted: Array<{ headers: Record<string, string>; body: string }>;
-  const clients: Client[] = [];
-
-  beforeEach(() => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.stubGlobal("fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const target = String(input instanceof Request ? input.url : input);
-      if (!target.startsWith("https://fake-brightspace.test")) {
-        if (init?.method === "POST") posted.push({ headers: { ...(init.headers as Record<string, string>) }, body: String(init.body) });
-        return realFetch(input, init);
-      }
-      return new Response(JSON.stringify([{ ProductCode: "lp", LatestVersion: "1.56" }, { ProductCode: "le", LatestVersion: "1.91" }]), {
-        status: 200, headers: { "content-type": "application/json" },
-      });
-    }) as typeof fetch);
-    sessionDir = mkdtempSync(join(tmpdir(), "bs-modern-relay-"));
-    dir = runtimeDirectory(config(sessionDir), "test");
-    served = [];
-    outcomes = [];
-    release = [];
-    posted = [];
-  });
-
-  afterEach(async () => {
-    await Promise.all(clients.splice(0).map((client) => client.close().catch(() => {})));
-    await Promise.all(served.splice(0).map((runtime) => runtime.stop()));
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-    rmSync(sessionDir, { recursive: true, force: true });
-  });
-
-  function startRuntime(): void {
-    const tokenManager = { getToken: async () => null } as unknown as TokenManager;
-    const apiClient = new D2LApiClient({
-      baseUrl: config(sessionDir).baseUrl,
-      tokenManager,
-      onAuthExpired: async () => {
-        const prompt = currentApprovalPrompt();
-        const resumed = prompt?.roundTrip?.resume;
-        try {
-          await signInWithApprovalPrompt(
-            () => Promise.reject(new AuthProcessError("mfaPending", "enter 57", "57")),
-            currentApprovalPrompt(),
-            () => new Promise<boolean>((resolve) => release.push(() => resolve(true))),
-            // Each call is the retry of one already told this number: only a retry is prompted.
-            () => new AuthProcessError("mfaPending", "enter 57", "57"),
-          );
-          outcomes.push("signed in");
-        } catch {
-          outcomes.push(resumed || !prompt ? "answered with the number" : "stopped to ask");
-        }
-        return false;
-      },
-    });
-    void serveSharedRuntime({ config: config(sessionDir), version: "test", tokenManager, apiClient }, { dir, idleMs: 60_000 }).then((shared) => {
-      if (shared) served.push(shared);
-    });
-  }
-
-  async function modernChat(capabilities: Record<string, unknown>, action?: "accept" | "decline") {
-    const client = new Client({ name: "chat", version: "1" }, { capabilities, versionNegotiation: { mode: { pin: "2026-07-28" } } });
-    const asked: string[] = [];
-    if (action) {
-      client.setRequestHandler("elicitation/create", async (request) => {
-        asked.push(request.params.message);
-        return { action };
-      });
-    }
-    const [clientSide, relaySide] = InMemoryTransport.createLinkedPair();
-    await relaySharedRuntime(relaySide, { dir, startRuntime });
-    await client.connect(clientSide);
-    clients.push(client);
-    return { client, asked };
-  }
-
-  const call = (client: Client) => client.callTool({ name: "get_my_courses", arguments: {} });
+  const { call, chat: modernChat, transport, startRuntime, outcomes, release, posted } = approvalRelay("2026-07-28");
 
   it("serves a client that never sends an initialize: discover, the listing and a call", async () => {
     const { client } = await modernChat({});
@@ -144,8 +43,7 @@ describe("2026-07-28 through the relay", { timeout: 30_000 }, () => {
   });
 
   it("says what a modern request's client can show from that request, not from an earlier initialize", async () => {
-    const [clientSide, relaySide] = InMemoryTransport.createLinkedPair();
-    await relaySharedRuntime(relaySide, { dir, startRuntime });
+    const clientSide = await transport();
     const received: JSONRPCMessage[] = [];
     clientSide.onmessage = (message) => received.push(message);
     await clientSide.start();
@@ -193,8 +91,10 @@ describe("2026-07-28 through the relay", { timeout: 30_000 }, () => {
     /** The relay over a raw transport: send any message, see every answer and every POST. */
     async function raw() {
       let starts = 0;
-      const [clientSide, relaySide] = InMemoryTransport.createLinkedPair();
-      await relaySharedRuntime(relaySide, { dir, startRuntime: () => { starts += 1; return startRuntime(); } });
+      const clientSide = await transport(() => {
+        starts += 1;
+        return startRuntime();
+      });
       const received: JSONRPCMessage[] = [];
       clientSide.onmessage = (message) => received.push(message);
       await clientSide.start();

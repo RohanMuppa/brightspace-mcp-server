@@ -88,15 +88,16 @@ function harness(options: Harness = {}) {
       options.signedIn ? { accessToken: "t", capturedAt: 0, expiresAt: 0, source: "cache" as const } : null,
     progress: () => { },
   };
-  return { deps, saves, installs, stored: () => stored };
+  const run = (...flags: string[]) => runPrepare(args(...flags), deps);
+  return { deps, saves, installs, run, stored: () => stored };
 }
 
 describe("setup --prepare", () => {
   it("gets a fresh install ready for sign-in without saving a password", async () => {
     const code = app("Claude Code", { state: "missing" });
-    const { deps, saves } = harness({ targets: [code.target] });
+    const { run, saves } = harness({ targets: [code.target] });
 
-    const result = await runPrepare(args("--purdue", "--username", "alice"), deps);
+    const result = await run("--purdue", "--username", "alice");
 
     expect(result.state).toBe("ready_for_sign_in");
     expect(saves).toHaveLength(1);
@@ -114,7 +115,7 @@ describe("setup --prepare", () => {
   it("never reads stdin", async () => {
     const read = vi.spyOn(process.stdin, "read");
     const on = vi.spyOn(process.stdin, "on");
-    await runPrepare(args("--purdue"), harness().deps);
+    await harness().run("--purdue");
     expect(read).not.toHaveBeenCalled();
     expect(on).not.toHaveBeenCalled();
     read.mockRestore();
@@ -124,9 +125,9 @@ describe("setup --prepare", () => {
   it("changes nothing when run a second time", async () => {
     const code = app("Claude Code", { state: "missing" });
     const h = harness({ targets: [code.target] });
-    await runPrepare(args("--purdue", "--username", "alice"), h.deps);
+    await h.run("--purdue", "--username", "alice");
 
-    const again = await runPrepare(args("--purdue", "--username", "alice"), h.deps);
+    const again = await h.run("--purdue", "--username", "alice");
 
     expect(h.saves).toHaveLength(1);
     expect(code.writes).toHaveLength(1);
@@ -140,28 +141,32 @@ describe("setup --prepare", () => {
       existing: { baseUrl: PURDUE, username: "alice", headless: false, rememberMfa: true, includeCourses: [7] },
     });
 
-    await runPrepare(args("--purdue"), h.deps);
+    await h.run("--purdue");
 
     expect(h.stored()).toMatchObject({ username: "alice", headless: false, rememberMfa: true, includeCourses: [7] });
   });
 
+  async function expectReplacement(name: string, entry: Registration) {
+    const replaced = app(name, entry);
+    const again = await harness({ targets: [replaced.target] }).run("--purdue", "--replace");
+    expect(replaced.writes).toEqual([true]);
+    expect(again.apps[0].outcome).toBe("replaced");
+  }
+
   it("leaves an app entry that runs something else, unless --replace", async () => {
     const left = app("Cursor", { state: "different", current: "node /old/build/index.js" });
-    const result = await runPrepare(args("--purdue"), harness({ targets: [left.target] }).deps);
+    const result = await harness({ targets: [left.target] }).run("--purdue");
     expect(left.writes).toEqual([]);
     expect(result.apps[0]).toMatchObject({ outcome: "different_left", current: "node /old/build/index.js" });
     expect(result.state).toBe("ready_for_sign_in");
 
-    const replaced = app("Cursor", { state: "different", current: "node /old/build/index.js" });
-    const again = await runPrepare(args("--purdue", "--replace"), harness({ targets: [replaced.target] }).deps);
-    expect(replaced.writes).toEqual([true]);
-    expect(again.apps[0].outcome).toBe("replaced");
+    await expectReplacement("Cursor", { state: "different", current: "node /old/build/index.js" });
   });
 
   it("reports an app using the shared server by URL as set up, without suggesting a replacement", async () => {
     const url = "http://127.0.0.1:18765/mcp";
     const shared = app("Codex Desktop and CLI", { state: "shared_http", url });
-    const result = await runPrepare(args("--purdue"), harness({ targets: [shared.target] }).deps);
+    const result = await harness({ targets: [shared.target] }).run("--purdue");
 
     expect(shared.writes).toEqual([]);
     expect(result.apps[0]).toMatchObject({ outcome: "shared_http", url });
@@ -172,15 +177,12 @@ describe("setup --prepare", () => {
     expect(result.restart).toEqual([]);
     expect(result.state).toBe("ready_for_sign_in");
 
-    const replaced = app("Codex Desktop and CLI", { state: "shared_http", url });
-    const again = await runPrepare(args("--purdue", "--replace"), harness({ targets: [replaced.target] }).deps);
-    expect(replaced.writes).toEqual([true]);
-    expect(again.apps[0].outcome).toBe("replaced");
+    await expectReplacement("Codex Desktop and CLI", { state: "shared_http", url });
   });
 
   it("registers only apps that look installed", async () => {
     const missing = app("Claude Desktop", { state: "missing" }, false);
-    const result = await runPrepare(args("--purdue"), harness({ targets: [missing.target] }).deps);
+    const result = await harness({ targets: [missing.target] }).run("--purdue");
     expect(missing.writes).toEqual([]);
     expect(result.apps).toEqual([]);
     expect(result.steps.some((s) => s.line.includes("No supported AI app found"))).toBe(true);
@@ -194,39 +196,39 @@ describe("setup --prepare", () => {
       },
     };
     const code = app("Claude Code", { state: "missing" });
-    const result = await runPrepare(args("--purdue"), harness({ targets: [blocked, code.target] }).deps);
+    const result = await harness({ targets: [blocked, code.target] }).run("--purdue");
     expect(result.apps.map((a) => a.outcome)).toEqual(["failed", "added"]);
     expect(result.state).toBe("ready_for_sign_in");
   });
 
   it("leaves the SUNY campus for sign-in to ask", async () => {
-    const result = await runPrepare(args("--suny", "--username", "abc"), harness().deps);
+    const result = await harness().run("--suny", "--username", "abc");
     expect(result.state).toBe("ready_for_sign_in");
     expect(result.steps.find((s) => s.id === "settings")?.line).toContain("sign-in will ask which campus");
     expect(result.next.command).toContain("--suny --sign-in");
   });
 
   it("asks for the school when none is given or saved", async () => {
-    const result = await runPrepare(args(), harness().deps);
+    const result = await harness().run();
     expect(result.state).toBe("needs_input");
     expect(result.next.command).toBeUndefined();
     expect(result.next.needsHuman).toBe(true);
   });
 
   it("uses the saved school when no flag is given", async () => {
-    const result = await runPrepare(args(), harness({ existing: { baseUrl: PURDUE, username: "alice" } }).deps);
+    const result = await harness({ existing: { baseUrl: PURDUE, username: "alice" } }).run();
     expect(result.school).toEqual({ baseUrl: PURDUE, name: "Purdue University" });
   });
 
   it("builds the sign-in command from --url for a school with no flag", async () => {
-    const result = await runPrepare(args("--url", "learn.example.edu/"), harness().deps);
+    const result = await harness().run("--url", "learn.example.edu/");
     expect(result.school?.baseUrl).toBe("https://learn.example.edu");
     expect(result.next.command).toBe("npx -y brightspace-mcp-server@latest setup --url https://learn.example.edu --sign-in");
   });
 
   it("installs a missing Chromium once, then reports it ready", async () => {
     const h = harness({ browser: { headless: "missing", visible: false } });
-    const result = await runPrepare(args("--purdue"), h.deps);
+    const result = await h.run("--purdue");
     expect(h.installs).toHaveLength(1);
     expect(result.steps.find((s) => s.id === "browser")?.ok).toBe(true);
     expect(result.state).toBe("ready_for_sign_in");
@@ -234,7 +236,7 @@ describe("setup --prepare", () => {
 
   it("is blocked when Chromium can't be installed", async () => {
     const h = harness({ browser: { headless: "missing", visible: false }, installOk: false });
-    const result = await runPrepare(args("--purdue"), h.deps);
+    const result = await h.run("--purdue");
     expect(result.state).toBe("blocked");
     expect(result.steps.find((s) => s.id === "browser")?.line).toContain(" repair");
     expect(result.next.command).toBe("npx -y brightspace-mcp-server@latest setup --purdue --prepare");
@@ -242,7 +244,7 @@ describe("setup --prepare", () => {
 
   it("skips the download with --no-browser-install", async () => {
     const h = harness({ browser: { headless: "missing", visible: false } });
-    const result = await runPrepare(args("--purdue", "--no-browser-install"), h.deps);
+    const result = await h.run("--purdue", "--no-browser-install");
     expect(h.installs).toEqual([]);
     expect(result.state).toBe("blocked");
   });
@@ -250,7 +252,7 @@ describe("setup --prepare", () => {
   it("is blocked when the school can't be reached, and leaves a working setup alone", async () => {
     const working = { baseUrl: PURDUE, username: "alice", campus: "x", rememberMfa: true, includeCourses: [7] };
     const h = harness({ networkUp: false, existing: working });
-    const result = await runPrepare(args("--url", "purdue.brightspace.con"), h.deps);
+    const result = await h.run("--url", "purdue.brightspace.con");
     expect(result.state).toBe("blocked");
     expect(h.saves).toEqual([]);
     expect(h.stored()).toEqual(working);
@@ -260,14 +262,14 @@ describe("setup --prepare", () => {
   it("leaves a config holding a password from an older version as it is, so the only copy isn't lost", async () => {
     const legacy = { baseUrl: PURDUE, username: "alice", password: "v1secret" };
     const h = harness({ existing: legacy });
-    const result = await runPrepare(args("--purdue", "--username", "alice"), h.deps);
+    const result = await h.run("--purdue", "--username", "alice");
     expect(h.saves).toEqual([]);
     expect(h.stored()).toEqual(legacy);
     expect(result.steps.find((s) => s.id === "settings")?.line).toContain("older version");
   });
 
   it("says the --url address is invalid rather than that no school was given", async () => {
-    const result = await runPrepare(args("--url", "not a url"), harness().deps);
+    const result = await harness().run("--url", "not a url");
     expect(result.state).toBe("needs_input");
     expect(result.next.instructions).toContain("isn't a valid Brightspace address");
   });
@@ -275,7 +277,7 @@ describe("setup --prepare", () => {
   it("is blocked on Node 20, which 5.0.0 no longer supports", async () => {
     const h = harness();
     h.deps.nodeVersion = "v20.19.0";
-    const result = await runPrepare(args("--purdue"), h.deps);
+    const result = await h.run("--purdue");
     expect(result.state).toBe("blocked");
     expect(result.steps.find((s) => s.id === "node")?.line).toContain("install Node 22 or newer");
   });
@@ -283,31 +285,25 @@ describe("setup --prepare", () => {
   it("is blocked when the credential store isn't usable", async () => {
     const h = harness();
     h.deps.probeCredentialStore = () => ({ ok: false, line: "secret-tool is not installed" });
-    const result = await runPrepare(args("--purdue"), h.deps);
+    const result = await h.run("--purdue");
     expect(result.state).toBe("blocked");
   });
 
   it("says so when a saved sign-in already works", async () => {
-    const result = await runPrepare(
-      args("--purdue", "--username", "alice"),
-      harness({ signedIn: true, targets: [app("Claude Code", { state: "missing" }).target] }).deps,
-    );
+    const result = await harness({ signedIn: true, targets: [app("Claude Code", { state: "missing" }).target] }).run("--purdue", "--username", "alice");
     expect(result.state).toBe("signed_in");
     expect(result.next).toMatchObject({ command: "npx -y brightspace-mcp-server@latest doctor --json", needsHuman: false });
     expect(result.next.instructions).toContain("Restart Claude Code");
   });
 
   it("warns when --username changes the saved account", async () => {
-    const result = await runPrepare(
-      args("--purdue", "--username", "bob"),
-      harness({ existing: { baseUrl: PURDUE, username: "alice" } }).deps,
-    );
+    const result = await harness({ existing: { baseUrl: PURDUE, username: "alice" } }).run("--purdue", "--username", "bob");
     expect(result.steps.find((s) => s.id === "settings")?.line).toContain("was alice");
   });
 
   it("puts no secret in its result", async () => {
     const h = harness({ existing: { baseUrl: PURDUE, username: "alice", password: "hunter2", totpUri: "otpauth://totp/x?secret=ABC" } });
-    const result = await runPrepare(args("--purdue"), h.deps);
+    const result = await h.run("--purdue");
     const text = JSON.stringify(result) + formatPrepare(result).join("\n");
     expect(text).not.toContain("hunter2");
     expect(text).not.toContain("otpauth");
@@ -331,7 +327,7 @@ describe("setup --prepare on a 4.0.0 config with a mixed-case email", () => {
         await fs.mkdir(session, { recursive: true });
         const h = harness({ existing: { baseUrl: PURDUE, username: MIXED, headless: false } });
 
-        await runPrepare(args(...flags), h.deps);
+        await h.run(...flags);
 
         const username = h.stored()?.username ?? "";
         expect(await getStoredPassword(PURDUE, username, backend)).toBe("dummy-password");
@@ -345,7 +341,7 @@ describe("setup --prepare on a 4.0.0 config with a mixed-case email", () => {
 
   it("doesn't call a recased email a new account", async () => {
     const h = harness({ existing: { baseUrl: PURDUE, username: MIXED } });
-    const result = await runPrepare(args("--purdue", "--username", "student@purdue.edu"), h.deps);
+    const result = await h.run("--purdue", "--username", "student@purdue.edu");
     expect(result.steps.find((s) => s.id === "settings")?.line).not.toContain("starts fresh");
   });
 });

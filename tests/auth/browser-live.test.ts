@@ -144,7 +144,7 @@ describe.runIf(enabled)("actual Chromium authentication fixtures", () => {
       </script>` });
       return route.abort("blockedbyclient");
     };
-    const mint = vi.mocked(fetch).mockImplementation(async (input, options) => {
+    const mint = vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
       expect(String(input)).toBe(`${BASE}/d2l/lp/auth/oauth2/token`);
       expect(options?.method).toBe("POST");
       const headers = new Headers(options?.headers);
@@ -153,6 +153,11 @@ describe.runIf(enabled)("actual Chromium authentication fixtures", () => {
       expect(headers.get("x-csrf-token")).toBe("fixture-xsrf");
       return new Response(JSON.stringify({ access_token: "fixture-access-token" }), { headers: { "content-type": "application/json" } });
     });
+
+    const whoami = vi.fn(() => Response.json({ Identifier: "42", UniqueName: "fixture-student" }));
+    vi.mocked(fetch).mockImplementation(async (input, options) =>
+      String(input) === `${BASE}/d2l/api/lp/1.45/users/whoami` ? whoami() : mint(input, options)
+    );
 
     const first = await new BrowserAuth(config).authenticate();
     expect(first).toMatchObject({ accessToken: "fixture-access-token", csrfToken: "fixture-xsrf", tenantOrigin: BASE });
@@ -164,13 +169,19 @@ describe.runIf(enabled)("actual Chromium authentication fixtures", () => {
     expect(contexts[0]).not.toBe(contexts[1]);
     expect(restoredMarkers).toEqual(["saved-local-storage", "saved-local-storage"]);
     expect(mint).toHaveBeenCalledTimes(2);
+    expect(whoami).toHaveBeenCalledTimes(2);
+    expect(first.uniqueName).toBe("fixture-student");
+    expect(second.uniqueName).toBe("fixture-student");
     const saved = await store.load();
     expect(saved?.origins.find((origin) => origin.origin === BASE)?.localStorage).toContainEqual({ name: "fixture-visits", value: "2" });
     expect(saved?.cookies).toEqual(expect.arrayContaining([expect.objectContaining({ name: "d2lSessionVal", value: "fresh-cookie" })]));
     const contents = await fs.readFile(path.join(dir, "storage-state.encrypted.json"), "utf8");
     expect(contents).not.toContain("fresh-cookie");
     expect(contents).not.toContain("saved-local-storage");
-    expect((await fs.readdir(dir)).sort()).toEqual(["auth-status.json", "storage-state.encrypted.json"]);
+    expect((await fs.readdir(dir)).sort()).toEqual(["auth-status.json", "microsoft-session.json", "storage-state.encrypted.json"]);
+    expect(JSON.parse(await fs.readFile(path.join(dir, "microsoft-session.json"), "utf8"))).toEqual({
+      version: 1, persistentExpires: null, rememberMfa: null,
+    });
     expect(browsers.every((browser) => !browser.isConnected())).toBe(true);
   }, 30_000);
 });

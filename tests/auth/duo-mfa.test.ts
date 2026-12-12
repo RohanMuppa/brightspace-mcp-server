@@ -1,3 +1,4 @@
+import { captureWarnings } from "./log-fixture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DuoMfaHandler, isDuoPrompt } from "../../src/auth/duo-mfa.js";
 import { AUTH_COMMAND } from "../../src/utils/commands.js";
@@ -112,55 +113,23 @@ function makePage(options: DuoPageOptions = {}) {
       };
       const passcodeVisible = () => options.passcode || (options.passcodeBehindOtherOptions && otherOptionsChosen);
 
-      if (role === "textbox") {
-        return { first: () => ({
-          isVisible: async () => Boolean(passcodeVisible()) && matchesName("passcode"),
-          fill, click, press,
-        }) };
-      }
-      if (matchesName("Yes, this is my device")) {
-        return { first: () => ({
-          isVisible: async () => Boolean(options.deviceQuestion),
-          fill, press,
-          click: deviceQuestionClick,
-        }) };
-      }
-      if (matchesName("Other options")) {
-        return { first: () => ({
-          isVisible: async () => Boolean(options.otherOptions),
-          fill, press,
-          click: otherOptionsClick,
-        }) };
-      }
+      const control = (visible: () => boolean | undefined, action = click) => ({
+        first: () => ({ isVisible: async () => Boolean(visible()), fill, press, click: action }),
+      });
+      if (role === "textbox") return control(() => passcodeVisible() && matchesName("passcode"));
+      if (matchesName("Yes, this is my device")) return control(() => options.deviceQuestion, deviceQuestionClick);
+      if (matchesName("Other options")) return control(() => options.otherOptions, otherOptionsClick);
       if (matchesName("Duo Mobile passcode")) {
-        return { first: () => ({
-          isVisible: async () => Boolean(options.otherOptions),
-          fill, press,
-          click: vi.fn(async () => {
-            otherOptionsChosen = true;
-            await passcodeChoiceClick();
-          }),
-        }) };
+        return control(() => options.otherOptions, vi.fn(async () => {
+          otherOptionsChosen = true;
+          await passcodeChoiceClick();
+        }));
       }
-      return { first: () => ({
-        isVisible: async () => options.verifyButton !== false && matchesName("Verify"),
-        fill,
-        click,
-        press,
-      }) };
+      return control(() => options.verifyButton !== false && matchesName("Verify"));
     }),
     waitForTimeout,
   };
   return { page, state, fill, click, press, waitForTimeout, deviceQuestionClick, otherOptionsClick, passcodeChoiceClick };
-}
-
-function captureWarnings() {
-  const lines: string[] = [];
-  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
-    const first = typeof args[0] === "string" ? args[0] : "";
-    if (first.includes("[WARN]")) lines.push(first);
-  });
-  return lines;
 }
 
 describe("DuoMfaHandler", () => {
@@ -235,16 +204,17 @@ describe("DuoMfaHandler", () => {
     expect(lines.filter(line => line.includes("Duo verification code"))).toHaveLength(0);
   });
 
-  it("reports onMfaChallenge with the verified-push code once", async () => {
+  it.each([
+    ["reports onMfaChallenge with the verified-push code once", { verificationCode: "1234" }, "1234"],
+    ["reports onMfaChallenge with null for a plain push, with nothing more to say later", {}, null],
+  ] as const)("%s", async (_, options, expected) => {
     const onMfaChallenge = vi.fn();
-    const { page } = makePage({ verificationCode: "1234" });
+    const { page } = makePage(options);
     const handler = new DuoMfaHandler({ onMfaChallenge });
-
     await handler.handle(page as never);
     await handler.handle(page as never);
-
     expect(onMfaChallenge).toHaveBeenCalledTimes(1);
-    expect(onMfaChallenge).toHaveBeenCalledWith("1234");
+    expect(onMfaChallenge).toHaveBeenCalledWith(expected);
   });
 
   it("reports onMfaChallenge again when Duo issues a changed verification code", async () => {
@@ -261,18 +231,6 @@ describe("DuoMfaHandler", () => {
     expect(onMfaChallenge).toHaveBeenCalledTimes(2);
     expect(onMfaChallenge).toHaveBeenNthCalledWith(1, "111");
     expect(onMfaChallenge).toHaveBeenNthCalledWith(2, "222");
-  });
-
-  it("reports onMfaChallenge with null for a plain push, with nothing more to say later", async () => {
-    const onMfaChallenge = vi.fn();
-    const { page } = makePage({});
-    const handler = new DuoMfaHandler({ onMfaChallenge });
-
-    await handler.handle(page as never);
-    await handler.handle(page as never);
-
-    expect(onMfaChallenge).toHaveBeenCalledTimes(1);
-    expect(onMfaChallenge).toHaveBeenCalledWith(null);
   });
 
   it("submits a passcode once through the terminal callback", async () => {

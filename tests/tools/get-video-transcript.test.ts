@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
+import { toolHandler, le, parse } from "./tool-fixtures.js";
 import { registerGetVideoTranscript } from "../../src/tools/get-video-transcript.js";
 import type { FetchLike } from "../../src/utils/transcript/types.js";
 import { resultErrorKind } from "../../src/utils/error-kind.js";
 
-const COURSE_ID = 101;
+const topic = { courseId: 101, topicId: 55 };
 const KALTURA_URL =
   "https://cdnapisec.kaltura.com/html5/html5lib/v2.9/mwEmbedFrame.php?wid=_123456&entry_id=1_abcdefg";
 
@@ -41,26 +42,27 @@ function kalturaFetch(overrides: Partial<{ captionAssets: unknown[]; captionText
 function setup(fetchImpl: FetchLike, topicUrl: string | null = KALTURA_URL) {
   const apiClient = {
     origin: "https://purdue.brightspace.com",
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
+    le,
     get: vi.fn(async () => ({ Id: 55, Title: "Lecture 7 recording", Url: topicUrl })),
   };
 
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
+  return { call: toolHandler(registerGetVideoTranscript, apiClient, fetchImpl), apiClient };
+}
 
-  registerGetVideoTranscript(server as any, apiClient as any, fetchImpl);
-  return { call: (args: unknown) => handler!(args), apiClient };
+function setupPages(topicUrl: string | null, pages: Record<string, string | null>) {
+  const { call, apiClient } = setup(kalturaFetch(), topicUrl);
+  const getPage = vi.fn(async (path: string) => {
+    if (!(path in pages)) throw new Error(`Unexpected getPage: ${path}`);
+    return pages[path];
+  });
+  Object.assign(apiClient, { getPage });
+  return { call, getPage };
 }
 
 describe("get_video_transcript — Kaltura", () => {
   it("returns the transcript with timestamps, title, and duration for a Kaltura topic", async () => {
     const { call } = setup(kalturaFetch());
-    const result = await call({ courseId: COURSE_ID, topicId: 55 });
-    const body = JSON.parse(result.content[0].text);
+    const body = parse(await call({ ...topic }));
 
     expect(body.hasTranscript).toBe(true);
     expect(body.platform).toBe("kaltura");
@@ -75,8 +77,8 @@ describe("get_video_transcript — Kaltura", () => {
 
   it("explains clearly when the video has no captions, instead of an empty result", async () => {
     const { call } = setup(kalturaFetch({ captionAssets: [] }));
-    const result = await call({ courseId: COURSE_ID, topicId: 55 });
-    const body = JSON.parse(result.content[0].text);
+    const result = await call({ ...topic });
+    const body = parse(result);
 
     expect(body.hasTranscript).toBe(false);
     expect(body.message).toMatch(/no captions/i);
@@ -86,7 +88,7 @@ describe("get_video_transcript — Kaltura", () => {
   it("pages a long transcript across multiple calls via offset/nextOffset", async () => {
     const { call } = setup(kalturaFetch());
 
-    const first = JSON.parse((await call({ courseId: COURSE_ID, topicId: 55, maxChars: 20 })).content[0].text);
+    const first = parse(await call({ ...topic, maxChars: 20 }));
     expect(first.truncated).toBe(true);
     expect(first.transcript).toHaveLength(20);
     expect(first.nextOffset).toBe(20);
@@ -94,9 +96,7 @@ describe("get_video_transcript — Kaltura", () => {
     let assembled = first.transcript;
     let offset = first.nextOffset;
     while (offset !== null) {
-      const page = JSON.parse(
-        (await call({ courseId: COURSE_ID, topicId: 55, maxChars: 20, offset })).content[0].text
-      );
+      const page = parse(await call({ ...topic, maxChars: 20, offset }));
       assembled += page.transcript;
       offset = page.nextOffset;
     }
@@ -108,8 +108,7 @@ describe("get_video_transcript — Kaltura", () => {
 describe("get_video_transcript — unsupported and unresolved cases", () => {
   it("names the platform when it isn't supported yet", async () => {
     const { call } = setup(kalturaFetch(), null);
-    const result = await call({ videoUrl: "https://purdue.hosted.panopto.com/Panopto/Pages/Viewer.aspx?id=1" });
-    const body = JSON.parse(result.content[0].text);
+    const body = parse(await call({ videoUrl: "https://purdue.hosted.panopto.com/Panopto/Pages/Viewer.aspx?id=1" }));
 
     expect(body.hasTranscript).toBe(false);
     expect(body.platform).toBe("panopto");
@@ -118,8 +117,7 @@ describe("get_video_transcript — unsupported and unresolved cases", () => {
 
   it("gives a clear message when the content topic has no URL to resolve", async () => {
     const { call } = setup(kalturaFetch(), null);
-    const result = await call({ courseId: COURSE_ID, topicId: 55 });
-    const body = JSON.parse(result.content[0].text);
+    const body = parse(await call({ ...topic }));
 
     expect(body.hasTranscript).toBe(false);
     expect(body.message).toMatch(/no URL/i);
@@ -139,24 +137,18 @@ describe("get_video_transcript — Brightspace LTI quickLinks", () => {
     return `<html><body>${body}<script>document.forms[0].submit();</script></body></html>`;
   }
 
-  function setupLti(pages: Record<string, string | null>) {
-    const { call, apiClient } = setup(kalturaFetch(), QUICKLINK);
-    const getPage = vi.fn(async (path: string) => {
-      if (!(path in pages)) throw new Error(`Unexpected getPage: ${path}`);
-      return pages[path];
-    });
-    Object.assign(apiClient, { getPage });
-    return { call, getPage };
+  async function launch(pages: Record<string, string | null>) {
+    const { call, getPage } = setupPages(QUICKLINK, pages);
+    return { body: parse(await call({ ...topic })), getPage };
   }
 
   it("follows the LTI launch form to the Kaltura video and returns its transcript", async () => {
-    const { call } = setupLti({
+    const { body } = await launch({
       [QUICKLINK]: launchPage(
         `<form id="LtiRequestForm" method="post" action="https://cdnapisec.kaltura.com/html5/html5lib/v2.9/mwEmbedFrame.php?wid=_123456&amp;entry_id=1_abcdefg">` +
           `<input type="hidden" name="lti_version" value="LTI-1p0" /></form>`
       ),
     });
-    const body = JSON.parse((await call({ courseId: COURSE_ID, topicId: 55 })).content[0].text);
 
     expect(body.hasTranscript).toBe(true);
     expect(body.platform).toBe("kaltura");
@@ -166,26 +158,24 @@ describe("get_video_transcript — Brightspace LTI quickLinks", () => {
   });
 
   it("takes the Kaltura partner ID from the LTI consumer key when a school's KAF launch URL omits it", async () => {
-    const { call } = setupLti({
+    const { body } = await launch({
       [QUICKLINK]: launchPage(
         `<form method="post" action="https://kaf.example.edu/browseandembed/index/media/entry_id/1_abcdefg">` +
           `<input type="hidden" name="oauth_consumer_key" value="123456" /></form>`
       ),
     });
-    const body = JSON.parse((await call({ courseId: COURSE_ID, topicId: 55 })).content[0].text);
 
     expect(body.hasTranscript).toBe(true);
     expect(body.platform).toBe("kaltura");
   });
 
   it("follows a quickLink page that frames the Brightspace tool launch", async () => {
-    const { call } = setupLti({
+    const { body } = await launch({
       [QUICKLINK]: `<html><body><iframe src="/d2l/le/lti/101/toolLaunch/77?topicId=55&amp;x=1"></iframe></body></html>`,
       "/d2l/le/lti/101/toolLaunch/77?topicId=55&x=1": launchPage(
         `<form method="post" action="https://kaf.kaltura.com/browseandembed/index/media/entry_id/1_abcdefg/wid/_123456"></form>`
       ),
     });
-    const body = JSON.parse((await call({ courseId: COURSE_ID, topicId: 55 })).content[0].text);
 
     expect(body.hasTranscript).toBe(true);
   });
@@ -196,7 +186,7 @@ describe("get_video_transcript — Brightspace LTI quickLinks", () => {
   // whose target_link_uri names only the entry. The partner ID is in the host.
   it("follows a d2l-lti-launch element to an LTI 1.3 Kaltura launch and returns the transcript (#281)", async () => {
     const toolLaunch = "/d2l/le/lti/101/toolLaunch/4315971/533620995";
-    const { call, getPage } = setupLti({
+    const { body, getPage } = await launch({
       [QUICKLINK]:
         `<html><body><d2l-lti-launch lti-launch-url="${toolLaunch}" inside-page="true" link-title="Lecture 1" style="line-height:0"></d2l-lti-launch>` +
         `<script src="https://s.brightspace.com/lib/bsi/2026.9.217/unbundled/lti-launch.js"></script></body></html>`,
@@ -210,7 +200,6 @@ describe("get_video_transcript — Brightspace LTI quickLinks", () => {
           `<input type='hidden' name='lti_message_hint' value='fixture-message-hint' /></form>`
       ),
     });
-    const body = JSON.parse((await call({ courseId: COURSE_ID, topicId: 55 })).content[0].text);
 
     expect(getPage.mock.calls.map(([path]) => path)).toEqual([QUICKLINK, toolLaunch]);
     expect(body.platform).toBe("kaltura");
@@ -219,8 +208,7 @@ describe("get_video_transcript — Brightspace LTI quickLinks", () => {
   });
 
   it("says the LTI link could not be resolved when the page can't be read with the session cookie", async () => {
-    const { call } = setupLti({ [QUICKLINK]: null });
-    const body = JSON.parse((await call({ courseId: COURSE_ID, topicId: 55 })).content[0].text);
+    const { body } = await launch({ [QUICKLINK]: null });
 
     expect(body.hasTranscript).toBe(false);
     expect(body.message).toMatch(/LTI link/);
@@ -234,8 +222,8 @@ describe("get_video_transcript — Brightspace LTI quickLinks", () => {
     const getPage = vi.fn(async () => null);
     Object.assign(apiClient, { getPage });
 
-    const result = await call({ courseId: COURSE_ID, topicId: 55 });
-    const body = JSON.parse(result.content[0].text);
+    const result = await call({ ...topic });
+    const body = parse(result);
 
     // The authenticated request still uses the URL exactly as Brightspace gave it.
     expect(getPage).toHaveBeenCalledWith(sessionLink);
@@ -247,14 +235,12 @@ describe("get_video_transcript — Brightspace LTI quickLinks", () => {
   });
 
   it("says the LTI link could not be resolved, rather than calling it an unsupported platform", async () => {
-    const { call } = setupLti({
+    const { body } = await launch({
       [QUICKLINK]: launchPage(
         `<form method="post" action="https://tool.example.com/lti/login">` +
           `<input type="hidden" name="login_hint" value="abc" /></form>`
       ),
     });
-    const result = await call({ courseId: COURSE_ID, topicId: 55 });
-    const body = JSON.parse(result.content[0].text);
 
     expect(body.hasTranscript).toBe(false);
     expect(body.message).toMatch(/LTI link/);
@@ -270,19 +256,9 @@ describe("get_video_transcript — absolute same-origin quickLinks (#190)", () =
     `action="https://cdnapisec.kaltura.com/html5/html5lib/v2.9/mwEmbedFrame.php?wid=_123456&amp;entry_id=1_abcdefg">` +
     `<input type="hidden" name="lti_version" value="LTI-1p0" /></form></body></html>`;
 
-  function setupPages(topicUrl: string | null, pages: Record<string, string | null>) {
-    const { call, apiClient } = setup(kalturaFetch(), topicUrl);
-    const getPage = vi.fn(async (path: string) => {
-      if (!(path in pages)) throw new Error(`Unexpected getPage: ${path}`);
-      return pages[path];
-    });
-    Object.assign(apiClient, { getPage });
-    return { call, getPage };
-  }
-
   it("resolves an absolute same-origin quickLink topic URL through the authenticated launch", async () => {
     const { call, getPage } = setupPages(ABSOLUTE, { [PATH]: LAUNCH });
-    const body = JSON.parse((await call({ courseId: COURSE_ID, topicId: 55 })).content[0].text);
+    const body = parse(await call({ ...topic }));
 
     expect(getPage).toHaveBeenCalledWith(PATH);
     expect(body.hasTranscript).toBe(true);
@@ -291,7 +267,7 @@ describe("get_video_transcript — absolute same-origin quickLinks (#190)", () =
 
   it("resolves an absolute same-origin quickLink passed directly as videoUrl", async () => {
     const { call, getPage } = setupPages(null, { [PATH]: LAUNCH });
-    const body = JSON.parse((await call({ videoUrl: ABSOLUTE })).content[0].text);
+    const body = parse(await call({ videoUrl: ABSOLUTE }));
 
     expect(getPage).toHaveBeenCalledWith(PATH);
     expect(body.hasTranscript).toBe(true);
@@ -299,7 +275,7 @@ describe("get_video_transcript — absolute same-origin quickLinks (#190)", () =
 
   it("resolves the relative equivalent the same way", async () => {
     const { call, getPage } = setupPages(PATH, { [PATH]: LAUNCH });
-    const body = JSON.parse((await call({ courseId: COURSE_ID, topicId: 55 })).content[0].text);
+    const body = parse(await call({ ...topic }));
 
     expect(getPage).toHaveBeenCalledWith(PATH);
     expect(body.hasTranscript).toBe(true);
@@ -308,8 +284,8 @@ describe("get_video_transcript — absolute same-origin quickLinks (#190)", () =
   it("strips session params from an unresolved absolute quickLink but requests the raw path", async () => {
     const raw = `${ABSOLUTE}&d2lSessionVal=TEST_SESSION`;
     const { call, getPage } = setupPages(raw, { [`${PATH}&d2lSessionVal=TEST_SESSION`]: null });
-    const result = await call({ courseId: COURSE_ID, topicId: 55 });
-    const body = JSON.parse(result.content[0].text);
+    const result = await call({ ...topic });
+    const body = parse(result);
 
     expect(getPage).toHaveBeenCalledWith(`${PATH}&d2lSessionVal=TEST_SESSION`);
     expect(body.hasTranscript).toBe(false);
@@ -323,7 +299,7 @@ describe("get_video_transcript — absolute same-origin quickLinks (#190)", () =
       [PATH]: `<iframe src="https://purdue.brightspace.com/d2l/le/lti/101/toolLaunch/77?topicId=55"></iframe>`,
       "/d2l/le/lti/101/toolLaunch/77?topicId=55": LAUNCH,
     });
-    const body = JSON.parse((await call({ courseId: COURSE_ID, topicId: 55 })).content[0].text);
+    const body = parse(await call({ ...topic }));
 
     expect(body.hasTranscript).toBe(true);
   });
@@ -332,7 +308,7 @@ describe("get_video_transcript — absolute same-origin quickLinks (#190)", () =
     const { call, getPage } = setupPages(PATH, {
       [PATH]: `<iframe src="https://purdue.brightspace.com.evil.example/d2l/le/lti/101/toolLaunch/77"></iframe>`,
     });
-    const body = JSON.parse((await call({ courseId: COURSE_ID, topicId: 55 })).content[0].text);
+    const body = parse(await call({ ...topic }));
 
     expect(getPage).toHaveBeenCalledTimes(1);
     expect(body.hasTranscript).toBe(false);
@@ -347,7 +323,7 @@ describe("get_video_transcript — absolute same-origin quickLinks (#190)", () =
     ["a different Brightspace", `https://other.brightspace.com${PATH}`],
   ])("never sends an authenticated request for a quickLink on %s", async (_label, url) => {
     const { call, getPage } = setupPages(url, {});
-    const body = JSON.parse((await call({ courseId: COURSE_ID, topicId: 55 })).content[0].text);
+    const body = parse(await call({ ...topic }));
 
     expect(getPage).not.toHaveBeenCalled();
     expect(body.hasTranscript).toBe(false);
@@ -365,14 +341,15 @@ describe("get_video_transcript — YouTube refusals carry an actionable reason (
     ) as unknown as FetchLike;
   }
 
+  const youtube = (player: unknown) => setup(youtubeFetch(player), null).call({ videoUrl: WATCH_URL });
+
   /** The structured block that follows the human-readable error text. */
   function details(result: any) {
     return JSON.parse(result.content[1].text);
   }
 
   it("labels a sign-in/bot check as such, with the source URL and a browser recovery path", async () => {
-    const { call } = setup(youtubeFetch(BOT_CHECK), null);
-    const result = await call({ videoUrl: WATCH_URL });
+    const result = await youtube(BOT_CHECK);
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toMatch(/sign-in/i);
@@ -390,8 +367,7 @@ describe("get_video_transcript — YouTube refusals carry an actionable reason (
   it("labels a caption download YouTube blocked as access_blocked, not as missing captions", async () => {
     const tracks = [{ baseUrl: "https://www.youtube.com/api/timedtext?v=vid&exp=xpe&fmt=srv3", languageCode: "en" }];
     const player = { playabilityStatus: { status: "OK" }, captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } } };
-    const { call } = setup(youtubeFetch(player), null);
-    const result = await call({ videoUrl: WATCH_URL });
+    const result = await youtube(player);
 
     expect(result.isError).toBe(true);
     expect(details(result).reason).toBe("access_blocked");
@@ -400,9 +376,8 @@ describe("get_video_transcript — YouTube refusals carry an actionable reason (
 
   it("labels a video with no caption tracks as no_captions, still a non-error answer", async () => {
     const player = { playabilityStatus: { status: "OK" }, captions: { playerCaptionsTracklistRenderer: { captionTracks: [] } } };
-    const { call } = setup(youtubeFetch(player), null);
-    const result = await call({ videoUrl: WATCH_URL });
-    const body = JSON.parse(result.content[0].text);
+    const result = await youtube(player);
+    const body = parse(result);
 
     expect(result.isError).toBeUndefined();
     expect(body.hasTranscript).toBe(false);

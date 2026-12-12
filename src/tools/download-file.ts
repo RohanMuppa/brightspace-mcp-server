@@ -4,9 +4,11 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { flattenDropboxSubmissions, submissionFileUrl } from "../utils/dropbox-submissions.js";
-import { McpServer } from "@modelcontextprotocol/server";
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import { type DropboxSubmission, flattenDropboxSubmissions, submissionFileUrl } from "../utils/dropbox-submissions.js";
+import type { FolderList } from "./dropbox.js";
+import type { NewsItem } from "./get-announcements.js";
+import type { D2LFileAttachment } from "./attachment-reader.js";
+import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
 import { DownloadFileSchema } from "./schemas.js";
 import { toolResponse, sanitizeError, errorResponse, withUpdateNotice, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";
@@ -26,13 +28,12 @@ import {
 } from "../utils/file-validator.js";
 import { secureStreamDownload, readBodyCapped, expectedLength } from "../utils/download-helpers.js";
 import { DownloadError } from "../utils/download-errors.js";
-import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
+import { folderProblem } from "./download-folder.js";
 import { AUTH_COMMAND } from "../utils/commands.js";
 import { parseCoursePath, QUICKLINK_PATH } from "../utils/course-files.js";
 import { notebookText } from "../utils/notebook-text.js";
 import { extractPdfText } from "../utils/pdf-extractor.js";
 import { officeDocumentText } from "../utils/zip-extract.js";
-import fs from "node:fs/promises";
 import path from "node:path";
 
 /** How long an answer waits for the saved-topic ledger before it goes out without it. */
@@ -404,33 +405,8 @@ export function registerDownloadFile(
         // inline" (see respondInline), so there is nothing on the host
         // filesystem to validate in that case.
         if (downloadPath !== undefined) {
-          // Validate download path is absolute
-          if (!path.isAbsolute(downloadPath)) {
-            return errorResponse(
-              "Download path must be an absolute path (e.g., /Users/username/Downloads on Mac or C:\\Users\\username\\Downloads on Windows)", "invalidInput"
-            );
-          }
-
-          // Validate download directory exists and is a directory
-          try {
-            const stats = await fs.stat(downloadPath);
-            if (!stats.isDirectory()) {
-              return errorResponse(
-                `Download path is not a directory: ${downloadPath}`, "destination"
-              );
-            }
-          } catch (error: any) {
-            if (error?.code === "ENOENT") {
-              return errorResponse(
-                `Download directory does not exist: ${downloadPath}. Create it, then retry, or choose an existing directory.`, "destination"
-              );
-            }
-            throw error;
-          }
-          const protectedReason = await sensitiveDestination(downloadPath);
-          if (protectedReason) {
-            return errorResponse(sensitiveDestinationMessage(downloadPath, protectedReason), "destination");
-          }
+          const refused = await folderProblem(downloadPath, "download");
+          if (refused) return refused;
         }
 
         // Determine download source
@@ -438,45 +414,27 @@ export function registerDownloadFile(
           const filePath = parseCoursePath(coursePath, courseId, apiClient.origin);
           if (typeof filePath !== "string") return errorResponse(filePath.error, "invalidInput");
           return await downloadCourseFile(apiClient, courseId, filePath, downloadPath, customFilename, cookieRejectedMessage);
-        } else if (topicId !== undefined) {
-          // Content file download
+        }
+        if (topicId !== undefined) {
           validateContentId(topicId);
-          return await downloadContentFile(
-            apiClient,
-            courseId,
-            topicId,
-            downloadPath,
-            customFilename
-          );
-        } else if (folderId !== undefined && fileId !== undefined) {
-          // Submission file download
+          return await downloadContentFile(apiClient, courseId, topicId, downloadPath, customFilename);
+        }
+        if (folderId !== undefined && fileId !== undefined) {
           validateContentId(folderId);
           validateContentId(fileId);
-          return await (source === "assignmentAttachment" ? downloadAssignmentAttachment : downloadSubmissionFile)(
-            apiClient,
-            courseId,
-            folderId,
-            fileId,
-            downloadPath,
-            customFilename
-          );
-        } else if (newsId !== undefined && fileId !== undefined) {
-          // Announcement attachment download
+          if (source === "assignmentAttachment") {
+            return await downloadAttachment(apiClient, courseId, { folderId }, fileId, downloadPath, customFilename);
+          }
+          return await downloadSubmissionFile(apiClient, courseId, folderId, fileId, downloadPath, customFilename);
+        }
+        if (newsId !== undefined && fileId !== undefined) {
           validateContentId(newsId);
           validateContentId(fileId);
-          return await downloadNewsAttachment(
-            apiClient,
-            courseId,
-            newsId,
-            fileId,
-            downloadPath,
-            customFilename
-          );
-        } else {
-          return errorResponse(
-            "Either topicId (for content files), coursePath (for course files linked from a module description), both folderId and fileId (for submission files), or both newsId and fileId (for announcement attachments) must be provided", "invalidInput"
-          );
+          return await downloadAttachment(apiClient, courseId, { newsId }, fileId, downloadPath, customFilename);
         }
+        return errorResponse(
+          "Either topicId (for content files), coursePath (for course files linked from a module description), both folderId and fileId (for submission files), or both newsId and fileId (for announcement attachments) must be provided", "invalidInput"
+        );
       } catch (error) {
         return sanitizeError(error);
       }
@@ -526,26 +484,46 @@ async function downloadCourseFile(
   return finishDownload(response, filename, downloadPath, customFilename, "Course file");
 }
 
-/** Download an instructor-provided handout, independently of student submissions. */
-async function downloadAssignmentAttachment(
+/** Check the listing and size before requesting bytes from either attachment route. */
+async function downloadAttachment(
   apiClient: D2LApiClient,
   courseId: number,
-  folderId: number,
+  source: { folderId: number } | { newsId: number },
   fileId: number,
   downloadPath: string | undefined,
   customFilename?: string
 ): Promise<CallToolResult> {
-  const raw = await apiClient.get<unknown>(apiClient.le(courseId, "/dropbox/folders/"));
-  const folders = Array.isArray(raw) ? raw : (raw as any)?.Objects ?? [];
-  const folder = folders.find((candidate: any) => candidate.Id === folderId && candidate.IsHidden !== true);
-  if (!folder) return errorResponse(`No visible assignment with id ${folderId} in course ${courseId}.`, "notFound");
-  const attachments = folder.Attachments ?? [];
-  const file = attachments.find((candidate: any) => candidate.FileId === fileId);
-  if (!file) return errorResponse(`File ID ${fileId} not found on this assignment. Available files: ${attachments.map((candidate: any) => `${candidate.FileName} (ID: ${candidate.FileId})`).join(", ")}`, "notFound");
+  let attachments: D2LFileAttachment[];
+  let parent: string;
+  let kind: "assignment" | "announcement";
+  if ("folderId" in source) {
+    const { folderId } = source;
+    const raw = await apiClient.get<FolderList | null>(apiClient.le(courseId, "/dropbox/folders/"));
+    const folders = Array.isArray(raw) ? raw : raw?.Objects ?? [];
+    const folder = folders.find((f) => f.Id === folderId && f.IsHidden !== true);
+    if (!folder) return errorResponse(`No visible assignment with id ${folderId} in course ${courseId}.`, "notFound");
+    attachments = folder.Attachments ?? [];
+    parent = `/dropbox/folders/${folderId}`;
+    kind = "assignment";
+  } else {
+    const { newsId } = source;
+    log("INFO", `Downloading announcement attachment: courseId=${courseId}, newsId=${newsId}, fileId=${fileId}`);
+    parent = `/news/${newsId}`;
+    const item = await apiClient.get<NewsItem>(apiClient.le(courseId, parent));
+    attachments = item?.Attachments ?? [];
+    kind = "announcement";
+  }
+
+  const file = attachments.find((candidate) => candidate.FileId === fileId);
+  if (!file) {
+    const available = attachments.map((f) => `${f.FileName} (ID: ${f.FileId})`).join(", ");
+    return errorResponse(`File ID ${fileId} not found on this ${kind}. Available files: ${available}`, "notFound");
+  }
   if (file.Size > maxFileSize(downloadPath)) return tooLargeResponse(file.Size, downloadPath);
-  const response = await apiClient.getRaw(apiClient.le(courseId, `/dropbox/folders/${folderId}/attachments/${fileId}`));
+  const response = await apiClient.getRaw(apiClient.le(courseId, `${parent}/attachments/${fileId}`));
   const filename = parseContentDispositionFilename(response.headers.get("Content-Disposition") ?? "") ?? file.FileName;
-  return finishDownload(response, filename, downloadPath, customFilename, "Assignment attachment");
+  const label = kind === "assignment" ? "Assignment attachment" : "Announcement attachment";
+  return finishDownload(response, filename, downloadPath, customFilename, label);
 }
 
 /**
@@ -637,9 +615,7 @@ async function downloadContentFile(
 
   log("DEBUG", `Content-Disposition filename: ${filename}`);
 
-  const originalFilename = filename;
-
-  return finishDownload(response, originalFilename, downloadPath, customFilename, "Content file", { origin: apiClient.origin, courseId, topicId });
+  return finishDownload(response, filename, downloadPath, customFilename, "Content file", { origin: apiClient.origin, courseId, topicId });
 }
 
 /**
@@ -667,17 +643,6 @@ async function downloadSubmissionFile(
     courseId,
     `/dropbox/folders/${folderId}/submissions/mysubmissions/`
   );
-
-  interface DropboxSubmission {
-    Id: number;
-    /** Present when the school answers with EntityDropbox entries; the files are in these. */
-    Submissions?: DropboxSubmission[];
-    Files: Array<{
-      FileId: number;
-      FileName: string;
-      Size: number;
-    }>;
-  }
 
   const submissions = flattenDropboxSubmissions(
     await apiClient.get<DropboxSubmission[] | { Objects: DropboxSubmission[] }>(submissionsPath)
@@ -734,62 +699,5 @@ async function downloadSubmissionFile(
   // Fetch file
   const response = await apiClient.getRaw(downloadApiPath);
 
-  const originalFilename = file.FileName;
-
-  return finishDownload(response, originalFilename, downloadPath, customFilename, "Submission file");
-}
-
-/**
- * Download an announcement attachment using newsId + fileId
- */
-async function downloadNewsAttachment(
-  apiClient: D2LApiClient,
-  courseId: number,
-  newsId: number,
-  fileId: number,
-  downloadPath: string | undefined,
-  customFilename?: string
-): Promise<any> {
-  log(
-    "INFO",
-    `Downloading announcement attachment: courseId=${courseId}, newsId=${newsId}, fileId=${fileId}`
-  );
-
-  // The news item lists its attachments, so an unknown fileId can name the
-  // real ones and an oversize file is refused before a byte is fetched.
-  interface NewsItem {
-    Attachments?: Array<{
-      FileId: number;
-      FileName: string;
-      Size: number;
-    }> | null;
-  }
-
-  const newsItem = await apiClient.get<NewsItem>(
-    apiClient.le(courseId, `/news/${newsId}`)
-  );
-  const attachments = newsItem?.Attachments ?? [];
-  const file = attachments.find((f) => f.FileId === fileId);
-
-  if (!file) {
-    return errorResponse(
-      `File ID ${fileId} not found on this announcement. Available files: ${attachments.map((f) => `${f.FileName} (ID: ${f.FileId})`).join(", ")}`, "notFound"
-    );
-  }
-
-  if (file.Size > maxFileSize(downloadPath)) {
-    return tooLargeResponse(file.Size, downloadPath);
-  }
-
-  // GET /d2l/api/le/(version)/(orgUnitId)/news/(newsItemId)/attachments/(fileId)
-  const response = await apiClient.getRaw(
-    apiClient.le(courseId, `/news/${newsId}/attachments/${fileId}`)
-  );
-
-  const disposition = response.headers.get("Content-Disposition") ?? "";
-  const filename = parseContentDispositionFilename(disposition) ?? file.FileName;
-
-  const originalFilename = filename;
-
-  return finishDownload(response, originalFilename, downloadPath, customFilename, "Announcement attachment");
+  return finishDownload(response, file.FileName, downloadPath, customFilename, "Submission file");
 }

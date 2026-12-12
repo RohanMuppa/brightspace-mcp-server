@@ -4,10 +4,11 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetAssignmentRubricSchema } from "./schemas.js";
-import { toolResponse, sanitizeError, throwIfCredentialRejected } from "./tool-helpers.js";
+import { toolResponse, throwIfCredentialRejected } from "./tool-helpers.js";
 import { feedbackText } from "../utils/feedback.js";
 import { log } from "../utils/logger.js";
 
@@ -433,38 +434,21 @@ export async function fetchAssignmentRubrics(
   };
 }
 
-/**
- * Register get_assignment_rubric tool
- */
-export function registerGetAssignmentRubric(
-  server: McpServer,
-  apiClient: D2LApiClient
-): void {
-  server.registerTool(
-    "get_assignment_rubric",
-    {
-      title: "Get Assignment Rubric",
-      annotations: { readOnlyHint: true },
-      description:
-        "Fetch the full grading rubric for a dropbox assignment: every criteria group, criterion, and achievement level with its points and description, plus the student's own graded outcome per criterion once it has been released. If the rubric lookup fails with anything but a 403/404, rubricsUnreadable is true and an empty rubrics list is not proof the assignment has no rubric. Use this when the user asks what a rubric wants, how an assignment will be graded, or why they got a particular score on a criterion.",
-      inputSchema: GetAssignmentRubricSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_assignment_rubric tool called", { args });
+export function registerGetAssignmentRubric(server: McpServer, apiClient: D2LApiClient): void {
+  readTools(server).registerTool("get_assignment_rubric", {
+    title: "Get Assignment Rubric",
+    annotations: { readOnlyHint: true },
+    inputSchema: GetAssignmentRubricSchema,
+    description:
+      "Fetch the full grading rubric for a dropbox assignment: every criteria group, criterion, and achievement level with its points and description, plus the student's own graded outcome per criterion once it has been released. If the rubric lookup fails with anything but a 403/404, rubricsUnreadable is true and an empty rubrics list is not proof the assignment has no rubric. Use this when the user asks what a rubric wants, how an assignment will be graded, or why they got a particular score on a criterion.",
+  },
+  async ({ courseId, assignmentId }) => {
+    const result = await fetchAssignmentRubrics(apiClient, courseId, assignmentId);
 
-        const { courseId, assignmentId } = GetAssignmentRubricSchema.parse(args);
-
-        const result = await fetchAssignmentRubrics(apiClient, courseId, assignmentId);
-
-        log(
-          "INFO",
-          `get_assignment_rubric: Retrieved ${result.rubrics.length} rubric(s) for assignment ${assignmentId} in course ${courseId}`
-        );
-        return toolResponse({ courseId, assignmentId, ...result });
-      } catch (error) {
-        return sanitizeError(error);
-      }
-    }
-  );
+    log(
+      "INFO",
+      `get_assignment_rubric: Retrieved ${result.rubrics.length} rubric(s) for assignment ${assignmentId} in course ${courseId}`
+    );
+    return toolResponse({ courseId, assignmentId, ...result });
+  });
 }

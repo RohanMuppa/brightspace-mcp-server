@@ -4,10 +4,11 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetVideoTranscriptSchema } from "./schemas.js";
-import { toolResponse, errorResponse, sanitizeError } from "./tool-helpers.js";
+import { toolResponse, errorResponse } from "./tool-helpers.js";
 import { cuesToText, paginateText } from "../utils/transcript/captions.js";
 import {
   detectVideoPlatform,
@@ -180,146 +181,133 @@ async function fetchTranscript(
   }
 }
 
-/**
- * Register get_video_transcript tool
- */
 export function registerGetVideoTranscript(
   server: McpServer,
   apiClient: D2LApiClient,
   fetchImpl: FetchLike = fetch
 ): void {
-  server.registerTool(
-    "get_video_transcript",
-    {
-      title: "Get Video Transcript",
-      annotations: { readOnlyHint: true },
-      description:
-        "Read the transcript of a video embedded in course content, such as a recorded lecture or explainer clip. " +
-        "Call it with courseId and topicId from get_course_content (typeFilter: 'video' or 'other'), or with videoUrl " +
-        "directly if you already have the link. Returns transcript text with timestamps, plus title and duration when " +
-        "available. Currently supports Kaltura (e.g. BoilerCast, including its Brightspace LTI links) and YouTube; other platforms return a clear message " +
-        "naming what isn't supported yet. A failure returns its message plus a JSON block with reason (e.g. sign_in_required " +
-        "for a YouTube bot check) and recovery steps for the user; never present a failed call as a read transcript. Each call returns at most maxChars characters (up to 100000); to read a whole " +
-        "transcript, call again with offset set to the returned nextOffset until truncated is false. Read only — this " +
-        "never marks the video as watched.",
-      inputSchema: GetVideoTranscriptSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_video_transcript tool called", { args });
-        const { courseId, topicId, videoUrl, offset, maxChars } = GetVideoTranscriptSchema.parse(args);
+  readTools(server).registerTool("get_video_transcript", {
+    title: "Get Video Transcript",
+    annotations: { readOnlyHint: true },
+    inputSchema: GetVideoTranscriptSchema,
+    description:
+      "Read the transcript of a video embedded in course content, such as a recorded lecture or explainer clip. " +
+      "Call it with courseId and topicId from get_course_content (typeFilter: 'video' or 'other'), or with videoUrl " +
+      "directly if you already have the link. Returns transcript text with timestamps, plus title and duration when " +
+      "available. Currently supports Kaltura (e.g. BoilerCast, including its Brightspace LTI links) and YouTube; other platforms return a clear message " +
+      "naming what isn't supported yet. A failure returns its message plus a JSON block with reason (e.g. sign_in_required " +
+      "for a YouTube bot check) and recovery steps for the user; never present a failed call as a read transcript. Each call returns at most maxChars characters (up to 100000); to read a whole " +
+      "transcript, call again with offset set to the returned nextOffset until truncated is false. Read only — this " +
+      "never marks the video as watched.",
+  },
+  async ({ courseId, topicId, videoUrl, offset, maxChars }) => {
+    let resolvedUrl: string;
+    if (videoUrl) {
+      resolvedUrl = videoUrl;
+    } else if (courseId !== undefined && topicId !== undefined) {
+      const resolved = await resolveVideoUrl(apiClient, courseId, topicId);
+      if ("error" in resolved) {
+        return toolResponse({ courseId, topicId, hasTranscript: false, message: resolved.error });
+      }
+      resolvedUrl = resolved.url;
+    } else {
+      return errorResponse(
+        "Provide either videoUrl, or both courseId and topicId to look up the video from course content.", "invalidInput"
+      );
+    }
 
-        let resolvedUrl: string;
-        if (videoUrl) {
-          resolvedUrl = videoUrl;
-        } else if (courseId !== undefined && topicId !== undefined) {
-          const resolved = await resolveVideoUrl(apiClient, courseId, topicId);
-          if ("error" in resolved) {
-            return toolResponse({ courseId, topicId, hasTranscript: false, message: resolved.error });
-          }
-          resolvedUrl = resolved.url;
-        } else {
-          return errorResponse(
-            "Provide either videoUrl, or both courseId and topicId to look up the video from course content.", "invalidInput"
-          );
-        }
-
-        // A relative /d2l/ link, or an absolute one on this Brightspace's own
-        // origin, is requested as the user; any other origin never sees the session.
-        const brightspacePath = toBrightspacePath(resolvedUrl, apiClient.origin);
-        if (brightspacePath !== null) {
-          const launchedUrl = await followLtiLaunch(apiClient, brightspacePath);
-          if (!launchedUrl) {
-            // resolvedUrl (with any session params) was only for the
-            // authenticated getPage above; public output gets the clean form.
-            const publicUrl = stripD2lSessionParams(resolvedUrl);
-            return toolResponse({
-              courseId,
-              topicId,
-              videoUrl: publicUrl,
-              platform: "unknown",
-              hasTranscript: false,
-              message:
-                `This is a Brightspace LTI link (${publicUrl}), and its launch did not reveal which video it opens. ` +
-                "Some tools only hand over the video after a browser sign-in to the tool itself, which this server " +
-                "can't do. The video platform itself may still be supported. Open it in Brightspace directly.",
-            });
-          }
-          resolvedUrl = launchedUrl;
-        }
-
-        const platform = detectVideoPlatform(resolvedUrl);
-        const outcome = await fetchTranscript(platform, resolvedUrl, fetchImpl);
+    // A relative /d2l/ link, or an absolute one on this Brightspace's own
+    // origin, is requested as the user; any other origin never sees the session.
+    const brightspacePath = toBrightspacePath(resolvedUrl, apiClient.origin);
+    if (brightspacePath !== null) {
+      const launchedUrl = await followLtiLaunch(apiClient, brightspacePath);
+      if (!launchedUrl) {
+        // resolvedUrl (with any session params) was only for the
+        // authenticated getPage above; public output gets the clean form.
         const publicUrl = stripD2lSessionParams(resolvedUrl);
-
-        if ("unsupported" in outcome) {
-          return toolResponse({
-            courseId,
-            topicId,
-            videoUrl: publicUrl,
-            platform,
-            hasTranscript: false,
-            message: outcome.unsupported,
-          });
-        }
-        if ("noTranscript" in outcome) {
-          return toolResponse({
-            courseId,
-            topicId,
-            videoUrl: publicUrl,
-            platform,
-            hasTranscript: false,
-            reason: "no_captions",
-            message: outcome.noTranscript,
-          });
-        }
-        if ("failed" in outcome) {
-          // The message stays the first block, as it always was; the second
-          // carries the same failure in a shape a caller can branch on.
-          const failure = errorResponse(outcome.failed, transcriptErrorKind(outcome.reason));
-          failure.content.push({
-            type: "text",
-            text: JSON.stringify({
-              courseId,
-              topicId,
-              videoUrl: publicUrl,
-              platform,
-              hasTranscript: false,
-              reason: outcome.reason,
-              recovery: transcriptRecovery(outcome.reason, publicUrl),
-            }),
-          });
-          return failure;
-        }
-
-        const { result } = outcome;
-        const fullText = cuesToText(result.cues);
-        const { window, truncated, nextOffset, totalChars } = paginateText(fullText, offset, maxChars);
-
-        log(
-          "INFO",
-          `get_video_transcript: ${platform} transcript for ${publicUrl} (${result.cues.length} cues, ${totalChars} chars)`
-        );
-
         return toolResponse({
           courseId,
           topicId,
           videoUrl: publicUrl,
-          platform,
-          hasTranscript: true,
-          title: result.title,
-          durationSeconds: result.durationSeconds,
-          language: result.language,
-          captionFormat: result.format,
-          cueCount: result.cues.length,
-          transcript: window,
-          truncated,
-          nextOffset,
-          totalChars,
+          platform: "unknown",
+          hasTranscript: false,
+          message:
+            `This is a Brightspace LTI link (${publicUrl}), and its launch did not reveal which video it opens. ` +
+            "Some tools only hand over the video after a browser sign-in to the tool itself, which this server " +
+            "can't do. The video platform itself may still be supported. Open it in Brightspace directly.",
         });
-      } catch (error) {
-        return sanitizeError(error);
       }
+      resolvedUrl = launchedUrl;
     }
-  );
+
+    const platform = detectVideoPlatform(resolvedUrl);
+    const outcome = await fetchTranscript(platform, resolvedUrl, fetchImpl);
+    const publicUrl = stripD2lSessionParams(resolvedUrl);
+
+    if ("unsupported" in outcome) {
+      return toolResponse({
+        courseId,
+        topicId,
+        videoUrl: publicUrl,
+        platform,
+        hasTranscript: false,
+        message: outcome.unsupported,
+      });
+    }
+    if ("noTranscript" in outcome) {
+      return toolResponse({
+        courseId,
+        topicId,
+        videoUrl: publicUrl,
+        platform,
+        hasTranscript: false,
+        reason: "no_captions",
+        message: outcome.noTranscript,
+      });
+    }
+    if ("failed" in outcome) {
+      // The message stays the first block, as it always was; the second
+      // carries the same failure in a shape a caller can branch on.
+      const failure = errorResponse(outcome.failed, transcriptErrorKind(outcome.reason));
+      failure.content.push({
+        type: "text",
+        text: JSON.stringify({
+          courseId,
+          topicId,
+          videoUrl: publicUrl,
+          platform,
+          hasTranscript: false,
+          reason: outcome.reason,
+          recovery: transcriptRecovery(outcome.reason, publicUrl),
+        }),
+      });
+      return failure;
+    }
+
+    const { result } = outcome;
+    const fullText = cuesToText(result.cues);
+    const { window, truncated, nextOffset, totalChars } = paginateText(fullText, offset, maxChars);
+
+    log(
+      "INFO",
+      `get_video_transcript: ${platform} transcript for ${publicUrl} (${result.cues.length} cues, ${totalChars} chars)`
+    );
+
+    return toolResponse({
+      courseId,
+      topicId,
+      videoUrl: publicUrl,
+      platform,
+      hasTranscript: true,
+      title: result.title,
+      durationSeconds: result.durationSeconds,
+      language: result.language,
+      captionFormat: result.format,
+      cueCount: result.cues.length,
+      transcript: window,
+      truncated,
+      nextOffset,
+      totalChars,
+    });
+  });
 }

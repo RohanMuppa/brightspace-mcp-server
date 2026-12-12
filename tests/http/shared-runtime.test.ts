@@ -13,7 +13,7 @@ import { currentMfaAnnouncer } from "../../src/tools/mfa-relay.js";
 import type { TokenManager } from "../../src/auth/token-manager.js";
 import { readRuntimeAddress, runtimeDirectory, serveSharedRuntime, type SharedRuntime } from "../../src/shared-runtime.js";
 import { relaySharedRuntime, startupFailure, type RuntimeExit } from "../../src/runtime-relay.js";
-import type { AppConfig } from "../../src/types/index.js";
+import { BASE_URL, baseConfig, stubSchool } from "./school.js";
 
 /**
  * The default stdio command relays every chat to one shared runtime, started
@@ -21,25 +21,6 @@ import type { AppConfig } from "../../src/types/index.js";
  * client wired to its own relay, and "starting the runtime" runs it in this
  * process instead of spawning one. Brightspace is a stubbed fetch.
  */
-
-const BASE_URL = "https://fake-brightspace.test";
-
-const baseConfig = (sessionDir: string): AppConfig => ({
-  baseUrl: BASE_URL,
-  sessionDir,
-  tokenTtl: 3600,
-  headless: true,
-  envAccessToken: "fake-upstream-token",
-  courseFilter: { activeOnly: true },
-});
-
-const enrollment = (id: number) => ({
-  OrgUnit: { Id: id, Name: `Course ${id}`, Code: `C${id}` },
-  Access: { ClasslistRoleName: "Student", IsActive: true, CanAccess: true, StartDate: null, EndDate: null, LastAccessed: null },
-});
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 describe("runtimeDirectory", () => {
   const config = baseConfig("/home/me/.d2l-session");
@@ -72,9 +53,7 @@ describe("runtimeDirectory", () => {
 });
 
 describe("shared runtime behind the default stdio command", { timeout: 30_000 }, () => {
-  const realFetch = globalThis.fetch;
-  let upstream: string[];
-  let enrollments: () => Promise<Response>;
+  let school: ReturnType<typeof stubSchool>;
   let sessionDir: string;
   let dir: string;
   let idleMs: number;
@@ -87,7 +66,6 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
   const clients: Client[] = [];
 
   beforeEach(() => {
-    upstream = [];
     served = [];
     starts = 0;
     publishSeams = {};
@@ -95,17 +73,7 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
     makeRuntime = () => createRuntime(baseConfig(sessionDir), "test");
     sessionDir = mkdtempSync(join(tmpdir(), "bs-shared-"));
     dir = runtimeDirectory(baseConfig(sessionDir), "test");
-    enrollments = async () => json({ Items: [enrollment(1), enrollment(2)], PagingInfo: { HasMoreItems: false, Bookmark: null } });
-    vi.stubGlobal("fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input instanceof Request ? input.url : input);
-      if (!url.startsWith(BASE_URL)) return realFetch(input, init);
-      upstream.push(url);
-      if (url === `${BASE_URL}/d2l/api/versions/`) {
-        return json([{ ProductCode: "lp", LatestVersion: "1.56" }, { ProductCode: "le", LatestVersion: "1.91" }]);
-      }
-      if (url.includes("/enrollments/myenrollments/")) return enrollments();
-      return json({ message: "not found" }, 404);
-    }) as typeof fetch);
+    school = stubSchool();
   });
 
   afterEach(async () => {
@@ -185,7 +153,7 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
     const answers = await Promise.all(chats.map(courseNames));
     for (const answer of answers) expect(answer).toContain("Course 1");
     // One runtime, so one version discovery for every chat.
-    expect(upstream.filter((url) => url.endsWith("/d2l/api/versions/"))).toHaveLength(1);
+    expect(school.upstream.filter((url) => url.endsWith("/d2l/api/versions/"))).toHaveLength(1);
     expect(served).toHaveLength(1);
   });
 
@@ -233,15 +201,10 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
 
   it("is not stopped for idleness while a call is still in progress", async () => {
     idleMs = 200;
-    let release!: () => void;
-    const gate = new Promise<void>((done) => { release = done; });
-    enrollments = async () => {
-      await gate;
-      return json({ Items: [enrollment(1)], PagingInfo: { HasMoreItems: false, Bookmark: null } });
-    };
+    const release = school.hold(1);
     const client = await chat();
     const answer = courseNames(client);
-    await vi.waitFor(() => expect(upstream.some((url) => url.includes("myenrollments"))).toBe(true));
+    await vi.waitFor(() => expect(school.upstream.some((url) => url.includes("myenrollments"))).toBe(true));
     await new Promise((done) => setTimeout(done, 600));
     expect(existsSync(join(dir, "state.json"))).toBe(true);
     release();
@@ -250,16 +213,11 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
   });
 
   it("finishes another chat's call when one chat disconnects mid-call", async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((done) => { release = done; });
-    enrollments = async () => {
-      await gate;
-      return json({ Items: [enrollment(7)], PagingInfo: { HasMoreItems: false, Bookmark: null } });
-    };
+    const release = school.hold(7);
     const [leaving, staying] = await Promise.all([chat(), chat()]);
     const abandoned = courseNames(leaving).catch(() => "closed");
     const kept = courseNames(staying);
-    await vi.waitFor(() => expect(upstream.some((url) => url.includes("myenrollments"))).toBe(true));
+    await vi.waitFor(() => expect(school.upstream.some((url) => url.includes("myenrollments"))).toBe(true));
     await leaving.close();
     release();
     expect(await kept).toContain("Course 7");
@@ -319,19 +277,22 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
     expect(state.pid).toBe(process.pid);
   });
 
+  async function replaceAbandonedRuntime(pid: number, port: number) {
+    mkdirSync(join(dir, "owner.lock"), { recursive: true });
+    writeFileSync(join(dir, "owner.lock", "owner.json"), JSON.stringify({ pid, host: hostname(), nonce: "left-behind", mode: "exclusive" }));
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ pid, url: "http://127.0.0.1:" + port + "/mcp", token: "x".repeat(64) }));
+    expect(await courseNames(await chat())).toContain("Course 1");
+    expect(served).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf-8")).pid).toBe(process.pid);
+  }
+
   it("replaces a runtime that died without cleaning up when another process now has its pid", async () => {
     // After a reboot the dead runtime's state file and owner lock are both
     // left behind, and its pid can belong to some unrelated live process.
     const unrelated = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
     try {
       const pid = unrelated.pid!;
-      mkdirSync(join(dir, "owner.lock"), { recursive: true });
-      writeFileSync(join(dir, "owner.lock", "owner.json"), JSON.stringify({ pid, host: hostname(), nonce: "left-behind", mode: "exclusive" }));
-      writeFileSync(join(dir, "state.json"), JSON.stringify({ pid, url: "http://127.0.0.1:9/mcp", token: "x".repeat(64) }));
-      const client = await chat();
-      expect(await courseNames(client)).toContain("Course 1");
-      expect(served).toHaveLength(1);
-      expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf-8")).pid).toBe(process.pid);
+      await replaceAbandonedRuntime(pid, 9);
       // The unrelated process is left alone.
       expect(unrelated.exitCode).toBeNull();
       expect(unrelated.signalCode).toBeNull();
@@ -349,13 +310,7 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
     try {
       const pid = unrelated.pid!;
       const { port } = squatter.address() as AddressInfo;
-      mkdirSync(join(dir, "owner.lock"), { recursive: true });
-      writeFileSync(join(dir, "owner.lock", "owner.json"), JSON.stringify({ pid, host: hostname(), nonce: "left-behind", mode: "exclusive" }));
-      writeFileSync(join(dir, "state.json"), JSON.stringify({ pid, url: `http://127.0.0.1:${port}/mcp`, token: "x".repeat(64) }));
-      const client = await chat();
-      expect(await courseNames(client)).toContain("Course 1");
-      expect(served).toHaveLength(1);
-      expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf-8")).pid).toBe(process.pid);
+      await replaceAbandonedRuntime(pid, port);
       expect(unrelated.exitCode).toBeNull();
     } finally {
       unrelated.kill();
@@ -363,31 +318,30 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
     }
   });
 
-  it("answers the call with an error when the runtime cannot be started", async () => {
+  async function pendingChat(start: () => void | Promise<RuntimeExit>, startTimeoutMs?: number) {
     const client = new Client({ name: "chat", version: "1" });
     const [clientSide, relaySide] = InMemoryTransport.createLinkedPair();
-    await relaySharedRuntime(relaySide, { dir, startRuntime: () => {}, startTimeoutMs: 300 });
+    await relaySharedRuntime(relaySide, { dir, startRuntime: start, startTimeoutMs });
     clients.push(client);
+    return { client, clientSide };
+  }
+
+  it("answers the call with an error when the runtime cannot be started", async () => {
+    const { client, clientSide } = await pendingChat(() => {}, 300);
     await expect(client.connect(clientSide)).rejects.toThrow(/shared Brightspace runtime/i);
   });
 
   it("stops waiting as soon as the runtime it started exits with an error", async () => {
-    const client = new Client({ name: "chat", version: "1" });
-    const [clientSide, relaySide] = InMemoryTransport.createLinkedPair();
     // A locked credential store, say: the runtime fails before it publishes.
-    await relaySharedRuntime(relaySide, { dir, startRuntime: () => Promise.resolve({ code: 1 }), startTimeoutMs: 20_000 });
-    clients.push(client);
+    const { client, clientSide } = await pendingChat(() => Promise.resolve({ code: 1 }), 20_000);
     const started = Date.now();
     await expect(client.connect(clientSide)).rejects.toThrow(/stopped while starting \(exit code 1\)\. Its log is .*runtime\.log/);
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 
   it("names the runtime's own startup error when its log has one", async () => {
-    const client = new Client({ name: "chat", version: "1" });
-    const [clientSide, relaySide] = InMemoryTransport.createLinkedPair();
     const reason = "NativeCredentialStoreError: The native credential store is locked or unavailable.";
-    await relaySharedRuntime(relaySide, { dir, startRuntime: () => Promise.resolve({ code: 1, reason }) });
-    clients.push(client);
+    const { client, clientSide } = await pendingChat(() => Promise.resolve({ code: 1, reason }));
     await expect(client.connect(clientSide)).rejects.toThrow("stopped while starting: NativeCredentialStoreError: The native credential store is locked or unavailable. Its log is");
   });
 
@@ -427,11 +381,8 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
     it("fails the start at once, with the reason, when the file cannot be replaced after the retries", async () => {
       const { calls, renameImpl } = flaky("EPERM", Infinity);
       publishSeams = { renameImpl, sleep: noWait };
-      const client = new Client({ name: "chat", version: "1" });
-      const [clientSide, relaySide] = InMemoryTransport.createLinkedPair();
       // A long start timeout: only the failed start itself may end the wait.
-      await relaySharedRuntime(relaySide, { dir, startRuntime, startTimeoutMs: 600_000 });
-      clients.push(client);
+      const { client, clientSide } = await pendingChat(startRuntime, 600_000);
       await expect(client.connect(clientSide)).rejects.toThrow(/stopped while starting: .*publish.*state\.json.*EPERM/s);
       expect(calls.count).toBeGreaterThan(1);
       expect(calls.count).toBeLessThan(20);
@@ -447,16 +398,10 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
 
   it("keeps waiting when the runtime it started exits because another one won", async () => {
     // Exit 0 is the runtime that lost the owner lock; the winner publishes.
-    const client = new Client({ name: "chat", version: "1" });
-    const [clientSide, relaySide] = InMemoryTransport.createLinkedPair();
-    await relaySharedRuntime(relaySide, {
-      dir,
-      startRuntime: () => {
-        setTimeout(startRuntime, 200);
-        return Promise.resolve({ code: 0 });
-      },
+    const { client, clientSide } = await pendingChat(() => {
+      setTimeout(startRuntime, 200);
+      return Promise.resolve({ code: 0 });
     });
-    clients.push(client);
     await client.connect(clientSide);
     expect((await client.listTools()).tools).toHaveLength(32);
   });

@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { schoolPage, useSchoolTimers, type Screen } from "./school-page-fixture.js";
+import { describe, expect, it, vi } from "vitest";
 import { createSSOFlow, MfaApprovalError, UnsupportedAuthenticationError } from "../../src/auth/sso-flow.js";
 import { JaverianaSSOFlow, isJaverianaBrightspace } from "../../src/auth/javeriana-sso.js";
 import { BrowserAuthError } from "../../src/utils/errors.js";
@@ -24,89 +25,39 @@ const SELECTORS = {
   statusMessage: ".box--system-message",
 } as const;
 
-type Screen = "chooser" | "credentials" | "credentials-error" | "token" | "home" | "blank";
-
-interface PageState {
-  url: string;
-  screen: Screen;
+interface OneGateScreen extends Screen {
+  counted?: string;
+  error?: string;
 }
 
-/**
- * A synthetic OneGate page. Each state lasts until a click/goto replaces the
- * queue wholesale (mirroring a real navigation), or `waitForTimeout` (the
- * flow's poll) advances to the next queued state.
- */
+const chooser = { url: CHOOSER_URL, counted: SELECTORS.chooserLink };
+const form = {
+  url: CREDENTIALS_URL, counted: SELECTORS.username,
+  visible: [SELECTORS.username, SELECTORS.password, SELECTORS.credentialsSubmit],
+};
+const rejected = { ...form, visible: [...form.visible, SELECTORS.statusMessage], error: "Usuario o contraseña incorrectos." };
+const code = { url: TOKEN_URL, counted: SELECTORS.token, visible: [SELECTORS.token, SELECTORS.tokenSubmit] };
+const home = { url: HOME_URL, home: true };
+
 function makeJaverianaPage(
-  states: PageState[],
-  transitions: { onGoto?: PageState[]; onSubmitCredentials?: PageState[]; onSubmitCode?: PageState[] } = {},
+  states: OneGateScreen[],
+  transitions: { onGoto?: OneGateScreen[]; onSubmitCredentials?: OneGateScreen[]; onSubmitCode?: OneGateScreen[] } = {},
 ) {
-  let queue = [...states];
-  const current = () => queue[0];
-  const advance = () => { if (queue.length > 1) queue.shift(); };
-  const fills: Record<string, string> = {};
-  const clicks: string[] = [];
-
-  const countFor = (selector: string): number => {
-    const { screen } = current();
-    if (selector === SELECTORS.username) return screen === "credentials" || screen === "credentials-error" ? 1 : 0;
-    if (selector === SELECTORS.token) return screen === "token" ? 1 : 0;
-    if (selector === SELECTORS.chooserLink) return screen === "chooser" ? 1 : 0;
-    return 0;
-  };
-
-  const visibleFor = (selector: string): boolean => {
-    const { screen } = current();
-    switch (selector) {
-      case SELECTORS.username:
-      case SELECTORS.password:
-      case SELECTORS.credentialsSubmit:
-        return screen === "credentials" || screen === "credentials-error";
-      case SELECTORS.token:
-      case SELECTORS.tokenSubmit:
-        return screen === "token";
-      case SELECTORS.statusMessage:
-        return screen === "credentials-error";
-      default:
-        return false;
-    }
-  };
-
-  const editableFor = (selector: string): boolean => selector === SELECTORS.token && current().screen === "token";
-
-  const page = {
-    url: vi.fn(() => current().url),
-    goto: vi.fn(async () => {
-      if (transitions.onGoto) queue = [...transitions.onGoto];
+  const { page, current, navigate, field, fills, clicks } = schoolPage(states);
+  const destinations = new Map<string, OneGateScreen[] | undefined>([
+    [SELECTORS.credentialsSubmit, transitions.onSubmitCredentials],
+    [SELECTORS.tokenSubmit, transitions.onSubmitCode],
+  ]);
+  const locator = vi.fn((selector: string) => ({
+    count: vi.fn(async () => Number(current().counted === selector)),
+    first: () => ({
+      ...field(selector, destinations.get(selector)),
+      isEditable: async () => selector === SELECTORS.token && current().counted === selector,
+      textContent: async () => current().error ?? null,
     }),
-    waitForLoadState: vi.fn(async () => {}),
-    locator: vi.fn((selector: string) => ({
-      count: vi.fn(async () => countFor(selector)),
-      first: () => ({
-        isVisible: async () => visibleFor(selector),
-        isEditable: async () => editableFor(selector),
-        fill: vi.fn(async (value: string) => { fills[selector] = value; }),
-        click: vi.fn(async () => {
-          clicks.push(selector);
-          if (selector === SELECTORS.credentialsSubmit && transitions.onSubmitCredentials) {
-            queue = [...transitions.onSubmitCredentials];
-          }
-          if (selector === SELECTORS.tokenSubmit && transitions.onSubmitCode) {
-            queue = [...transitions.onSubmitCode];
-          }
-        }),
-        textContent: async () => current().screen === "credentials-error" ? "Usuario o contraseña incorrectos." : null,
-      }),
-    })),
-    waitForTimeout: vi.fn(async (ms: number) => {
-      vi.advanceTimersByTime(ms);
-      advance();
-    }),
-    context: () => ({
-      cookies: async () => current().screen === "home" ? [{ name: "d2lSessionVal", value: "session" }] : [],
-    }),
-    evaluate: vi.fn(async () => current().screen === "home"),
-  };
-  return { page, fills, clicks };
+  }));
+  const goto = vi.fn(async () => navigate(transitions.onGoto));
+  return { page: { ...page, locator, goto, waitForLoadState: vi.fn(async () => {}) }, fills, clicks };
 }
 
 const credentials = { username: "jstudent", password: "secret", baseUrl: JAVERIANA_URL };
@@ -128,23 +79,16 @@ describe("Javeriana Cali sign-in routing", () => {
 });
 
 describe("Javeriana Cali / OneGate login flow", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.spyOn(console, "error").mockImplementation(() => {});
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  });
+  useSchoolTimers();
 
   it("follows the chooser to the password form, enters the terminal code, and lands on Brightspace", async () => {
     const requestMfaCode = vi.fn(async () => "123456");
     const { page, fills, clicks } = makeJaverianaPage(
-      [{ url: CHOOSER_URL, screen: "chooser" }],
+      [chooser],
       {
-        onGoto: [{ url: CREDENTIALS_URL, screen: "credentials" }],
-        onSubmitCredentials: [{ url: CREDENTIALS_URL, screen: "blank" }, { url: TOKEN_URL, screen: "token" }],
-        onSubmitCode: [{ url: TOKEN_URL, screen: "blank" }, { url: HOME_URL, screen: "home" }],
+        onGoto: [form],
+        onSubmitCredentials: [{ url: CREDENTIALS_URL }, code],
+        onSubmitCode: [{ url: TOKEN_URL }, home],
       },
     );
 
@@ -160,10 +104,7 @@ describe("Javeriana Cali / OneGate login flow", () => {
 
   it("picks up a run that hands over already on the code challenge", async () => {
     const requestMfaCode = vi.fn(async () => "654321");
-    const { page, clicks, fills } = makeJaverianaPage(
-      [{ url: TOKEN_URL, screen: "token" }],
-      { onSubmitCode: [{ url: TOKEN_URL, screen: "blank" }, { url: HOME_URL, screen: "home" }] },
-    );
+    const { page, clicks, fills } = makeJaverianaPage([code], { onSubmitCode: [{ url: TOKEN_URL }, home] });
 
     await expect(new JaverianaSSOFlow({ ...credentials, requestMfaCode }).login(page as never)).resolves.toBe(true);
     expect(clicks).toEqual([SELECTORS.tokenSubmit]);
@@ -172,7 +113,7 @@ describe("Javeriana Cali / OneGate login flow", () => {
 
   it("returns without prompting when the page is already on Brightspace", async () => {
     const requestMfaCode = vi.fn(async () => "123456");
-    const { page, clicks } = makeJaverianaPage([{ url: HOME_URL, screen: "home" }]);
+    const { page, clicks } = makeJaverianaPage([home]);
 
     await expect(new JaverianaSSOFlow({ ...credentials, requestMfaCode }).login(page as never)).resolves.toBe(true);
     expect(requestMfaCode).not.toHaveBeenCalled();
@@ -181,17 +122,14 @@ describe("Javeriana Cali / OneGate login flow", () => {
 
   it("treats a reload of the code challenge after submit as a rejected code", async () => {
     const requestMfaCode = vi.fn(async () => "000000");
-    const { page } = makeJaverianaPage(
-      [{ url: TOKEN_URL, screen: "token" }],
-      { onSubmitCode: [{ url: TOKEN_URL, screen: "token" }, { url: TOKEN_RELOADED_URL, screen: "token" }] },
-    );
+    const { page } = makeJaverianaPage([code], { onSubmitCode: [code, { ...code, url: TOKEN_RELOADED_URL }] });
 
     await expect(new JaverianaSSOFlow({ ...credentials, requestMfaCode }).login(page as never)).rejects.toBeInstanceOf(MfaApprovalError);
     expect(requestMfaCode).toHaveBeenCalledOnce();
   });
 
   it("stops with a terminal instruction when no code prompt is available", async () => {
-    const { page } = makeJaverianaPage([{ url: TOKEN_URL, screen: "token" }]);
+    const { page } = makeJaverianaPage([code]);
 
     const failure = new JaverianaSSOFlow(credentials).login(page as never);
     await expect(failure).rejects.toBeInstanceOf(UnsupportedAuthenticationError);
@@ -199,10 +137,7 @@ describe("Javeriana Cali / OneGate login flow", () => {
   });
 
   it("never sends the password from a headless run that could not answer the code", async () => {
-    const { page, fills, clicks } = makeJaverianaPage(
-      [{ url: CHOOSER_URL, screen: "chooser" }],
-      { onGoto: [{ url: CREDENTIALS_URL, screen: "credentials" }] },
-    );
+    const { page, fills, clicks } = makeJaverianaPage([chooser], { onGoto: [form] });
 
     await expect(new JaverianaSSOFlow(credentials).login(page as never)).rejects.toThrow(/authenticator code.*auth/);
     expect(fills).toEqual({});
@@ -211,10 +146,10 @@ describe("Javeriana Cali / OneGate login flow", () => {
 
   it("still fills the password for a visible browser, where the person answers the code", async () => {
     const { page, fills } = makeJaverianaPage(
-      [{ url: CHOOSER_URL, screen: "chooser" }],
+      [chooser],
       {
-        onGoto: [{ url: CREDENTIALS_URL, screen: "credentials" }],
-        onSubmitCredentials: [{ url: TOKEN_URL, screen: "token" }, { url: HOME_URL, screen: "home" }],
+        onGoto: [form],
+        onSubmitCredentials: [code, home],
       },
     );
 
@@ -226,10 +161,7 @@ describe("Javeriana Cali / OneGate login flow", () => {
   it("re-checks the host before the password and refuses a lookalike IdP page mid-flow", async () => {
     const requestMfaCode = vi.fn(async () => "123456");
     // The chooser's own GET redirects somewhere that merely looks like OneGate.
-    const { page, fills } = makeJaverianaPage(
-      [{ url: CHOOSER_URL, screen: "chooser" }],
-      { onGoto: [{ url: LOOKALIKE_CREDENTIALS_URL, screen: "credentials" }] },
-    );
+    const { page, fills } = makeJaverianaPage([chooser], { onGoto: [{ ...form, url: LOOKALIKE_CREDENTIALS_URL }] });
 
     await expect(new JaverianaSSOFlow({ ...credentials, requestMfaCode }).login(page as never))
       .rejects.toBeInstanceOf(UnsupportedAuthenticationError);
@@ -238,7 +170,7 @@ describe("Javeriana Cali / OneGate login flow", () => {
   });
 
   it("never types credentials into a page that is not OneGate", async () => {
-    const { page, fills } = makeJaverianaPage([{ url: "https://phish.example/mg-local/login?type=webtoken", screen: "credentials" }]);
+    const { page, fills } = makeJaverianaPage([{ ...form, url: "https://phish.example/mg-local/login?type=webtoken" }]);
 
     await expect(new JaverianaSSOFlow({ ...credentials, requestMfaCode: async () => "123456" }).login(page as never))
       .rejects.toBeInstanceOf(UnsupportedAuthenticationError);
@@ -246,10 +178,7 @@ describe("Javeriana Cali / OneGate login flow", () => {
   });
 
   it("requires a saved username and password before entering the credentials form", async () => {
-    const { page } = makeJaverianaPage(
-      [{ url: CHOOSER_URL, screen: "chooser" }],
-      { onGoto: [{ url: CREDENTIALS_URL, screen: "credentials" }] },
-    );
+    const { page } = makeJaverianaPage([chooser], { onGoto: [form] });
 
     const failure = new JaverianaSSOFlow({ ...credentials, username: undefined, requestMfaCode: async () => "123456" }).login(page as never);
     await expect(failure).rejects.toBeInstanceOf(BrowserAuthError);
@@ -257,14 +186,14 @@ describe("Javeriana Cali / OneGate login flow", () => {
   });
 
   it("times out an unanswered challenge as an MFA failure", async () => {
-    const { page } = makeJaverianaPage([{ url: TOKEN_URL, screen: "token" }]);
+    const { page } = makeJaverianaPage([code]);
 
     await expect(new JaverianaSSOFlow({ ...credentials, headless: false }).login(page as never))
       .rejects.toBeInstanceOf(MfaApprovalError);
   });
 
   it("gives up with a pointer to visible-browser mode when no supported step ever appears", async () => {
-    const { page } = makeJaverianaPage([{ url: `${ONEGATE}/enigmadialog`, screen: "blank" }]);
+    const { page } = makeJaverianaPage([{ url: `${ONEGATE}/enigmadialog` }]);
 
     await expect(new JaverianaSSOFlow({ ...credentials, requestMfaCode: async () => "123456" }).login(page as never))
       .rejects.toThrow(/D2L_HEADLESS=false/);
@@ -273,7 +202,7 @@ describe("Javeriana Cali / OneGate login flow", () => {
   it("leaves a marker-less interstitial page alone instead of yanking it back to the credentials form", async () => {
     // A transient SAML auto-post / processing page: on OneGate's host, but
     // with neither the username/token fields nor the chooser's own link.
-    const { page } = makeJaverianaPage([{ url: `${ONEGATE}/saml/auto-post`, screen: "blank" }]);
+    const { page } = makeJaverianaPage([{ url: `${ONEGATE}/saml/auto-post` }]);
 
     await new JaverianaSSOFlow({ ...credentials, requestMfaCode: async () => "123456" }).selectIdentityProvider(page as never);
     expect(page.goto).not.toHaveBeenCalled();
@@ -282,7 +211,7 @@ describe("Javeriana Cali / OneGate login flow", () => {
   it("opens the credentials form at most once per login, even if OneGate keeps showing the chooser", async () => {
     // No onGoto transition: the mock page never actually leaves the chooser
     // screen, isolating the "at most once" guarantee from navigation.
-    const { page } = makeJaverianaPage([{ url: CHOOSER_URL, screen: "chooser" }]);
+    const { page } = makeJaverianaPage([chooser]);
 
     await expect(new JaverianaSSOFlow({ ...credentials, requestMfaCode: async () => "123456" }).login(page as never))
       .rejects.toThrow(/D2L_HEADLESS=false/);
@@ -291,10 +220,10 @@ describe("Javeriana Cali / OneGate login flow", () => {
 
   it("stops with setup guidance when OneGate's error banner appears after the password is submitted", async () => {
     const { page } = makeJaverianaPage(
-      [{ url: CHOOSER_URL, screen: "chooser" }],
+      [chooser],
       {
-        onGoto: [{ url: CREDENTIALS_URL, screen: "credentials" }],
-        onSubmitCredentials: [{ url: CREDENTIALS_URL, screen: "credentials-error" }],
+        onGoto: [form],
+        onSubmitCredentials: [rejected],
       },
     );
 
@@ -308,10 +237,7 @@ describe("Javeriana Cali / OneGate login flow", () => {
     const requestMfaCode = vi.fn()
       .mockResolvedValueOnce("12")
       .mockResolvedValueOnce("123456");
-    const { page, fills, clicks } = makeJaverianaPage(
-      [{ url: TOKEN_URL, screen: "token" }],
-      { onSubmitCode: [{ url: TOKEN_URL, screen: "blank" }, { url: HOME_URL, screen: "home" }] },
-    );
+    const { page, fills, clicks } = makeJaverianaPage([code], { onSubmitCode: [{ url: TOKEN_URL }, home] });
 
     await expect(new JaverianaSSOFlow({ ...credentials, requestMfaCode }).login(page as never)).resolves.toBe(true);
     expect(requestMfaCode).toHaveBeenCalledTimes(2);
@@ -321,7 +247,7 @@ describe("Javeriana Cali / OneGate login flow", () => {
 
   it("gives up on the code challenge after repeated malformed entries", async () => {
     const requestMfaCode = vi.fn(async () => "not-a-code");
-    const { page } = makeJaverianaPage([{ url: TOKEN_URL, screen: "token" }]);
+    const { page } = makeJaverianaPage([code]);
 
     await expect(new JaverianaSSOFlow({ ...credentials, requestMfaCode }).login(page as never))
       .rejects.toThrow(/6-8 digits/);

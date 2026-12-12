@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { schoolPage, useSchoolTimers, type Screen } from "./school-page-fixture.js";
+import { describe, expect, it, vi } from "vitest";
 import { createSSOFlow, MfaApprovalError, UnsupportedAuthenticationError } from "../../src/auth/sso-flow.js";
 import { CunySSOFlow, CUNY_TOTP_SELECTOR, isCunyBrightspace } from "../../src/auth/cuny-sso.js";
 import { BrowserAuthError } from "../../src/utils/errors.js";
@@ -11,73 +12,27 @@ const TOTP_URL = "https://ssologin.cuny.edu/oaa-totp-factor/rui/index.html?cid=1
 const TOTP_REJECTED_URL = "https://ssologin.cuny.edu/oaa-totp-factor/rui/index.html?cid=1&nonce=3&emsg=Entered+TOTP+is+incorrect.";
 const HOME_URL = `${CUNY_URL}/d2l/home`;
 
-type Screen = "credentials" | "credentialError" | "totp" | "home" | "blank";
+const form = { url: CREDENTIAL_URL, visible: ["#CUNYLoginUsernameDisplay", "#CUNYLoginPassword", "#submit"] };
+const rejected = { url: CREDENTIAL_ERROR_URL, visible: [...form.visible, "#serverError"] };
+const code = { url: TOTP_URL, visible: [CUNY_TOTP_SELECTOR] };
+const retry = { ...code, url: TOTP_REJECTED_URL };
+const home = { url: HOME_URL, home: true };
 
-interface PageState {
-  url: string;
-  screen: Screen;
-}
-
-/**
- * A synthetic CUNY Login page. Each state lasts one poll; the page stays on
- * the last state once the list runs out, or advances early when the flow
- * clicks something that navigates (see `onSubmit` / `onVerify`).
- */
-function makeCunyPage(states: PageState[], transitions: { onSubmit?: PageState[]; onVerify?: PageState[] } = {}) {
-  let queue = [...states];
-  const current = () => queue[0];
-  const advance = () => { if (queue.length > 1) queue.shift(); };
-  const fills: Record<string, string> = {};
-  const clicks: string[] = [];
-
-  const visibleFor = (selector: string): boolean => {
-    const { screen } = current();
-    switch (selector) {
-      case "#CUNYLoginUsernameDisplay":
-      case "#CUNYLoginPassword":
-      case "#submit":
-        return screen === "credentials" || screen === "credentialError";
-      case "#serverError":
-        return screen === "credentialError";
-      case CUNY_TOTP_SELECTOR:
-        return screen === "totp";
-      default:
-        return false;
-    }
-  };
-
-  const page = {
-    url: vi.fn(() => current().url),
-    locator: vi.fn((selector: string) => ({
-      first: () => ({
-        isVisible: async () => visibleFor(selector),
-        fill: vi.fn(async (value: string) => { fills[selector] = value; }),
-        press: vi.fn(async () => {}),
-        click: vi.fn(async () => {
-          clicks.push(selector);
-          if (selector === "#submit" && transitions.onSubmit) queue = [...transitions.onSubmit];
-        }),
-      }),
-    })),
-    getByRole: vi.fn((_role: string, _query?: { name?: RegExp }) => ({
-      first: () => ({
-        isVisible: async () => current().screen === "totp",
-        click: vi.fn(async () => {
-          clicks.push("verify");
-          if (transitions.onVerify) queue = [...transitions.onVerify];
-        }),
-      }),
-    })),
-    waitForTimeout: vi.fn(async (ms: number) => {
-      vi.advanceTimersByTime(ms);
-      advance();
+function makeCunyPage(states: Screen[], { onSubmit, onVerify }: { onSubmit?: Screen[]; onVerify?: Screen[] } = {}) {
+  const { page, current, fills, clicks, field, click } = schoolPage(states);
+  const locator = vi.fn((selector: string) => ({
+    first: () => ({
+      ...field(selector, selector === "#submit" ? onSubmit : undefined),
+      press: vi.fn(async () => {}),
     }),
-    context: () => ({
-      cookies: async () => current().screen === "home" ? [{ name: "d2lSessionVal", value: "session" }] : [],
+  }));
+  const getByRole = vi.fn((_role: string, _query?: { name?: RegExp }) => ({
+    first: () => ({
+      isVisible: async () => current().visible?.includes(CUNY_TOTP_SELECTOR) ?? false,
+      click: click("verify", onVerify),
     }),
-    evaluate: vi.fn(async () => current().screen === "home"),
-  };
-  return { page, fills, clicks };
+  }));
+  return { page: { ...page, locator, getByRole }, fills, clicks };
 }
 
 const credentials = { username: "jane.doe01@login.cuny.edu", password: "secret", baseUrl: CUNY_URL };
@@ -99,22 +54,15 @@ describe("CUNY sign-in routing", () => {
 });
 
 describe("CUNY Login flow", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.spyOn(console, "error").mockImplementation(() => {});
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  });
+  useSchoolTimers();
 
   it("fills CUNY's visible username field, feeds the terminal code, and lands on Brightspace", async () => {
     const requestMfaCode = vi.fn(async () => "123456");
     const { page, fills, clicks } = makeCunyPage(
-      [{ url: CREDENTIAL_URL, screen: "credentials" }],
+      [form],
       {
-        onSubmit: [{ url: CREDENTIAL_URL, screen: "blank" }, { url: TOTP_URL, screen: "totp" }],
-        onVerify: [{ url: TOTP_URL, screen: "blank" }, { url: HOME_URL, screen: "home" }],
+        onSubmit: [{ url: CREDENTIAL_URL }, code],
+        onVerify: [{ url: TOTP_URL }, home],
       },
     );
 
@@ -135,10 +83,7 @@ describe("CUNY Login flow", () => {
 
   it("picks up a run that hands over already on the code challenge", async () => {
     const requestMfaCode = vi.fn(async () => "654321");
-    const { page, clicks } = makeCunyPage(
-      [{ url: TOTP_URL, screen: "totp" }],
-      { onVerify: [{ url: HOME_URL, screen: "home" }] },
-    );
+    const { page, clicks } = makeCunyPage([code], { onVerify: [home] });
 
     await expect(new CunySSOFlow({ ...credentials, requestMfaCode }).login(page as never)).resolves.toBe(true);
     expect(clicks).toEqual(["verify"]);
@@ -146,7 +91,7 @@ describe("CUNY Login flow", () => {
 
   it("returns without prompting when the page is already on Brightspace", async () => {
     const requestMfaCode = vi.fn(async () => "123456");
-    const { page, clicks } = makeCunyPage([{ url: HOME_URL, screen: "home" }]);
+    const { page, clicks } = makeCunyPage([home]);
 
     await expect(new CunySSOFlow({ ...credentials, requestMfaCode }).login(page as never)).resolves.toBe(true);
     expect(requestMfaCode).not.toHaveBeenCalled();
@@ -155,10 +100,7 @@ describe("CUNY Login flow", () => {
 
   it("reports rejected credentials from CUNY's #serverError reload without prompting for a code", async () => {
     const requestMfaCode = vi.fn(async () => "123456");
-    const { page, clicks } = makeCunyPage(
-      [{ url: CREDENTIAL_URL, screen: "credentials" }],
-      { onSubmit: [{ url: CREDENTIAL_ERROR_URL, screen: "credentialError" }] },
-    );
+    const { page, clicks } = makeCunyPage([form], { onSubmit: [rejected] });
 
     const failure = new CunySSOFlow({ ...credentials, requestMfaCode }).login(page as never);
     await expect(failure).rejects.toBeInstanceOf(BrowserAuthError);
@@ -171,10 +113,7 @@ describe("CUNY Login flow", () => {
 
   it("treats the ?emsg= reload after Verify as a rejected code and asks only once", async () => {
     const requestMfaCode = vi.fn(async () => "000000");
-    const { page } = makeCunyPage(
-      [{ url: TOTP_URL, screen: "totp" }],
-      { onVerify: [{ url: TOTP_URL, screen: "blank" }, { url: TOTP_REJECTED_URL, screen: "totp" }] },
-    );
+    const { page } = makeCunyPage([code], { onVerify: [{ url: TOTP_URL }, retry] });
 
     await expect(new CunySSOFlow({ ...credentials, requestMfaCode }).login(page as never)).rejects.toBeInstanceOf(MfaApprovalError);
     expect(requestMfaCode).toHaveBeenCalledOnce();
@@ -182,16 +121,13 @@ describe("CUNY Login flow", () => {
 
   it("does not mistake an ?emsg= left over from an earlier attempt for this code's rejection", async () => {
     const requestMfaCode = vi.fn(async () => "123456");
-    const { page } = makeCunyPage(
-      [{ url: TOTP_REJECTED_URL, screen: "totp" }],
-      { onVerify: [{ url: TOTP_REJECTED_URL, screen: "totp" }, { url: HOME_URL, screen: "home" }] },
-    );
+    const { page } = makeCunyPage([retry], { onVerify: [retry, home] });
 
     await expect(new CunySSOFlow({ ...credentials, requestMfaCode }).login(page as never)).resolves.toBe(true);
   });
 
   it("stops with a terminal instruction when no code prompt is available", async () => {
-    const { page } = makeCunyPage([{ url: TOTP_URL, screen: "totp" }]);
+    const { page } = makeCunyPage([code]);
 
     const failure = new CunySSOFlow(credentials).login(page as never);
     await expect(failure).rejects.toBeInstanceOf(UnsupportedAuthenticationError);
@@ -199,10 +135,7 @@ describe("CUNY Login flow", () => {
   });
 
   it("never sends the password from a headless run that could not answer the code", async () => {
-    const { page, fills, clicks } = makeCunyPage(
-      [{ url: CREDENTIAL_URL, screen: "credentials" }],
-      { onSubmit: [{ url: TOTP_URL, screen: "totp" }] },
-    );
+    const { page, fills, clicks } = makeCunyPage([form], { onSubmit: [code] });
 
     await expect(new CunySSOFlow(credentials).login(page as never)).rejects.toThrow(/authenticator code.*auth/);
     expect(fills).toEqual({});
@@ -210,17 +143,14 @@ describe("CUNY Login flow", () => {
   });
 
   it("still fills the password for a visible browser, where the person answers the code", async () => {
-    const { page, fills } = makeCunyPage(
-      [{ url: CREDENTIAL_URL, screen: "credentials" }],
-      { onSubmit: [{ url: TOTP_URL, screen: "totp" }, { url: HOME_URL, screen: "home" }] },
-    );
+    const { page, fills } = makeCunyPage([form], { onSubmit: [code, home] });
 
     await expect(new CunySSOFlow({ ...credentials, headless: false }).login(page as never)).resolves.toBe(true);
     expect(fills["#CUNYLoginPassword"]).toBe("secret");
   });
 
   it("rejects a code that is not 6-8 digits before typing it", async () => {
-    const { page, fills } = makeCunyPage([{ url: TOTP_URL, screen: "totp" }]);
+    const { page, fills } = makeCunyPage([code]);
 
     await expect(new CunySSOFlow({ ...credentials, requestMfaCode: async () => "12ab" }).login(page as never))
       .rejects.toThrow(/6-8 digits/);
@@ -230,11 +160,7 @@ describe("CUNY Login flow", () => {
   it("leaves the code to the person at a visible browser and waits for Brightspace", async () => {
     const requestMfaCode = vi.fn(async () => "123456");
     const onMfaChallenge = vi.fn();
-    const { page, fills } = makeCunyPage([
-      { url: TOTP_URL, screen: "totp" },
-      { url: TOTP_URL, screen: "totp" },
-      { url: HOME_URL, screen: "home" },
-    ]);
+    const { page, fills } = makeCunyPage([code, code, home]);
 
     await expect(new CunySSOFlow({ ...credentials, headless: false, requestMfaCode, onMfaChallenge }).login(page as never)).resolves.toBe(true);
     expect(requestMfaCode).not.toHaveBeenCalled();
@@ -245,20 +171,14 @@ describe("CUNY Login flow", () => {
 
   it("lets the person at a visible browser retry a mistyped code", async () => {
     const onMfaChallenge = vi.fn();
-    const { page } = makeCunyPage([
-      { url: TOTP_URL, screen: "totp" },
-      { url: TOTP_URL, screen: "blank" },
-      { url: TOTP_REJECTED_URL, screen: "totp" },
-      { url: TOTP_REJECTED_URL, screen: "totp" },
-      { url: HOME_URL, screen: "home" },
-    ]);
+    const { page } = makeCunyPage([code, { url: TOTP_URL }, retry, retry, home]);
 
     await expect(new CunySSOFlow({ ...credentials, headless: false, onMfaChallenge }).login(page as never)).resolves.toBe(true);
     expect(onMfaChallenge).toHaveBeenCalledOnce();
   });
 
   it("presses Enter when the Verify button is not found", async () => {
-    const { page, clicks } = makeCunyPage([{ url: TOTP_URL, screen: "totp" }, { url: HOME_URL, screen: "home" }]);
+    const { page, clicks } = makeCunyPage([code, home]);
     page.getByRole.mockImplementation(() => ({ first: () => ({ isVisible: async () => false, click: vi.fn() }) }));
 
     await expect(new CunySSOFlow({ ...credentials, requestMfaCode: async () => "123456" }).login(page as never)).resolves.toBe(true);
@@ -268,7 +188,7 @@ describe("CUNY Login flow", () => {
 
   it("never types credentials into a page that is not CUNY Login", async () => {
     for (const url of ["https://phish.example/oam/server/obrareq.cgi", "http://ssologin.cuny.edu/oamfed/idp/samlv20"]) {
-      const { page, fills } = makeCunyPage([{ url, screen: "credentials" }]);
+      const { page, fills } = makeCunyPage([{ ...form, url }]);
 
       await expect(new CunySSOFlow({ ...credentials, requestMfaCode: async () => "123456" }).login(page as never))
         .rejects.toBeInstanceOf(UnsupportedAuthenticationError);
@@ -277,14 +197,14 @@ describe("CUNY Login flow", () => {
   });
 
   it("gives up with a pointer to visible-browser mode when no supported step appears", async () => {
-    const { page } = makeCunyPage([{ url: "https://ssologin.cuny.edu/oaa/rui/factors", screen: "blank" }]);
+    const { page } = makeCunyPage([{ url: "https://ssologin.cuny.edu/oaa/rui/factors" }]);
 
     await expect(new CunySSOFlow({ ...credentials, requestMfaCode: async () => "123456" }).login(page as never))
       .rejects.toThrow(/D2L_HEADLESS=false/);
   });
 
   it("times out an unanswered challenge as an MFA failure", async () => {
-    const { page } = makeCunyPage([{ url: TOTP_URL, screen: "totp" }]);
+    const { page } = makeCunyPage([code]);
 
     await expect(new CunySSOFlow({ ...credentials, headless: false }).login(page as never))
       .rejects.toBeInstanceOf(MfaApprovalError);

@@ -27,11 +27,11 @@ vi.mock("../../src/sync/course-sync.js", async (importOriginal) => ({
 }));
 
 const TOKEN = "k".repeat(40);
-const EMPTY_RESULT: SyncResult = {
+const EMPTY_RESULT: Omit<SyncResult, "emptyOnBrightspace"> = {
   courseId: 42, destination: "/d", existing: "skip", dryRun: false, downloaded: [], skippedExisting: 0, failed: [], notAttempted: 0,
   nonFiles: { link: 0, media: 0, broken: 0, other: 0, unavailable: 0 },
 };
-const finished = (n: number): SyncResult => ({ ...EMPTY_RESULT, downloaded: Array.from({ length: n }, (_, i) => ({ path: `Week 1/f${i}.pdf`, bytes: 10 })) });
+const finished = (n: number) => ({ ...EMPTY_RESULT, downloaded: Array.from({ length: n }, (_, i) => ({ path: `Week 1/f${i}.pdf`, bytes: 10 })) });
 
 let dest: string;
 let running: RunningHttpServer | undefined;
@@ -44,14 +44,14 @@ const active: number[] = [];
  * Otherwise it fails (a revoked token's 401, or a sign-in that did not finish), unless `signsIn`:
  * the call's own sign-in finishes inside the read, as it does for a call that can wait for the phone.
  */
-const session = { ready: true, signsIn: false, reads: 0, prompts: [] as unknown[] };
+let session: { ready: boolean; signsIn: boolean; reads: number; prompts: unknown[] };
 
 /** Every gate a test made, opened in afterEach so a failed test never leaves a sync waiting forever. */
 const gates: Array<() => void> = [];
-function deferred<T = void>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  gates.push(() => resolve(undefined as T));
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  gates.push(resolve);
   return { promise, resolve };
 }
 
@@ -67,12 +67,14 @@ function locked(body: (options: SyncOptions) => Promise<unknown>): (options: Syn
   };
 }
 
-/** A sync that runs until its signal aborts. */
-const untilAborted = (after?: () => void) => locked(async (options) => {
-  await new Promise<void>((resolve) => options.signal!.addEventListener("abort", () => resolve(), { once: true }));
-  after?.();
-  return { ...EMPTY_RESULT, stopped: "cancelled", notAttempted: 23 };
-});
+function holdSync() {
+  const gate = deferred();
+  synced.fake = async () => {
+    await gate.promise;
+    return finished(1);
+  };
+  return gate;
+}
 
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -80,10 +82,7 @@ beforeEach(async () => {
   clock = Date.parse("2026-11-29T10:00:00.000Z");
   store = new TaskStore({ now: () => clock });
   active.length = 0;
-  session.ready = true;
-  session.signsIn = false;
-  session.reads = 0;
-  session.prompts = [];
+  session = { ready: true, signsIn: false, reads: 0, prompts: [] };
   await start(store);
 });
 
@@ -170,8 +169,7 @@ async function until(taskId: string, status: string): Promise<any> {
 
 describe("download_course_files as a task", () => {
   it("answers at once with a task for a 2026-07-28 client that declared the extension, while the sync is still running", async () => {
-    const gate = deferred();
-    synced.fake = async () => { await gate.promise; return finished(1); };
+    const gate = holdSync();
     const task = await start1();
     expect(task).toEqual({
       resultType: "task",
@@ -258,8 +256,7 @@ describe("download_course_files as a task", () => {
   });
 
   it("counts ttlMs from creation: the time limit plus an hour while working, then the hour from when it finished", async () => {
-    const gate = deferred();
-    synced.fake = async () => { await gate.promise; return finished(1); };
+    const gate = holdSync();
     const task = await start1({ maxMinutes: 3 });
     expect(task.ttlMs).toBe(3 * 60_000 + 3_600_000);
     expect((await poll(task.taskId)).ttlMs).toBe(3 * 60_000 + 3_600_000);
@@ -317,8 +314,7 @@ describe("download_course_files as a task", () => {
     });
 
     it("is cancelled when the cancel arrives as the sync finishes, and completed when the sync finished first", async () => {
-      const gate = deferred();
-      synced.fake = async () => { await gate.promise; return finished(1); };
+      const gate = holdSync();
       const raced = await start1();
       await modern("tasks/cancel", { taskId: raced.taskId });
       gate.resolve();
@@ -340,8 +336,7 @@ describe("download_course_files as a task", () => {
   });
 
   it("acknowledges tasks/update for a known task, which never has input outstanding, and changes nothing", async () => {
-    const gate = deferred();
-    synced.fake = async () => { await gate.promise; return finished(1); };
+    const gate = holdSync();
     const task = await start1();
     const update = await modern("tasks/update", { taskId: task.taskId, inputResponses: { approval: { action: "accept" } } });
     expect(update.body.result).toMatchObject({ resultType: "complete" });
@@ -360,8 +355,7 @@ describe("download_course_files as a task", () => {
   });
 
   it("refuses tasks/get, tasks/cancel and tasks/update from a client that did not declare the extension (-32021)", async () => {
-    const gate = deferred();
-    synced.fake = async () => { await gate.promise; return finished(1); };
+    const gate = holdSync();
     const task = await start1();
     for (const method of ["tasks/get", "tasks/cancel", "tasks/update"]) {
       const { body } = await modern(method, { taskId: task.taskId }, { tasks: false });
@@ -374,8 +368,7 @@ describe("download_course_files as a task", () => {
   });
 
   it("does not leak the task to another caller who guesses at ids", async () => {
-    const gate = deferred();
-    synced.fake = async () => { await gate.promise; return finished(1); };
+    const gate = holdSync();
     const task = await start1();
     const guess = `${task.taskId.slice(0, -1)}${task.taskId.endsWith("A") ? "B" : "A"}`;
     expect((await modern("tasks/get", { taskId: guess })).body.error).toMatchObject({ code: -32602 });
@@ -436,8 +429,7 @@ describe("download_course_files as a task", () => {
     it("makes the task right after the call's own sign-in finishes, instead of running the whole download in the request", async () => {
       session.ready = false;
       session.signsIn = true;
-      const gate = deferred();
-      synced.fake = async () => { await gate.promise; return finished(1); };
+      const gate = holdSync();
       const task = await start1({}, { capabilities: { elicitation: { form: {} }, extensions: { [TASKS_EXTENSION]: {} } } });
       expect(task.resultType).toBe("task");
       expect(session.reads).toBe(1);
@@ -510,12 +502,11 @@ describe("download_course_files as a task", () => {
 
     it("rejects a bad path synchronously, with no task", async () => {
       synced.fake = async () => finished(1);
-      const relative = await start1({ downloadPath: "relative/dir" });
-      expect(relative.resultType).toBe("complete");
-      expect(relative.isError).toBe(true);
-      const missing = await start1({ downloadPath: join(dest, "nope") });
-      expect(missing.resultType).toBe("complete");
-      expect(missing.isError).toBe(true);
+      for (const downloadPath of ["relative/dir", join(dest, "nope")]) {
+        const result = await start1({ downloadPath });
+        expect(result.resultType).toBe("complete");
+        expect(result.isError).toBe(true);
+      }
       expect(store.running).toBe(0);
     });
 
@@ -553,8 +544,7 @@ describe("download_course_files as a task", () => {
 
     it("runs to the end when every task slot is taken", async () => {
       await start(new TaskStore({ now: () => clock, max: 1 }));
-      const gate = deferred();
-      synced.fake = async () => { await gate.promise; return finished(1); };
+      const gate = holdSync();
       const first = await start1();
       expect(first.resultType).toBe("task");
       synced.fake = async () => finished(3);
@@ -583,8 +573,7 @@ describe("download_course_files as a task", () => {
 
   describe("the runtime", () => {
     it("counts a working task and a kept result as in progress, so it does not idle out mid-download or before the result is read", async () => {
-      const gate = deferred();
-      synced.fake = async () => { await gate.promise; return finished(1); };
+      const gate = holdSync();
       const task = await start1();
       // The tools/call request has ended; the task has not.
       await vi.waitFor(() => expect(active.at(-1)).toBe(1));
@@ -617,6 +606,17 @@ describe("download_course_files as a task", () => {
 });
 
 describe("what a server that offers tasks says about them", () => {
+  const post = (id: number, method: string, params: unknown, extra: Record<string, string> = {}) =>
+    fetch(running!.url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...extra },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+    });
+  const parse = async (response: Response) => {
+    const text = await response.text();
+    return JSON.parse(text.includes("data:") ? text.split("\n").find((line) => line.startsWith("data:"))!.slice(5) : text);
+  };
+
   it("declares the extension in the 2026-07-28 discover answer, and only there", async () => {
     const discover = await modern("server/discover", {}, { tasks: false });
     expect(discover.body.result.capabilities.extensions).toEqual({ [TASKS_EXTENSION]: {} });
@@ -624,26 +624,15 @@ describe("what a server that offers tasks says about them", () => {
 
   it("leaves an older client's initialize answer exactly as the snapshot holds it", async () => {
     const frozen = JSON.parse(readFileSync(join(SNAPSHOTS, "initialize-2025-11-25.json"), "utf-8"));
-    const response = await fetch(running!.url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({
-        jsonrpc: "2.0", id: 1, method: "initialize",
-        params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "old", version: "1" } },
-      }),
-    });
-    const text = await response.text();
-    const body = JSON.parse(text.includes("data:") ? text.split("\n").find((line) => line.startsWith("data:"))!.slice(5) : text);
+    const body = await parse(await post(1, "initialize", {
+      protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "old", version: "1" },
+    }));
     expect(body.result.capabilities).toEqual(frozen.capabilities);
     expect(body.result.capabilities.extensions).toBeUndefined();
   });
 
   it("does not serve tasks/get to an older client", async () => {
-    const init = await fetch(running!.url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tasks/get", params: { taskId: "x" } }),
-    });
+    const init = await post(7, "tasks/get", { taskId: "x" });
     const text = await init.text();
     expect(text).not.toContain('"status"');
     expect(text).toMatch(/error/);
@@ -651,16 +640,6 @@ describe("what a server that offers tasks says about them", () => {
 
   it("gives an older client the synchronous result for download_course_files, whatever its _meta says", async () => {
     synced.fake = async () => finished(2);
-    const post = (id: number, method: string, params: unknown, extra: Record<string, string> = {}) =>
-      fetch(running!.url, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...extra },
-        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-      });
-    const parse = async (response: Response) => {
-      const text = await response.text();
-      return JSON.parse(text.includes("data:") ? text.split("\n").find((line) => line.startsWith("data:"))!.slice(5) : text);
-    };
     const init = await post(1, "initialize", {
       protocolVersion: "2025-11-25", capabilities: { extensions: { [TASKS_EXTENSION]: {} } }, clientInfo: { name: "old", version: "1" },
     });

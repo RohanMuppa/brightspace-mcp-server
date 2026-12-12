@@ -8,34 +8,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { BASE_URL, tokenNamed, stubStore as basicStore } from "./token-fixture.js";
 import { TokenManager } from "../../src/auth/token-manager.js";
 import { SessionStore } from "../../src/auth/session-store.js";
 import type { TokenData } from "../../src/types/index.js";
 import { MemoryCredentialBackend } from "./secure-store-fixtures.js";
 
-const BASE_URL = "https://purdue.brightspace.com";
-
-const savedToken = (extra: Partial<TokenData> = {}): TokenData => ({
-  accessToken: "saved-token-12345678",
-  tenantOrigin: BASE_URL,
-  capturedAt: Date.now(),
-  expiresAt: Date.now() + 3_600_000,
-  source: "browser",
-  cookieHeader: "d2lSessionVal=abc",
-  csrfToken: "xsrf",
-  uniqueName: "alice@purdue.edu",
-  ...extra,
+const savedToken = (extra: Partial<TokenData> = {}) => tokenNamed("saved-token-12345678", {
+  cookieHeader: "d2lSessionVal=abc", csrfToken: "xsrf", uniqueName: "alice@purdue.edu", ...extra,
 });
 
-/** Every method a test must be able to prove was not called. */
 function stubStore(saved: TokenData | null) {
   return {
-    load: vi.fn(async () => saved),
+    ...basicStore(saved),
     peek: vi.fn(async () => saved),
-    save: vi.fn(async () => {}),
-    clear: vi.fn(async () => {}),
-    saveIfCurrent: vi.fn(async () => true),
-    clearIfCurrent: vi.fn(async () => true),
     fingerprint: vi.fn(async () => "fp-1" as string | null | undefined),
   };
 }
@@ -73,18 +59,12 @@ describe("TokenManager.peekToken", () => {
     noWrites(store);
   });
 
-  it("answers null for a token saved for another school", async () => {
-    const store = stubStore(savedToken({ tenantOrigin: "https://other.brightspace.com" }));
+  it.each([
+    ["answers null for a token saved for another school", (): TokenData => savedToken({ tenantOrigin: "https://other.brightspace.com" })],
+    ["answers null when nothing is saved", (): null => null],
+  ] as const)("%s", async (_, saved) => {
+    const store = stubStore(saved());
     const manager = new TokenManager({ baseUrl: BASE_URL, sessionStore: store });
-
-    expect(await manager.peekToken()).toBeNull();
-    noWrites(store);
-  });
-
-  it("answers null when nothing is saved", async () => {
-    const store = stubStore(null);
-    const manager = new TokenManager({ baseUrl: BASE_URL, sessionStore: store });
-
     expect(await manager.peekToken()).toBeNull();
     noWrites(store);
   });

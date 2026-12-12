@@ -4,26 +4,11 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
-import { fetchAllItems } from "../api/paginate.js";
-import { myEnrollmentsPath } from "../api/enrollments.js";
+import type { D2LApiClient } from "../api/index.js";
+import { readEnrollments, type EnrollmentItem } from "../api/enrollments.js";
 import { log } from "../utils/logger.js";
 import { applyCourseFilter, coursesHiddenBySettings, type SettingsHiddenCourses } from "../utils/course-filter.js";
 import type { AppConfig } from "../types/index.js";
-
-interface EnrollmentItem {
-  OrgUnit: {
-    Id: number;
-    Name: string;
-    Code: string;
-  };
-  Access: {
-    IsActive: boolean;
-    CanAccess?: boolean;
-    StartDate: string | null;
-    EndDate: string | null;
-  };
-}
 
 export interface CourseRef {
   id: number;
@@ -70,17 +55,7 @@ export async function resolveCoursesWithHidden(
   let items: EnrollmentItem[] = [];
 
   try {
-    // isActive=true tracks the configured policy rather than being pinned on:
-    // a user who set activeOnly:false is asking to see archived courses, and a
-    // query that withholds them leaves applyCourseFilter nothing to let
-    // through. Enrollments are paged, so follow the bookmark chain — a long
-    // enrollment history would otherwise lose every course past the first page,
-    // and every deadline in those courses with it.
-    items = await fetchAllItems<EnrollmentItem>(
-      apiClient,
-      myEnrollmentsPath(apiClient, config.courseFilter.activeOnly),
-      { ttl: DEFAULT_CACHE_TTLS.enrollments }
-    );
+    items = await readEnrollments(apiClient, config.courseFilter.activeOnly);
   } catch (error) {
     // Without enrollments there is no course list to walk, so only the explicit
     // single-course case can continue (with an unnamed course).

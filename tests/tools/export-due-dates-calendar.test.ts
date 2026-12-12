@@ -3,31 +3,14 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { registerExportDueDatesCalendar } from "../../src/tools/export-due-dates-calendar.js";
-import { AuthProcessError } from "../../src/auth/auth-runner.js";
+import { dueQuiz as quiz, folder } from "./calendar-fixtures.js";
+import {
+  COURSE_A, COURSE_B, NOW, daysFromNow, enrollments, withFilter, mfaPending, forbidden,
+  body, captureTool, courseTool, le,
+} from "./course-tool-fixtures.js";
 import { ApiError } from "../../src/api/errors.js";
-import type { AppConfig } from "../../src/types/index.js";
-
-const BASE = "https://brightspace.example.edu";
-const NOW = new Date("2026-09-02T12:00:00.000Z");
-const daysFromNow = (days: number): string => new Date(NOW.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
-
-const COURSE_A = { Id: 101, Name: "CS 180", Code: "cs180" };
-const COURSE_B = { Id: 202, Name: "MA 261", Code: "ma261" };
-
-const config = { baseUrl: BASE, sessionDir: "/tmp/nope", tokenTtl: 3600, headless: true, courseFilter: { activeOnly: true } } as AppConfig;
-
-const enrollments = (...courses: Array<typeof COURSE_A>) => ({
-  Items: courses.map((c) => ({ OrgUnit: c, Access: { ClasslistRoleName: "Student", IsActive: true, LastAccessed: null } })),
-});
-
-const forbidden = () => Object.assign(new Error("Forbidden"), { status: 403 });
 const notFound = () => Object.assign(new Error("Not found"), { status: 404 });
 const serverError = () => Object.assign(new Error("Server error"), { status: 500 });
-
-const folder = (id: number, name: string, days: number, extra: object = {}) =>
-  ({ Id: id, Name: name, DueDate: daysFromNow(days), IsHidden: false, ...extra });
-const quiz = (id: number, name: string, days: number) =>
-  ({ QuizId: id, Name: name, StartDate: null, EndDate: null, DueDate: daysFromNow(days), IsActive: true });
 
 /** One course's data, keyed the way Brightspace's routes are. */
 interface CourseData {
@@ -43,7 +26,6 @@ let dir: string;
 let requested: string[];
 
 function setup(data: Record<number, CourseData>, options: { courses?: Array<typeof COURSE_A>; defaultFolder?: string } = {}) {
-  requested = [];
   const respond = (path_: string): unknown => {
     if (path_.includes("/enrollments/")) return enrollments(...(options.courses ?? [COURSE_A]));
     const match = /\/le\/[\d.]+\/(\d+)(\/.*)$/.exec(path_);
@@ -68,30 +50,35 @@ function setup(data: Record<number, CourseData>, options: { courses?: Array<type
     if (rest.startsWith("/discussions/forums/")) return resolve(course.forums, []);
     throw new Error(`unexpected path ${path_}`);
   };
-  const apiClient = {
-    lp: (p: string) => `/d2l/api/lp/1.0${p}`,
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    leGlobal: (p: string) => `/d2l/api/le/1.0${p}`,
-    get: vi.fn(async (p: string) => {
-      requested.push(p);
-      return respond(p);
-    }),
-  };
-  let handler: (args: unknown) => Promise<any>;
-  let registered: any;
-  const server = {
-    registerTool: (_name: string, meta: unknown, fn: (args: unknown) => Promise<any>) => {
-      registered = meta;
-      handler = fn;
-    },
-  };
-  registerExportDueDatesCalendar(server as any, apiClient as any, config, {
-    defaultFolder: options.defaultFolder ?? path.join(dir, "default-folder"),
-  });
-  return { call: (args: unknown = {}) => handler!({ downloadPath: dir, ...(args as object) }), callRaw: (args: unknown) => handler!(args), apiClient, meta: registered };
+  const setupTool = courseTool((server, client, config) => {
+    registerExportDueDatesCalendar(server, client, config, {
+      defaultFolder: options.defaultFolder ?? path.join(dir, "default-folder"),
+    });
+  }, true);
+  const tool = setupTool(respond);
+  requested = tool.requested;
+  const call = (args: object = {}) => tool.call({ downloadPath: dir, ...args });
+  return { ...tool, call, callRaw: tool.call };
 }
 
-const body = (result: any): any => JSON.parse(result.content[0].text);
+const homework = () => ({ folders: [folder(9, "Homework 1", 3)] });
+
+async function exportWeek(data: CourseData) {
+  const result = await setup({ 101: data }).call({ daysAhead: 7 });
+  return { result, answer: body(result) };
+}
+
+function exportExcludingB(respond: (path: string) => unknown) {
+  const client = {
+    lp: (p: string) => `/d2l/api/lp/1.0${p}`, le, leGlobal: (p: string) => p,
+    get: vi.fn(async (p: string) => p.includes("/enrollments/") ? enrollments(COURSE_A, COURSE_B) : respond(p)),
+  };
+  const config = withFilter({ excludeCourseIds: [202] });
+  const { call } = captureTool(server =>
+    registerExportDueDatesCalendar(server, client as any, config, { defaultFolder: dir }));
+  return call({ downloadPath: dir, daysAhead: 7 });
+}
+
 const text = (result: any): string => result.content.map((c: any) => c.text).join("\n");
 const unfold = (ics: string): string[] => ics.replace(/\r\n[ \t]/g, "").split("\r\n").filter(Boolean);
 const events = (ics: string): string[][] => {
@@ -120,18 +107,13 @@ afterEach(async () => {
 
 describe("export_due_dates_calendar: what is exported", () => {
   it("writes one event per unfinished assignment, quiz and discussion, with course, due time and a link", async () => {
-    const { call } = setup({
-      101: {
-        folders: [folder(9, "Homework 1", 3)],
-        quizzes: { Objects: [quiz(4, "Quiz 2", 2)] },
-        forums: [{ ForumId: 1, Name: "Forum", IsHidden: false }],
-        topics: { 1: [{ TopicId: 6, Name: "Week 1 post", DueDate: daysFromNow(4), IsHidden: false }] },
-      },
+    const { result, answer } = await exportWeek({
+      folders: [folder(9, "Homework 1", 3)],
+      quizzes: { Objects: [quiz(4, "Quiz 2", 2)] },
+      forums: [{ ForumId: 1, Name: "Forum", IsHidden: false }],
+      topics: { 1: [{ TopicId: 6, Name: "Week 1 post", DueDate: daysFromNow(4), IsHidden: false }] },
     });
-
-    const result = await call({ daysAhead: 7 });
     expect(result.isError).toBeUndefined();
-    const answer = body(result);
     expect(answer).toMatchObject({ exported: true, eventCount: 3, complete: true });
     expect(answer.path).toBe(path.join(dir, "brightspace-due-dates.ics"));
 
@@ -154,26 +136,22 @@ describe("export_due_dates_calendar: what is exported", () => {
   });
 
   it("does not read the calendar or write calendar events of type event", async () => {
-    const { call } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const { call } = setup({ 101: homework() });
     await call({ daysAhead: 7 });
     expect(requested.some((p) => p.includes("calendar"))).toBe(false);
   });
 
   it("skips an assignment that was submitted and a quiz that has a completed attempt", async () => {
-    const { call } = setup({
-      101: {
-        folders: [folder(9, "Done homework", 3), folder(10, "Open homework", 3)],
-        submissions: { 9: [{ Id: 1, SubmissionDate: daysFromNow(-1), Files: [] }], 10: [] },
-        quizzes: { Objects: [quiz(4, "Done quiz", 2), quiz(5, "Open quiz", 2), quiz(6, "Started quiz", 2)] },
-        attempts: {
-          4: { Objects: [{ AttemptId: 1, AttemptNumber: 1, Score: 9, IsCompleted: true, CompletedDate: daysFromNow(-1) }] },
-          5: notFound(),
-          6: { Objects: [{ AttemptId: 2, AttemptNumber: 1, Score: null, IsCompleted: false, CompletedDate: null }] },
-        },
+    const { answer } = await exportWeek({
+      folders: [folder(9, "Done homework", 3), folder(10, "Open homework", 3)],
+      submissions: { 9: [{ Id: 1, SubmissionDate: daysFromNow(-1), Files: [] }], 10: [] },
+      quizzes: { Objects: [quiz(4, "Done quiz", 2), quiz(5, "Open quiz", 2), quiz(6, "Started quiz", 2)] },
+      attempts: {
+        4: { Objects: [{ AttemptId: 1, AttemptNumber: 1, Score: 9, IsCompleted: true, CompletedDate: daysFromNow(-1) }] },
+        5: notFound(),
+        6: { Objects: [{ AttemptId: 2, AttemptNumber: 1, Score: null, IsCompleted: false, CompletedDate: null }] },
       },
     });
-
-    const answer = body(await call({ daysAhead: 7 }));
     expect(answer.eventCount).toBe(3);
     expect(answer.items.map((i: any) => i.title).sort()).toEqual(["Open homework", "Open quiz", "Started quiz"]);
     expect(answer.skippedAlreadyDone.map((i: any) => i.title).sort()).toEqual(["Done homework", "Done quiz"]);
@@ -184,17 +162,12 @@ describe("export_due_dates_calendar: what is exported", () => {
   });
 
   it("keeps an item whose submission state could not be read, and says so", async () => {
-    const { call } = setup({
-      101: {
-        folders: [folder(9, "Unreadable homework", 3)],
-        submissions: { 9: forbidden() },
-        quizzes: { Objects: [quiz(4, "Unreadable quiz", 2)] },
-        attempts: { 4: forbidden() },
-      },
+    const { result, answer } = await exportWeek({
+      folders: [folder(9, "Unreadable homework", 3)],
+      submissions: { 9: forbidden() },
+      quizzes: { Objects: [quiz(4, "Unreadable quiz", 2)] },
+      attempts: { 4: forbidden() },
     });
-
-    const result = await call({ daysAhead: 7 });
-    const answer = body(result);
     expect(answer.eventCount).toBe(2);
     expect(answer.statusUnknown.map((i: any) => i.title).sort()).toEqual(["Unreadable homework", "Unreadable quiz"]);
     expect(text(result)).toMatch(/could not tell whether/i);
@@ -202,27 +175,20 @@ describe("export_due_dates_calendar: what is exported", () => {
   });
 
   it("stops asking for a course's quiz attempts once the first answer is 403", async () => {
-    const { call } = setup({
-      101: {
-        quizzes: { Objects: [quiz(4, "Quiz A", 2), quiz(5, "Quiz B", 3), quiz(6, "Quiz C", 4)] },
-        attempts: { 4: forbidden(), 5: forbidden(), 6: forbidden() },
-      },
+    const { answer } = await exportWeek({
+      quizzes: { Objects: [quiz(4, "Quiz A", 2), quiz(5, "Quiz B", 3), quiz(6, "Quiz C", 4)] },
+      attempts: { 4: forbidden(), 5: forbidden(), 6: forbidden() },
     });
-    const answer = body(await call({ daysAhead: 7 }));
     expect(answer.eventCount).toBe(3);
     expect(answer.statusUnknown).toHaveLength(3);
     expect(requested.filter((p) => p.includes("/attempts/"))).toHaveLength(1);
   });
 
   it("never skips a discussion topic, and says it did not check them", async () => {
-    const { call } = setup({
-      101: {
-        forums: [{ ForumId: 1, Name: "Forum", IsHidden: false }],
-        topics: { 1: [{ TopicId: 6, Name: "Week 1 post", DueDate: daysFromNow(4), IsHidden: false }] },
-      },
+    const { result, answer } = await exportWeek({
+      forums: [{ ForumId: 1, Name: "Forum", IsHidden: false }],
+      topics: { 1: [{ TopicId: 6, Name: "Week 1 post", DueDate: daysFromNow(4), IsHidden: false }] },
     });
-    const result = await call({ daysAhead: 7 });
-    const answer = body(result);
     expect(answer.eventCount).toBe(1);
     expect(answer.discussionsNotChecked).toBe(1);
     expect(answer.items[0].done).toBe("notChecked");
@@ -265,7 +231,7 @@ describe("export_due_dates_calendar: what is exported", () => {
 
 describe("export_due_dates_calendar: the file", () => {
   it("adds a reminder before each deadline when reminderMinutesBefore is given, and none otherwise", async () => {
-    const { call } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const { call } = setup({ 101: homework() });
     const plain = body(await call({ daysAhead: 7 }));
     expect(await read(plain.path)).not.toContain("VALARM");
     expect(plain.reminderMinutesBefore).toBeNull();
@@ -277,7 +243,7 @@ describe("export_due_dates_calendar: the file", () => {
   });
 
   it("gives an item the same UID on every export, so a re-import updates it", async () => {
-    const { call } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const { call } = setup({ 101: homework() });
     const first = await read(body(await call({ daysAhead: 7 })).path);
     vi.setSystemTime(new Date(NOW.getTime() + 3_600_000));
     const second = await read(body(await call({ daysAhead: 7 })).path);
@@ -287,7 +253,7 @@ describe("export_due_dates_calendar: the file", () => {
   });
 
   it("replaces its own earlier export in place, and never overwrites someone else's file", async () => {
-    const { call } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const { call } = setup({ 101: homework() });
     const first = body(await call({ daysAhead: 7 }));
     const again = body(await call({ daysAhead: 7 }));
     expect(again.path).toBe(first.path);
@@ -301,7 +267,7 @@ describe("export_due_dates_calendar: the file", () => {
 
   it("creates the default folder only when no downloadPath is given", async () => {
     const defaultFolder = path.join(dir, "made", "Brightspace");
-    const { callRaw } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } }, { defaultFolder });
+    const { callRaw } = setup({ 101: homework() }, { defaultFolder });
     const answer = body(await callRaw({ daysAhead: 7 }));
     expect(answer.folder).toBe(defaultFolder);
     expect(await read(answer.path)).toContain("Homework 1");
@@ -310,7 +276,7 @@ describe("export_due_dates_calendar: the file", () => {
 
 describe("export_due_dates_calendar: where it may write", () => {
   it("refuses a protected folder and writes nothing", async () => {
-    const { callRaw } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const { callRaw } = setup({ 101: homework() });
     const result = await callRaw({ downloadPath: os.homedir(), daysAhead: 7 });
     expect(result.isError).toBe(true);
     expect(text(result)).toMatch(/home (folder|directory)/i);
@@ -321,14 +287,14 @@ describe("export_due_dates_calendar: where it may write", () => {
   it("refuses a hidden folder", async () => {
     const hidden = path.join(dir, ".secrets");
     await fs.mkdir(hidden);
-    const { callRaw } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const { callRaw } = setup({ 101: homework() });
     const result = await callRaw({ downloadPath: hidden, daysAhead: 7 });
     expect(result.isError).toBe(true);
     expect(await fs.readdir(hidden)).toEqual([]);
   });
 
   it("refuses a relative path, a missing folder and a file, without creating anything", async () => {
-    const { callRaw } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const { callRaw } = setup({ 101: homework() });
     expect((await callRaw({ downloadPath: "relative/dir", daysAhead: 7 })).isError).toBe(true);
     const missing = path.join(dir, "missing");
     const gone = await callRaw({ downloadPath: missing, daysAhead: 7 });
@@ -348,11 +314,7 @@ describe("export_due_dates_calendar: where it may write", () => {
 
 describe("export_due_dates_calendar: what could not be read", () => {
   it("says so and writes a separate partial file when one source of a course failed", async () => {
-    const { call } = setup({
-      101: { folders: [folder(9, "Homework 1", 3)], quizzes: serverError() },
-    });
-    const result = await call({ daysAhead: 7 });
-    const answer = body(result);
+    const { result, answer } = await exportWeek({ folders: [folder(9, "Homework 1", 3)], quizzes: serverError() });
     expect(answer.complete).toBe(false);
     expect(answer.eventCount).toBe(1);
     expect(path.basename(answer.path)).toBe("brightspace-due-dates-partial.ics");
@@ -363,7 +325,7 @@ describe("export_due_dates_calendar: what could not be read", () => {
   });
 
   it("does not replace a complete export with a partial one", async () => {
-    const complete = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const complete = setup({ 101: homework() });
     const first = body(await complete.call({ daysAhead: 7 }));
     const partial = setup({ 101: { folders: [folder(9, "Homework 1", 3)], quizzes: serverError() } });
     const second = body(await partial.call({ daysAhead: 7 }));
@@ -377,9 +339,7 @@ describe("export_due_dates_calendar: what could not be read", () => {
   });
 
   it("writes no file when nothing could be read, and does not call it empty", async () => {
-    const { call } = setup({ 101: { folders: serverError(), quizzes: serverError(), forums: serverError() } });
-    const result = await call({ daysAhead: 7 });
-    const answer = body(result);
+    const { result, answer } = await exportWeek({ folders: serverError(), quizzes: serverError(), forums: serverError() });
     expect(answer).toMatchObject({ exported: false, eventCount: 0, complete: false });
     expect(text(result)).toMatch(/could not be read/i);
     expect(text(result)).toMatch(/not .*nothing due|do not tell/i);
@@ -396,10 +356,8 @@ describe("export_due_dates_calendar: what could not be read", () => {
   });
 
   it("reports a sign-in still in progress instead of an empty calendar", async () => {
-    const pending = new AuthProcessError("mfaPending", "MFA approval pending");
-    const { call } = setup({ 101: { folders: pending, quizzes: pending, forums: pending } });
-    const result = await call({ daysAhead: 7 });
-    const answer = body(result);
+    const pending = mfaPending();
+    const { result, answer } = await exportWeek({ folders: pending, quizzes: pending, forums: pending });
     expect(answer).toMatchObject({ exported: false, authPending: true, complete: false });
     expect(answer.unavailableCourseIds).toEqual([101]);
     expect(text(result)).toMatch(/sign-in/i);
@@ -407,10 +365,10 @@ describe("export_due_dates_calendar: what could not be read", () => {
   });
 
   it("keeps one course's events when another course's sign-in is pending, and marks the file partial", async () => {
-    const pending = new AuthProcessError("mfaPending", "MFA approval pending");
+    const pending = mfaPending();
     const { call } = setup(
       {
-        101: { folders: [folder(9, "Homework 1", 3)] },
+        101: homework(),
         202: { folders: pending, quizzes: pending, forums: pending },
       },
       { courses: [COURSE_A, COURSE_B] }
@@ -421,22 +379,11 @@ describe("export_due_dates_calendar: what could not be read", () => {
   });
 
   it("calls the calendar incomplete when course settings hid courses", async () => {
-    const hiddenConfig = { ...config, courseFilter: { activeOnly: true, excludeCourseIds: [202] } } as AppConfig;
-    requested = [];
-    const apiClient = {
-      lp: (p: string) => `/d2l/api/lp/1.0${p}`,
-      le: (id: number, p: string) => `/d2l/api/le/1.0/${id}${p}`,
-      leGlobal: (p: string) => p,
-      get: vi.fn(async (p: string) => {
-        if (p.includes("/enrollments/")) return enrollments(COURSE_A, COURSE_B);
-        if (p.includes("/dropbox/folders/") && !p.includes("mysubmissions")) return [folder(9, "Homework 1", 3)];
-        if (p.includes("mysubmissions")) return [];
-        return { Objects: [] };
-      }),
-    };
-    let handler: any;
-    registerExportDueDatesCalendar({ registerTool: (_n: string, _m: unknown, fn: any) => { handler = fn; } } as any, apiClient as any, hiddenConfig, { defaultFolder: dir });
-    const result = await handler({ downloadPath: dir, daysAhead: 7 });
+    const result = await exportExcludingB(path => {
+      if (path.includes("mysubmissions")) return [];
+      if (path.includes("/dropbox/folders/")) return homework().folders;
+      return { Objects: [] };
+    });
     const answer = body(result);
     expect(answer.hiddenCourseIds).toEqual([202]);
     expect(answer.complete).toBe(false);
@@ -456,7 +403,7 @@ describe("export_due_dates_calendar: the tool itself", () => {
   });
 
   it("only ever asks Brightspace to read", async () => {
-    const { call, apiClient } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const { call, apiClient } = setup({ 101: homework() });
     await call({ daysAhead: 7 });
     expect(Object.keys(apiClient).sort()).toEqual(["get", "le", "leGlobal", "lp"]);
   });
@@ -474,18 +421,15 @@ const doNotClaim = /do not tell the student they have nothing due/i;
 describe("export_due_dates_calendar: submission shapes", () => {
   it("keeps an assignment whose entry has no submissions in it", async () => {
     const entity = { EntityId: 5, EntityType: "User" };
-    const { call } = setup({
-      101: {
-        folders: [folder(9, "Null list", 3), folder(10, "No list", 3), folder(11, "Nested submission", 3), folder(12, "Empty list", 3)],
-        submissions: {
-          9: [{ Entity: entity, Status: 0, Feedback: null, Submissions: null }],
-          10: [{ Entity: entity, Status: 3, Feedback: { Score: 0, Feedback: null } }],
-          11: [{ Entity: entity, Status: 1, Submissions: [{ Id: 1, SubmissionDate: daysFromNow(-1), Files: [] }] }],
-          12: [{ Entity: entity, Status: 0, Submissions: [] }],
-        },
+    const { answer } = await exportWeek({
+      folders: [folder(9, "Null list", 3), folder(10, "No list", 3), folder(11, "Nested submission", 3), folder(12, "Empty list", 3)],
+      submissions: {
+        9: [{ Entity: entity, Status: 0, Feedback: null, Submissions: null }],
+        10: [{ Entity: entity, Status: 3, Feedback: { Score: 0, Feedback: null } }],
+        11: [{ Entity: entity, Status: 1, Submissions: [{ Id: 1, SubmissionDate: daysFromNow(-1), Files: [] }] }],
+        12: [{ Entity: entity, Status: 0, Submissions: [] }],
       },
     });
-    const answer = body(await call({ daysAhead: 7 }));
     expect(answer.items.map((i: any) => [i.title, i.done])).toEqual([
       ["Null list", "unknown"],
       ["No list", "unknown"],
@@ -497,16 +441,7 @@ describe("export_due_dates_calendar: submission shapes", () => {
 
 describe("export_due_dates_calendar: never complete when something was left unread", () => {
   it("does not say nothing is due when course settings hid courses", async () => {
-    const hiddenConfig = { ...config, courseFilter: { activeOnly: true, excludeCourseIds: [202] } } as AppConfig;
-    const apiClient = {
-      lp: (p: string) => `/d2l/api/lp/1.0${p}`,
-      le: (id: number, p: string) => `/d2l/api/le/1.0/${id}${p}`,
-      leGlobal: (p: string) => p,
-      get: vi.fn(async (p: string) => (p.includes("/enrollments/") ? enrollments(COURSE_A, COURSE_B) : [])),
-    };
-    let handler: any;
-    registerExportDueDatesCalendar({ registerTool: (_n: string, _m: unknown, fn: any) => { handler = fn; } } as any, apiClient as any, hiddenConfig, { defaultFolder: dir });
-    const result = await handler({ downloadPath: dir, daysAhead: 7 });
+    const result = await exportExcludingB(() => []);
     expect(body(result)).toMatchObject({ exported: false, complete: false, hiddenCourseIds: [202] });
     expect(text(result)).not.toMatch(nothingDueClaim);
     expect(result.content[1].text).toMatch(/^No file was written/);
@@ -526,8 +461,7 @@ describe("export_due_dates_calendar: never complete when something was left unre
   });
 
   it("does not say nothing is due for a course id that cannot be read", async () => {
-    const gone = () => notFound();
-    const { call } = setup({ 999: { folders: gone(), quizzes: gone(), forums: gone() } });
+    const { call } = setup({ 999: { folders: notFound(), quizzes: notFound(), forums: notFound() } });
     const result = await call({ daysAhead: 7, courseId: 999 });
     expect(body(result)).toMatchObject({ exported: false, complete: false });
     expect(text(result)).not.toMatch(nothingDueClaim);
@@ -535,16 +469,12 @@ describe("export_due_dates_calendar: never complete when something was left unre
   });
 
   it("reports due dates it could not parse instead of dropping them quietly", async () => {
-    const { call } = setup({
-      101: {
-        folders: [{ Id: 1, Name: "Bad assignment", DueDate: "soon", IsHidden: false }, folder(2, "Good", 2)],
-        quizzes: { Objects: [{ ...quiz(3, "Bad quiz", 1), DueDate: "13/45/2026" }] },
-        forums: [{ ForumId: 1, Name: "F", IsHidden: false }],
-        topics: { 1: [{ TopicId: 4, Name: "Bad topic", DueDate: "later", IsHidden: false }] },
-      },
+    const { result, answer } = await exportWeek({
+      folders: [{ Id: 1, Name: "Bad assignment", DueDate: "soon", IsHidden: false }, folder(2, "Good", 2)],
+      quizzes: { Objects: [{ ...quiz(3, "Bad quiz", 1), DueDate: "13/45/2026" }] },
+      forums: [{ ForumId: 1, Name: "F", IsHidden: false }],
+      topics: { 1: [{ TopicId: 4, Name: "Bad topic", DueDate: "later", IsHidden: false }] },
     });
-    const result = await call({ daysAhead: 7 });
-    const answer = body(result);
     expect(answer).toMatchObject({ exported: true, complete: false, eventCount: 1 });
     expect(answer.unreadableDueDates.map((i: any) => i.title).sort()).toEqual(["Bad assignment", "Bad quiz", "Bad topic"]);
     expect(text(result)).toMatch(/Bad quiz/);
@@ -553,15 +483,14 @@ describe("export_due_dates_calendar: never complete when something was left unre
   });
 
   it("names a complete calendar without the incomplete mark", async () => {
-    const { call } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const { call } = setup({ 101: homework() });
     expect(unfold(await read(body(await call({ daysAhead: 7 })).path))).toContain("X-WR-CALNAME:Brightspace due dates");
   });
 });
 
 describe("export_due_dates_calendar: one event per item", () => {
   it("writes an item listed twice once, at its earliest date", async () => {
-    const { call } = setup({ 101: { quizzes: { Objects: [quiz(4, "Quiz", 5), quiz(4, "Quiz", 2)] } } });
-    const answer = body(await call({ daysAhead: 7 }));
+    const { answer } = await exportWeek({ quizzes: { Objects: [quiz(4, "Quiz", 5), quiz(4, "Quiz", 2)] } });
     expect(answer.eventCount).toBe(1);
     expect(answer.items[0].dueDate).toBe(daysFromNow(2));
     expect(events(await read(answer.path))).toHaveLength(1);
@@ -572,13 +501,10 @@ describe("export_due_dates_calendar: quiz attempts", () => {
   const attempt = (IsCompleted: boolean) => ({ AttemptId: 1, AttemptNumber: 1, IsCompleted });
 
   it("finds a completed attempt on a later page", async () => {
-    const { call } = setup({
-      101: {
-        quizzes: { Objects: [quiz(4, "Paged quiz", 2)] },
-        attempts: { 4: (bookmark?: string) => (bookmark ? { Objects: [attempt(true)], Next: null } : { Objects: [attempt(false)], Next: "p2" }) },
-      },
+    const { answer } = await exportWeek({
+      quizzes: { Objects: [quiz(4, "Paged quiz", 2)] },
+      attempts: { 4: (bookmark?: string) => (bookmark ? { Objects: [attempt(true)], Next: null } : { Objects: [attempt(false)], Next: "p2" }) },
     });
-    const answer = body(await call({ daysAhead: 7 }));
     expect(answer.skippedAlreadyDone.map((i: any) => i.title)).toEqual(["Paged quiz"]);
   });
 
@@ -594,7 +520,7 @@ describe("export_due_dates_calendar: quiz attempts", () => {
 });
 
 describe("export_due_dates_calendar: sign-in lost while checking what is done", () => {
-  const pending = () => new AuthProcessError("mfaPending", "MFA approval pending");
+  const pending = mfaPending;
   const unauthorized = () => new ApiError(401, "/x", "Unauthorized");
 
   it.each([
@@ -603,9 +529,7 @@ describe("export_due_dates_calendar: sign-in lost while checking what is done", 
     ["quiz attempts, sign-in pending", { quizzes: { Objects: [quiz(4, "Quiz", 3)] }, attempts: { 4: pending() } }],
     ["quiz attempts, 401", { quizzes: { Objects: [quiz(4, "Quiz", 3)] }, attempts: { 4: unauthorized() } }],
   ])("says so and keeps the item: %s", async (_what, data) => {
-    const { call } = setup({ 101: data });
-    const result = await call({ daysAhead: 7 });
-    const answer = body(result);
+    const { result, answer } = await exportWeek(data);
     expect(answer).toMatchObject({ exported: true, eventCount: 1, authPending: true, complete: false, unavailableCourseIds: [101] });
     expect(text(result)).toMatch(/sign-in/i);
     expect(text(result)).toMatch(/call export_due_dates_calendar again/i);
@@ -616,7 +540,7 @@ describe("export_due_dates_calendar: someone else's file with the same name", ()
   it("keeps replacing its own numbered file instead of adding one per run", async () => {
     const foreign = path.join(dir, "brightspace-due-dates.ics");
     await fs.writeFile(foreign, "BEGIN:VCALENDAR\r\nPRODID:-//someone else//EN\r\nEND:VCALENDAR\r\n");
-    const { call } = setup({ 101: { folders: [folder(9, "Homework 1", 3)] } });
+    const { call } = setup({ 101: homework() });
     const paths: string[] = [];
     for (let run = 0; run < 3; run++) paths.push(body(await call({ daysAhead: 7 })).path);
     expect(new Set(paths)).toEqual(new Set([path.join(dir, "brightspace-due-dates(1).ics")]));

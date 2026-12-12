@@ -4,15 +4,13 @@
  * Licensed under MIT. See LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetAssignmentFilesSchema } from "./schemas.js";
-import { toolResponse, sanitizeError } from "./tool-helpers.js";
-import {
-  describeAttachment,
-  readAttachment,
-  type D2LFileAttachment,
-} from "./attachment-reader.js";
+import { toolResponse } from "./tool-helpers.js";
+import { describeAttachment, readAttachment } from "./attachment-reader.js";
+import type { FolderList } from "./dropbox.js";
 import { assignmentLinkResolver } from "./assignment-links.js";
 import { log } from "../utils/logger.js";
 
@@ -29,129 +27,91 @@ export { fileKind } from "./attachment-reader.js";
  * asking what they have to do wants the former.
  */
 
-interface DropboxFolder {
-  GroupTypeId?: number | null;
-  Id: number;
-  Name: string;
-  DueDate: string | null;
-  IsHidden: boolean;
-  Attachments: D2LFileAttachment[] | null;
-}
+export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiClient, baseUrl?: string): void {
+  readTools(server).registerTool("get_assignment_files", {
+    title: "Get Assignment Files",
+    annotations: { readOnlyHint: true },
+    inputSchema: GetAssignmentFilesSchema,
+    description:
+      "Read the files an instructor attached to an assignment: the spec or instructions PDF, a starter workbook, a rubric document. Call it with just courseId to see which assignments have attachments, then with folderId and fileId to read one. Use this when the user asks what an assignment requires, what the instructions say, or to summarize a handout. Returns the text itself. Use download_file instead when the user wants the file saved to disk.",
+  },
+  async ({ courseId, folderId, fileId, extractText, maxChars }) => {
+    const raw = await apiClient.get<FolderList | null>(apiClient.le(courseId, "/dropbox/folders/"), {
+      ttl: DEFAULT_CACHE_TTLS.assignments,
+    });
+    const folders = (Array.isArray(raw) ? raw : raw?.Objects ?? [])
+      .filter((folder) => folder.IsHidden !== true)
+      .filter((folder) => folderId === undefined || folder.Id === folderId);
+    const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, courseId);
 
-/** D2L list endpoints return either a paged { Objects: [...] } or a flat array. */
-function unwrapList<T>(raw: unknown): T[] {
-  return Array.isArray(raw) ? (raw as T[]) : ((raw as any)?.Objects ?? []);
-}
+    if (folderId !== undefined && folders.length === 0) {
+      return toolResponse({
+        courseId,
+        folderId,
+        error: `No visible assignment with id ${folderId} in course ${courseId}.`,
+      });
+    }
 
-/** Every visible folder in the course that has at least one attachment. */
-async function listFolders(
-  apiClient: D2LApiClient,
-  courseId: number,
-  folderId?: number
-): Promise<DropboxFolder[]> {
-  const raw = await apiClient.get<unknown>(apiClient.le(courseId, "/dropbox/folders/"), {
-    ttl: DEFAULT_CACHE_TTLS.assignments,
-  });
-  return unwrapList<DropboxFolder>(raw)
-    .filter((folder) => folder.IsHidden !== true)
-    .filter((folder) => (folderId === undefined ? true : folder.Id === folderId));
-}
-
-export function registerGetAssignmentFiles(
-  server: McpServer,
-  apiClient: D2LApiClient,
-  baseUrl?: string
-): void {
-  server.registerTool(
-    "get_assignment_files",
-    {
-      title: "Get Assignment Files",
-      annotations: { readOnlyHint: true },
-      description:
-        "Read the files an instructor attached to an assignment: the spec or instructions PDF, a starter workbook, a rubric document. Call it with just courseId to see which assignments have attachments, then with folderId and fileId to read one. Use this when the user asks what an assignment requires, what the instructions say, or to summarize a handout. Returns the text itself. Use download_file instead when the user wants the file saved to disk.",
-      inputSchema: GetAssignmentFilesSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_assignment_files tool called", { args });
-        const { courseId, folderId, fileId, extractText, maxChars } =
-          GetAssignmentFilesSchema.parse(args);
-
-        const folders = await listFolders(apiClient, courseId, folderId);
-        const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, courseId);
-
-        if (folderId !== undefined && folders.length === 0) {
-          return toolResponse({
-            courseId,
-            folderId,
-            error: `No visible assignment with id ${folderId} in course ${courseId}.`,
-          });
-        }
-
-        // Read one file.
-        if (fileId !== undefined) {
-          if (folderId === undefined) {
-            return toolResponse({
-              courseId,
-              error: "folderId is required when fileId is given.",
-            });
-          }
-          const folder = folders[0];
-          const attachment = (folder.Attachments ?? []).find((a) => a.FileId === fileId);
-          if (!attachment) {
-            return toolResponse({
-              courseId,
-              folderId,
-              fileId,
-              error: `No attachment with id ${fileId} on assignment "${folder.Name}".`,
-              available: (folder.Attachments ?? []).map(describeAttachment),
-            });
-          }
-          const file = await readAttachment(
-            apiClient,
-            apiClient.le(courseId, `/dropbox/folders/${folderId}/attachments/${fileId}`),
-            attachment,
-            extractText,
-            maxChars
-          );
-          file.downloadArgs = { courseId, folderId, fileId, source: "assignmentAttachment" };
-          return toolResponse({
-            courseId,
-            folderId,
-            folderName: folder.Name,
-            ...await assignmentLink(folder),
-            file,
-          });
-        }
-
-        // Discovery: which assignments have files, without downloading any.
-        const withFiles = await Promise.all(folders
-          .filter((folder) => (folder.Attachments ?? []).length > 0)
-          .map(async (folder) => ({
-            folderId: folder.Id,
-            folderName: folder.Name,
-            dueDate: folder.DueDate,
-            ...await assignmentLink(folder),
-            attachments: (folder.Attachments ?? []).map((attachment) => ({
-              ...describeAttachment(attachment),
-              downloadArgs: { courseId, folderId: folder.Id, fileId: attachment.FileId, source: "assignmentAttachment" },
-            })),
-          })));
-
-        log(
-          "INFO",
-          `get_assignment_files: ${withFiles.length} assignments with attachments in course ${courseId}`
-        );
+    // Read one file.
+    if (fileId !== undefined) {
+      if (folderId === undefined) {
         return toolResponse({
           courseId,
-          assignments: withFiles,
-          ...(withFiles.length === 0
-            ? { note: "No assignment in this course has an attached file." }
-            : {}),
+          error: "folderId is required when fileId is given.",
         });
-      } catch (error) {
-        return sanitizeError(error);
       }
+      const folder = folders[0];
+      const attachment = (folder.Attachments ?? []).find((a) => a.FileId === fileId);
+      if (!attachment) {
+        return toolResponse({
+          courseId,
+          folderId,
+          fileId,
+          error: `No attachment with id ${fileId} on assignment "${folder.Name}".`,
+          available: (folder.Attachments ?? []).map(describeAttachment),
+        });
+      }
+      const file = await readAttachment(
+        apiClient,
+        apiClient.le(courseId, `/dropbox/folders/${folderId}/attachments/${fileId}`),
+        attachment,
+        extractText,
+        maxChars
+      );
+      file.downloadArgs = { courseId, folderId, fileId, source: "assignmentAttachment" };
+      return toolResponse({
+        courseId,
+        folderId,
+        folderName: folder.Name,
+        ...await assignmentLink(folder),
+        file,
+      });
     }
-  );
+
+    // Discovery: which assignments have files, without downloading any.
+    const withFiles = await Promise.all(folders
+      .filter((folder) => (folder.Attachments ?? []).length > 0)
+      .map(async (folder) => ({
+        folderId: folder.Id,
+        folderName: folder.Name,
+        dueDate: folder.DueDate,
+        ...await assignmentLink(folder),
+        attachments: (folder.Attachments ?? []).map((attachment) => ({
+          ...describeAttachment(attachment),
+          downloadArgs: { courseId, folderId: folder.Id, fileId: attachment.FileId, source: "assignmentAttachment" },
+        })),
+      })));
+
+    log(
+      "INFO",
+      `get_assignment_files: ${withFiles.length} assignments with attachments in course ${courseId}`
+    );
+    return toolResponse({
+      courseId,
+      assignments: withFiles,
+      ...(withFiles.length === 0
+        ? { note: "No assignment in this course has an attached file." }
+        : {}),
+    });
+  });
 }

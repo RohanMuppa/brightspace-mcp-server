@@ -1,7 +1,9 @@
-import { describe, it, expect, vi } from "vitest";
-import { deflateRawSync } from "node:zlib";
+import { describe, it, expect } from "vitest";
+import { buildZip } from "../file-fixtures.js";
 import { registerGetAssignmentFiles, fileKind } from "../../src/tools/get-assignment-files.js";
-import { oversizeBody, CHUNKS_AT_CAP } from "./oversize-body.js";
+import { oversizeBody } from "./oversize-body.js";
+import { attachment, attachmentTool, checkOversize, type FileBody, type ReadOptions } from "./assignment-file-fixtures.js";
+import { BASE, body as parse } from "./course-tool-fixtures.js";
 
 /**
  * Reading the spec document attached to an assignment was the one student
@@ -13,14 +15,7 @@ import { oversizeBody, CHUNKS_AT_CAP } from "./oversize-body.js";
  * that answers with the real bytes and content type.
  */
 
-const BASE = "https://brightspace.example.edu";
 const COURSE = 101;
-
-const attachment = (fileId: number, fileName: string, size = 1024) => ({
-  FileId: fileId,
-  FileName: fileName,
-  Size: size,
-});
 
 const folder = (
   id: number,
@@ -40,76 +35,12 @@ const folder = (
 /** A minimal but genuine DOCX: one deflated word/document.xml in a real zip. */
 function docxBuffer(text: string): Buffer {
   const xml = `<w:document><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`;
-  const content = Buffer.from(xml, "utf-8");
-  const stored = deflateRawSync(content);
-  const name = Buffer.from("word/document.xml", "utf-8");
-
-  const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50, 0);
-  local.writeUInt16LE(20, 4);
-  local.writeUInt16LE(8, 8);
-  local.writeUInt32LE(stored.length, 18);
-  local.writeUInt32LE(content.length, 22);
-  local.writeUInt16LE(name.length, 26);
-  const localBlock = Buffer.concat([local, name, stored]);
-
-  const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50, 0);
-  central.writeUInt16LE(20, 6);
-  central.writeUInt16LE(8, 10);
-  central.writeUInt32LE(stored.length, 20);
-  central.writeUInt32LE(content.length, 24);
-  central.writeUInt16LE(name.length, 28);
-  central.writeUInt32LE(0, 42);
-  const centralBlock = Buffer.concat([central, name]);
-
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(1, 8);
-  eocd.writeUInt16LE(1, 10);
-  eocd.writeUInt32LE(centralBlock.length, 12);
-  eocd.writeUInt32LE(localBlock.length, 16);
-
-  return Buffer.concat([localBlock, centralBlock, eocd]);
+  return buildZip([{ name: "word/document.xml", content: Buffer.from(xml), deflate: true }]);
 }
 
-interface Setup {
-  folders: unknown;
-  file?: Buffer | (() => never) | ReadableStream<Uint8Array>;
-}
-
-function setup({ folders, file }: Setup) {
-  const requested: string[] = [];
-  const rawRequested: string[] = [];
-
-  const apiClient = {
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      requested.push(path);
-      return folders;
-    }),
-    getRaw: vi.fn(async (path: string) => {
-      rawRequested.push(path);
-      if (typeof file === "function") file();
-      if (file instanceof ReadableStream) {
-        return new Response(file, { status: 200, headers: { "Content-Length": "1" } });
-      }
-      return new Response(new Uint8Array(file as Buffer), { status: 200 });
-    }),
-  };
-
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerGetAssignmentFiles(server as any, apiClient as any, BASE);
-  return { call: (args: unknown) => handler!(args), requested, rawRequested, apiClient };
-}
-
-const parse = (result: any) => JSON.parse(result.content[0].text);
+const setup = attachmentTool(registerGetAssignmentFiles, {
+  baseUrl: BASE, streamHeaders: { "Content-Length": "1" },
+});
 
 describe("fileKind", () => {
   it("maps the extensions that matter and defaults to other", () => {
@@ -126,13 +57,11 @@ describe("fileKind", () => {
 
 describe("get_assignment_files discovery", () => {
   it("lists only assignments that have attachments, and downloads nothing", async () => {
-    const { call, rawRequested } = setup({
-      folders: [
-        folder(1, "Lab 4", [attachment(11, "spec.pdf", 2048)]),
-        folder(2, "Reading", []),
-        folder(3, "Project", [attachment(31, "starter.xlsx"), attachment(32, "rubric.docx")]),
-      ],
-    });
+    const { call, rawRequested } = setup([
+      folder(1, "Lab 4", [attachment(11, "spec.pdf", 2048)]),
+      folder(2, "Reading", []),
+      folder(3, "Project", [attachment(31, "starter.xlsx"), attachment(32, "rubric.docx")]),
+    ]);
 
     const payload = parse(await call({ courseId: COURSE }));
 
@@ -154,28 +83,24 @@ describe("get_assignment_files discovery", () => {
   });
 
   it("excludes hidden folders", async () => {
-    const { call } = setup({
-      folders: [
-        folder(1, "Visible", [attachment(11, "a.pdf")]),
-        folder(2, "Hidden", [attachment(21, "b.pdf")], { IsHidden: true }),
-      ],
-    });
+    const { call } = setup([
+      folder(1, "Visible", [attachment(11, "a.pdf")]),
+      folder(2, "Hidden", [attachment(21, "b.pdf")], { IsHidden: true }),
+    ]);
 
     const payload = parse(await call({ courseId: COURSE }));
     expect(payload.assignments.map((a: any) => a.folderId)).toEqual([1]);
   });
 
   it("accepts the paged envelope as well as a bare array", async () => {
-    const { call } = setup({
-      folders: { Objects: [folder(1, "Lab 4", [attachment(11, "spec.pdf")])] },
-    });
+    const { call } = setup({ Objects: [folder(1, "Lab 4", [attachment(11, "spec.pdf")])] });
 
     const payload = parse(await call({ courseId: COURSE }));
     expect(payload.assignments).toHaveLength(1);
   });
 
   it("says so plainly when no assignment has a file", async () => {
-    const { call } = setup({ folders: [folder(1, "Reading", [])] });
+    const { call } = setup([folder(1, "Reading", [])]);
 
     const payload = parse(await call({ courseId: COURSE }));
     expect(payload.assignments).toEqual([]);
@@ -183,12 +108,10 @@ describe("get_assignment_files discovery", () => {
   });
 
   it("narrows to one folder when folderId is given", async () => {
-    const { call } = setup({
-      folders: [
-        folder(1, "Lab 4", [attachment(11, "spec.pdf")]),
-        folder(2, "Project", [attachment(21, "rubric.docx")]),
-      ],
-    });
+    const { call } = setup([
+      folder(1, "Lab 4", [attachment(11, "spec.pdf")]),
+      folder(2, "Project", [attachment(21, "rubric.docx")]),
+    ]);
 
     const payload = parse(await call({ courseId: COURSE, folderId: 2 }));
     expect(payload.assignments).toHaveLength(1);
@@ -197,17 +120,21 @@ describe("get_assignment_files discovery", () => {
 });
 
 describe("get_assignment_files reading one file", () => {
+  const args = { courseId: COURSE, folderId: 1, fileId: 11 };
+  async function read(name: string, file?: FileBody, { size, ...options }: ReadOptions = {}) {
+    const { call, rawRequested } = setup([folder(1, "Lab 4", [attachment(11, name, size)])], file);
+    const payload = parse(await call({ ...args, ...options }));
+    return { payload, rawRequested };
+  }
+
   it("reads notebook cells around malformed entries and honors maxChars", async () => {
-    const { call } = setup({
-      folders: [folder(1, "Lab 4", [attachment(11, "starter.IPYNB")])],
-      file: Buffer.from(JSON.stringify({ cells: [
-        { cell_type: "markdown", source: "Start here" },
-        null,
-        { cell_type: "code", source: [42, "bad source"] },
-        { cell_type: "code", source: ["x = 1\n", "print(x)"], outputs: [{ data: { "image/png": "PLOT" } }] },
-      ] })),
-    });
-    const args = { courseId: COURSE, folderId: 1, fileId: 11 };
+    const notebook = Buffer.from(JSON.stringify({ cells: [
+      { cell_type: "markdown", source: "Start here" },
+      null,
+      { cell_type: "code", source: [42, "bad source"] },
+      { cell_type: "code", source: ["x = 1\n", "print(x)"], outputs: [{ data: { "image/png": "PLOT" } }] },
+    ] }));
+    const { call } = setup([folder(1, "Lab 4", [attachment(11, "starter.IPYNB")])], notebook);
     const { file } = parse(await call(args));
     expect(file).toMatchObject({ kind: "ipynb", truncated: false });
     expect(file.text).toContain("skipped: 2");
@@ -219,12 +146,7 @@ describe("get_assignment_files reading one file", () => {
   });
 
   it("returns the text of a DOCX attachment", async () => {
-    const { call, rawRequested } = setup({
-      folders: [folder(1, "Lab 4", [attachment(11, "spec.docx")])],
-      file: docxBuffer("Build a parser and submit the source"),
-    });
-
-    const payload = parse(await call({ courseId: COURSE, folderId: 1, fileId: 11 }));
+    const { payload, rawRequested } = await read("spec.docx", docxBuffer("Build a parser and submit the source"));
 
     expect(payload.file.text).toContain("Build a parser");
     expect(payload.file.truncated).toBe(false);
@@ -233,49 +155,25 @@ describe("get_assignment_files reading one file", () => {
   });
 
   it("truncates at maxChars and says it did", async () => {
-    const { call } = setup({
-      folders: [folder(1, "Lab 4", [attachment(11, "spec.docx")])],
-      file: docxBuffer("x".repeat(500)),
-    });
-
-    const payload = parse(
-      await call({ courseId: COURSE, folderId: 1, fileId: 11, maxChars: 50 })
-    );
+    const { payload } = await read("spec.docx", docxBuffer("x".repeat(500)), { maxChars: 50 });
 
     expect(payload.file.text).toHaveLength(50);
     expect(payload.file.truncated).toBe(true);
   });
 
   it("reads plain text directly", async () => {
-    const { call } = setup({
-      folders: [folder(1, "Lab 4", [attachment(11, "readme.txt")])],
-      file: Buffer.from("Answer all six questions.", "utf-8"),
-    });
-
-    const payload = parse(await call({ courseId: COURSE, folderId: 1, fileId: 11 }));
+    const { payload } = await read("readme.txt", Buffer.from("Answer all six questions.", "utf-8"));
     expect(payload.file.text).toBe("Answer all six questions.");
   });
 
   it("reports a type it cannot read instead of failing", async () => {
-    const { call } = setup({
-      folders: [folder(1, "Lab 4", [attachment(11, "diagram.png")])],
-      file: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
-    });
-
-    const payload = parse(await call({ courseId: COURSE, folderId: 1, fileId: 11 }));
+    const { payload } = await read("diagram.png", Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     expect(payload.file.text).toBeNull();
     expect(payload.file.note).toMatch(/download_file/);
   });
 
   it("skips the download when extractText is false", async () => {
-    const { call, rawRequested } = setup({
-      folders: [folder(1, "Lab 4", [attachment(11, "spec.docx")])],
-      file: docxBuffer("unused"),
-    });
-
-    const payload = parse(
-      await call({ courseId: COURSE, folderId: 1, fileId: 11, extractText: false })
-    );
+    const { payload, rawRequested } = await read("spec.docx", docxBuffer("unused"), { extractText: false });
 
     expect(payload.file.text).toBeNull();
     expect(rawRequested).toEqual([]);
@@ -284,36 +182,22 @@ describe("get_assignment_files reading one file", () => {
   it("stops reading an attachment whose body runs past the extraction limit", async () => {
     // Content-Length: 1 and a listed Size of 1, but the body keeps going.
     const { stream, state } = oversizeBody();
-    const { call } = setup({
-      folders: [folder(1, "Lab 4", [attachment(11, "spec.pdf", 1)])],
-      file: stream,
-    });
-
-    const payload = parse(await call({ courseId: COURSE, folderId: 1, fileId: 11 }));
+    const { payload } = await read("spec.pdf", stream, { size: 1 });
 
     expect(payload.file).toMatchObject({ fileId: 11, text: null });
     expect(payload.file.note).toMatch(/extraction limit.*downloadPath/);
-    expect(state.cancelled).toBe(true);
-    expect(state.pulled).toBeLessThanOrEqual(CHUNKS_AT_CAP + 2);
-    expect(state.pulled).toBeLessThan(state.totalChunks);
+    checkOversize(state);
   });
 
   it("refuses an attachment listed over the extraction limit without fetching it", async () => {
-    const { call, rawRequested } = setup({
-      folders: [folder(1, "Lab 4", [attachment(11, "huge.pdf", 3 * 1024 * 1024 * 1024)])],
-    });
-
-    const payload = parse(await call({ courseId: COURSE, folderId: 1, fileId: 11 }));
+    const { payload, rawRequested } = await read("huge.pdf", undefined, { size: 3 * 1024 * 1024 * 1024 });
 
     expect(payload.file.note).toMatch(/extraction limit/);
     expect(rawRequested).toEqual([]);
   });
 
   it("names the available files when the fileId is wrong", async () => {
-    const { call } = setup({
-      folders: [folder(1, "Lab 4", [attachment(11, "spec.pdf")])],
-      file: Buffer.alloc(0),
-    });
+    const { call } = setup([folder(1, "Lab 4", [attachment(11, "spec.pdf")])], Buffer.alloc(0));
 
     const payload = parse(await call({ courseId: COURSE, folderId: 1, fileId: 999 }));
     expect(payload.error).toMatch(/no attachment with id 999/i);
@@ -321,14 +205,14 @@ describe("get_assignment_files reading one file", () => {
   });
 
   it("reports a missing assignment clearly", async () => {
-    const { call } = setup({ folders: [folder(1, "Lab 4", [])] });
+    const { call } = setup([folder(1, "Lab 4", [])]);
 
     const payload = parse(await call({ courseId: COURSE, folderId: 42 }));
     expect(payload.error).toMatch(/no visible assignment with id 42/i);
   });
 
   it("requires folderId when fileId is given", async () => {
-    const { call } = setup({ folders: [folder(1, "Lab 4", [attachment(11, "a.pdf")])] });
+    const { call } = setup([folder(1, "Lab 4", [attachment(11, "a.pdf")])]);
 
     const payload = parse(await call({ courseId: COURSE, fileId: 11 }));
     expect(payload.error).toMatch(/folderId is required/i);

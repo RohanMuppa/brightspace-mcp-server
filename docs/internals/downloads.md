@@ -58,15 +58,16 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 
 **Where it is enforced:**
 
+- `folderProblem` in `src/tools/download-folder.ts` checks absolute paths, folder existence and the destination policy for single-file downloads and calendar exports. Only the default calendar folder can be created during export.
 - `assertAllowedDestination` in `src/utils/download-helpers.ts` runs first in `secureDownload` and in `secureStreamDownload`.
   **Why:** every write to disk starts there, so the rule is enforced once for all tools.
-- `export_due_dates_calendar` (the `.ics` file) does not go through these helpers. It calls `sensitiveDestination` before it reads Brightspace and again before it writes, and writes with `writeFileAtomic`. Its text is not a course file, but its folder is chosen through the AI client, so the same rule applies.
+- `export_due_dates_calendar` (the `.ics` file) does not go through these helpers. It calls `folderProblem` before it reads Brightspace and again before it writes with `writeFileAtomic`. Its text is not a course file, but its folder is chosen through the AI client, so the same rule applies.
 - Tools that write through these helpers: `download_file`, `download_dropbox_submission_file` and `download_course_files`. The `sync` command also writes through them. `get_syllabus` uses `secureDownload`. The others use `secureStreamDownload`.
 - The sync checks the destination before it takes the lock or creates any folder.
 
 ## One file: download_file
 
-`download_file` is in `src/tools/download-file.ts`. It has two response modes. The mode follows `downloadPath`. Inline mode is the default.
+`download_file` is in `src/tools/download-file.ts`. It has two response modes. The mode follows `downloadPath`. Inline mode is the default. For assignment and announcement attachments, `downloadAttachment` checks the requested file against its parent listing and applies the size limit before fetching the bytes.
 
 ### Disk mode (`downloadPath` given)
 
@@ -338,7 +339,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 - The phases run inside the same `runSync` call as the Content loop, after it, in `src/sync/submissions-sync.ts` and `src/sync/announcements-sync.ts`.
 - Every file goes through one `saveOne` closure in `course-sync.ts`, which the Content loop also uses. It owns the checks: existing file, ownership, the path budget, the file and byte caps, dry run, duplicate, empty, retries and the sign-in stop. `downloadOne` takes an `open` function, so a topic, a submission file and an attachment share what happens after the request.
   **Why:** a second set of caps and checks would drift from the first. One `maxFiles` and one byte budget cover the whole call.
-- A phase checks `stopped()` before its first request and before each folder. If the run had stopped, or the file cap was reached, it returns `notRun` and reads nothing. If a stop lands on its list request, it is `notRun` too. A folder it was inside when a stop hit is `foldersPartlySaved` and gets no `feedback.md`.
+- Both phases use `readPhase` and `attachmentSaver` in `src/sync/submissions-sync.ts`. A phase checks `notRunReason()` before its first request and before each folder. If the run had stopped, or the file cap was reached, it returns `notRun` and reads nothing. If a stop lands on its list request, it is `notRun` too. A folder it was inside when a stop hit is `foldersPartlySaved` and gets no `feedback.md`.
   **Why:** a phase that reads nothing must not come back as "0 assignments read", which is what "there are none" looks like (review of #470).
 - `feedback.md` goes through `saveText`. It is not a download, so it does not use the file cap, but it respects stop and cancel.
 - A file listed but not saved is described by what it was in `feedback.md`: could not be saved, empty on Brightspace (0 bytes), or not saved yet because the run stopped.

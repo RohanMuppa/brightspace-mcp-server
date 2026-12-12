@@ -23,7 +23,7 @@ import { isSubmission, readMySubmissions } from "../utils/dropbox-submissions.js
 import { fetchAllObjects } from "../api/paginate.js";
 import { buildIcs, icsUid, ICS_PRODID, type IcsEvent } from "../utils/ics.js";
 import { writeFileAtomic } from "../utils/atomic-write.js";
-import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
+import { folderProblem } from "./download-folder.js";
 import { log } from "../utils/logger.js";
 import type { AppConfig } from "../types/index.js";
 
@@ -143,27 +143,6 @@ function doneChecker(
   };
 }
 
-/** The reason a folder cannot take the file, or null when it can. */
-async function folderProblem(dir: string, mustExist: boolean) {
-  if (!path.isAbsolute(dir)) {
-    return errorResponse(
-      "Download path must be an absolute path (e.g., /Users/username/Documents on Mac or C:\\Users\\username\\Documents on Windows)", "invalidInput"
-    );
-  }
-  if (mustExist) {
-    try {
-      if (!(await fs.stat(dir)).isDirectory()) return errorResponse(`Download path is not a directory: ${dir}`, "destination");
-    } catch (error: any) {
-      if (error?.code === "ENOENT") {
-        return errorResponse(`Download directory does not exist: ${dir}. Create it, then retry, or choose an existing directory.`, "destination");
-      }
-      throw error;
-    }
-  }
-  const protectedReason = await sensitiveDestination(dir);
-  return protectedReason ? errorResponse(sensitiveDestinationMessage(dir, protectedReason), "destination") : null;
-}
-
 /** True when the file at `target` is a plain file this tool wrote earlier, so replacing it loses nothing of anyone else's. */
 async function isOwnExport(target: string): Promise<boolean> {
   try {
@@ -235,7 +214,7 @@ export function registerExportDueDatesCalendar(
 
         // The folder is judged before anything is read from Brightspace.
         const folder = downloadPath ?? options.defaultFolder ?? DEFAULT_FOLDER();
-        const refused = await folderProblem(folder, downloadPath !== undefined);
+        const refused = await folderProblem(folder, "calendar", downloadPath !== undefined);
         if (refused) return refused;
 
         const now = new Date();
@@ -376,7 +355,7 @@ export function registerExportDueDatesCalendar(
         // Checked again at the moment of writing; a folder is only created for the default location.
         // A file where the default folder should be is reported by the check below.
         if (downloadPath === undefined) await fs.mkdir(folder, { recursive: true }).catch((error) => { if (error?.code !== "EEXIST") throw error; });
-        const stillRefused = await folderProblem(folder, true);
+        const stillRefused = await folderProblem(folder, "calendar");
         if (stillRefused) return stillRefused;
 
         const wanted =

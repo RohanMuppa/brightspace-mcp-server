@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport } from "@modelcontextprotocol/client";
+import { authConfig, authTool } from "./mcp-fixtures.js";
 import { registerSignIn } from "../../src/tools/sign-in.js";
 import { AuthProcessError, type AuthFailureKind } from "../../src/auth/auth-runner.js";
 import { authPendingNotice } from "../../src/tools/tool-helpers.js";
@@ -14,16 +12,7 @@ import type { AppConfig } from "../../src/types/index.js";
  * never asks the user for a 2FA approval it did not need.
  */
 
-const config = (overrides: Partial<AppConfig> = {}): AppConfig => ({
-  baseUrl: "https://school.example",
-  sessionDir: "/tmp/sign-in-test",
-  tokenTtl: 3600,
-  headless: true,
-  username: "student42",
-  password: "hunter2-secret",
-  courseFilter: { activeOnly: true },
-  ...overrides,
-});
+const config = (overrides?: Partial<AppConfig>) => authConfig("/tmp/sign-in-test", overrides);
 
 let run: ReturnType<typeof vi.fn>;
 let busy: ReturnType<typeof vi.fn>;
@@ -41,48 +30,29 @@ beforeEach(() => {
 
 const runner = () => ({ run, busy, requestVisibleBrowser }) as any;
 
-async function connect(appConfig: AppConfig, authRunner: any = runner()) {
-  const server = new McpServer({ name: "sign-in-test", version: "1" });
-  registerSignIn(server, appConfig, { getToken, isValid } as any, authRunner);
-  const client = new Client({ name: "sign-in-test", version: "1" });
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-  return { client, close: async () => { await client.close(); await server.close(); } };
+function registered(appConfig: AppConfig, authRunner = runner()) {
+  return authTool("sign_in", server => registerSignIn(server, appConfig, { getToken, isValid } as any, authRunner));
 }
 
-async function signIn(appConfig: AppConfig = config(), args: Record<string, unknown> = {}, authRunner?: any) {
-  const { client, close } = await connect(appConfig, authRunner ?? runner());
-  try {
-    const result = await client.callTool({ name: "sign_in", arguments: args });
-    const blocks = result.content as Array<{ type: string; text: string }>;
-    return { text: blocks[0].text, isError: result.isError === true };
-  } finally {
-    await close();
-  }
-}
+const signIn = (appConfig = config(), args: Record<string, unknown> = {}, authRunner = runner()) =>
+  registered(appConfig, authRunner).call(args);
 
 const fail = (kind: AuthFailureKind, message = "nope", numberMatch?: string) =>
   ({ run: vi.fn().mockRejectedValue(new AuthProcessError(kind, message, numberMatch)), busy, requestVisibleBrowser }) as any;
 
 describe("sign_in registration", () => {
   it("is listed with a title, a visible flag, and non-destructive annotations", async () => {
-    const { client, close } = await connect(config());
-    try {
-      const { tools } = await client.listTools();
-      const tool = tools.find((entry) => entry.name === "sign_in")!;
-      expect(tool).toBeDefined();
-      expect(tool.title).toBe("Sign In to Brightspace");
-      expect(tool.annotations).toEqual({
-        readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      });
-      expect(Object.keys(tool.inputSchema.properties ?? {})).toEqual(["visible"]);
-      expect(tool.description).toMatch(/safe to call first/i);
-    } finally {
-      await close();
-    }
+    const tool = await registered(config()).listed();
+    expect(tool).toBeDefined();
+    expect(tool.title).toBe("Sign In to Brightspace");
+    expect(tool.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    });
+    expect(Object.keys(tool.inputSchema.properties ?? {})).toEqual(["visible"]);
+    expect(tool.description).toMatch(/safe to call first/i);
   });
 });
 
@@ -232,17 +202,11 @@ describe("sign_in failure answers come from the shared guidance", () => {
   });
 
   it("tells the model not to open a window after a transport, stuck or timeout failure", async () => {
-    const { client, close } = await connect(config());
-    try {
-      const { tools } = await client.listTools();
-      const tool = tools.find((entry) => entry.name === "sign_in")!;
-      const visible = (tool.inputSchema.properties as Record<string, { description: string }>).visible.description;
-      expect(visible).toMatch(/Do NOT pass true after/);
-      expect(visible).not.toMatch(/Pass true when a background sign-in has already failed/);
-      expect(tool.description).toMatch(/call sign_in again without visible/);
-    } finally {
-      await close();
-    }
+    const tool = await registered(config()).listed();
+    const visible = (tool.inputSchema.properties as Record<string, { description: string }>).visible.description;
+    expect(visible).toMatch(/Do NOT pass true after/);
+    expect(visible).not.toMatch(/Pass true when a background sign-in has already failed/);
+    expect(tool.description).toMatch(/call sign_in again without visible/);
   });
 
   it("sends an unexpected error through the house path instead of inventing wording", async () => {
@@ -264,21 +228,12 @@ describe("sign_in when this server cannot sign in", () => {
   it("points at the terminal when there is no runner", async () => {
     // Registered with no runner at all, as server.ts does when the server
     // authenticates from a pasted credential.
-    const server = new McpServer({ name: "sign-in-test", version: "1" });
-    registerSignIn(server, config(), { getToken, isValid } as any);
-    const client = new Client({ name: "sign-in-test", version: "1" });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-    try {
-      const result = await client.callTool({ name: "sign_in", arguments: {} });
-      const blocks = result.content as Array<{ type: string; text: string }>;
-      // The command it names must be one the shipped CLI accepts.
-      expect(blocks[0].text).toMatch(/auth`/);
-      expect(blocks[0].text).toMatch(/D2L_HEADLESS=false/);
-      expect(blocks[0].text).not.toMatch(/--browser/);
-    } finally {
-      await client.close();
-      await server.close();
-    }
+    const { text } = await authTool("sign_in", server => {
+      registerSignIn(server, config(), { getToken, isValid } as any);
+    }).call({});
+    // The command it names must be one the shipped CLI accepts.
+    expect(text).toMatch(/auth`/);
+    expect(text).toMatch(/D2L_HEADLESS=false/);
+    expect(text).not.toMatch(/--browser/);
   });
 });

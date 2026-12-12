@@ -4,10 +4,11 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
 import { SearchCourseSchema } from "./schemas.js";
-import { toolResponse, sanitizeError, isAuthUnavailable } from "./tool-helpers.js";
+import { toolResponse, isAuthUnavailable } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
 import { fetchRootContent, buildContentTree, countUnreadableModules } from "./get-course-content.js";
 import { fetchCourseNews, isPublishedNewsItem, mapNewsItem } from "./get-announcements.js";
@@ -203,121 +204,104 @@ function describeFailure(error: unknown): string {
   return "request failed";
 }
 
-/**
- * Register search_course tool
- */
-export function registerSearchCourse(
-  server: McpServer,
-  apiClient: D2LApiClient
-): void {
-  server.registerTool(
-    "search_course",
-    {
-      title: "Search Course",
-      annotations: { readOnlyHint: true },
-      description:
-        "Search a course's content (modules, topics, file names), announcements, and discussion forums/topics by keyword in a single call, instead of reading the whole content tree. Use this when the user wants to find something specific, e.g. 'find the midterm review slides' or 'did anyone post about office hours'. Results are ranked: a result matching every query term ranks above one matching only some, and within that, a match in the title ranks above one only in the body text. If one source (e.g. discussions) can't be read, it's skipped and named in `note` rather than failing the whole search. This fans out over the entire content tree, announcements, and every discussion forum, so it can be slower than calling a single tool like get_course_content directly.",
-      inputSchema: SearchCourseSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "search_course tool called", { args });
+export function registerSearchCourse(server: McpServer, apiClient: D2LApiClient): void {
+  readTools(server).registerTool("search_course", {
+    title: "Search Course",
+    annotations: { readOnlyHint: true },
+    inputSchema: SearchCourseSchema,
+    description:
+      "Search a course's content (modules, topics, file names), announcements, and discussion forums/topics by keyword in a single call, instead of reading the whole content tree. Use this when the user wants to find something specific, e.g. 'find the midterm review slides' or 'did anyone post about office hours'. Results are ranked: a result matching every query term ranks above one matching only some, and within that, a match in the title ranks above one only in the body text. If one source (e.g. discussions) can't be read, it's skipped and named in `note` rather than failing the whole search. This fans out over the entire content tree, announcements, and every discussion forum, so it can be slower than calling a single tool like get_course_content directly.",
+  },
+  async ({ courseId, query, limit }) => {
+    const entries: SearchEntry[] = [];
+    const notes: string[] = [];
 
-        const { courseId, query, limit } = SearchCourseSchema.parse(args);
+    // Content: modules and topics
+    try {
+      const rootModules = await fetchRootContent(apiClient, courseId);
+      const tree = await buildContentTree(apiClient, courseId, rootModules, new Map(), "all");
+      entries.push(...flattenContentTree(tree));
+      const unreadable = countUnreadableModules(tree);
+      if (unreadable > 0) {
+        notes.push(`content inside ${unreadable} module(s) whose contents couldn't be read`);
+      }
+    } catch (error) {
+      // A pending or refused sign-in is not a source that failed: the
+      // search never ran, and its answer carries what the user must do.
+      if (isAuthUnavailable(error)) throw error;
+      log("DEBUG", `search_course: content fetch failed for course ${courseId}`, error);
+      notes.push(`content: ${describeFailure(error)}`);
+    }
 
-        const entries: SearchEntry[] = [];
-        const notes: string[] = [];
+    // Announcements
+    try {
+      const newsItems = await fetchCourseNews(apiClient, courseId);
+      for (const raw of newsItems.filter(isPublishedNewsItem)) {
+        const announcement = mapNewsItem(raw);
+        entries.push({
+          kind: "announcement",
+          id: announcement.id,
+          title: announcement.title,
+          body: announcement.body,
+        });
+      }
+    } catch (error) {
+      // A pending or refused sign-in is not a source that failed: the
+      // search never ran, and its answer carries what the user must do.
+      if (isAuthUnavailable(error)) throw error;
+      log("DEBUG", `search_course: announcements fetch failed for course ${courseId}`, error);
+      notes.push(`announcements: ${describeFailure(error)}`);
+    }
 
-        // Content: modules and topics
+    // Discussions: forums and their topics
+    try {
+      const forums = await fetchForums(apiClient, courseId);
+      for (const forum of forums) {
+        entries.push({
+          kind: "discussion",
+          id: forum.ForumId,
+          title: forum.Name,
+          body: richTextDescription(forum.Description) ?? "",
+        });
+
         try {
-          const rootModules = await fetchRootContent(apiClient, courseId);
-          const tree = await buildContentTree(apiClient, courseId, rootModules, new Map(), "all");
-          entries.push(...flattenContentTree(tree));
-          const unreadable = countUnreadableModules(tree);
-          if (unreadable > 0) {
-            notes.push(`content inside ${unreadable} module(s) whose contents couldn't be read`);
-          }
-        } catch (error) {
-          // A pending or refused sign-in is not a source that failed: the
-          // search never ran, and its answer carries what the user must do.
-          if (isAuthUnavailable(error)) throw error;
-          log("DEBUG", `search_course: content fetch failed for course ${courseId}`, error);
-          notes.push(`content: ${describeFailure(error)}`);
-        }
-
-        // Announcements
-        try {
-          const newsItems = await fetchCourseNews(apiClient, courseId);
-          for (const raw of newsItems.filter(isPublishedNewsItem)) {
-            const announcement = mapNewsItem(raw);
-            entries.push({
-              kind: "announcement",
-              id: announcement.id,
-              title: announcement.title,
-              body: announcement.body,
-            });
-          }
-        } catch (error) {
-          // A pending or refused sign-in is not a source that failed: the
-          // search never ran, and its answer carries what the user must do.
-          if (isAuthUnavailable(error)) throw error;
-          log("DEBUG", `search_course: announcements fetch failed for course ${courseId}`, error);
-          notes.push(`announcements: ${describeFailure(error)}`);
-        }
-
-        // Discussions: forums and their topics
-        try {
-          const forums = await fetchForums(apiClient, courseId);
-          for (const forum of forums) {
+          const topics = await fetchForumTopics(apiClient, courseId, forum.ForumId);
+          for (const topic of topics) {
             entries.push({
               kind: "discussion",
-              id: forum.ForumId,
-              title: forum.Name,
-              body: richTextDescription(forum.Description) ?? "",
+              id: topic.TopicId,
+              title: topic.Name,
+              body: richTextDescription(topic.Description) ?? "",
+              moduleTitle: forum.Name,
             });
-
-            try {
-              const topics = await fetchForumTopics(apiClient, courseId, forum.ForumId);
-              for (const topic of topics) {
-                entries.push({
-                  kind: "discussion",
-                  id: topic.TopicId,
-                  title: topic.Name,
-                  body: richTextDescription(topic.Description) ?? "",
-                  moduleTitle: forum.Name,
-                });
-              }
-            } catch (error) {
-              // One forum's topics failing (e.g. no access) shouldn't drop
-              // every other forum, but it still has to be named in `note` so
-              // a search missing those topics never reads as complete.
-              if (isAuthUnavailable(error)) throw error;
-              log("DEBUG", `search_course: topics fetch failed for forum ${forum.ForumId}`, error);
-              notes.push(`discussions: topics in "${forum.Name}" ${describeFailure(error)}`);
-            }
           }
         } catch (error) {
+          // One forum's topics failing (e.g. no access) shouldn't drop
+          // every other forum, but it still has to be named in `note` so
+          // a search missing those topics never reads as complete.
           if (isAuthUnavailable(error)) throw error;
-          log("DEBUG", `search_course: discussions fetch failed for course ${courseId}`, error);
-          notes.push(`discussions: ${describeFailure(error)}`);
+          log("DEBUG", `search_course: topics fetch failed for forum ${forum.ForumId}`, error);
+          notes.push(`discussions: topics in "${forum.Name}" ${describeFailure(error)}`);
         }
-
-        const results = rankEntries(entries, query, limit);
-
-        log(
-          "INFO",
-          `search_course: ${results.length} matches for "${query}" in course ${courseId}`
-        );
-
-        return toolResponse({
-          courseId,
-          query,
-          results,
-          ...(notes.length > 0 ? { note: `Could not search: ${notes.join("; ")}` } : {}),
-        });
-      } catch (error) {
-        return sanitizeError(error);
       }
+    } catch (error) {
+      if (isAuthUnavailable(error)) throw error;
+      log("DEBUG", `search_course: discussions fetch failed for course ${courseId}`, error);
+      notes.push(`discussions: ${describeFailure(error)}`);
     }
-  );
+
+    const results = rankEntries(entries, query, limit);
+
+    log(
+      "INFO",
+      `search_course: ${results.length} matches for "${query}" in course ${courseId}`
+    );
+
+    return toolResponse({
+      courseId,
+      query,
+      results,
+      ...(notes.length > 0 ? { note: `Could not search: ${notes.join("; ")}` } : {}),
+    });
+  });
 }

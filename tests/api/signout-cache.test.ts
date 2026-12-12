@@ -7,26 +7,9 @@ import { TokenManager } from "../../src/auth/token-manager.js";
 import { SessionStore, SESSION_FILE } from "../../src/auth/session-store.js";
 import type { TokenData } from "../../src/types/index.js";
 import { MemoryCredentialBackend } from "../auth/secure-store-fixtures.js";
+import { BASE_URL, VERSIONS_URL, jsonResponse, token, versions } from "./fixtures.js";
 
-const BASE_URL = "https://purdue.brightspace.com";
-const VERSIONS_URL = `${BASE_URL}/d2l/api/versions/`;
-
-const token = (): TokenData => ({
-  accessToken: "test-token-12345678",
-  capturedAt: Date.now(),
-  expiresAt: Date.now() + 3_600_000,
-  source: "browser",
-});
-
-const jsonResponse = (body: unknown) => ({
-  ok: true,
-  status: 200,
-  headers: new Headers({ "content-type": "application/json" }),
-  json: async () => body,
-  text: async () => JSON.stringify(body),
-});
-
-const versionsResponse = () => jsonResponse([{ ProductCode: "lp", LatestVersion: "1.56" }, { ProductCode: "le", LatestVersion: "1.91" }]);
+const versionsResponse = () => jsonResponse(versions("1.56", "1.91"));
 
 /** After sign-out a running server must not answer from memory either. */
 describe("D2LApiClient after the saved session is signed out", () => {
@@ -58,20 +41,22 @@ describe("D2LApiClient after the saved session is signed out", () => {
     vi.restoreAllMocks();
   });
 
+  const makeClient = (manager = tokenManager) => new D2LApiClient({ baseUrl: BASE_URL, tokenManager: manager });
+  const read = (client: D2LApiClient) => client.get(client.lp("/users/whoami"), { ttl: 60_000 });
   const apiCalls = () => fetched.filter((url) => url !== VERSIONS_URL);
 
   it("still serves a cached read while signed in", async () => {
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager });
-    const first = await client.get(client.lp("/users/whoami"), { ttl: 60_000 });
-    const second = await client.get(client.lp("/users/whoami"), { ttl: 60_000 });
+    const client = makeClient();
+    const first = await read(client);
+    const second = await read(client);
 
     expect(second).toEqual(first);
     expect(apiCalls()).toHaveLength(1);
   });
 
   it("does not serve a cached response once the session is signed out", async () => {
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager });
-    await client.get(client.lp("/users/whoami"), { ttl: 60_000 });
+    const client = makeClient();
+    await read(client);
     expect(client.cacheSize).toBe(1);
 
     signedOut = true;
@@ -79,35 +64,35 @@ describe("D2LApiClient after the saved session is signed out", () => {
 
     // The read goes down the normal path, which finds no token and (with no
     // sign-in callback configured) reports the session as expired.
-    await expect(client.get(client.lp("/users/whoami"), { ttl: 60_000 })).rejects.toMatchObject({ name: "ApiError", status: 401 });
+    await expect(read(client)).rejects.toMatchObject({ name: "ApiError", status: 401 });
     expect(client.cacheSize).toBe(0);
     expect(apiCalls()).toHaveLength(1);
   });
 
   it("fetches fresh data after sign-out and sign-in again", async () => {
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager });
-    const before = await client.get(client.lp("/users/whoami"), { ttl: 60_000 });
+    const client = makeClient();
+    const before = await read(client);
 
     signedOut = true;
-    await client.get(client.lp("/users/whoami"), { ttl: 60_000 }); // cache dropped, refetched
+    await read(client); // cache dropped, refetched
     signedOut = false;
-    const after = await client.get(client.lp("/users/whoami"), { ttl: 60_000 });
+    const after = await read(client);
 
     expect(apiCalls()).toHaveLength(2);
     expect(after).not.toEqual(before);
   });
 
   it("does not look at the session when there is nothing cached", async () => {
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager });
-    await client.get(client.lp("/users/whoami"), { ttl: 60_000 });
+    const client = makeClient();
+    await read(client);
     expect(signedOutChecks).toBe(0);
   });
 
   it("works with a token manager that cannot report sign-out", async () => {
     const plain = { async getToken() { return token(); } } as unknown as TokenManager;
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: plain });
-    await client.get(client.lp("/users/whoami"), { ttl: 60_000 });
-    await client.get(client.lp("/users/whoami"), { ttl: 60_000 });
+    const client = makeClient(plain);
+    await read(client);
+    await read(client);
     expect(apiCalls()).toHaveLength(1);
   });
 
@@ -133,7 +118,7 @@ describe("D2LApiClient after the saved session is signed out", () => {
     });
 
     it("does not write its late result into the cache after clearCache()", async () => {
-      const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager });
+      const client = makeClient();
       const pending = client.get("/slow", { ttl: 60_000 });
       await slowStarted;
 
@@ -147,7 +132,7 @@ describe("D2LApiClient after the saved session is signed out", () => {
     });
 
     it("does not let a later caller join the old request", async () => {
-      const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager });
+      const client = makeClient();
       const old = client.get("/slow", { ttl: 60_000 });
       await slowStarted;
 
@@ -160,7 +145,7 @@ describe("D2LApiClient after the saved session is signed out", () => {
     });
 
     it("still caches a read that began after the clear", async () => {
-      const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager });
+      const client = makeClient();
       client.clearCache();
       release();
       await client.get("/slow", { ttl: 60_000 });
@@ -168,9 +153,9 @@ describe("D2LApiClient after the saved session is signed out", () => {
     });
 
     it("applies the same rule when the sign-out is detected by the cache check itself", async () => {
-      const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager });
+      const client = makeClient();
       release();
-      await client.get(client.lp("/users/whoami"), { ttl: 60_000 }); // something cached so the check runs
+      await read(client); // something cached so the check runs
       const gate2 = new Promise<void>((resolve) => { release = resolve; });
       global.fetch = (async (url: string) => {
         fetched.push(url);
@@ -181,7 +166,7 @@ describe("D2LApiClient after the saved session is signed out", () => {
       const pending = client.get("/slow", { ttl: 60_000 });
       await new Promise((resolve) => setTimeout(resolve, 10));
       signedOut = true;
-      await client.get(client.lp("/users/whoami"), { ttl: 60_000 }); // detects the sign-out, clears
+      await read(client); // detects the sign-out, clears
       release();
       await pending;
 
@@ -204,11 +189,8 @@ describe("D2LApiClient with a real TokenManager and session file", () => {
   let client: D2LApiClient;
 
   const alice = (accessToken: string, extra: Partial<TokenData> = {}): TokenData => ({
-    accessToken,
+    ...token(accessToken),
     tenantOrigin: BASE_URL,
-    capturedAt: Date.now(),
-    expiresAt: Date.now() + 3_600_000,
-    source: "browser",
     uniqueName: "alice@purdue.edu",
     cookieHeader: `d2lSessionVal=${accessToken}`,
     csrfToken: "xsrf",

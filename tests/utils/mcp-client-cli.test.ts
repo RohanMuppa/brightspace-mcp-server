@@ -43,39 +43,36 @@ describe("classifyRegistration", () => {
     expect(classifyRegistration(undefined, "darwin")).toEqual({ state: "missing" });
   });
 
-  it("accepts the npx @latest entry as current", () => {
-    const entry = { command: "npx", args: ["-y", "brightspace-mcp-server@latest"] };
-    expect(classifyRegistration(entry, "darwin")).toEqual({ state: "current" });
+  const args = ["-y", "brightspace-mcp-server@latest"];
+  it.each([
+    ["the npx @latest entry as current", "darwin", { command: "npx", args }],
+    ["the cmd /c form as current on Windows", "win32", { command: "cmd", args: ["/c", "npx", ...args] }],
+  ] as const)("accepts %s", (_, platform, entry) => {
+    expect(classifyRegistration(entry, platform)).toEqual({ state: "current" });
   });
 
-  it("accepts the cmd /c form as current on Windows", () => {
-    const entry = { command: "cmd", args: ["/c", "npx", "-y", "brightspace-mcp-server@latest"] };
-    expect(classifyRegistration(entry, "win32")).toEqual({ state: "current" });
-  });
-
-  it("describes an entry pointing at a local build", () => {
-    const entry = { command: "node", args: ["/Users/me/brightspace-mcp-server/build/index.js"] };
-    expect(classifyRegistration(entry, "darwin")).toEqual({
-      state: "different",
-      current: "node [1 argument hidden]",
-    });
-  });
-
-  it("treats an unpinned npx entry as different", () => {
-    const entry = { command: "npx", args: ["-y", "brightspace-mcp-server"] };
-    expect(classifyRegistration(entry, "darwin")).toEqual({
-      state: "different",
-      current: "npx [2 arguments hidden]",
-    });
-  });
-
-  it("doesn't dump an entry with no command and no known URL field (#295)", () => {
+  it.each([
+    ["describes an entry pointing at a local build",
+      { command: "node", args: ["/Users/me/brightspace-mcp-server/build/index.js"] }, "node [1 argument hidden]"],
+    ["treats an unpinned npx entry as different",
+      { command: "npx", args: ["-y", "brightspace-mcp-server"] }, "npx [2 arguments hidden]"],
     // Unknown fields may carry secrets, so the entry is never printed as JSON.
-    const entry = { type: "sse", endpoint: "http://localhost:3000/mcp" };
-    expect(classifyRegistration(entry, "darwin")).toEqual({
-      state: "different",
-      current: "(an entry setup could not read)",
-    });
+    ["doesn't dump an entry with no command and no known URL field (#295)",
+      { type: "sse", endpoint: "http://localhost:3000/mcp" }, "(an entry setup could not read)"],
+    ["never shows the headers of an HTTP entry", {
+      type: "streamable_http", url: "https://mcp.example.com/mcp",
+      http_headers: { Authorization: "Bearer fake-secret-token" }, headers: { "X-Api-Key": "fake-secret-key" },
+    }, "https://mcp.example.com/mcp"],
+    ["drops credentials, query, and fragment from the URL it shows",
+      { url: "https://user:fake-password@mcp.example.com/mcp?token=fake-secret#frag" }, "https://mcp.example.com/mcp"],
+    ["describes a commandless entry with no readable URL without its contents",
+      { url: "not a url fake-secret", type: { fake: "fake-secret" } }, "(an entry setup could not read)"],
+    ["shows a Windsurf-style serverUrl entry as its type and cleaned URL only", {
+      type: "sse", serverUrl: "https://remote.example/sse?key=fake-secret",
+      headers: { "X-Api-Key": "fake-secret-key" }, env: { TOKEN: "fake-secret-env" },
+    }, '{"type":"sse","url":"https://remote.example/sse"}'],
+  ])("%s", (_, entry, current) => {
+    expect(classifyRegistration(entry, "darwin")).toEqual({ state: "different", current });
   });
 
   it("recognizes a URL entry for the shared local server", () => {
@@ -93,28 +90,6 @@ describe("classifyRegistration", () => {
     expect(classifyRegistration({ url: "not a url" }, "darwin")).toEqual({ state: "different", current: "(an entry setup could not read)" });
   });
 
-  it("never shows the headers of an HTTP entry", () => {
-    const entry = {
-      type: "streamable_http",
-      url: "https://mcp.example.com/mcp",
-      http_headers: { Authorization: "Bearer fake-secret-token" },
-      headers: { "X-Api-Key": "fake-secret-key" },
-    };
-    const result = classifyRegistration(entry, "darwin");
-    expect(result).toEqual({
-      state: "different",
-      current: "https://mcp.example.com/mcp",
-    });
-  });
-
-  it("drops credentials, query, and fragment from the URL it shows", () => {
-    const entry = { url: "https://user:fake-password@mcp.example.com/mcp?token=fake-secret#frag" };
-    expect(classifyRegistration(entry, "darwin")).toEqual({
-      state: "different",
-      current: "https://mcp.example.com/mcp",
-    });
-  });
-
   it("never shows env values, credential helpers, or unknown fields", () => {
     const entry = {
       url: "https://mcp.example.com/mcp",
@@ -126,17 +101,6 @@ describe("classifyRegistration", () => {
     const result = classifyRegistration(entry, "darwin");
     expect(result.state).toBe("different");
     expect(JSON.stringify(result)).not.toMatch(/fake-secret|FAKE_SECRET/);
-  });
-
-  it("describes a commandless entry with no readable URL without its contents", () => {
-    const entry = { url: "not a url fake-secret", type: { fake: "fake-secret" } };
-    const result = classifyRegistration(entry, "darwin");
-    expect(result).toEqual({ state: "different", current: "(an entry setup could not read)" });
-  });
-
-  it("shows a Windsurf-style serverUrl entry as its type and cleaned URL only", () => {
-    const entry = { type: "sse", serverUrl: "https://remote.example/sse?key=fake-secret", headers: { "X-Api-Key": "fake-secret-key" }, env: { TOKEN: "fake-secret-env" } };
-    expect(classifyRegistration(entry, "darwin")).toEqual({ state: "different", current: '{"type":"sse","url":"https://remote.example/sse"}' });
   });
 
   it("cleans the URL of a shared-server entry too", () => {
@@ -206,38 +170,28 @@ describe("Claude Code registration lookup", () => {
   const claude = cliMcpClients("darwin")[1];
   const noCommands: CommandRunner = () => fail();
   let configDir: string;
-  let savedConfigDir: string | undefined;
 
   beforeEach(() => {
     configDir = fs.mkdtempSync(path.join(os.tmpdir(), "bsp-claude-"));
-    savedConfigDir = process.env.CLAUDE_CONFIG_DIR;
-    process.env.CLAUDE_CONFIG_DIR = configDir;
+    vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
   });
 
   afterEach(() => {
-    if (savedConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-    else process.env.CLAUDE_CONFIG_DIR = savedConfigDir;
+    vi.unstubAllEnvs();
     fs.rmSync(configDir, { recursive: true, force: true });
   });
 
   const writeClaudeJson = (data: unknown) =>
     fs.writeFileSync(path.join(configDir, ".claude.json"), JSON.stringify(data));
 
-  it("reports what the user-scope registration points at", () => {
-    writeClaudeJson({
-      mcpServers: { brightspace: { type: "stdio", command: "node", args: ["/dev/bsp/build/index.js"] } },
-    });
-    expect(inspectCliMcpClient(claude, noCommands)).toEqual({
-      state: "different",
-      current: "node [1 argument hidden]",
-    });
-  });
-
-  it("recognizes the current user-scope registration", () => {
-    writeClaudeJson({
-      mcpServers: { brightspace: { type: "stdio", command: currentCommand, args: currentArgs } },
-    });
-    expect(inspectCliMcpClient(claude, noCommands)).toEqual({ state: "current" });
+  it.each([
+    ["reports what the user-scope registration points at",
+      { command: "node", args: ["/dev/bsp/build/index.js"] }, { state: "different", current: "node [1 argument hidden]" }],
+    ["recognizes the current user-scope registration",
+      { command: currentCommand, args: currentArgs }, { state: "current" }],
+  ])("%s", (_, entry, expected) => {
+    writeClaudeJson({ mcpServers: { brightspace: { type: "stdio", ...entry } } });
+    expect(inspectCliMcpClient(claude, noCommands)).toEqual(expected);
   });
 
   it("does not count a project-scoped entry as the user registration", () => {

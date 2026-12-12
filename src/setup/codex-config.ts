@@ -27,74 +27,42 @@ interface ScanState {
   depth: number;
 }
 
+/** Only double-quoted TOML strings treat a backslash as an escape. */
+function closingQuote(text: string, start: number): number {
+  const quote = text[start];
+  let i = start + 1;
+  while (i < text.length && text[i] !== quote) {
+    i += quote === '"' && text[i] === "\\" ? 2 : 1;
+  }
+  return i;
+}
+
 function advance(line: string, state: ScanState): void {
-  let i = 0;
-  while (i < line.length) {
-    if (state.quote) {
-      if (state.quote === '"""' && line[i] === "\\") {
-        i += 2;
-        continue;
-      }
-      if (line.startsWith(state.quote, i)) {
-        state.quote = null;
-        i += 3;
-        continue;
-      }
-      i++;
-      continue;
-    }
+  for (let i = 0; i < line.length; i++) {
     const ch = line[i];
-    if (line.startsWith('"""', i)) {
-      state.quote = '"""';
-      i += 3;
-    } else if (line.startsWith("'''", i)) {
-      state.quote = "'''";
-      i += 3;
-    } else if (ch === '"') {
-      i++;
-      while (i < line.length && line[i] !== '"') i += line[i] === "\\" ? 2 : 1;
-      i++;
-    } else if (ch === "'") {
-      i++;
-      while (i < line.length && line[i] !== "'") i++;
-      i++;
-    } else if (ch === "#") {
-      return;
-    } else {
-      if (ch === "[" || ch === "{") state.depth++;
-      else if (ch === "]" || ch === "}") state.depth = Math.max(0, state.depth - 1);
-      i++;
-    }
+    if (state.quote) {
+      if (state.quote === '"""' && ch === "\\") i++;
+      else if (line.startsWith(state.quote, i)) {
+        state.quote = null;
+        i += 2;
+      }
+    } else if (ch === '"' || ch === "'") {
+      if (line.startsWith(ch.repeat(3), i)) {
+        state.quote = ch === '"' ? '"""' : "'''";
+        i += 2;
+      } else {
+        i = closingQuote(line, i);
+      }
+    } else if (ch === "#") return;
+    else if (ch === "[" || ch === "{") state.depth++;
+    else if (ch === "]" || ch === "}") state.depth = Math.max(0, state.depth - 1);
   }
 }
 
 function stripTomlComment(line: string): string {
-  let inDouble = false;
-  let inSingle = false;
-  let escaped = false;
   for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inDouble) {
-      if (escaped) {
-        escaped = false;
-      } else if (ch === "\\") {
-        escaped = true;
-      } else if (ch === '"') {
-        inDouble = false;
-      }
-      continue;
-    }
-    if (inSingle) {
-      if (ch === "'") inSingle = false;
-      continue;
-    }
-    if (ch === '"') {
-      inDouble = true;
-    } else if (ch === "'") {
-      inSingle = true;
-    } else if (ch === "#") {
-      return line.slice(0, i);
-    }
+    if (line[i] === "#") return line.slice(0, i);
+    if (line[i] === '"' || line[i] === "'") i = closingQuote(line, i);
   }
   return line;
 }
@@ -107,17 +75,11 @@ function parseDottedKey(text: string): { segments: string[]; rest: string } | nu
     while (i < text.length && /[ \t]/.test(text[i])) i++;
     const ch = text[i];
     if (ch === '"' || ch === "'") {
-      const quote = ch;
-      i++;
-      let value = "";
-      while (i < text.length && text[i] !== quote) {
-        if (quote === '"' && text[i] === "\\" && i + 1 < text.length) i++;
-        value += text[i];
-        i++;
-      }
-      if (i >= text.length) return null;
-      i++;
-      segments.push(value);
+      const end = closingQuote(text, i);
+      if (end >= text.length) return null;
+      const value = text.slice(i + 1, end);
+      segments.push(ch === '"' ? value.replace(/\\([\s\S])/g, "$1") : value);
+      i = end + 1;
     } else {
       const start = i;
       while (i < text.length && /[A-Za-z0-9_-]/.test(text[i])) i++;
@@ -130,8 +92,7 @@ function parseDottedKey(text: string): { segments: string[]; rest: string } | nu
   }
 }
 
-function parseTableHeader(rawLine: string): { segments: string[]; isArray: boolean } | null {
-  const trimmed = stripTomlComment(rawLine).trim();
+function parseTableHeader(trimmed: string): { segments: string[]; isArray: boolean } | null {
   const isArray = trimmed.startsWith("[[");
   const open = isArray ? 2 : 1;
   if (!trimmed.startsWith("[") || !trimmed.endsWith("]".repeat(open))) return null;
@@ -140,55 +101,27 @@ function parseTableHeader(rawLine: string): { segments: string[]; isArray: boole
   return { segments: parsed.segments, isArray };
 }
 
-function unescapeTomlBasic(raw: string): string {
-  return raw.replace(/\\(["\\ntr])/g, (_, ch: string) => {
-    switch (ch) {
-      case "n": return "\n";
-      case "t": return "\t";
-      case "r": return "\r";
-      default: return ch;
-    }
-  });
-}
+const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r" };
 
-function parseTomlString(raw: string): string | undefined {
-  const s = raw.trim();
-  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
-    return unescapeTomlBasic(s.slice(1, -1));
-  }
-  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) {
-    return s.slice(1, -1);
-  }
+function parseTomlString(s: string): string | undefined {
+  if (s.length < 2 || s[0] !== s.at(-1)) return undefined;
+  if (s[0] === "'") return s.slice(1, -1);
+  if (s[0] === '"') return s.slice(1, -1).replace(/\\(["\\ntr])/g, (_, ch: string) => ESCAPES[ch] ?? ch);
   return undefined;
 }
 
-function parseTomlStringArray(raw: string): string[] | undefined {
-  const s = raw.trim();
+function parseTomlStringArray(s: string): string[] | undefined {
   if (!s.startsWith("[") || !s.endsWith("]")) return undefined;
-  const inner = s.slice(1, -1).trim();
-  if (!inner) return [];
-
   const items: string[] = [];
-  let i = 0;
-  while (i < inner.length) {
-    while (i < inner.length && /[\s,]/.test(inner[i])) i++;
-    if (i >= inner.length) break;
-    const quote = inner[i];
-    if (quote !== '"' && quote !== "'") return undefined;
-    i++;
-    const start = i;
-    while (i < inner.length) {
-      if (quote === '"' && inner[i] === "\\") {
-        i += 2;
-        continue;
-      }
-      if (inner[i] === quote) break;
-      i++;
-    }
-    if (i >= inner.length) return undefined;
-    const rawItem = inner.slice(start, i);
-    items.push(quote === '"' ? unescapeTomlBasic(rawItem) : rawItem);
-    i++;
+  for (let i = 1; i < s.length - 1; i++) {
+    if (/[\s,]/.test(s[i])) continue;
+    if (s[i] !== '"' && s[i] !== "'") return undefined;
+    const end = closingQuote(s, i);
+    if (end >= s.length - 1) return undefined;
+    const item = parseTomlString(s.slice(i, end + 1));
+    if (item === undefined) return undefined;
+    items.push(item);
+    i = end;
   }
   return items;
 }
@@ -208,8 +141,8 @@ interface Scan {
   chunks: Chunk[];
   eol: string;
   bom: string;
-  /** A plain `[mcp_servers.brightspace]` table exists. */
-  hasTable: boolean;
+  /** The first plain `[mcp_servers.brightspace]` table, if any. */
+  entryTable?: Chunk;
   /** Brightspace is declared another way (dotted keys, an inline table, an array of tables). */
   declaredElsewhere: boolean;
   /** `mcp_servers` itself is assigned a value, so no `[mcp_servers.*]` table can be added after it. */
@@ -231,38 +164,32 @@ function scanCodexConfig(raw: string): Scan {
 
   for (const line of text.split(/\r?\n/)) {
     const atStatementStart = state.quote === null && state.depth === 0;
-    if (atStatementStart) {
-      const cleaned = stripTomlComment(line).trim();
-      const header = cleaned.startsWith("[") ? parseTableHeader(line) : null;
-      if (header) {
-        chunk = { table: header.segments, isArray: header.isArray, lines: [line], trail: 0, statements: [] };
-        chunks.push(chunk);
-        advance(line, state);
-        continue;
-      }
-      chunk.lines.push(line);
-      if (cleaned === "") {
-        chunk.trail++;
-        continue;
-      }
-      chunk.trail = 0;
-      statement = cleaned;
-    } else {
-      chunk.lines.push(line);
-      chunk.trail = 0;
-      statement += ` ${state.quote ? line : stripTomlComment(line).trim()}`;
+    const cleaned = state.quote ? line : stripTomlComment(line).trim();
+    const header = atStatementStart ? parseTableHeader(cleaned) : null;
+    if (header) {
+      chunk = { table: header.segments, isArray: header.isArray, lines: [], trail: 0, statements: [] };
+      chunks.push(chunk);
     }
+    chunk.lines.push(line);
+    if (atStatementStart && !cleaned) {
+      chunk.trail++;
+      continue;
+    }
+    chunk.trail = 0;
     advance(line, state);
+    if (header) continue;
+    statement = atStatementStart ? cleaned : `${statement} ${cleaned}`;
     if (state.quote === null && state.depth === 0) chunk.statements.push(statement);
   }
 
-  let hasTable = false;
+  let entryTable: Chunk | undefined;
   let declaredElsewhere = false;
   let serversAssigned = false;
-  for (const { table, isArray, statements } of chunks) {
+  for (const section of chunks) {
+    const { table, isArray, statements } = section;
     if (isBrightspaceTable(table)) {
       if (isArray) declaredElsewhere = true;
-      else if (table.length === 2) hasTable = true;
+      else if (table.length === 2) entryTable ??= section;
     }
     if (isArray && table[0] === SERVERS_KEY && table.length === 1) serversAssigned = true;
     for (const statement of statements) {
@@ -279,26 +206,19 @@ function scanCodexConfig(raw: string): Scan {
     }
   }
 
-  return { chunks, eol, bom, hasTable, declaredElsewhere, serversAssigned };
+  return { chunks, eol, bom, entryTable, declaredElsewhere, serversAssigned };
 }
 
-function readEntry(scan: Scan): Record<string, unknown> {
+function readEntry(table: Chunk): Record<string, unknown> {
   const entry: Record<string, unknown> = {};
-  const table = scan.chunks.find(
-    (c) => !c.isArray && c.table.length === 2 && isBrightspaceTable(c.table),
-  );
-  for (const statement of table?.statements ?? []) {
+  for (const statement of table.statements) {
     const key = parseDottedKey(statement);
     if (!key || key.segments.length !== 1 || !key.rest.startsWith("=")) continue;
     const name = key.segments[0];
     const value = key.rest.slice(1).trim();
-    if (name === "command" || name === "url" || name === "type") {
-      const parsed = parseTomlString(value);
-      if (parsed !== undefined) entry[name] = parsed;
-    } else if (name === "args") {
-      const parsed = parseTomlStringArray(value);
-      if (parsed !== undefined) entry.args = parsed;
-    }
+    if (name !== "command" && name !== "url" && name !== "type" && name !== "args") continue;
+    const parsed = name === "args" ? parseTomlStringArray(value) : parseTomlString(value);
+    if (parsed !== undefined) entry[name] = parsed;
   }
   return entry;
 }
@@ -320,8 +240,8 @@ export function inspectCodexConfig(
 
   const scan = scanCodexConfig(raw);
   if (scan.declaredElsewhere) return UNREADABLE;
-  if (!scan.hasTable) return { state: "missing" };
-  return classifyRegistration(readEntry(scan), platform);
+  if (!scan.entryTable) return { state: "missing" };
+  return classifyRegistration(readEntry(scan.entryTable), platform);
 }
 
 /**
@@ -330,13 +250,11 @@ export function inspectCodexConfig(
  * would replace the link.
  */
 function writeTarget(configPath: string): string {
-  let isLink = false;
   try {
-    isLink = fs.lstatSync(configPath).isSymbolicLink();
+    if (!fs.lstatSync(configPath).isSymbolicLink()) return configPath;
   } catch {
     return configPath;
   }
-  if (!isLink) return configPath;
   try {
     return fs.realpathSync(configPath);
   } catch {
@@ -387,7 +305,7 @@ export function configureCodexConfig(
   // Subtables such as [mcp_servers.brightspace.env] belong to the entry being
   // replaced. With no entry table they stay, and the new table joins them.
   const removed = scan.chunks.map(
-    (c) => scan.hasTable && !c.isArray && isBrightspaceTable(c.table),
+    (c) => !!scan.entryTable && !c.isArray && isBrightspaceTable(c.table),
   );
   const kept: string[] = [];
   scan.chunks.forEach((c, i) => {

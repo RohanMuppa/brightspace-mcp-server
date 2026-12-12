@@ -866,7 +866,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 - These tools read every student's submissions and feedback for a course. Brightspace grants that only to course staff.
 - A student who calls one of them gets the note "Instructor or TA access required for this course" with a 403, rather than a generic or broken-looking error.
 - `get_dropbox_folders` and `get_rubrics_for_object` read the same folder listing that a student's own client reads. They are not gated up front.
-  - A 403 from that list is a `permission` error, but it does not say "Instructor or TA access required". It says Brightspace refused to list the course's assignment folders. It names the likely causes (not enrolled in that course, or Assignments hidden from the student's role) and points to `get_my_courses` (`src/tools/get-dropbox-folders.ts`, `src/tools/get-rubrics-for-object.ts`).
+  - A 403 from that list is a `permission` error, but it does not say "Instructor or TA access required". It says Brightspace refused to list the course's assignment folders. It names the likely causes (not enrolled in that course, or Assignments hidden from the student's role) and points to `get_my_courses` (`readFolders` in `src/tools/dropbox.ts`).
     - **Why:** students can read this list, so the staff-only message sent them the wrong way (#437).
 - A 404 (no folders, no submissions, folder not found) returns an empty list or null with an explanatory `note`. It is not a failure.
 - All dropbox tools are read-only. No tool in this server posts a grade or feedback back to Brightspace.

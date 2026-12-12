@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
-import { registerGetCourseContent } from "../../src/tools/get-course-content.js";
+import { describe, it, expect } from "vitest";
+import { parse } from "./tool-fixtures.js";
+import { content, contentFields, moduleFields } from "./content-fixtures.js";
 import { flattenContentTree, rankEntries } from "../../src/tools/search-course.js";
 import { ApiError } from "../../src/api/index.js";
 import { TokenRefreshError } from "../../src/api/errors.js";
@@ -12,41 +13,11 @@ import { AuthProcessError } from "../../src/auth/auth-runner.js";
 
 const COURSE_ID = 101;
 
-const SELF_REFERENCING_MODULE = {
-  Id: 1,
-  Title: "Week 1",
-  ShortTitle: null,
-  Type: 0,
-  Description: null,
-  ModuleStartDate: null,
-  ModuleEndDate: null,
-  ModuleDueDate: null,
-  IsHidden: false,
-  IsLocked: false,
-  LastModifiedDate: null,
-};
+const SELF_REFERENCING_MODULE = { ...moduleFields, Id: 1, Title: "Week 1", Type: 0 };
+const fileTopic = (Id: number, Title: string) => ({ ...contentFields, Id, Title, Type: 1, TopicType: 1, DueDate: null });
 
-function setup() {
-  const requested: string[] = [];
-  const apiClient = {
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      requested.push(path);
-      if (path.endsWith("/content/userprogress/")) return [];
-      return [SELF_REFERENCING_MODULE];
-    }),
-  };
-
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerGetCourseContent(server as any, apiClient as any);
-  return { call: (args: unknown) => handler!(args), requested };
-}
+const root = (items: unknown[], progress?: () => unknown) =>
+  content(COURSE_ID, path => path.endsWith("/content/root/") ? items : [], progress);
 
 /**
  * The tree used to emit isHidden, isLocked, dueDate, and completedDate on
@@ -54,45 +25,8 @@ function setup() {
  * carry no information. They should appear only when they say something.
  */
 describe("get_course_content sparse flags", () => {
-  function setupWithRoot(rootItems: unknown[], progress: unknown[] = []) {
-    const apiClient = {
-      le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-      get: vi.fn(async (path: string) => {
-        if (path.endsWith("/content/userprogress/")) return progress;
-        if (path.endsWith("/content/root/")) return rootItems;
-        return [];
-      }),
-    };
-
-    let handler: (args: unknown) => Promise<any>;
-    const server = {
-      registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-        handler = fn;
-      },
-    };
-
-    registerGetCourseContent(server as any, apiClient as any);
-    return (args: unknown) => handler!(args);
-  }
-
   it("omits isHidden, isLocked, dueDate, and completedDate when they carry no signal", async () => {
-    const call = setupWithRoot([
-      {
-        Id: 5,
-        Title: "Syllabus",
-        ShortTitle: null,
-        Type: 1,
-        TopicType: 1,
-        Description: null,
-        IsHidden: false,
-        IsLocked: false,
-        DueDate: null,
-        LastModifiedDate: null,
-      },
-    ]);
-
-    const result = await call({ courseId: COURSE_ID });
-    const body = JSON.parse(result.content[0].text);
+    const body = await root([fileTopic(5, "Syllabus")]).read();
     const topic = body.contentTree[0];
 
     expect(topic).not.toHaveProperty("isHidden");
@@ -102,26 +36,11 @@ describe("get_course_content sparse flags", () => {
   });
 
   it("keeps isHidden, isLocked, dueDate, and completedDate when true/set", async () => {
-    const call = setupWithRoot(
-      [
-        {
-          Id: 6,
-          Title: "Locked reading",
-          ShortTitle: null,
-          Type: 1,
-          TopicType: 1,
-          Description: null,
-          IsHidden: true,
-          IsLocked: true,
-          DueDate: "2026-10-01T00:00:00.000Z",
-          LastModifiedDate: null,
-        },
-      ],
-      [{ UserId: 1, ContentObjectId: 6, IsRead: true, DateCompleted: "2026-09-20T00:00:00.000Z" }]
-    );
-
-    const result = await call({ courseId: COURSE_ID });
-    const body = JSON.parse(result.content[0].text);
+    const locked = {
+      ...fileTopic(6, "Locked reading"), IsHidden: true, IsLocked: true, DueDate: "2026-10-01T00:00:00.000Z",
+    };
+    const progress = [{ UserId: 1, ContentObjectId: 6, IsRead: true, DateCompleted: "2026-09-20T00:00:00.000Z" }];
+    const body = await root([locked], () => progress).read();
     const topic = body.contentTree[0];
 
     expect(topic.isHidden).toBe(true);
@@ -132,25 +51,14 @@ describe("get_course_content sparse flags", () => {
 });
 
 describe("get_course_content recursion cap", () => {
-  it("terminates on a self-referencing module structure", async () => {
-    const { call, requested } = setup();
-
-    const result = await call({ courseId: COURSE_ID });
-    const body = JSON.parse(result.content[0].text);
-
-    // Twelve levels of descent: the root module plus twelve nested copies.
-    expect(body.moduleCount).toBe(13);
-    expect(requested.filter((p) => p.includes("/structure/"))).toHaveLength(12);
-  });
-
-  it("still honours a smaller maxDepth", async () => {
-    const { call, requested } = setup();
-
-    const result = await call({ courseId: COURSE_ID, maxDepth: 2 });
-    const body = JSON.parse(result.content[0].text);
-
-    expect(body.moduleCount).toBe(3);
-    expect(requested.filter((p) => p.includes("/structure/"))).toHaveLength(2);
+  // The default permits twelve levels below the root.
+  it.each([
+    ["terminates on a self-referencing module structure", {}, 13, 12],
+    ["still honours a smaller maxDepth", { maxDepth: 2 }, 3, 2],
+  ] as const)("%s", async (_name, args, modules, requests) => {
+    const { read, requested } = content(COURSE_ID, () => [SELF_REFERENCING_MODULE]);
+    expect((await read(args)).moduleCount).toBe(modules);
+    expect(requested.filter((p) => p.includes("/structure/"))).toHaveLength(requests);
   });
 });
 
@@ -159,72 +67,24 @@ describe("get_course_content modifiedSince (#34)", () => {
   const NEW = "2026-09-20T00:00:00.000Z";
   const OLD = "2026-01-01T00:00:00.000Z";
 
-  const module = (id: number, lastModified: string | null) => ({
-    Id: id,
-    Title: `Module ${id}`,
-    ShortTitle: null,
-    Type: 0,
-    Description: null,
-    ModuleStartDate: null,
-    ModuleEndDate: null,
-    ModuleDueDate: null,
-    IsHidden: false,
-    IsLocked: false,
-    LastModifiedDate: lastModified,
+  const module = (Id: number, LastModifiedDate: string | null) => ({
+    ...moduleFields, Id, Title: `Module ${Id}`, Type: 0, LastModifiedDate,
+  });
+  const topic = (Id: number, LastModifiedDate: string | null) => ({
+    ...moduleFields, Id, Title: `Topic ${Id}`, Type: 1, TopicType: 1, LastModifiedDate,
   });
 
-  const topic = (id: number, lastModified: string | null) => ({
-    Id: id,
-    Title: `Topic ${id}`,
-    ShortTitle: null,
-    Type: 1,
-    TopicType: 1,
-    Description: null,
-    ModuleStartDate: null,
-    ModuleEndDate: null,
-    ModuleDueDate: null,
-    IsHidden: false,
-    IsLocked: false,
-    LastModifiedDate: lastModified,
-  });
-
-  /**
-   * Module A: an old module containing one new topic and one old topic.
-   * Module B: a newly-touched module containing one topic with no timestamp.
-   */
-  function setupTree() {
-    const requested: string[] = [];
-    const apiClient = {
-      le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-      get: vi.fn(async (path: string) => {
-        requested.push(path);
-        if (path.endsWith("/content/userprogress/")) return [];
-        if (path.endsWith("/content/root/")) return [module(10, OLD), module(20, NEW)];
-        if (path.includes("/content/modules/10/structure/")) {
-          return [topic(1, NEW), topic(2, OLD)];
-        }
-        if (path.includes("/content/modules/20/structure/")) {
-          return [topic(3, null)];
-        }
-        return [];
-      }),
-    };
-
-    let handler: (args: unknown) => Promise<any>;
-    const server = {
-      registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-        handler = fn;
-      },
-    };
-
-    registerGetCourseContent(server as any, apiClient as any);
-    return { call: (args: unknown) => handler!(args), requested };
+  function tree() {
+    return content(COURSE_ID, path => {
+      if (path.endsWith("/content/root/")) return [module(10, OLD), module(20, NEW)];
+      if (path.includes("/content/modules/10/structure/")) return [topic(1, NEW), topic(2, OLD)];
+      if (path.includes("/content/modules/20/structure/")) return [topic(3, null)];
+      return [];
+    });
   }
 
   it("emits lastModified on modules and topics", async () => {
-    const { call } = setupTree();
-    const result = await call({ courseId: COURSE_ID });
-    const body = JSON.parse(result.content[0].text);
+    const body = await tree().read();
 
     const moduleA = body.contentTree.find((m: any) => m.id === 10);
     expect(moduleA.lastModified).toBe(OLD);
@@ -232,36 +92,28 @@ describe("get_course_content modifiedSince (#34)", () => {
   });
 
   it("keeps only topics at or after modifiedSince, dropping the rest", async () => {
-    const { call } = setupTree();
-    const result = await call({ courseId: COURSE_ID, modifiedSince: CUTOFF });
-    const body = JSON.parse(result.content[0].text);
+    const body = await tree().read({ modifiedSince: CUTOFF });
 
     const moduleA = body.contentTree.find((m: any) => m.id === 10);
     expect(moduleA.children.map((t: any) => t.id)).toEqual([1]);
   });
 
   it("retains a module whose own timestamp matches even if no child matched on its own merits", async () => {
-    const { call } = setupTree();
-    const result = await call({ courseId: COURSE_ID, modifiedSince: CUTOFF });
-    const body = JSON.parse(result.content[0].text);
+    const body = await tree().read({ modifiedSince: CUTOFF });
 
     const moduleB = body.contentTree.find((m: any) => m.id === 20);
     expect(moduleB).toBeDefined();
   });
 
   it("includes a topic with a null timestamp rather than silently dropping it", async () => {
-    const { call } = setupTree();
-    const result = await call({ courseId: COURSE_ID, modifiedSince: CUTOFF });
-    const body = JSON.parse(result.content[0].text);
+    const body = await tree().read({ modifiedSince: CUTOFF });
 
     const moduleB = body.contentTree.find((m: any) => m.id === 20);
     expect(moduleB.children.map((t: any) => t.id)).toEqual([3]);
   });
 
   it("reports returned and filteredOut counts alongside the echoed modifiedSince", async () => {
-    const { call } = setupTree();
-    const result = await call({ courseId: COURSE_ID, modifiedSince: CUTOFF });
-    const body = JSON.parse(result.content[0].text);
+    const body = await tree().read({ modifiedSince: CUTOFF });
 
     // Topic 2 (old, under module A) is the only one filtered out.
     expect(body.modifiedSince).toBe(CUTOFF);
@@ -270,17 +122,14 @@ describe("get_course_content modifiedSince (#34)", () => {
   });
 
   it("omits the filter summary entirely when modifiedSince is not passed", async () => {
-    const { call } = setupTree();
-    const result = await call({ courseId: COURSE_ID });
-    const body = JSON.parse(result.content[0].text);
+    const body = await tree().read();
 
     expect(body).not.toHaveProperty("modifiedSince");
     expect(body).not.toHaveProperty("filteredOut");
   });
 
   it("rejects a malformed modifiedSince with a validation error naming the expected format", async () => {
-    const { call } = setupTree();
-    const result = await call({ courseId: COURSE_ID, modifiedSince: "not-a-date" });
+    const result = await tree().raw({ modifiedSince: "not-a-date" });
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toMatch(/modifiedSince/);
@@ -296,57 +145,24 @@ describe("get_course_content modifiedSince (#34)", () => {
  * because inclusion is decided by whether it has matching children.
  */
 
-const FILE_TOPIC = {
-  Id: 7,
-  Title: "Lecture 1 slides",
-  ShortTitle: null,
-  Type: 1,
-  TopicType: 1,
-  Description: null,
-  ModuleStartDate: null,
-  ModuleEndDate: null,
-  ModuleDueDate: null,
-  IsHidden: false,
-  IsLocked: false,
-  LastModifiedDate: null,
-};
-
 const MODULE_WITH_EMBEDDED_STRUCTURE = {
-  ...SELF_REFERENCING_MODULE,
-  Id: 2,
-  Title: "Week 1",
-  Structure: [FILE_TOPIC],
+  ...SELF_REFERENCING_MODULE, Id: 2,
+  Structure: [{ ...moduleFields, Id: 7, Title: "Lecture 1 slides", Type: 1, TopicType: 1 }],
 };
 
-/** Root answers with one module; its /structure/ call always fails. */
-function setupBrokenStructure(rootModule: unknown) {
-  const apiClient = {
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      if (path.endsWith("/content/userprogress/")) return [];
-      if (path.includes("/structure/")) {
-        throw Object.assign(new Error("Forbidden"), { status: 403 });
-      }
-      return [rootModule];
-    }),
-  };
+function structure(answer: () => unknown, rootModule: unknown = SELF_REFERENCING_MODULE) {
+  return content(COURSE_ID, path => path.includes("/structure/") ? answer() : [rootModule]);
+}
 
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerGetCourseContent(server as any, apiClient as any);
-  return { call: (args: unknown) => handler!(args) };
+function broken(rootModule: unknown, args?: object) {
+  return structure(() => {
+    throw Object.assign(new Error("Forbidden"), { status: 403 });
+  }, rootModule).read(args);
 }
 
 describe("get_course_content embedded structure fallback", () => {
   it("keeps the children the root listing already carried when /structure/ fails", async () => {
-    const { call } = setupBrokenStructure(MODULE_WITH_EMBEDDED_STRUCTURE);
-
-    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+    const body = await broken(MODULE_WITH_EMBEDDED_STRUCTURE);
 
     expect(body.topicCount).toBe(1);
     expect(body.contentTree[0].children[0]).toMatchObject({
@@ -357,20 +173,14 @@ describe("get_course_content embedded structure fallback", () => {
   });
 
   it("does not drop the module under a typeFilter when /structure/ fails", async () => {
-    const { call } = setupBrokenStructure(MODULE_WITH_EMBEDDED_STRUCTURE);
-
-    const body = JSON.parse(
-      (await call({ courseId: COURSE_ID, typeFilter: "file" })).content[0].text
-    );
+    const body = await broken(MODULE_WITH_EMBEDDED_STRUCTURE, { typeFilter: "file" });
 
     expect(body.moduleCount).toBe(1);
     expect(body.topicCount).toBe(1);
   });
 
   it("reports children null with a reason, not an empty module, when nothing was embedded (#405)", async () => {
-    const { call } = setupBrokenStructure(SELF_REFERENCING_MODULE);
-
-    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+    const body = await broken(SELF_REFERENCING_MODULE);
 
     expect(body.moduleCount).toBe(1);
     expect(body.contentTree[0].children).toBeNull();
@@ -381,9 +191,7 @@ describe("get_course_content embedded structure fallback", () => {
   });
 
   it("omits childrenUnavailable and the notice when the embedded structure covered the failure", async () => {
-    const { call } = setupBrokenStructure(MODULE_WITH_EMBEDDED_STRUCTURE);
-
-    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+    const body = await broken(MODULE_WITH_EMBEDDED_STRUCTURE);
 
     expect(body.contentTree[0]).not.toHaveProperty("childrenUnavailable");
     expect(body).not.toHaveProperty("notice");
@@ -396,29 +204,12 @@ describe("get_course_content embedded structure fallback", () => {
  * and a pending sign-in mid-walk produced a tree of empty modules (#405).
  */
 describe("get_course_content unreadable module structure (#405)", () => {
-  function setupStructure(structure: () => unknown) {
-    const apiClient = {
-      le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-      get: vi.fn(async (path: string) => {
-        if (path.endsWith("/content/userprogress/")) return [];
-        if (path.includes("/structure/")) return structure();
-        return [SELF_REFERENCING_MODULE];
-      }),
-    };
-    let handler: (args: unknown) => Promise<any>;
-    const server = {
-      registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-        handler = fn;
-      },
-    };
-    registerGetCourseContent(server as any, apiClient as any);
-    return { call: (args: unknown) => handler!(args) };
-  }
+  const serverError = () => {
+    throw new ApiError(500, "/content/modules/1/structure/", "boom");
+  };
 
   it("still reports a module that answered with an empty list as empty", async () => {
-    const { call } = setupStructure(() => []);
-
-    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+    const body = await structure(() => []).read();
 
     expect(body.contentTree[0].children).toEqual([]);
     expect(body.contentTree[0]).not.toHaveProperty("childrenUnavailable");
@@ -426,11 +217,7 @@ describe("get_course_content unreadable module structure (#405)", () => {
   });
 
   it("names the status of a server error and says to try again", async () => {
-    const { call } = setupStructure(() => {
-      throw new ApiError(500, "/content/modules/1/structure/", "boom");
-    });
-
-    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+    const body = await structure(serverError).read();
 
     expect(body.contentTree[0].children).toBeNull();
     expect(body.contentTree[0].childrenUnavailable).toEqual({
@@ -440,33 +227,21 @@ describe("get_course_content unreadable module structure (#405)", () => {
   });
 
   it("treats an answer that is not a list as unreadable", async () => {
-    const { call } = setupStructure(() => ({ unexpected: true }));
-
-    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+    const body = await structure(() => ({ unexpected: true })).read();
 
     expect(body.contentTree[0].children).toBeNull();
     expect(body.contentTree[0].childrenUnavailable.status).toBeNull();
   });
 
   it("keeps the unreadable module under a typeFilter instead of dropping it", async () => {
-    const { call } = setupStructure(() => {
-      throw new ApiError(500, "/content/modules/1/structure/", "boom");
-    });
-
-    const body = JSON.parse((await call({ courseId: COURSE_ID, typeFilter: "file" })).content[0].text);
+    const body = await structure(serverError).read({ typeFilter: "file" });
 
     expect(body.moduleCount).toBe(1);
     expect(body.contentTree[0].childrenUnavailable).toBeDefined();
   });
 
   it("keeps the unreadable module under modifiedSince, children still null", async () => {
-    const { call } = setupStructure(() => {
-      throw new ApiError(500, "/content/modules/1/structure/", "boom");
-    });
-
-    const body = JSON.parse(
-      (await call({ courseId: COURSE_ID, modifiedSince: "2026-01-01T00:00:00Z" })).content[0].text
-    );
+    const body = await structure(serverError).read({ modifiedSince: "2026-01-01T00:00:00Z" });
 
     expect(body.moduleCount).toBe(1);
     expect(body.contentTree[0].children).toBeNull();
@@ -478,11 +253,9 @@ describe("get_course_content unreadable module structure (#405)", () => {
     ["a token that could not be renewed", () => new TokenRefreshError("HTTP 503"), /could not renew your session/i],
     ["a 401 left over after signing in", () => new ApiError(401, "/content/modules/1/structure/", "Session expired"), /Authentication expired/],
   ])("fails the call on %s instead of reporting an unreadable module", async (_label, makeError, message) => {
-    const { call } = setupStructure(() => {
+    const result = await structure(() => {
       throw makeError();
-    });
-
-    const result = await call({ courseId: COURSE_ID });
+    }).raw();
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toMatch(message);
@@ -491,14 +264,13 @@ describe("get_course_content unreadable module structure (#405)", () => {
 
 describe("get_course_content module descriptions (#152)", () => {
   it("preserves recording links in an empty module and its searchable body without session tokens", async () => {
-    const { call } = setupBrokenStructure({
+    const body = await broken({
       ...SELF_REFERENCING_MODULE,
       Description: {
         Text: "Recording",
         Html: '<p><a href="/d2l/common/dialogs/quickLink/quickLink.d2l?type=lti&amp;ou=101&amp;d2lSessionVal=secret">MOSFET recording</a></p>',
       },
     });
-    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
     const module = body.contentTree[0];
     expect(module.children).toBeNull();
     expect(module.description).toBe("[MOSFET recording](/d2l/common/dialogs/quickLink/quickLink.d2l?type=lti&ou=101)");
@@ -510,8 +282,7 @@ describe("get_course_content module descriptions (#152)", () => {
 
   it.each([null, { Text: "Plain description", Html: "" }, { Text: "Plain description", Html: "  " }])(
     "keeps the plain-text fallback for description %j", async (Description) => {
-      const { call } = setupBrokenStructure({ ...SELF_REFERENCING_MODULE, Description });
-      const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+      const body = await broken({ ...SELF_REFERENCING_MODULE, Description });
       expect(body.contentTree[0].description).toBe(Description?.Text ?? null);
     }
   );
@@ -522,8 +293,7 @@ describe("get_course_content courseFiles", () => {
     `<a href="/d2l/common/dialogs/quickLink/quickLink.d2l?ou=101&amp;type=coursefile&amp;fileId=${file}${extra}">x</a>`;
 
   async function courseFilesFor(Html: string) {
-    const { call } = setupBrokenStructure({ ...SELF_REFERENCING_MODULE, Description: { Text: "", Html } });
-    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+    const body = await broken({ ...SELF_REFERENCING_MODULE, Description: { Text: "", Html } });
     return body.contentTree[0].courseFiles;
   }
 
@@ -575,75 +345,40 @@ describe("get_course_content courseFiles", () => {
  * null with a progressUnavailable note, and a sign-in failure fails the call.
  */
 describe("get_course_content progress read failures", () => {
-  const TOPIC = {
-    Id: 9,
-    Title: "Lecture 1",
-    ShortTitle: null,
-    Type: 1,
-    TopicType: 1,
-    Description: null,
-    IsHidden: false,
-    IsLocked: false,
-    DueDate: null,
-    LastModifiedDate: null,
-  };
-
-  function setupWithProgress(progress: () => unknown) {
-    const apiClient = {
-      le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-      get: vi.fn(async (path: string) => {
-        if (path.endsWith("/content/userprogress/")) return progress();
-        if (path.endsWith("/content/root/")) return [TOPIC];
-        return [];
-      }),
-    };
-    let handler: (args: unknown) => Promise<any>;
-    const server = {
-      registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-        handler = fn;
-      },
-    };
-    registerGetCourseContent(server as any, apiClient as any);
-    return (args: unknown) => handler!(args);
-  }
+  const progress = (answer: () => unknown) => root([fileTopic(9, "Lecture 1")], answer);
 
   it.each([403, 404, 503])("reports completion as unknown when progress returns HTTP %i", async (status) => {
-    const call = setupWithProgress(() => {
+    const result = await progress(() => {
       throw new ApiError(status, "/content/userprogress/", "Progress unavailable");
-    });
-    const result = await call({ courseId: COURSE_ID });
+    }).raw();
     expect(result.isError).toBeFalsy();
-    const body = JSON.parse(result.content[0].text);
+    const body = parse(result);
     expect(body.contentTree[0].isCompleted).toBeNull();
     expect(body.progressUnavailable).toMatch(/Do not report topics as not completed/);
   });
 
   it("reports completion as unknown when progress is not a list", async () => {
-    const call = setupWithProgress(() => ({ Items: [] }));
-    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+    const body = await progress(() => ({ Items: [] })).read();
     expect(body.contentTree[0].isCompleted).toBeNull();
     expect(body.progressUnavailable).toMatch(/Do not report topics as not completed/);
   });
 
   it("keeps isCompleted false and adds no note for an empty progress list", async () => {
-    const call = setupWithProgress(() => []);
-    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+    const body = await progress(() => []).read();
     expect(body.contentTree[0].isCompleted).toBe(false);
     expect(body).not.toHaveProperty("progressUnavailable");
   });
 
   it("reads completion from progress when the read succeeds", async () => {
-    const call = setupWithProgress(() => [{ ContentObjectId: 9, IsRead: true, DateCompleted: null }]);
-    const body = JSON.parse((await call({ courseId: COURSE_ID })).content[0].text);
+    const body = await progress(() => [{ ContentObjectId: 9, IsRead: true, DateCompleted: null }]).read();
     expect(body.contentTree[0].isCompleted).toBe(true);
     expect(body).not.toHaveProperty("progressUnavailable");
   });
 
   it("fails the call when the progress read hits a refused sign-in", async () => {
-    const call = setupWithProgress(() => {
+    const result = await progress(() => {
       throw new ApiError(401, "/content/userprogress/", "Unauthorized");
-    });
-    const result = await call({ courseId: COURSE_ID });
+    }).raw();
     expect(result.isError).toBe(true);
   });
 });

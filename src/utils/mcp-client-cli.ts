@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync, type StdioOptions } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -40,7 +40,7 @@ export type Registration =
 function defaultRunCommand(
   command: string,
   args: string[],
-  stdio: "ignore" | "inherit" | "pipe"
+  stdio: StdioOptions
 ): { status: number | null; stdout: string } {
   const result = spawnSync(command, args, {
     stdio: stdio === "pipe" ? ["ignore", "pipe", "ignore"] : stdio,
@@ -56,12 +56,8 @@ function defaultRunCommand(
  * goes to stderr, so it can't corrupt the JSON on stdout.
  */
 export const runCommandWithoutPrompts: CommandRunner = (command, args, stdio) => {
-  const result = spawnSync(command, args, {
-    stdio: stdio === "pipe" ? ["ignore", "pipe", "ignore"] : stdio === "inherit" ? ["ignore", 2, 2] : "ignore",
-    encoding: "utf-8",
-    shell: process.platform === "win32",
-  });
-  return { status: result.error ? null : result.status, stdout: result.stdout ?? "" };
+  if (stdio === "inherit") return defaultRunCommand(command, args, ["ignore", 2, 2]);
+  return defaultRunCommand(command, args, stdio === "pipe" ? "pipe" : "ignore");
 };
 
 /** The command every client is registered with. */

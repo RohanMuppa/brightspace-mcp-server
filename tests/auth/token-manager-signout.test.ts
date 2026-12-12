@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as os from "node:os";
+import { BASE_URL, tokenNamed, stubStore } from "./token-fixture.js";
 import { TokenManager } from "../../src/auth/token-manager.js";
 import { SessionStore, SESSION_FILE } from "../../src/auth/session-store.js";
 import { TokenRefreshError } from "../../src/api/errors.js";
@@ -11,32 +12,17 @@ import { MemoryCredentialBackend } from "./secure-store-fixtures.js";
 
 type MintFn = typeof mintAccessToken;
 
-const BASE_URL = "https://purdue.brightspace.com";
-
-const tokenNamed = (accessToken: string, extra: Partial<TokenData> = {}): TokenData => ({
-  accessToken,
-  tenantOrigin: BASE_URL,
-  capturedAt: Date.now(),
-  expiresAt: Date.now() + 3_600_000,
-  source: "browser",
-  ...extra,
-});
-
 const alice = (accessToken: string, extra: Partial<TokenData> = {}) =>
   tokenNamed(accessToken, { uniqueName: "alice@purdue.edu", cookieHeader: `d2lSessionVal=${accessToken}`, csrfToken: "xsrf", ...extra });
+
+const aliceToken = () => alice("alice-token-12345678");
 
 /** A path no operating system can stat: Node rejects the NUL byte before any syscall. */
 const unstattablePath = (dir: string) => path.join(dir, "bad\0dir");
 
-/** An injectable store whose every method is a stub, so a test can count calls. */
-const stubStore = (overrides: Record<string, unknown> = {}) => ({
-  load: vi.fn(async () => null as TokenData | null),
-  save: vi.fn(async () => {}),
-  clear: vi.fn(async () => {}),
-  saveIfCurrent: vi.fn(async () => true),
-  clearIfCurrent: vi.fn(async () => true),
-  ...overrides,
-}) as any;
+function fingerprintStore(initial: string | null = "fp-1") {
+  return { ...stubStore(), fingerprint: vi.fn(async () => initial) };
+}
 
 /**
  * Several servers share one saved session. Once `brightspace-auth --logout`
@@ -64,17 +50,21 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
   const startServer = (extra: Record<string, unknown> = {}) =>
     new TokenManager({ baseUrl: BASE_URL, sessionStore: new SessionStore(dir, { backend }), ...extra });
 
-  it("returns the cached token while the saved session still exists", async () => {
+  async function withToken(token: TokenData) {
     const server = startServer();
-    await server.setToken(tokenNamed("old-token-12345678"));
+    await server.setToken(token);
+    return server;
+  }
+
+  it("returns the cached token while the saved session still exists", async () => {
+    const server = await withToken(tokenNamed("old-token-12345678"));
 
     expect((await server.getToken())?.accessToken).toBe("old-token-12345678");
     expect(await server.sessionChanged()).toBe(false);
   });
 
   it("returns null after another process deletes session.json, then picks up a new sign-in", async () => {
-    const server = startServer();
-    await server.setToken(tokenNamed("old-token-12345678"));
+    const server = await withToken(tokenNamed("old-token-12345678"));
     expect((await server.getToken())?.accessToken).toBe("old-token-12345678");
 
     await fs.unlink(sessionPath); // what logout does, from another process
@@ -87,8 +77,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
   });
 
   it("does not hand back a token it had already seen rejected once the session is gone and rewritten", async () => {
-    const server = startServer();
-    await server.setToken(tokenNamed("old-token-12345678"));
+    const server = await withToken(tokenNamed("old-token-12345678"));
     await server.getToken("old-token-12345678");
     await fs.unlink(sessionPath);
     expect(await server.getToken()).toBeNull();
@@ -132,8 +121,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
 
   describe("sessionChanged()", () => {
     it("is true once the file is gone, and false after the loss has been reported", async () => {
-      const server = startServer();
-      await server.setToken(tokenNamed("old-token-12345678"));
+      const server = await withToken(tokenNamed("old-token-12345678"));
       await fs.unlink(sessionPath);
 
       expect(await server.sessionChanged()).toBe(true);
@@ -142,8 +130,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
     });
 
     it("is true when the file was deleted and recreated by a different account before the next request", async () => {
-      const server = startServer();
-      await server.setToken(alice("alice-token-12345678"));
+      const server = await withToken(aliceToken());
       expect((await server.getToken())?.accessToken).toBe("alice-token-12345678");
 
       await fs.unlink(sessionPath);
@@ -156,8 +143,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
     });
 
     it("getToken adopts a different account's token written over the file, and reports the change once", async () => {
-      const server = startServer();
-      await server.setToken(alice("alice-token-12345678"));
+      const server = await withToken(aliceToken());
 
       await fs.unlink(sessionPath);
       await other.save(alice("bob-token-12345678", { uniqueName: "bob@purdue.edu", cookieHeader: "d2lSessionVal=bob" }));
@@ -169,8 +155,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
     });
 
     it("is false when another process re-minted the same account's token (hourly refresh)", async () => {
-      const server = startServer();
-      await server.setToken(alice("alice-token-12345678"));
+      const server = await withToken(aliceToken());
 
       await other.save(alice("alice-reminted-1234567", { cookieHeader: "d2lSessionVal=alice-new-cookie" }));
 
@@ -181,8 +166,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
     });
 
     it("falls back to the cookie when no name was captured: same cookie is the same account", async () => {
-      const server = startServer();
-      await server.setToken(tokenNamed("first-token-12345678", { cookieHeader: "d2lSessionVal=c1", csrfToken: "x" }));
+      const server = await withToken(tokenNamed("first-token-12345678", { cookieHeader: "d2lSessionVal=c1", csrfToken: "x" }));
       await other.save(tokenNamed("second-token-1234567", { cookieHeader: "d2lSessionVal=c1", csrfToken: "x" }));
       expect(await server.sessionChanged()).toBe(false);
 
@@ -190,32 +174,19 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
       expect(await server.sessionChanged()).toBe(true);
     });
 
-    it("clears when it cannot tell: no name and no cookie on either side", async () => {
-      const server = startServer();
-      await server.setToken(tokenNamed("first-token-12345678"));
-      await other.save(tokenNamed("second-token-1234567"));
-      expect(await server.sessionChanged()).toBe(true);
-    });
-
-    it("clears when a name is known on only one side", async () => {
-      const server = startServer();
-      await server.setToken(alice("alice-token-12345678"));
-      await other.save(tokenNamed("nameless-token-1234", { cookieHeader: "d2lSessionVal=other" }));
-      expect(await server.sessionChanged()).toBe(true);
-    });
-
-    it("matches names regardless of case", async () => {
-      const server = startServer();
-      await server.setToken(alice("alice-token-12345678"));
-      await other.save(alice("alice-again-12345678", { uniqueName: "Alice@Purdue.edu", cookieHeader: "d2lSessionVal=zzz" }));
-      expect(await server.sessionChanged()).toBe(false);
-    });
-
-    it("is true when the same account's session moved to another tenant", async () => {
-      const server = startServer();
-      await server.setToken(alice("alice-token-12345678"));
-      await other.save(alice("alice-other-tenant-1", { tenantOrigin: "https://other.brightspace.com" }));
-      expect(await server.sessionChanged()).toBe(true);
+    it.each([
+      ["clears when it cannot tell: no name and no cookie on either side",
+        () => tokenNamed("first-token-12345678"), () => tokenNamed("second-token-1234567"), true],
+      ["clears when a name is known on only one side",
+        aliceToken, () => tokenNamed("nameless-token-1234", { cookieHeader: "d2lSessionVal=other" }), true],
+      ["matches names regardless of case",
+        aliceToken, () => alice("alice-again-12345678", { uniqueName: "Alice@Purdue.edu", cookieHeader: "d2lSessionVal=zzz" }), false],
+      ["is true when the same account's session moved to another tenant",
+        aliceToken, () => alice("alice-other-tenant-1", { tenantOrigin: "https://other.brightspace.com" }), true],
+    ] as const)("%s", async (_, initial, replacement, changed) => {
+      const server = await withToken(initial());
+      await other.save(replacement());
+      expect(await server.sessionChanged()).toBe(changed);
     });
 
     it("is true when the replacement session is not usable yet (expired), so the old cache is not trusted", async () => {
@@ -223,7 +194,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
       // with what a live tenant says for a dead cookie, so the test stays offline.
       const mint = vi.fn<MintFn>(async () => ({ ok: false, reason: "sessionExpired" }) as const);
       const server = startServer({ mint });
-      await server.setToken(alice("alice-token-12345678"));
+      await server.setToken(aliceToken());
       await fs.unlink(sessionPath);
       await other.save(alice("bob-expired-1234567", { uniqueName: "bob@purdue.edu", cookieHeader: "d2lSessionVal=bob", expiresAt: Date.now() - 1000 }));
 
@@ -233,7 +204,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
     });
 
     it("never touches the disk on a cold start", async () => {
-      const store = stubStore({ fingerprint: vi.fn(async () => "x") });
+      const store = fingerprintStore("x");
       const server = new TokenManager({ baseUrl: BASE_URL, sessionStore: store });
 
       expect(await server.sessionChanged()).toBe(false);
@@ -244,7 +215,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
 
   describe("forgetSession()", () => {
     it("drops the cached token synchronously and touches no files", async () => {
-      const store = stubStore({ fingerprint: vi.fn(async () => "fp-1") });
+      const store = fingerprintStore("fp-1");
       const server = new TokenManager({ baseUrl: BASE_URL, sessionStore: store });
       await server.setToken(tokenNamed("old-token-12345678"));
       store.save.mockClear();
@@ -262,7 +233,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
     it("drops the token even when a re-sign-in has already recreated the file", async () => {
       const own = new SessionStore(dir, { backend });
       const server = new TokenManager({ baseUrl: BASE_URL, sessionStore: own });
-      await server.setToken(alice("alice-token-12345678"));
+      await server.setToken(aliceToken());
       await fs.unlink(sessionPath);
       await other.save(alice("alice-token-12345678", { capturedAt: Date.now() })); // someone signs in again
 
@@ -302,7 +273,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
   });
 
   it("does not stat at all on a cold start whose load finds nothing", async () => {
-    const store = stubStore({ fingerprint: vi.fn(async () => null) });
+    const store = fingerprintStore(null);
     const server = new TokenManager({ baseUrl: BASE_URL, sessionStore: store });
 
     expect(await server.getToken()).toBeNull();
@@ -312,7 +283,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
 
   describe("when the file's state cannot be determined", () => {
     it("does not sign the user out when the stat fails for a reason other than a missing file", async () => {
-      const hybrid = stubStore({ fingerprint: () => new SessionStore(unstattablePath(dir), { backend }).fingerprint() });
+      const hybrid = { ...stubStore(), fingerprint: () => new SessionStore(unstattablePath(dir), { backend }).fingerprint() };
       const server = new TokenManager({ baseUrl: BASE_URL, sessionStore: hybrid });
       await server.setToken(tokenNamed("old-token-12345678"));
 
@@ -331,12 +302,11 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
     });
 
     it("keeps the cached token, and says the session changed, when the replaced file cannot be read", async () => {
-      let fp = "fp-1";
-      const store = stubStore({ fingerprint: vi.fn(async () => fp) });
+      const store = fingerprintStore();
       const server = new TokenManager({ baseUrl: BASE_URL, sessionStore: store });
-      await server.setToken(alice("alice-token-12345678"));
+      await server.setToken(aliceToken());
 
-      fp = "fp-2";
+      store.fingerprint.mockResolvedValue("fp-2");
       store.load.mockRejectedValue(new Error("credential store locked"));
 
       expect(await server.sessionChanged()).toBe(true);
@@ -346,27 +316,25 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
 
   describe("an injected store", () => {
     it("signs the manager out when the store reports the file missing", async () => {
-      let fp: string | null = "fp-1";
-      const store = stubStore({ fingerprint: vi.fn(async () => fp) });
+      const store = fingerprintStore();
       const server = new TokenManager({ baseUrl: BASE_URL, sessionStore: store });
       await server.setToken(tokenNamed("old-token-12345678"));
       expect((await server.getToken())?.accessToken).toBe("old-token-12345678");
 
-      fp = null;
+      store.fingerprint.mockResolvedValue(null);
       expect(await server.getToken()).toBeNull();
     });
 
     it("reloads from the store when the fingerprint changes, and not otherwise", async () => {
-      let fp = "fp-1";
-      const store = stubStore({ fingerprint: vi.fn(async () => fp) });
+      const store = fingerprintStore();
       const server = new TokenManager({ baseUrl: BASE_URL, sessionStore: store });
-      await server.setToken(alice("alice-token-12345678"));
+      await server.setToken(aliceToken());
 
       await server.getToken();
       await server.getToken();
       expect(store.load).not.toHaveBeenCalled();
 
-      fp = "fp-2";
+      store.fingerprint.mockResolvedValue("fp-2");
       store.load.mockResolvedValue(alice("alice-reminted-1234567"));
       expect((await server.getToken())?.accessToken).toBe("alice-reminted-1234567");
       expect(store.load).toHaveBeenCalledTimes(1);
@@ -376,12 +344,11 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
     });
 
     it("treats a file that vanished between the stat and the reload as signed out", async () => {
-      let fp = "fp-1";
-      const store = stubStore({ fingerprint: vi.fn(async () => fp) });
+      const store = fingerprintStore();
       const server = new TokenManager({ baseUrl: BASE_URL, sessionStore: store });
-      await server.setToken(alice("alice-token-12345678"));
+      await server.setToken(aliceToken());
 
-      fp = "fp-2";
+      store.fingerprint.mockResolvedValue("fp-2");
       store.load.mockResolvedValue(null);
 
       expect(await server.getToken()).toBeNull();
@@ -419,26 +386,23 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
       expect(await server.getToken()).toBeNull();
     });
 
-    it("returns null when the file disappears between the post-mint read and the save", async () => {
-      const stale = expiredWithCookies();
-      const store = stubStore({
-        saveIfCurrent: vi.fn(async () => false),
-      });
-      store.load.mockResolvedValueOnce(stale).mockResolvedValueOnce(stale).mockResolvedValue(null);
+    function replacedDuringSave(stale: TokenData, replacement: TokenData | null) {
+      const store = stubStore();
+      store.saveIfCurrent.mockResolvedValue(false);
+      store.load.mockResolvedValueOnce(stale).mockResolvedValueOnce(stale).mockResolvedValue(replacement);
       const mint = vi.fn<MintFn>(async () => ({ ok: true, accessToken: "fresh-jwt" }) as const);
-      const server = new TokenManager({ baseUrl: BASE_URL, sessionStore: store, mint });
+      return new TokenManager({ baseUrl: BASE_URL, sessionStore: store, mint });
+    }
 
+    it("returns null when the file disappears between the post-mint read and the save", async () => {
+      const server = replacedDuringSave(expiredWithCookies(), null);
       expect(await server.getToken()).toBeNull();
     });
 
     it("still reports a refresh error when the replacement exists but cannot be used", async () => {
       const stale = expiredWithCookies();
       const unusable = { ...stale, accessToken: "replaced-expired-12", capturedAt: stale.capturedAt + 1 };
-      const store = stubStore({ saveIfCurrent: vi.fn(async () => false) });
-      store.load.mockResolvedValueOnce(stale).mockResolvedValueOnce(stale).mockResolvedValue(unusable);
-      const mint = vi.fn<MintFn>(async () => ({ ok: true, accessToken: "fresh-jwt" }) as const);
-      const server = new TokenManager({ baseUrl: BASE_URL, sessionStore: store, mint });
-
+      const server = replacedDuringSave(stale, unusable);
       await expect(server.getToken()).rejects.toBeInstanceOf(TokenRefreshError);
     });
   });
@@ -449,7 +413,7 @@ describe("TokenManager notices a deleted or replaced saved session", () => {
       const server = new TokenManager({
         baseUrl: BASE_URL,
         envAccessToken: "env-admin-token",
-        sessionStore: stubStore({ fingerprint }),
+        sessionStore: { ...stubStore(), fingerprint },
       });
 
       expect((await server.getToken())?.accessToken).toBe("env-admin-token");

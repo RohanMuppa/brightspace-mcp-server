@@ -10,7 +10,6 @@
  */
 
 import type { D2LApiClient } from "../api/index.js";
-import type { ExistingMode } from "./course-sync.js";
 import type { FeedbackEntry, ManifestEntry, SyncManifest } from "./manifest.js";
 
 export type SaveStatus = "saved" | "skipped" | "planned" | "failed" | "empty" | "notAttempted" | "unavailable" | "duplicate";
@@ -53,13 +52,8 @@ export interface PhaseContext {
   courseId: number;
   signal: AbortSignal;
   dryRun: boolean;
-  existing: ExistingMode;
   manifest: SyncManifest;
-  /** True once the run has a stop reason, the signal aborted or the file cap is reached. Check before starting a unit of work. */
-  stopped: () => boolean;
-  /** True once the run has a stop reason or the signal aborted (not for the file cap alone). */
-  halted: () => boolean;
-  /** Why `stopped()` is true, for a phase that did not run. */
+  /** The stop reason, including a file cap reached before the next unit of work. */
   notRunReason: () => NotRunReason | undefined;
   /** Longest full path kept (Infinity when there is none) and the length of the destination path. */
   budget: number;
@@ -72,6 +66,4 @@ export interface PhaseContext {
   handleStop: (error: unknown) => boolean;
   saveFile: (spec: SaveSpec) => Promise<SaveOutcome>;
   saveText: (spec: TextSpec) => Promise<{ status: TextStatus; rel: string }>;
-  /** Mark the manifest changed after editing an extras record. */
-  touch: () => void;
 }

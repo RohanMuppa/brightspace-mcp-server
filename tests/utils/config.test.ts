@@ -17,6 +17,8 @@ vi.mock("../../src/auth/legacy-state.js", () => ({ migrateLegacyState: fake.migr
 import { accountSessionDirectory, loadConfig, parseSessionCookieEnv, readEnvSecret } from "../../src/utils/config.js";
 
 describe("resolved authentication configuration", () => {
+  const captureWarnings = () => vi.spyOn(console, "error").mockImplementation(() => {});
+  const account = { baseUrl: "https://school.example", username: "alice" };
   beforeEach(() => {
     vi.resetAllMocks();
     for (const key of Object.keys(process.env).filter(key => key.startsWith("D2L_"))) vi.stubEnv(key, undefined);
@@ -47,7 +49,7 @@ describe("resolved authentication configuration", () => {
   });
 
   it("announces each credential-store lookup before awaiting it, without naming the account", async () => {
-    fake.store = { baseUrl: "https://school.example", username: "alice" };
+    fake.store = { ...account };
     const printed = vi.spyOn(console, "error").mockImplementation(() => {});
     const lines = () => printed.mock.calls.map((c) => c.join(" "));
     let beforePassword: string[] = [];
@@ -64,7 +66,7 @@ describe("resolved authentication configuration", () => {
   });
 
   it("leaves the credential store alone when asked to, for the relay in each chat", async () => {
-    fake.store = { baseUrl: "https://school.example", username: "alice" };
+    fake.store = { ...account };
     const config = await loadConfig({ credentials: false });
     expect(fake.password).not.toHaveBeenCalled();
     expect(fake.totp).not.toHaveBeenCalled();
@@ -78,7 +80,7 @@ describe("resolved authentication configuration", () => {
 
   it("loads a saved authenticator enrollment for the configured account, at any school", async () => {
     const uri = "otpauth://totp/Test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
-    fake.store = { baseUrl: "https://school.example", username: "alice" };
+    fake.store = { ...account };
     fake.totp.mockResolvedValue(uri);
     expect(await loadConfig()).toMatchObject({ totpUri: uri });
     // Keyed on the account, not on one school's URL: the sign-in flow decides
@@ -93,13 +95,13 @@ describe("resolved authentication configuration", () => {
   });
 
   it("treats an unreadable credential store as no enrollment rather than a startup failure", async () => {
-    fake.store = { baseUrl: "https://school.example", username: "alice" };
+    fake.store = { ...account };
     fake.totp.mockRejectedValue(new Error("keychain locked"));
     expect(await loadConfig()).toMatchObject({ totpUri: undefined });
   });
 
   it("takes D2L_TOTP_SECRET over the credential store and normalizes a bare setup key", async () => {
-    fake.store = { baseUrl: "https://school.example", username: "alice" };
+    fake.store = { ...account };
     fake.totp.mockResolvedValue("otpauth://totp/Saved?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
     vi.stubEnv("D2L_TOTP_SECRET", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
     const config = await loadConfig();
@@ -108,7 +110,7 @@ describe("resolved authentication configuration", () => {
   });
 
   it("fails loudly on a D2L_TOTP_SECRET that is not an enrollment", async () => {
-    fake.store = { baseUrl: "https://school.example", username: "alice" };
+    fake.store = { ...account };
     vi.stubEnv("D2L_TOTP_SECRET", "123456");
     await expect(loadConfig()).rejects.toThrow("Invalid authenticator enrollment URI");
   });
@@ -126,7 +128,7 @@ describe("resolved authentication configuration", () => {
   it.each(["abc", "0", "-5", "1h", "1.5"])("ignores D2L_TOKEN_TTL=%s and falls back to config.json", async (value) => {
     vi.stubEnv("D2L_TOKEN_TTL", value);
     fake.store = { tokenTtl: 1800 };
-    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = captureWarnings();
     expect(await loadConfig()).toMatchObject({ tokenTtl: 1800 });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("Ignoring D2L_TOKEN_TTL"));
     warn.mockRestore();
@@ -135,7 +137,7 @@ describe("resolved authentication configuration", () => {
   it("falls back to the default when both sources are invalid", async () => {
     vi.stubEnv("D2L_TOKEN_TTL", "abc");
     fake.store = { tokenTtl: -1 };
-    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = captureWarnings();
     expect(await loadConfig()).toMatchObject({ tokenTtl: 3600 });
     warn.mockRestore();
   });
@@ -168,29 +170,20 @@ describe("resolved authentication configuration", () => {
     expect((await loadConfig()).rememberMfa).toBe(expected);
   });
 
-  it("honours rememberMfa saved by setup in config.json", async () => {
-    fake.store = { rememberMfa: true };
-    expect((await loadConfig()).rememberMfa).toBe(true);
-  });
+  for (const [option, variable] of [["rememberMfa", "D2L_REMEMBER_MFA"], ["passwordless", "D2L_PASSWORDLESS"]] as const) {
+    it(`honours ${option} saved by setup in config.json`, async () => {
+      fake.store = { [option]: true };
+      expect((await loadConfig())[option]).toBe(true);
+    });
 
-  it("lets D2L_REMEMBER_MFA=false override rememberMfa in config.json", async () => {
-    vi.stubEnv("D2L_REMEMBER_MFA", "false");
-    fake.store = { rememberMfa: true };
-    expect((await loadConfig()).rememberMfa).toBe(false);
-  });
+    it(`lets ${variable}=false override ${option} in config.json`, async () => {
+      vi.stubEnv(variable, "false");
+      fake.store = { [option]: true };
+      expect((await loadConfig())[option]).toBe(false);
+    });
+  }
 
   it("keeps passwordless sign-in off unless it is opted into", async () => {
-    expect((await loadConfig()).passwordless).toBe(false);
-  });
-
-  it("honours passwordless saved by setup in config.json", async () => {
-    fake.store = { passwordless: true };
-    expect((await loadConfig()).passwordless).toBe(true);
-  });
-
-  it("lets D2L_PASSWORDLESS=false override passwordless in config.json", async () => {
-    vi.stubEnv("D2L_PASSWORDLESS", "false");
-    fake.store = { passwordless: true };
     expect((await loadConfig()).passwordless).toBe(false);
   });
 
@@ -216,7 +209,7 @@ describe("resolved authentication configuration", () => {
   it("ignores an unrecognized D2L_HEADLESS with a warning and falls back to config.json", async () => {
     vi.stubEnv("D2L_HEADLESS", "flase");
     fake.store = { headless: false };
-    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = captureWarnings();
     expect(await loadConfig()).toMatchObject({ headless: false });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('Ignoring D2L_HEADLESS="flase"'));
     warn.mockRestore();
@@ -224,7 +217,7 @@ describe("resolved authentication configuration", () => {
 
   it("ignores an unrecognized D2L_ACTIVE_ONLY and keeps the default", async () => {
     vi.stubEnv("D2L_ACTIVE_ONLY", "maybe");
-    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = captureWarnings();
     expect((await loadConfig()).courseFilter.activeOnly).toBe(true);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("Ignoring D2L_ACTIVE_ONLY"));
     warn.mockRestore();
@@ -239,7 +232,7 @@ describe("resolved authentication configuration", () => {
 
     it("drops a malformed entry with a warning instead of reading its leading digits", async () => {
       vi.stubEnv("D2L_INCLUDE_COURSES", "123,456x,1e5,0,-7");
-      const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+      const warn = captureWarnings();
       expect((await loadConfig()).courseFilter.includeCourseIds).toEqual([123]);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('Ignoring "456x" in D2L_INCLUDE_COURSES'));
       expect(warn.mock.calls.filter(([message]) => String(message).includes("in D2L_INCLUDE_COURSES"))).toHaveLength(4);
@@ -250,7 +243,7 @@ describe("resolved authentication configuration", () => {
       vi.stubEnv("D2L_INCLUDE_COURSES", "CS180,MA261");
       vi.stubEnv("D2L_EXCLUDE_COURSES", "abc");
       fake.store = { includeCourses: [111], excludeCourses: [222] };
-      const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+      const warn = captureWarnings();
       expect((await loadConfig()).courseFilter).toMatchObject({ includeCourseIds: [111], excludeCourseIds: [222] });
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("Ignoring D2L_INCLUDE_COURSES"));
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("Ignoring D2L_EXCLUDE_COURSES"));
@@ -282,21 +275,18 @@ describe("resolved authentication configuration", () => {
       expect((await loadConfig()).courseFilter.currentOnly).toBe(expected);
     });
 
-    it("lets D2L_CURRENT_ONLY override the config file", async () => {
-      fake.store = { currentOnly: false };
-      vi.stubEnv("D2L_CURRENT_ONLY", "true");
-      expect((await loadConfig()).courseFilter.currentOnly).toBe(true);
-    });
-
-    it("D2L_CURRENT_ONLY=false disables even if the config file says true", async () => {
-      fake.store = { currentOnly: true };
-      vi.stubEnv("D2L_CURRENT_ONLY", "false");
-      expect((await loadConfig()).courseFilter.currentOnly).toBe(false);
+    it.each([
+      ["lets D2L_CURRENT_ONLY override the config file", true],
+      ["D2L_CURRENT_ONLY=false disables even if the config file says true", false],
+    ])("%s", async (_, expected) => {
+      fake.store = { currentOnly: !expected };
+      vi.stubEnv("D2L_CURRENT_ONLY", String(expected));
+      expect((await loadConfig()).courseFilter.currentOnly).toBe(expected);
     });
 
     it("ignores an unrecognized D2L_CURRENT_ONLY and keeps the default", async () => {
       vi.stubEnv("D2L_CURRENT_ONLY", "maybe");
-      const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+      const warn = captureWarnings();
       expect((await loadConfig()).courseFilter.currentOnly).toBe(false);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("Ignoring D2L_CURRENT_ONLY"));
       warn.mockRestore();
@@ -317,25 +307,19 @@ describe("resolved authentication configuration", () => {
       expect(config.envAccessToken).toBeUndefined();
     });
 
-    it("accepts the cookie names in either order and ignores extra cookies", async () => {
-      vi.stubEnv("D2L_SESSION_COOKIE", "other=ignored; d2lSecureSessionVal=bbb; d2lSessionVal=aaa");
-      const config = await loadConfig();
-      expect(config.envSessionCookie).toBe("d2lSessionVal=aaa; d2lSecureSessionVal=bbb");
+    it.each([
+      ["the cookie names in either order and ignores extra cookies", "other=ignored; d2lSecureSessionVal=bbb; d2lSessionVal=aaa"],
+      ["the two raw values separated by a semicolon, in order", "aaa;bbb"],
+    ])("accepts %s", async (_, cookie) => {
+      vi.stubEnv("D2L_SESSION_COOKIE", cookie);
+      expect((await loadConfig()).envSessionCookie).toBe("d2lSessionVal=aaa; d2lSecureSessionVal=bbb");
     });
 
-    it("accepts the two raw values separated by a semicolon, in order", async () => {
-      vi.stubEnv("D2L_SESSION_COOKIE", "aaa;bbb");
-      const config = await loadConfig();
-      expect(config.envSessionCookie).toBe("d2lSessionVal=aaa; d2lSecureSessionVal=bbb");
-    });
-
-    it("rejects a D2L_SESSION_COOKIE missing one of the two cookies", async () => {
-      vi.stubEnv("D2L_SESSION_COOKIE", "d2lSessionVal=aaa");
-      await expect(loadConfig()).rejects.toThrow("D2L_SESSION_COOKIE must be either");
-    });
-
-    it("rejects an unparseable D2L_SESSION_COOKIE", async () => {
-      vi.stubEnv("D2L_SESSION_COOKIE", "just-one-value");
+    it.each([
+      ["a D2L_SESSION_COOKIE missing one of the two cookies", "d2lSessionVal=aaa"],
+      ["an unparseable D2L_SESSION_COOKIE", "just-one-value"],
+    ])("rejects %s", async (_, cookie) => {
+      vi.stubEnv("D2L_SESSION_COOKIE", cookie);
       await expect(loadConfig()).rejects.toThrow("D2L_SESSION_COOKIE must be either");
     });
 
@@ -396,25 +380,15 @@ describe("resolved authentication configuration", () => {
   });
 
   describe("parseSessionCookieEnv", () => {
-    it("normalizes the named cookie-header form", () => {
-      expect(parseSessionCookieEnv("d2lSessionVal=aaa; d2lSecureSessionVal=bbb"))
-        .toBe("d2lSessionVal=aaa; d2lSecureSessionVal=bbb");
-    });
-
-    it("normalizes the two-raw-values form", () => {
-      expect(parseSessionCookieEnv("aaa;bbb")).toBe("d2lSessionVal=aaa; d2lSecureSessionVal=bbb");
-    });
-
-    it("normalizes the two-raw-values form when the second value has base64 padding", () => {
-      // "xyz==" contains an "=" that is not a cookie name -- the form must be
-      // decided by whether a segment is NAMED d2lSessionVal/d2lSecureSessionVal,
-      // not by whether any "=" appears in it.
-      expect(parseSessionCookieEnv("abc;xyz==")).toBe("d2lSessionVal=abc; d2lSecureSessionVal=xyz==");
-    });
-
-    it("tolerates extra whitespace around semicolons and equals signs", () => {
-      expect(parseSessionCookieEnv(" d2lSessionVal = aaa ;  d2lSecureSessionVal = bbb "))
-        .toBe("d2lSessionVal=aaa; d2lSecureSessionVal=bbb");
+    const named = "d2lSessionVal=aaa; d2lSecureSessionVal=bbb";
+    it.each([
+      ["normalizes the named cookie-header form", named, named],
+      ["normalizes the two-raw-values form", "aaa;bbb", named],
+      // Base64 padding contains "=". Only a known cookie name signals the named form.
+      ["normalizes the two-raw-values form when the second value has base64 padding", "abc;xyz==", "d2lSessionVal=abc; d2lSecureSessionVal=xyz=="],
+      ["tolerates extra whitespace around semicolons and equals signs", " d2lSessionVal = aaa ;  d2lSecureSessionVal = bbb ", named],
+    ])("%s", (_, input, expected) => {
+      expect(parseSessionCookieEnv(input)).toBe(expected);
     });
 
     it("throws a clear error for garbage input", () => {

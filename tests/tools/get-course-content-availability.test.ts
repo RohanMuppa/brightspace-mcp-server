@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { toolHandler } from "./tool-fixtures.js";
 import { registerGetCourseContent } from "../../src/tools/get-course-content.js";
 
 function harness(moduleFlags: object = {}, topicFlags: object = {}) {
@@ -13,8 +14,7 @@ function harness(moduleFlags: object = {}, topicFlags: object = {}) {
       throw new Error('Unexpected content route');
     }),
   };
-  let handler: any;
-  registerGetCourseContent({ registerTool: (_n: string, _m: unknown, f: any) => { handler = f; } } as never, client as never);
+  const handler = toolHandler(registerGetCourseContent, client);
   return async (args: object = {}) => {
     const response = await handler({ courseId: 42, ...args });
     expect(response.isError).toBeUndefined();

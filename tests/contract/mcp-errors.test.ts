@@ -1,8 +1,8 @@
+import { connectRaw, postRpc, TOKEN } from "./raw-client.js";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { createMcpServer, type ServerRuntime } from "../../src/server.js";
 import { startHttpServer, type RunningHttpServer } from "../../src/http-server.js";
 import type { AppConfig } from "../../src/types/index.js";
@@ -52,37 +52,6 @@ afterAll(() => {
   rmSync(sessionDir, { recursive: true, force: true });
 });
 
-/** A client that speaks raw JSON-RPC, so the SDK client cannot reword or hide an error. */
-async function connectRaw(prepare?: (server: ReturnType<typeof createMcpServer>) => void) {
-  const server = createMcpServer(runtime);
-  prepare?.(server);
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const waiting = new Map<number, (message: any) => void>();
-  clientTransport.onmessage = (message: any) => {
-    if (message.id !== undefined && waiting.has(message.id)) waiting.get(message.id)!(message);
-  };
-  await server.connect(serverTransport);
-  await clientTransport.start();
-  let nextId = 1;
-  const request = (method: string, params?: Record<string, unknown>) =>
-    new Promise<any>((resolve) => {
-      const id = nextId++;
-      waiting.set(id, resolve);
-      void clientTransport.send({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) });
-    });
-  toClose.push(async () => {
-    await clientTransport.close();
-    await server.close();
-  });
-  await request("initialize", {
-    protocolVersion: "2025-11-25",
-    capabilities: {},
-    clientInfo: { name: "contract-client", version: "1.0.0" },
-  });
-  await clientTransport.send({ jsonrpc: "2.0", method: "notifications/initialized" });
-  return request;
-}
-
 /** The part of a JSON-RPC answer a client reads: the error, or else the result. */
 const outcome = (message: any) => (message.error ? { error: message.error } : { result: message.result });
 
@@ -110,16 +79,16 @@ const CASES: Array<[string, string, Record<string, unknown> | undefined]> = [
 
 describe("MCP errors", () => {
   it("answers each protocol-level mistake the way MCP SDK v1 did", async () => {
-    const request = await connectRaw();
+    const { request } = await connectRaw(createMcpServer(runtime), "2025-11-25", toClose);
     const answers: Record<string, unknown> = {};
     for (const [name, method, params] of CASES) answers[name] = outcome(await request(method, params));
     await expect(render(answers)).toMatchFileSnapshot(join(SNAPSHOTS, "errors.json"));
   });
 
   it("answers a call to a disabled tool the way MCP SDK v1 did", async () => {
-    const request = await connectRaw((server) => {
-      (server as any)._registeredTools.get_server_info.enabled = false;
-    });
+    const server = createMcpServer(runtime);
+    (server as any)._registeredTools.get_server_info.enabled = false;
+    const { request } = await connectRaw(server, "2025-11-25", toClose);
     const answer = outcome(await request("tools/call", { name: "get_server_info", arguments: {} }));
     await expect(render({ tools_call_disabled_tool: answer })).toMatchFileSnapshot(
       join(SNAPSHOTS, "errors-disabled-tool.json"),
@@ -129,7 +98,6 @@ describe("MCP errors", () => {
 
 describe("MCP errors over HTTP", () => {
   let running: RunningHttpServer | undefined;
-  const TOKEN = "t".repeat(40);
 
   afterEach(async () => {
     await running?.close();
@@ -149,23 +117,7 @@ describe("MCP errors over HTTP", () => {
     };
     const answers: Record<string, unknown> = {};
     for (const [name, body] of Object.entries(bodies)) {
-      const response = await fetch(running.url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          authorization: `Bearer ${TOKEN}`,
-        },
-        body: JSON.stringify(body),
-      });
-      const text = await response.text();
-      let parsed: unknown = text;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        // An SSE or plain-text answer is frozen as its text.
-      }
-      answers[name] = { status: response.status, body: parsed };
+      answers[name] = await postRpc(running.url, body);
     }
     await expect(render(answers)).toMatchFileSnapshot(join(SNAPSHOTS, "errors-http.json"));
   });

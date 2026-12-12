@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { PARTIAL_MAX_AGE_MS, removeStalePartials } from "../../src/sync/cleanup.js";
@@ -7,9 +7,6 @@ import { tempRoot } from "./harness.js";
 let dir: string;
 beforeEach(async () => {
   dir = await tempRoot();
-});
-afterEach(async () => {
-  await fs.rm(dir, { recursive: true, force: true });
 });
 
 const UUID = "123e4567-e89b-12d3-a456-426614174000";
@@ -56,21 +53,17 @@ describe("removeStalePartials", () => {
 
   it.runIf(process.platform !== "win32")("never follows a symbolic link out of the destination, and never removes a link", async () => {
     const outside = await tempRoot();
-    try {
-      const victim = path.join(outside, `.download-${UUID}.part`);
-      await fs.writeFile(victim, "not ours");
-      await age(victim, PARTIAL_MAX_AGE_MS * 5);
-      await fs.symlink(outside, path.join(dir, "link-out"));
-      // A link with the pattern's own name, pointing at a file elsewhere.
-      const target = path.join(outside, "target.txt");
-      await fs.writeFile(target, "keep me");
-      await fs.symlink(target, path.join(dir, `.download-${UUID.replace("123e", "aaaa")}.part`));
-      expect(await removeStalePartials(dir)).toBe(0);
-      await fs.access(victim);
-      expect(await fs.readFile(target, "utf8")).toBe("keep me");
-    } finally {
-      await fs.rm(outside, { recursive: true, force: true });
-    }
+    const victim = path.join(outside, `.download-${UUID}.part`);
+    await fs.writeFile(victim, "not ours");
+    await age(victim, PARTIAL_MAX_AGE_MS * 5);
+    await fs.symlink(outside, path.join(dir, "link-out"));
+    // A link with the pattern's own name, pointing at a file elsewhere.
+    const target = path.join(outside, "target.txt");
+    await fs.writeFile(target, "keep me");
+    await fs.symlink(target, path.join(dir, `.download-${UUID.replace("123e", "aaaa")}.part`));
+    expect(await removeStalePartials(dir)).toBe(0);
+    await fs.access(victim);
+    expect(await fs.readFile(target, "utf8")).toBe("keep me");
   });
 
   it("does not look inside hidden folders", async () => {

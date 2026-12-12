@@ -432,7 +432,7 @@ export class D2LApiClient {
         return;
       }
       const resolved = await this.resolvePath(path);
-      const data = await this.retrying(() => this.throttled(() => this.makeRequest<unknown>(resolved, token), undefined, job));
+      const data = await this.retrying(() => this.throttled(() => this.makeRequest<unknown>(resolved, token, "json"), undefined, job));
       if (generation !== this.cacheGeneration) return;
       this.cache.set(path, data, ttl);
       for (const next of then?.(data) ?? []) this.prefetchWithSavedSession(next, session, true);
@@ -545,7 +545,7 @@ export class D2LApiClient {
     const generation = this.cacheGeneration;
     const inFlight = (async (): Promise<T> => {
       const resolved = await this.resolvePath(path);
-      const data = await this.withAuthentication(resolved, token => this.makeRequest<T>(resolved, token, options?.signal), options?.signal);
+      const data = await this.withAuthentication(resolved, token => this.makeRequest<T>(resolved, token, "json", options?.signal), options?.signal);
 
       if (options?.ttl && generation === this.cacheGeneration) {
         this.cache.set(path, data, options.ttl);
@@ -573,7 +573,7 @@ export class D2LApiClient {
   async getRaw(path: string, options?: { signal?: AbortSignal }): Promise<Response> {
     options?.signal?.throwIfAborted();
     const resolved = await this.resolvePath(path);
-    return this.withAuthentication(resolved, token => this.makeRawRequest(resolved, token, options?.signal), options?.signal);
+    return this.withAuthentication(resolved, token => this.makeRequest(resolved, token, "raw", options?.signal), options?.signal);
   }
 
   /**
@@ -605,7 +605,7 @@ export class D2LApiClient {
     if (!token?.cookieHeader) return null;
     const cookieToken: TokenData = { ...token, accessToken: `cookie:${token.cookieHeader}` };
     try {
-      return await this.retrying(() => this.throttled(() => this.makeRawRequest(path, cookieToken)));
+      return await this.retrying(() => this.throttled(() => this.makeRequest(path, cookieToken, "raw")));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return null;
       throw error;
@@ -767,198 +767,77 @@ export class D2LApiClient {
     throw new ApiError(401, path, `Session expired. Please re-authenticate via ${AUTH_COMMAND}.`);
   }
 
-  /**
-   * Make one HTTP request. Authentication recovery is shared with raw downloads.
-   */
-  private async makeRequest<T>(
+  /** Both formats must classify the same HTTP response before reading its body. */
+  private makeRequest<T>(path: string, token: TokenData, format: "json", signal?: AbortSignal): Promise<T>;
+  private makeRequest(path: string, token: TokenData, format: "raw", signal?: AbortSignal): Promise<Response>;
+  private async makeRequest(
     path: string,
     token: TokenData,
+    format: "json" | "raw",
     signal?: AbortSignal,
-  ): Promise<T> {
+  ): Promise<unknown> {
     const url = `${this.baseUrl}${path}`;
     const headers = this.buildAuthHeaders(token);
-
+    // A file may take much longer than timeoutMs. Only a stalled transfer times out.
+    const idle = format === "raw" ? idleTimeout(this.timeoutMs) : undefined;
     try {
-      log("DEBUG", `Requesting GET ${path}`);
-
+      log("DEBUG", `Requesting GET ${path}${idle ? " (raw)" : ""}`);
+      const pool = viaBrightspacePool();
+      const timeout = idle?.signal ?? AbortSignal.timeout(this.timeoutMs);
       const response = await fetch(url, {
         method: "GET",
         headers,
-        ...viaBrightspacePool(),
-        signal: signal ? AbortSignal.any([AbortSignal.timeout(this.timeoutMs), signal]) : AbortSignal.timeout(this.timeoutMs),
+        ...pool,
+        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       });
-      this.recordStatus(response.status, path);
+      const { status } = response;
+      this.recordStatus(status, path);
 
-      // Preserve cookie material: a 401 only rejects this access token.
-      if (response.status === 401) {
-        throw new ApiError(401, path, "Brightspace rejected the access token.");
+      // A 401 rejects only the access token. The caller handles recovery.
+      if (status === 401) throw new ApiError(status, path, "Brightspace rejected the access token.");
+      if (status === 429) throw new RateLimitError(path, parseRetryAfter(response.headers.get("Retry-After")));
+      if (status === 403) throw new ApiError(status, path, await response.text());
+      if (idle && status === 404) {
+        this.suspectSavedVersions(status, path, "");
+        throw new ApiError(status, path, "File not found");
       }
-
-      // Handle 429 rate limiting
-      if (response.status === 429) {
-        throw new RateLimitError(path, parseRetryAfter(response.headers.get("Retry-After")));
-      }
-
-      // Handle 403 (common for past-semester courses)
-      if (response.status === 403) {
-        const responseText = await response.text();
-        throw new ApiError(403, path, responseText);
-      }
-
-      // Handle other non-OK responses
       if (!response.ok) {
-        const responseText = await response.text();
-        this.suspectSavedVersions(response.status, path, responseText);
-        throw new ApiError(response.status, path, responseText);
+        const body = await response.text();
+        if (!idle) this.suspectSavedVersions(status, path, body);
+        throw new ApiError(status, path, body);
       }
 
-      // Parse and cache response. The body is read as text first because a
-      // dead session does not answer 401: it answers HTTP 200 carrying an HTML
-      // stub that redirects to /d2l/login?sessionExpired=1. Cookie-authenticated
-      // requests take that path, so the marker, not the status, is the signal.
-      const responseBody = await response.text();
-
-      let data: T;
-      try {
-        data = JSON.parse(responseBody) as T;
-      } catch {
-        // Only now consider the stub: a real payload that merely mentions the
-        // marker still parses, so it can never be misread as a dead session.
-        if (isExpiredSessionRedirect(responseBody, this.baseUrl)) {
-          log("DEBUG", "Response carried the session-expired stub, treating it as a 401");
-          throw new ApiError(
-            401,
-            path,
-            `Session expired. Please re-authenticate via ${AUTH_COMMAND}.`,
-          );
-        }
-        throw new ApiError(
-          response.status,
-          path,
-          `Expected JSON from ${path} but the body did not parse`,
-        );
-      }
-
-      return data;
-    } catch (error) {
-      // Re-throw our own errors
-      if (
-        error instanceof ApiError ||
-        error instanceof RateLimitError ||
-        error instanceof NetworkError
-      ) {
-        throw error;
-      }
-
-      // Wrap network/fetch errors
-      this.statsData.networkErrors++;
-      const message = error instanceof Error ? error.message : String(error);
-      throw new NetworkError(
-        `Request to ${path} failed: ${message}`,
-        error instanceof Error ? error : undefined,
-      );
-    }
-  }
-
-  /**
-   * Make one HTTP request for raw binary data.
-   */
-  private async makeRawRequest(
-    path: string,
-    token: TokenData,
-    signal?: AbortSignal,
-  ): Promise<Response> {
-    const url = `${this.baseUrl}${path}`;
-    const headers = this.buildAuthHeaders(token);
-    // A file can take far longer than timeoutMs to arrive. Time out on a
-    // stall rather than on total duration, for the headers and the body alike.
-    const idle = idleTimeout(this.timeoutMs);
-
-    try {
-      log("DEBUG", `Requesting GET ${path} (raw)`);
-
-      const response = await fetch(url, {
-        method: "GET",
-        headers,
-        ...viaBrightspacePool(),
-        signal: signal ? AbortSignal.any([idle.signal, signal]) : idle.signal,
-      });
-      this.recordStatus(response.status, path);
-
-      // Preserve cookie material for the shared HTTP refresh path.
-      if (response.status === 401) {
-        throw new ApiError(401, path, "Brightspace rejected the access token.");
-      }
-
-      // Handle 429 rate limiting
-      if (response.status === 429) {
-        throw new RateLimitError(path, parseRetryAfter(response.headers.get("Retry-After")));
-      }
-
-      // Handle 403 (common for past-semester courses or no access)
-      if (response.status === 403) {
-        const responseText = await response.text();
-        throw new ApiError(403, path, responseText);
-      }
-
-      // Handle 404 (file not found)
-      if (response.status === 404) {
-        this.suspectSavedVersions(404, path, "");
-        throw new ApiError(404, path, "File not found");
-      }
-
-      // Handle other non-OK responses
-      if (!response.ok) {
-        const responseText = await response.text();
-        throw new ApiError(response.status, path, responseText);
-      }
-
-      // A dead session answers a file request the same way it answers a
-      // JSON one: HTTP 200 carrying an HTML stub that redirects to the
-      // login page. Left alone, that stub would be saved to disk under the
-      // file's own name. Only HTML is inspected, so real downloads are
-      // never buffered here.
-      const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-      if (contentType.startsWith("text/html")) {
+      // A dead session can return a login page with HTTP 200 even for a file.
+      // Stream binary downloads untouched. Inspect HTML before handing it back.
+      if (idle) {
+        const type = response.headers.get("content-type") ?? "";
+        if (!type.toLowerCase().startsWith("text/html")) return touchOnProgress(response, idle);
         const body = await response.text();
         if (isExpiredSessionRedirect(body, this.baseUrl) || landedOnLogin(response.url, this.baseUrl)) {
           log("DEBUG", "File download answered with the sign-in page, treating it as a 401");
-          throw new ApiError(
-            401,
-            path,
-            `Session expired. Please re-authenticate via ${AUTH_COMMAND}.`,
-          );
+          throw new ApiError(401, path, `Session expired. Please re-authenticate via ${AUTH_COMMAND}.`);
         }
-        // A legitimate HTML page: hand back an equivalent response with the
-        // body we already consumed.
         idle.clear();
-        return new Response(body, {
-          status: response.status,
-          statusText: response.statusText,
-          headers: response.headers,
-        });
+        return new Response(body, { status, statusText: response.statusText, headers: response.headers });
       }
 
-      // Return raw response for caller to process
-      return touchOnProgress(response, idle);
+      // Valid JSON can itself mention the redirect, so always try parsing it first.
+      const body = await response.text();
+      try {
+        return JSON.parse(body);
+      } catch {
+        if (isExpiredSessionRedirect(body, this.baseUrl)) {
+          log("DEBUG", "Response carried the session-expired stub, treating it as a 401");
+          throw new ApiError(401, path, `Session expired. Please re-authenticate via ${AUTH_COMMAND}.`);
+        }
+        throw new ApiError(status, path, `Expected JSON from ${path} but the body did not parse`);
+      }
     } catch (error) {
-      idle.clear();
-      // Re-throw our own errors
-      if (
-        error instanceof ApiError ||
-        error instanceof RateLimitError ||
-        error instanceof NetworkError
-      ) {
-        throw error;
-      }
-
-      // Wrap network/fetch errors
+      idle?.clear();
+      if (error instanceof ApiError || error instanceof NetworkError) throw error;
       this.statsData.networkErrors++;
       const message = error instanceof Error ? error.message : String(error);
-      throw new NetworkError(
-        `Request to ${path} failed: ${message}`,
-        error instanceof Error ? error : undefined,
-      );
+      throw new NetworkError(`Request to ${path} failed: ${message}`, error instanceof Error ? error : undefined);
     }
   }
 
