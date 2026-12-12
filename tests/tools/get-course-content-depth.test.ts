@@ -69,13 +69,22 @@ describe("get_course_content depth limits (#542)", () => {
       { id: 4, children: [], truncated: true },
       { id: 5, children: [], truncated: true },
     ]);
-    expect(root.children[2]).not.toHaveProperty("truncated");
+    expect(root.children[2]).toMatchObject({ id: 7, truncated: true });
     expect(empty.children).toEqual([]);
     expect(empty).not.toHaveProperty("truncated");
     expect(failed).toMatchObject({ children: null, childrenUnavailable: { status: 403 } });
     expect(failed).not.toHaveProperty("truncated");
     expect(result.notice).toContain("childrenUnavailable");
     expect(result.notice).toContain("maxDepth");
+  });
+
+  it("does not trust an empty embedded outline when the module itself was skipped", async () => {
+    const structures = { 1: [mod(2, [])], 2: [file(10)] };
+    const outline = await read([mod(1)], structures, { maxDepth: 1 });
+    expect(outline.contentTree[0].children[0].truncated).toBe(true);
+    const full = await read([mod(1)], structures);
+    expect(full.topicCount).toBe(1);
+    expect(full).not.toHaveProperty("truncated");
   });
 
   it("keeps a cutoff under title, type and date filters", async () => {

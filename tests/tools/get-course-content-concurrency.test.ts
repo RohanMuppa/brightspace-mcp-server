@@ -16,11 +16,11 @@ const base = {
 const mod = (id: number) => ({ ...base, Id: id, Title: `Module ${id}`, Type: 0 });
 const topic = (id: number) => ({ ...base, Id: id, Title: `Topic ${id}`, Type: 1, TopicType: 1 });
 
-function setup(roots: unknown[], structureFor: (moduleId: number) => Promise<unknown> | unknown) {
+function setup(roots: unknown[], structureFor: (moduleId: number) => Promise<unknown> | unknown, progress: unknown = []) {
   const apiClient = {
     le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
     get: vi.fn(async (path: string) => {
-      if (path.endsWith("/content/userprogress/")) return [];
+      if (path.endsWith("/content/userprogress/")) return progress;
       if (path.endsWith("/content/root/")) return roots;
       const m = path.match(/\/content\/modules\/(\d+)\/structure\//);
       if (m) return structureFor(Number(m[1]));
@@ -34,6 +34,19 @@ function setup(roots: unknown[], structureFor: (moduleId: number) => Promise<unk
 }
 
 describe("get_course_content reads sibling modules together", () => {
+  it("reads modules while completion data is pending and applies it before answering", async () => {
+    const progress = Promise.withResolvers<unknown[]>();
+    const read = vi.fn(() => [topic(10)]);
+    const { call } = setup([mod(1)], read, progress.promise);
+    const result = call();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const started = read.mock.calls.length;
+    progress.resolve([{ ContentObjectId: 10, IsRead: true }]);
+    const { contentTree } = await result;
+    expect(started).toBe(1);
+    expect(contentTree[0].children[0]).toMatchObject({ id: 10, isCompleted: true });
+  });
+
   it("has every module's structure request in flight before any answers, and keeps listing order", async () => {
     const ids = [1, 2, 3, 4, 5];
     let started = 0;

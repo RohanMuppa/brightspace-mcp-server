@@ -584,6 +584,13 @@ describe("get_my_grades public instructor feedback", () => {
     expect(row.feedbackStatusNote).toBeUndefined();
   });
 
+  it("keeps each row's own plain text when the same HTML renders blank", async () => {
+    const { call } = setup(path => path.includes("/quizzes/") ? [] :
+      ["First", "Second", ""].map(Text => ({ ...grade(Text), Comments: { Text, Html: "<p></p>" } })));
+    const { grades } = parse(await call({ courseId: COURSE_A.Id }));
+    expect(grades.map((row: { comments: string | null }) => row.comments)).toEqual(["First", "Second", null]);
+  });
+
   it("does not confuse absent public comments with absent published feedback or expose private comments", async () => {
     const { call } = setup(() => [{ ...grade("Quiz"), PrivateComments: { Text: "private", Html: "<p>private</p>" } }]);
     const result = parse(await call({ courseId: COURSE_A.Id }));
