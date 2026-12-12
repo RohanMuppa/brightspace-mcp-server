@@ -39,24 +39,7 @@ interface DropboxFolder {
   Attachments: D2LFileAttachment[] | null;
 }
 
-/** D2L list endpoints return either a paged { Objects: [...] } or a flat array. */
-function unwrapList<T>(raw: unknown): T[] {
-  return Array.isArray(raw) ? (raw as T[]) : ((raw as any)?.Objects ?? []);
-}
-
-/** Every visible folder in the course that has at least one attachment. */
-async function listFolders(
-  apiClient: D2LApiClient,
-  courseId: number,
-  folderId?: number
-): Promise<DropboxFolder[]> {
-  const raw = await apiClient.get<unknown>(apiClient.le(courseId, "/dropbox/folders/"), {
-    ttl: DEFAULT_CACHE_TTLS.assignments,
-  });
-  return unwrapList<DropboxFolder>(raw)
-    .filter((folder) => folder.IsHidden !== true)
-    .filter((folder) => (folderId === undefined ? true : folder.Id === folderId));
-}
+type FolderList = DropboxFolder[] | { Objects?: DropboxFolder[] } | null;
 
 export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiClient, baseUrl?: string): void {
   readTools(server).registerTool("get_assignment_files", {
@@ -65,7 +48,12 @@ export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiC
     description:
       "Read the files an instructor attached to an assignment: the spec or instructions PDF, a starter workbook, a rubric document. Call it with just courseId to see which assignments have attachments, then with folderId and fileId to read one. Use this when the user asks what an assignment requires, what the instructions say, or to summarize a handout. Returns the text itself. Use download_file instead when the user wants the file saved to disk.",
   }, async ({ courseId, folderId, fileId, extractText, maxChars }) => {
-    const folders = await listFolders(apiClient, courseId, folderId);
+    const raw = await apiClient.get<FolderList>(apiClient.le(courseId, "/dropbox/folders/"), {
+      ttl: DEFAULT_CACHE_TTLS.assignments,
+    });
+    const folders = (Array.isArray(raw) ? raw : raw?.Objects ?? [])
+      .filter((folder) => folder.IsHidden !== true)
+      .filter((folder) => folderId === undefined || folder.Id === folderId);
     const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, courseId);
 
     if (folderId !== undefined && folders.length === 0) {

@@ -30,8 +30,11 @@ export interface ClasslistUser {
 // Purdue-specific role IDs. These are institution-specific values.
 // If using at another institution, you may need to adjust these.
 // Discover by fetching classlist for a known course and inspecting RoleId values.
-const INSTRUCTOR_ROLE_ID = 109;
-const TA_ROLE_ID = 135;
+const STAFF_ROLES = [
+  { roleId: 109, name: "instructors" },
+  { roleId: 135, name: "TAs" },
+] as const;
+type StaffRole = typeof STAFF_ROLES[number]["name"];
 
 // When the role-ID fast path above returns nothing — a non-Purdue tenant
 // where those IDs belong to different roles or none at all — staff are found
@@ -43,9 +46,6 @@ const TEACHING_ROLE_NAME =
 function isTeachingRoleByName(user: ClasslistUser): boolean {
   return TEACHING_ROLE_NAME.test(user.ClasslistRoleDisplayName ?? "");
 }
-
-/** The staff roles the default view reads, one classlist route each. */
-type StaffRole = "instructors" | "TAs";
 
 /**
  * Whether a failed role route must be reported rather than skipped. A 403
@@ -71,19 +71,9 @@ export async function fetchClasslistUsers(
 ): Promise<ClasslistUser[]> {
   const params = new URLSearchParams();
 
-  if (options?.roleId !== undefined) {
-    params.append("roleId", options.roleId.toString());
-  }
-
-  if (options?.searchTerm) {
-    params.append("searchTerm", options.searchTerm);
-  }
-
-  const queryString = params.toString();
-  const path = apiClient.le(
-    courseId,
-    `/classlist/paged/${queryString ? "?" + queryString : ""}`
-  );
+  if (options?.roleId !== undefined) params.append("roleId", options.roleId.toString());
+  if (options?.searchTerm) params.append("searchTerm", options.searchTerm);
+  const path = apiClient.le(courseId, `/classlist/paged/${params.size ? "?" + params : ""}`);
 
   return fetchAllObjects<ClasslistUser>(apiClient, path, {
     ttl: DEFAULT_CACHE_TTLS.roster,
@@ -104,17 +94,9 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
       let unavailable: StaffRole[] = [];
 
       if (!includeStudents) {
-        // Fetch instructors and TAs in parallel
-        const [instructorResult, taResult] = await Promise.allSettled([
-          fetchClasslistUsers(apiClient, courseId, {
-            roleId: INSTRUCTOR_ROLE_ID,
-            searchTerm,
-          }),
-          fetchClasslistUsers(apiClient, courseId, {
-            roleId: TA_ROLE_ID,
-            searchTerm,
-          }),
-        ]);
+        const results = await Promise.allSettled(
+          STAFF_ROLES.map(({ roleId }) => fetchClasslistUsers(apiClient, courseId, { roleId, searchTerm }))
+        );
 
         // A pending sign-in means that route can't be trusted to have
         // actually asked Brightspace anything — unlike a role group that
@@ -123,36 +105,20 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
         // keep whichever route *did* answer instead of discarding it: a
         // roster that lost its TAs to a pending sign-in should still show
         // the instructor it already has.
-        authFailure = [instructorResult, taResult].find(
+        authFailure = results.find(
           (r): r is PromiseRejectedResult =>
             r.status === "rejected" && isAuthUnavailable(r.reason)
         );
         if (authFailure) throwIfCredentialRejected(authFailure.reason);
 
-        // Merge results
-        if (instructorResult.status === "fulfilled") {
-          allUsers.push(...instructorResult.value);
-        } else {
-          if (
-            !isAuthUnavailable(instructorResult.reason) &&
-            isReportableFailure(instructorResult.reason)
-          ) {
-            unavailable.push("instructors");
+        for (const [index, result] of results.entries()) {
+          if (result.status === "fulfilled") {
+            allUsers.push(...result.value);
+            continue;
           }
-          log("WARN", "get_roster: Failed to fetch instructors", {
-            error: instructorResult.reason,
-          });
-        }
-
-        if (taResult.status === "fulfilled") {
-          allUsers.push(...taResult.value);
-        } else {
-          if (!isAuthUnavailable(taResult.reason) && isReportableFailure(taResult.reason)) {
-            unavailable.push("TAs");
-          }
-          log("WARN", "get_roster: Failed to fetch TAs", {
-            error: taResult.reason,
-          });
+          const { name } = STAFF_ROLES[index];
+          if (!isAuthUnavailable(result.reason) && isReportableFailure(result.reason)) unavailable.push(name);
+          log("WARN", `get_roster: Failed to fetch ${name}`, { error: result.reason });
         }
 
         // Purdue's role IDs found nobody — on a non-Purdue tenant they

@@ -6,11 +6,11 @@
 
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
-import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
+import type { D2LApiClient } from "../api/index.js";
 import { GetAnnouncementFilesSchema } from "./schemas.js";
 import { toolResponse } from "./tool-helpers.js";
 import { describeAttachment, readAttachment } from "./attachment-reader.js";
-import { effectiveDate, isPublishedNewsItem, type NewsItem } from "./get-announcements.js";
+import { effectiveDate, fetchCourseNews, isPublishedNewsItem } from "./get-announcements.js";
 import { log } from "../utils/logger.js";
 
 /**
@@ -19,20 +19,6 @@ import { log } from "../utils/logger.js";
  * content, so get_course_content never lists them. Same shape as
  * get_assignment_files: list first, then read one file by id.
  */
-
-/** Every posted announcement in the course, narrowed to one when newsId is given. */
-async function listNews(
-  apiClient: D2LApiClient,
-  courseId: number,
-  newsId?: number
-): Promise<NewsItem[]> {
-  const items = await apiClient.get<NewsItem[]>(apiClient.le(courseId, "/news/"), {
-    ttl: DEFAULT_CACHE_TTLS.announcements,
-  });
-  return items
-    .filter(isPublishedNewsItem)
-    .filter((item) => (newsId === undefined ? true : item.Id === newsId));
-}
 
 export function registerGetAnnouncementFiles(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_announcement_files", {
@@ -48,7 +34,9 @@ export function registerGetAnnouncementFiles(server: McpServer, apiClient: D2LAp
       });
     }
 
-    const items = await listNews(apiClient, courseId, newsId);
+    const items = (await fetchCourseNews(apiClient, courseId))
+      .filter(isPublishedNewsItem)
+      .filter((item) => newsId === undefined || item.Id === newsId);
 
     if (newsId !== undefined && items.length === 0) {
       return toolResponse({

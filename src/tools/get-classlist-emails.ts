@@ -6,18 +6,11 @@
 
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
-import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
-import { fetchAllObjects } from "../api/paginate.js";
+import type { D2LApiClient } from "../api/index.js";
+import { fetchClasslistUsers } from "./get-roster.js";
 import { GetClasslistEmailsSchema } from "./schemas.js";
 import { toolResponse, toolResponseWithNotice } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
-
-interface ClasslistUser {
-  Identifier: number;
-  DisplayName: string;
-  Email: string | null;
-  ClasslistRoleDisplayName: string;
-}
 
 export function registerGetClasslistEmails(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_classlist_emails", {
@@ -28,11 +21,7 @@ export function registerGetClasslistEmails(server: McpServer, apiClient: D2LApiC
       "Use this when the user wants a list of emails for a class, needs to email the whole class, " +
       "or wants contact info for everyone enrolled.",
   }, async ({ courseId }) => {
-    // Fetch full classlist (all roles) using paged endpoint
-    const path = apiClient.le(courseId, "/classlist/paged/");
-    const users = await fetchAllObjects<ClasslistUser>(apiClient, path, {
-      ttl: DEFAULT_CACHE_TTLS.roster,
-    });
+    const users = await fetchClasslistUsers(apiClient, courseId);
 
     // Extract emails, filtering out nulls (privacy-hidden)
     const emails = users
