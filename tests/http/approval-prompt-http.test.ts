@@ -119,7 +119,7 @@ describe("sign-in approval prompt over the shared HTTP server", { timeout: 30_00
 
     const call = courses(client);
     await until(() => asked.length > 0);
-    expect(asked).toEqual(["Open Microsoft Authenticator and enter 57, then accept this prompt to continue."]);
+    expect(asked).toEqual(["Open Microsoft Authenticator or Duo Mobile and enter 57, then accept this prompt to continue."]);
     await until(() => approve() === undefined && outcomes.length > 0);
     await call;
     expect(outcomes).toEqual(["signed in 57"]);

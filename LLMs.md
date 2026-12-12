@@ -95,7 +95,7 @@ It needs a terminal. Without one it exits 2 instead of waiting for typing. So ne
 
 - **Run it where the person can type.** That means a visible terminal they control: a terminal tab or panel your app shows them, or one they open themselves (Terminal on macOS, PowerShell on Windows).
 - **Say exactly where it is and what to do first.** Name the place the way they see it ("the terminal panel on the right, titled *brightspace setup*"), and link it if your app supports that. Tell them to click inside it before typing, because keystrokes go to the chat box until they do. Tell them to press Enter after each answer.
-- **Warn them about the password prompt.** Only asterisks appear as they type, and they still press Enter. Then it asks how they confirm sign-in and waits for the approval on their phone.
+- **Warn them about the password prompt.** Only asterisks appear as they type, and they still press Enter. Then it asks how they confirm sign-in. If it shows an approval number, tell them to use only the latest one.
 - **Do not take "done" on faith.** Read the terminal yourself if you can. If you cannot see it, ask them to paste its last few lines. It is finished only when it prints `Setup complete!`. If it is still on a prompt, tell the person which question it is waiting on and where to answer it. Do not just ask again whether they are done. Do not offer a one-click "I'm done" reply: a beginner will click it before they have typed anything.
 - **If typing in your panel does not work,** give them the one command to paste into their own terminal app, and say how to open that app.
 

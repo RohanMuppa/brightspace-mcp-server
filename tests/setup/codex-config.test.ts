@@ -35,6 +35,15 @@ describe("codex config.toml", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it("checks enabled on the server table, ignoring comments and other tables", () => {
+    const url = "http://localhost:18765/mcp";
+    const header = `[mcp_servers.brightspace]\nurl = "${url}"\n`;
+    fs.writeFileSync(file, header + 'enabled = false # turned off\n');
+    expect(inspectCodexConfig(file, "darwin")).toMatchObject({ state: "different", current: expect.stringMatching(/disabled/) });
+    fs.writeFileSync(file, header + '# enabled = false\n[mcp_servers.other]\nenabled = false\n');
+    expect(inspectCodexConfig(file, "darwin")).toEqual({ state: "shared_http", url });
+  });
+
   describe("an entry written in a form setup cannot rewrite", () => {
     const forms: Record<string, string> = {
       "dotted keys under [mcp_servers]": [

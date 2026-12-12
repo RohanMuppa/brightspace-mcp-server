@@ -5,7 +5,7 @@
  */
 
 import type { ClientCapabilities } from "@modelcontextprotocol/server";
-import { AuthProcessError } from "../auth/auth-runner.js";
+import { approvalStep, AuthProcessError } from "../auth/auth-runner.js";
 import { log } from "../utils/logger.js";
 
 /** A way to ask the user, in the chat, to approve a sign-in on their phone. */
@@ -66,7 +66,7 @@ export const MIN_PROMPT_MS = 10_000;
 /** The prompt text. The number is 1-3 digits, parsed by AuthRunner from a strict marker. */
 export function approvalMessage(numberMatch: string | undefined): string {
   const step = numberMatch
-    ? `Open Microsoft Authenticator and enter ${numberMatch}`
+    ? `${approvalStep(numberMatch)}`
     : "Approve the sign-in request on your phone (Microsoft Authenticator or Duo)";
   return `${step}, then accept this prompt to continue.`;
 }

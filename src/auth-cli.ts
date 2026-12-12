@@ -8,7 +8,7 @@ import { createInterface } from "node:readline/promises";
 import dotenv from "dotenv";
 import { loadConfig } from "./utils/config.js";
 import { BrowserAuth, TokenManager } from "./auth/index.js";
-import { MfaApprovalError } from "./auth/sso-flow.js";
+import { MfaApprovalError, UnsupportedAuthenticationError } from "./auth/sso-flow.js";
 import { retireLegacyProfile } from "./auth/legacy-profile.js";
 import { formatPhaseMarker, type AuthPhase } from "./auth/auth-phases.js";
 import { AuthenticationInProgressError } from "./auth/auth-lock.js";
@@ -97,13 +97,20 @@ async function main(): Promise<void> {
       tokenTtl: config.tokenTtl,
     });
     const codePrompt = config.headless && !automatic && process.stdin.isTTY ? requestMfaCode : undefined;
-    // In automatic mode, tell the parent (AuthRunner) about an MFA challenge
-    // the moment it appears, so a blocked tool call can answer within
-    // seconds instead of waiting out the whole approval window. Stdout only
-    // — the parent parses stdout for structured markers, never stderr.
-    const onMfaChallenge = automatic
-      ? (number: string | null) => console.log(challengeMarker(number))
-      : undefined;
+    // AuthRunner reads structured markers from stdout. People see the current
+    // number on stderr in headless mode or on the provider page in visible mode.
+    const onMfaChallenge = !automatic && !config.headless ? undefined : (number: string | null) => {
+      if (automatic) {
+        // Duo can show up to six digits. AuthRunner accepts only one to three,
+        // so a longer marker would leave a headless caller waiting in silence.
+        if (number && number.length > 3 && config.headless) {
+          throw new UnsupportedAuthenticationError(`Run ${AUTH_COMMAND} in a terminal to see the Duo approval code.`);
+        }
+        console.log(challengeMarker(number));
+      } else if (number) {
+        console.error(`Enter ${number} in your authenticator app. Use only the latest number for the sign-in you started.`);
+      }
+    };
     // Stage timings for the server's dev activity log, same stdout channel.
     const onPhase = automatic
       ? (phase: AuthPhase, elapsedMs: number) => console.log(formatPhaseMarker(phase, elapsedMs))
@@ -129,12 +136,8 @@ async function main(): Promise<void> {
     });
     console.error("\nAuthentication successful. Your encrypted session is ready for the MCP server.");
   } catch (error) {
-    // A pending number-match approval gets its own exit code so the caller
-    // can tell "still waiting on the phone" apart from a hard failure, and
-    // its own stdout marker so the digits — already validated to 1-3 digits
-    // where they were scraped — can cross the process boundary as data
-    // rather than free-form text.
-    if (error instanceof MfaApprovalError && error.numberMatch) {
+    // Only a background parent consumes markers. The terminal number has expired.
+    if (automatic && error instanceof MfaApprovalError && error.numberMatch) {
       console.log(challengeMarker(error.numberMatch));
     }
     // Another process's sign-in holds the lock and is showing a challenge:

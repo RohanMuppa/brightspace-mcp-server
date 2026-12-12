@@ -176,6 +176,12 @@ describe("Codex registration lookup", () => {
     expect(inspectCliMcpClient(codex, run)).toEqual({ state: "current" });
   });
 
+  it("does not report a disabled command as ready", () => {
+    const entry = JSON.parse(codexJson(currentCommand, currentArgs));
+    const run: CommandRunner = () => ok(JSON.stringify({ ...entry, enabled: false }));
+    expect(inspectCliMcpClient(codex, run)).toMatchObject({ state: "different", current: expect.stringMatching(/disabled/) });
+  });
+
   it("reports what a different registration points at", () => {
     const run: CommandRunner = () => ok(codexJson("node", ["/opt/bsp/build/index.js"]));
     expect(inspectCliMcpClient(codex, run)).toEqual({

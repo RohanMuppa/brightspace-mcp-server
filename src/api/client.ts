@@ -191,9 +191,8 @@ export class D2LApiClient {
    * while the first is still in flight joins that promise instead of
    * issuing its own request. Claude Desktop fans out tool calls in
    * parallel and our tools fan out per course, so identical paths are
-   * often requested within milliseconds of each other. One client, one
-   * token manager, so every GET it issues already shares one auth
-   * identity — nothing further to key on.
+   * often requested within milliseconds of each other. A session change
+   * clears this map along with the response cache.
    *
    * Adapted from JhostinAleck/brightspace-mcp (MIT) — RequestCoalescer.ts.
    */
@@ -515,12 +514,22 @@ export class D2LApiClient {
         this.prefetchJobs.get(path)?.raise();
         await abortable(warming, options.signal);
       }
-      // The saved session may have been deleted by another process (logout),
-      // or replaced by a different account's. A signed-out server must not
-      // answer from memory, so drop every cached response and let this read
-      // take the normal path. Only asked when something is cached, so a cold
-      // cache costs nothing.
-      if (this.cache.size > 0 && await this.tokenManager.sessionChanged?.()) this.clearCache();
+    }
+
+    // Another process can sign out or switch accounts while the first GET
+    // is still in flight, before there is anything in the response cache.
+    let pending = options?.signal ? undefined : this.pendingGets.get(path);
+    if (pending || (options?.ttl && this.cache.size > 0)) {
+      const generation = this.cacheGeneration;
+      if (await this.tokenManager.sessionChanged?.()) this.clearCache();
+      // Keep a same-session GET even if it finished during the check. A
+      // concurrent clear invalidates it even if another caller saw the change.
+      if (!options?.signal && (!pending || generation !== this.cacheGeneration)) {
+        pending = this.pendingGets.get(path);
+      }
+    }
+
+    if (options?.ttl) {
       const age = this.cache.ageOf(path);
       if (age !== undefined && age <= options.ttl) {
         log("DEBUG", `Cache hit: ${path}`);
@@ -535,11 +544,10 @@ export class D2LApiClient {
     // join happens before version discovery or a token is even touched.
     // A caller with a signal is never joined to another's request (its abort
     // must end only its own) and never joined by one.
-    const pending = options?.signal ? undefined : (this.pendingGets.get(path) as Promise<T> | undefined);
     if (pending) {
       this.statsData.coalescedJoins++;
       log("DEBUG", `Coalescing GET onto an in-flight request: ${path}`);
-      return pending;
+      return pending as Promise<T>;
     }
 
     const generation = this.cacheGeneration;
@@ -591,9 +599,10 @@ export class D2LApiClient {
   /**
    * Like getPage, but returns the response itself so a binary body (a course
    * file reached through a quickLink or /content/enforced path) is not decoded
-   * as text. Same cookie, same origin check, same null on a dead session.
+   * as text. Only an explicit download may request one sign-in attempt.
+   * A configured API token without a cookie cannot serve a web page.
    */
-  async getPageRaw(path: string): Promise<Response | null> {
+  async getPageRaw(path: string, options?: { authenticate?: boolean }): Promise<Response | null> {
     // The cookie belongs to this Brightspace alone. A path that would make
     // `${baseUrl}${path}` name another host (`@evil.example/`, `.evil.example/`,
     // `//evil.example/`) is refused before the cookie is ever read.
@@ -602,7 +611,18 @@ export class D2LApiClient {
       return null;
     }
     const token = await this.tokenManager.getToken();
-    if (!token?.cookieHeader) return null;
+    if (token && !token.cookieHeader) return null;
+    if (token) {
+      const response = await this.fetchPageWithCookie(path, token);
+      if (response) return response;
+    }
+    if (!options?.authenticate || !this.onAuthExpired) return null;
+    const fresh = await this.tryAutoReauth(path, token?.accessToken);
+    return this.fetchPageWithCookie(path, fresh);
+  }
+
+  private async fetchPageWithCookie(path: string, token: TokenData): Promise<Response | null> {
+    if (!token.cookieHeader) return null;
     const cookieToken: TokenData = { ...token, accessToken: `cookie:${token.cookieHeader}` };
     try {
       return await this.retrying(() => this.throttled(() => this.makeRawRequest(path, cookieToken)));

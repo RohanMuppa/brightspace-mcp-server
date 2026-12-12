@@ -5,7 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn, execFileSync } from "node:child_process";
-import { AuthProcessError, AuthRunner } from "../../src/auth/auth-runner.js";
+import { AuthProcessError, AuthRunner, claimChallengeInstructions } from "../../src/auth/auth-runner.js";
 import { devActivity } from "../../src/utils/dev-activity.js";
 
 vi.mock("node:child_process", () => ({ spawn: vi.fn(), execFileSync: vi.fn() }));
@@ -915,6 +915,28 @@ describe("AuthRunner", () => {
 
       expect(answer).toMatchObject({ kind: "mfaPending", numberMatch: "47", duplicate: false });
       expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps one set of instructions even if an optional read swallowed the first error", async () => {
+      const runner = new AuthRunner();
+      const discarded = track(runner.run());
+      const visible = track(runner.run());
+      child.stdout.write("MFA_NUMBER:47\n");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(discarded.error).toMatchObject({ numberMatch: "47" });
+      expect(claimChallengeInstructions(visible.error as AuthProcessError)).toBe(true);
+      // Two tools can receive the exact same error when they share one GET.
+      expect(claimChallengeInstructions(visible.error as AuthProcessError)).toBe(false);
+      const queued = track(runner.run());
+      await vi.advanceTimersByTimeAsync(1);
+      expect(queued.error).toMatchObject({ numberMatch: "47" });
+      expect(claimChallengeInstructions(queued.error as AuthProcessError)).toBe(false);
+      child.stdout.write("MFA_NUMBER:73\n");
+      await vi.advanceTimersByTimeAsync(1);
+      const replacement = track(runner.run());
+      await vi.advanceTimersByTimeAsync(1);
+      expect(replacement.error).toMatchObject({ numberMatch: "73" });
+      expect(claimChallengeInstructions(replacement.error as AuthProcessError)).toBe(true);
     });
 
     it("chains a queue of siblings, each arriving just after the one before", async () => {

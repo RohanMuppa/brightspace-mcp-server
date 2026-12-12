@@ -96,7 +96,7 @@ When a sign-in can't finish in the chat, the assistant gets one of the kinds bel
 
 **What is happening:** the sign-in can't finish without you. A failed automatic-code sign-in also shows up here, and it starts the same 5-minute cooldown as a missed prompt.
 
-**What to do:** run `auth` in a terminal from your home folder and sign in there. It asks for the code in the terminal. If your school asks for something this server doesn't support, [open an issue](https://github.com/RohanMuppa/brightspace-mcp-server/issues).
+**What to do:** run `auth` in a terminal from your home folder and sign in there. If Duo shows a longer approval number than the chat can relay, the terminal displays it for you to enter on your phone. If your app generates a code instead, type that code at the terminal prompt. If your school asks for something this server doesn't support, [open an issue](https://github.com/RohanMuppa/brightspace-mcp-server/issues).
 
 ### `secureStorage`
 

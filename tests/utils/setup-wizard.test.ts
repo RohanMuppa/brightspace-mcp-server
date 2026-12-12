@@ -397,8 +397,8 @@ describe("password prompt input", () => {
     expect(readPasswordInput("pä🔑", "\b").password).toBe("pä");
   });
 
-  it("cancels on Ctrl+C even inside a longer chunk", () => {
-    expect(readPasswordInput("", "abc\x03def").outcome).toBe("cancel");
+  it.each(["\x03", "\x04"])("cancels on Ctrl+C or Ctrl+D (%j) even inside a longer chunk", (key) => {
+    expect(readPasswordInput("", `abc${key}def`).outcome).toBe("cancel");
   });
 });
 

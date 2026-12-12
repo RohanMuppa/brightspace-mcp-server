@@ -97,6 +97,8 @@ export function classifyRegistration(
   const unreadable: Registration = { state: "different", current: "(an entry setup could not read)" };
   if (entry === null || typeof entry !== "object") return unreadable;
 
+  if ("enabled" in entry && entry.enabled === false) return { state: "different", current: "a disabled entry" };
+
   const { command, args, url } = entry as { command?: unknown; args?: unknown; url?: unknown };
   if (typeof command !== "string" && typeof url === "string") {
     // Shown without user-info, query or fragment: a token in the URL must not
@@ -165,8 +167,8 @@ function readCodexEntry(runCommand: CommandRunner): unknown {
   const lookup = runCommand("codex", ["mcp", "get", "brightspace", "--json"], "pipe");
   if (lookup.status === 0) {
     try {
-      const parsed = JSON.parse(lookup.stdout) as { transport?: unknown };
-      return parsed.transport ?? null;
+      const parsed = JSON.parse(lookup.stdout) as { enabled?: boolean; transport?: unknown };
+      return parsed.enabled === false ? { enabled: false } : parsed.transport ?? null;
     } catch {
       return null;
     }

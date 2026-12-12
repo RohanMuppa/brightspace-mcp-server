@@ -3,12 +3,14 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as os from "node:os";
 import { D2LApiClient } from "../../src/api/client.js";
+import { myEnrollmentsPath } from "../../src/api/enrollments.js";
+import { DEFAULT_CACHE_TTLS } from "../../src/api/types.js";
 import { TokenManager } from "../../src/auth/token-manager.js";
 import { SessionStore, SESSION_FILE } from "../../src/auth/session-store.js";
 import type { TokenData } from "../../src/types/index.js";
 import { MemoryCredentialBackend } from "../auth/secure-store-fixtures.js";
 
-const BASE_URL = "https://purdue.brightspace.com";
+const BASE_URL = "https://school.invalid";
 const VERSIONS_URL = `${BASE_URL}/d2l/api/versions/`;
 
 const token = (): TokenData => ({
@@ -97,9 +99,12 @@ describe("D2LApiClient after the saved session is signed out", () => {
     expect(after).not.toEqual(before);
   });
 
-  it("does not look at the session when there is nothing cached", async () => {
+  it("does not look at the session for unrelated reads on an empty cache", async () => {
     const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager });
-    await client.get(client.lp("/users/whoami"), { ttl: 60_000 });
+    await Promise.all([
+      client.get(client.lp("/users/whoami"), { ttl: 60_000 }),
+      client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments }),
+    ]);
     expect(signedOutChecks).toBe(0);
   });
 
@@ -209,7 +214,7 @@ describe("D2LApiClient with a real TokenManager and session file", () => {
     capturedAt: Date.now(),
     expiresAt: Date.now() + 3_600_000,
     source: "browser",
-    uniqueName: "alice@purdue.edu",
+    uniqueName: "alice@school.invalid",
     cookieHeader: `d2lSessionVal=${accessToken}`,
     csrfToken: "xsrf",
     ...extra,
@@ -256,7 +261,7 @@ describe("D2LApiClient with a real TokenManager and session file", () => {
   it("refetches after another account signs in over the same file", async () => {
     await read();
     await fs.unlink(path.join(dir, SESSION_FILE));
-    await other.save(alice("bob-token-12345678", { uniqueName: "bob@purdue.edu", cookieHeader: "d2lSessionVal=bob" }));
+    await other.save(alice("bob-token-12345678", { uniqueName: "bob@school.invalid", cookieHeader: "d2lSessionVal=bob" }));
 
     const result = await read();
 
@@ -271,5 +276,60 @@ describe("D2LApiClient with a real TokenManager and session file", () => {
     await read();
 
     expect(apiCalls).toBe(1);
+  });
+
+  async function holdFirstEnrollmentRead(ttl?: number) {
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    global.fetch = (async (url: string, init: RequestInit) => {
+      if (url === VERSIONS_URL) return versionsResponse();
+      if (++apiCalls === 1) {
+        started.resolve();
+        await gate.promise;
+      }
+      const auth = new Headers(init.headers).get("Authorization");
+      return jsonResponse({ student: auth === "Bearer bob-token-12345678" ? "Bob" : "Alice" });
+    }) as unknown as typeof global.fetch;
+
+    const enrollments = () => client.get(myEnrollmentsPath(client, true), { ttl });
+    const first = enrollments();
+    await started.promise;
+    expect(client.cacheSize).toBe(0);
+    return { first, enrollments, release: gate.resolve };
+  }
+
+  describe.each([DEFAULT_CACHE_TTLS.enrollments, undefined])("pending enrollment read (TTL %s)", (ttl) => {
+    it("does not join after another client signs out", async () => {
+      const { first, enrollments, release } = await holdFirstEnrollmentRead(ttl);
+      await fs.unlink(path.join(dir, SESSION_FILE));
+      const after = enrollments();
+      release();
+
+      await expect(after).rejects.toMatchObject({ status: 401 });
+      await expect(first).resolves.toEqual({ student: "Alice" });
+      expect(apiCalls).toBe(1);
+      expect(client.cacheSize).toBe(0);
+    });
+
+    it("still shares the GET when the session is unchanged", async () => {
+      const { first, enrollments, release } = await holdFirstEnrollmentRead(ttl);
+      const second = enrollments();
+      release();
+
+      expect(await second).toEqual(await first);
+      expect(apiCalls).toBe(1);
+    });
+  });
+
+  it("reads the new account's enrollments while the old account's first read is pending", async () => {
+    const { first, enrollments, release } = await holdFirstEnrollmentRead(DEFAULT_CACHE_TTLS.enrollments);
+    await other.save(alice("bob-token-12345678", { uniqueName: "bob@school.invalid" }));
+    const after = enrollments();
+    release();
+
+    await expect(after).resolves.toEqual({ student: "Bob" });
+    await expect(first).resolves.toEqual({ student: "Alice" });
+    await expect(enrollments()).resolves.toEqual({ student: "Bob" });
+    expect(apiCalls).toBe(2);
   });
 });

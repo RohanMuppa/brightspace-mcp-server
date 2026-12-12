@@ -311,6 +311,10 @@ Each failed file gets one short reason, from `describeFailure`:
 
 Nothing from a response body or header is echoed into the message.
 
+### A linked handout
+
+An explicit `download_file` request with `coursePath` can start one sign-in if the web session is missing or rejected. The origin check runs first. A page fetched as background context by a read-only tool still skips sign-in. A pasted API token alone cannot fetch a page that requires a cookie.
+
 ### A lost sign-in
 
 - A sign-in failure stops the run. This covers a 401, and an auth process or token refresh failure.
@@ -320,7 +324,7 @@ Nothing from a response body or header is echoed into the message.
 
 ### Counts in the answer
 
-The answer is text. Its first line reads "Course N saved to D: X downloaded, Y already on disk, Z failed, W not attempted."
+The answer is text. If sign-in blocks the file list, both the preview and download lead with sign-in guidance and leave the file count unknown. If sign-in interrupts a download later, the answer includes actual progress and tells the student how to continue. A completed download begins with "Course N saved to D: X downloaded, Y already on disk, Z failed, W not attempted."
 
 - Not-file counts are listed separately: web links, embedded video and media, broken items, other non-file items, empty files, and files that are locked or not yet released. The answer says these Content items are not files, so they are not missing from the Content sync.
 - The answer always ends with a scope line (`CONTENT_ONLY_SCOPE` in `src/sync/summary.ts`): the sync covers the Content area only, and it names the tool for each thing it skipped (`NOT_COVERED`). `download_course_files`, `get_whats_new` and the `sync` command all carry it; `get_whats_new` also returns `NOT_COVERED` as `notCovered`.

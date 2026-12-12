@@ -122,13 +122,13 @@ Some apps also offer skills. They are listed in [docs/reference/tools.md](docs/r
 
 ## Download a whole course
 
-Ask your AI to save a course. Or run this in a terminal:
+Ask your AI or run this command:
 
 ```bash
 npx -y brightspace-mcp-server@latest sync --course 123456 --dest ~/Courses/ECE-264
 ```
 
-Run it again later and it fetches only what is new. Options, limits, and folders it refuses are in [docs/reference/cli.md](docs/reference/cli.md#sync) and [docs/internals/downloads.md](docs/internals/downloads.md).
+After sign-in, retry to fetch only missing files. See [docs/reference/cli.md](docs/reference/cli.md#sync) and [docs/internals/downloads.md](docs/internals/downloads.md).
 
 ## Signing in
 

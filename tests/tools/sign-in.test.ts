@@ -35,7 +35,7 @@ beforeEach(() => {
   run = vi.fn().mockResolvedValue(true);
   busy = vi.fn().mockReturnValue(false);
   requestVisibleBrowser = vi.fn();
-  getToken = vi.fn().mockResolvedValue(null); // signed out unless a test says otherwise
+  getToken = vi.fn().mockImplementation(async () => run.mock.calls.length ? { accessToken: "synthetic" } : null);
   isValid = vi.fn().mockReturnValue(true);
 });
 
@@ -98,17 +98,32 @@ describe("sign_in when a session already works", () => {
 
   it("signs in when the saved session has expired", async () => {
     getToken.mockResolvedValue({ accessToken: "t" });
-    isValid.mockReturnValue(false);
+    isValid.mockReturnValueOnce(false);
     const { text } = await signIn();
     expect(run).toHaveBeenCalled();
     expect(text).toMatch(/signed in to brightspace/i);
   });
 
   it("signs in when the saved session cannot be read at all", async () => {
-    getToken.mockRejectedValue(new Error("session.json is corrupt"));
+    getToken.mockRejectedValueOnce(new Error("session.json is corrupt"));
     const { text } = await signIn();
     expect(run).toHaveBeenCalled();
     expect(text).toMatch(/signed in to brightspace/i);
+  });
+});
+
+describe("sign_in after a helper exits", () => {
+  it.each(["missing", "expired", "unreadable", "unsuccessful"])("never claims a saved session if it is %s", async state => {
+    getToken.mockResolvedValueOnce(null);
+    if (state === "missing") getToken.mockResolvedValue(null);
+    if (state === "expired") isValid.mockReturnValue(false);
+    if (state === "unreadable") getToken.mockRejectedValue(new Error("synthetic hidden detail"));
+    if (state === "unsuccessful") run.mockResolvedValue(false);
+    const { text, isError } = await signIn();
+    expect(run).toHaveBeenCalledOnce();
+    expect(isError).toBe(true);
+    expect(text).not.toMatch(/Signed in to Brightspace|synthetic hidden detail/i);
+    expect(text).toMatch(/session.*@latest auth/i);
   });
 });
 

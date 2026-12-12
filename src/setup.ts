@@ -51,9 +51,19 @@ export function presetForArgv(argv: string[] = process.argv): SchoolPreset | und
 
 // ── Readline helpers ───────────────────────────────────────────────
 
+function cancelSetup(): never {
+  console.error("\nSetup cancelled.");
+  process.exit(130);
+}
+
 function ask(rl: readline.Interface, question: string): Promise<string> {
   return new Promise((resolve) => {
-    rl.question(question, (answer) => resolve(answer.trim()));
+    // Readline closes on Ctrl+C or EOF without invoking the question callback.
+    rl.once("close", cancelSetup);
+    rl.question(question, (answer) => {
+      rl.off("close", cancelSetup);
+      resolve(answer.trim());
+    });
   });
 }
 
@@ -74,7 +84,7 @@ export function readPasswordInput(password: string, chunk: string): PasswordInpu
   let echo = "";
   const text = chunk.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "");
   for (const ch of text) {
-    if (ch === "\x03") return { password, echo, outcome: "cancel" };
+    if (ch === "\x03" || ch === "\x04") return { password, echo, outcome: "cancel" };
     if (ch === "\r" || ch === "\n") return { password, echo, outcome: "submit" };
     if (ch === "\x7f" || ch === "\b") {
       if (password.length > 0) {
@@ -90,65 +100,29 @@ export function readPasswordInput(password: string, chunk: string): PasswordInpu
   return { password, echo, outcome: "pending" };
 }
 
-/**
- * Prompt for a password without echoing characters to the terminal.
- * We swap stdout.write to suppress the default echo, then print
- * asterisks ourselves for each typed character.
- */
+/** Read raw keystrokes directly. A second readline listener would echo pasted input. */
 function askPassword(prompt: string): Promise<string> {
   return new Promise((resolve) => {
-    const rl = readline.createInterface({
-      input: process.stdin,
-      output: process.stdout,
-    });
-
-    // Mute the built-in echo
-    const origWrite = process.stdout.write.bind(process.stdout);
+    const { stdin, stdout } = process;
     let password = "";
-    let muted = false;
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (process.stdout as any).write = (
-      chunk: any,
-      encodingOrCb?: any,
-      cb?: any,
-    ): boolean => {
-      if (muted) {
-        // Swallow readline's echo completely
-        if (typeof encodingOrCb === "function") {
-          encodingOrCb();
-          return true;
-        }
-        if (cb) cb();
-        return true;
-      }
-      return origWrite(chunk, encodingOrCb, cb);
-    };
-
-    origWrite(prompt);
-    muted = true;
-
-    process.stdin.setRawMode?.(true);
-    process.stdin.resume();
-
-    const onData = (key: Buffer) => {
-      const input = readPasswordInput(password, key.toString("utf-8"));
-      if (input.echo) origWrite(input.echo);
+    const onData = (key: Buffer | string) => {
+      const input = readPasswordInput(password, key.toString());
+      if (input.echo) stdout.write(input.echo);
       password = input.password;
       if (input.outcome === "pending") return;
-      process.stdout.write = origWrite;
-      process.stdin.setRawMode?.(false);
-      process.stdin.removeListener("data", onData);
-      rl.close();
-      if (input.outcome === "cancel") {
-        console.log("");
-        process.exit(0);
-      }
-      origWrite("\n");
+      stdin.pause();
+      stdin.off("data", onData);
+      stdin.off("end", cancelSetup);
+      stdin.setRawMode(false);
+      if (input.outcome === "cancel") cancelSetup();
+      stdout.write("\n");
       resolve(password);
     };
-
-    process.stdin.on("data", onData);
+    stdin.setRawMode(true);
+    stdin.once("end", cancelSetup);
+    stdin.on("data", onData);
+    stdout.write(prompt);
+    stdin.resume();
   });
 }
 
@@ -296,11 +270,7 @@ async function prepare(args: SetupArgs): Promise<void> {
 async function interactive(args: SetupArgs): Promise<void> {
   const mode = args.mode === "sign-in" ? "sign-in" : "wizard";
 
-  // Handle Ctrl+C gracefully
-  process.on("SIGINT", () => {
-    console.log("\n\nSetup cancelled.");
-    process.exit(0);
-  });
+  process.once("SIGINT", cancelSetup);
 
   const saved = readExistingConfig();
 
@@ -430,7 +400,7 @@ async function interactive(args: SetupArgs): Promise<void> {
     console.log("");
   }
 
-  // Close the rl temporarily since askPassword manages its own
+  // Release readline before reading raw keystrokes.
   rl.close();
 
   let password = "";
@@ -497,7 +467,7 @@ async function interactive(args: SetupArgs): Promise<void> {
   const toneOf = { plain: (l: string) => l, dim, warn: yellow };
   const shortcutIO: ShortcutIO = {
     ask: (prompt) => ask(rl2, prompt),
-    // The hidden prompt manages its own readline, so the shared one steps aside.
+    // Release readline while reading a hidden value.
     async askSecret(prompt) {
       rl2.close();
       try {
@@ -584,8 +554,8 @@ async function interactive(args: SetupArgs): Promise<void> {
   }
   console.log("");
 
-  // Sign-in mode exists to sign in, so it reports done only once that worked.
-  if (mode === "sign-in" && !signedIn) {
+  // Deferring sign-in is a valid choice. A requested sign-in must succeed.
+  if (signInNow && !signedIn) {
     process.exitCode = 1;
     return;
   }
@@ -632,7 +602,7 @@ async function main(): Promise<void> {
   }
   // The wizard and sign-in wait for typing. Without a terminal (an agent's
   // shell, a pipe) they would hang, so say what to run instead.
-  if (!process.stdin.isTTY) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
     console.error("Setup asks questions, so it has to run in a terminal someone can type in.");
     const school = args.preset?.baseUrl ?? (args.url && isValidUrl(normalizeUrl(args.url)) ? normalizeUrl(args.url) : undefined);
     console.error(`An AI agent should run ${prepareCommand(school)} instead, then have the person run the sign-in command it prints.`);
