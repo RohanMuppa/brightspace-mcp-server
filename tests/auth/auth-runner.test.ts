@@ -1,5 +1,4 @@
-import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
+import { nextChild, closeChildren, type Child, mockChild, track } from "./runner-fixture.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -8,53 +7,61 @@ import { spawn, execFileSync } from "node:child_process";
 import { AuthProcessError, AuthRunner } from "../../src/auth/auth-runner.js";
 import { devActivity } from "../../src/utils/dev-activity.js";
 
-vi.mock("node:child_process", () => ({ spawn: vi.fn(), execFileSync: vi.fn() }));
-vi.mock("../../src/utils/logger.js", () => ({ log: vi.fn() }));
-vi.mock("../../src/utils/dev-activity.js", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../../src/utils/dev-activity.js")>(), devActivity: vi.fn(),
-}));
-
-// Every child a test creates, so afterEach can close the ones a test leaves
-// running. A child that never closes keeps its process "exit" listener.
-const children: EventEmitter[] = [];
-
-function mockChild() {
-  const child = Object.assign(new EventEmitter(), {
-    pid: 12345, stderr: new PassThrough(), stdout: new PassThrough(), kill: vi.fn(),
-  });
-  children.push(child);
-  return child;
-}
-
-/** Track whether and how a call has settled, without awaiting it. */
-function track<T>(call: Promise<T>) {
-  const state = { settled: false, value: undefined as T | undefined, error: undefined as unknown };
-  call.then((value) => { state.settled = true; state.value = value; }, (error: unknown) => { state.settled = true; state.error = error; });
-  return state;
-}
-
 describe("AuthRunner", () => {
-  let child: ReturnType<typeof mockChild>;
+  let child: Child;
+  let runner: AuthRunner;
   let kill: ReturnType<typeof vi.spyOn>;
   let exitListeners: number;
 
   beforeEach(() => {
     exitListeners = process.listenerCount("exit");
     vi.useFakeTimers();
-    child = mockChild();
-    vi.mocked(spawn).mockReturnValue(child as never);
+    child = nextChild();
+    runner = new AuthRunner();
     vi.mocked(execFileSync).mockReturnValue("12345 100\n12346 12345\n12347 12346\n99999 100\n" as never);
     kill = vi.spyOn(process, "kill").mockReturnValue(true);
   });
 
   afterEach(() => {
     // Closing an already-finished child is a no-op in AuthRunner.
-    for (const leftover of children.splice(0)) leftover.emit("close", 0);
+    closeChildren();
     expect(process.listenerCount("exit")).toBe(exitListeners);
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.clearAllMocks();
   });
+
+  async function expectWaiting(call: { settled: boolean }, ms: number) {
+    await vi.advanceTimersByTimeAsync(ms);
+    expect(call.settled).toBe(false);
+  }
+
+  function expectChildRunning() {
+    expect(kill).not.toHaveBeenCalled();
+    expect(child.kill).not.toHaveBeenCalled();
+  }
+
+  function reportNumber(number: string) {
+    child.stdout.write(`MFA_NUMBER:${number}\n`);
+    return vi.advanceTimersByTimeAsync(0);
+  }
+
+  function answerEarly(numberMatch = "47") {
+    const pending = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch });
+    child.stdout.write(`MFA_NUMBER:${numberMatch}\n`);
+    return pending;
+  }
+
+  // A real retry comes after the model has answered, past SIBLING_GRACE_MS.
+  async function afterSiblingGrace(numberMatch = "47") {
+    await answerEarly(numberMatch);
+    await vi.advanceTimersByTimeAsync(2000);
+  }
+
+  async function expectSuccess(call: Promise<boolean>) {
+    child.emit("close", 0);
+    expect(await call).toBe(true);
+  }
 
   /**
    * A child answering its own verification code (an authenticator enrollment
@@ -66,44 +73,36 @@ describe("AuthRunner", () => {
    */
   it("waits out an automatic code sign-in without announcing a phone challenge", async () => {
     const announce = vi.fn();
-    const result = new AuthRunner().run(announce);
+    const result = runner.run(announce);
     child.stdout.write("AUTH_AUTOMATIC_PENDING\n");
     await vi.advanceTimersByTimeAsync(2000);
-    child.emit("close", 0);
-    expect(await result).toBe(true);
+    await expectSuccess(result);
     expect(announce).not.toHaveBeenCalled();
   });
 
   it("keeps an automatic sign-in alive past the caller window and joins it on retry", async () => {
-    const runner = new AuthRunner();
     // Joinable even with no onChallenge: nothing has to be relayed to anyone.
     const failure = expect(runner.run()).rejects.toMatchObject({ kind: "automaticPending", numberMatch: undefined });
     child.stdout.write("AUTH_AUTOMATIC_PENDING\n");
     await vi.advanceTimersByTimeAsync(45000);
     await failure;
     expect(kill).not.toHaveBeenCalled();
-    const retry = runner.run();
-    child.emit("close", 0);
-    expect(await retry).toBe(true);
+    await expectSuccess(runner.run());
     expect(spawn).toHaveBeenCalledTimes(1);
   });
 
   // Issue #229: the caller waiting on the automatic sign-in is answered with
   // the number the moment it falls back to one, not when its 45 s poll ends.
   it("upgrades automatic progress to a real challenge at once when one appears", async () => {
-    const runner = new AuthRunner();
     const answer = track(runner.run());
     child.stdout.write("AUTH_AUTOMATIC_PENDING\n");
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(answer.settled).toBe(false);
-    child.stdout.write("MFA_NUMBER:47\n");
-    await vi.advanceTimersByTimeAsync(0);
+    await expectWaiting(answer, 1000);
+    await reportNumber("47");
     expect(answer.error).toMatchObject({ kind: "mfaPending", numberMatch: "47" });
     expect(spawn).toHaveBeenCalledTimes(1);
   });
 
   it("bounds late automatic progress to the call budget and lets a retry join", async () => {
-    const runner = new AuthRunner();
     const announce = vi.fn();
     const failure = expect(runner.run(announce)).rejects.toMatchObject({ kind: "automaticPending" });
     await vi.advanceTimersByTimeAsync(30000);
@@ -112,9 +111,7 @@ describe("AuthRunner", () => {
     await failure;
     expect(announce).not.toHaveBeenCalled();
     expect(kill).not.toHaveBeenCalled();
-    const retry = runner.run(announce);
-    child.emit("close", 0);
-    expect(await retry).toBe(true);
+    await expectSuccess(runner.run(announce));
     expect(spawn).toHaveBeenCalledTimes(1);
   });
 
@@ -125,22 +122,18 @@ describe("AuthRunner", () => {
    * AUTH_MFA_HELD, so callers hear the real wait, not "still starting".
    */
   it("answers mfaHeld at once when Microsoft holds the prompt, then upgrades a retry to the number", async () => {
-    const runner = new AuthRunner();
     const failure = expect(runner.run()).rejects.toMatchObject({ kind: "mfaHeld", numberMatch: undefined });
     child.stdout.write("AUTH_MFA_HELD\n");
     await vi.advanceTimersByTimeAsync(1);
     await failure;
     const retry = track(runner.run());
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(retry.settled).toBe(false);
-    child.stdout.write("MFA_NUMBER:52\n");
-    await vi.advanceTimersByTimeAsync(0);
+    await expectWaiting(retry, 1000);
+    await reportNumber("52");
     expect(retry.error).toMatchObject({ kind: "mfaPending", numberMatch: "52" });
     expect(spawn).toHaveBeenCalledTimes(1);
   });
 
   it("replaces a hold with a challenge that has no number", async () => {
-    const runner = new AuthRunner();
     const failure = expect(runner.run()).rejects.toMatchObject({ kind: "mfaHeld" });
     child.stdout.write("AUTH_MFA_HELD\n");
     await vi.advanceTimersByTimeAsync(1);
@@ -153,7 +146,6 @@ describe("AuthRunner", () => {
   });
 
   it("reports a sign-in that ran out of time while held as mfaHeld, not unsupported", async () => {
-    const runner = new AuthRunner();
     const failure = expect(runner.run()).rejects.toMatchObject({ kind: "mfaHeld" });
     child.stdout.write("AUTH_MFA_HELD\n");
     await vi.advanceTimersByTimeAsync(1);
@@ -165,7 +157,6 @@ describe("AuthRunner", () => {
   });
 
   it("answers automaticPending, not busy, when another process is signing in automatically", async () => {
-    const runner = new AuthRunner();
     const failure = expect(runner.run()).rejects.toMatchObject({ kind: "automaticPending" });
     child.stdout.write("AUTH_AUTOMATIC_PENDING\n");
     await vi.advanceTimersByTimeAsync(1);
@@ -179,9 +170,7 @@ describe("AuthRunner", () => {
     const result = runner.run();
     child.stderr.write("MFA number: ");
     child.stderr.write("42\nWaiting for approval\n");
-    child.emit("close", 0);
-
-    expect(await result).toBe(true);
+    await expectSuccess(result);
     expect(spawn).toHaveBeenCalledWith(process.execPath,
       [expect.stringContaining("auth-cli.js"), "--automatic"],
       expect.objectContaining({ cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] }));
@@ -197,39 +186,35 @@ describe("AuthRunner", () => {
 
     it("runs the automatic child headless when no environment override is set", () => {
       delete process.env.D2L_HEADLESS;
-      void new AuthRunner().run().catch(() => { });
+      void runner.run().catch(() => { });
 
       expect(vi.mocked(spawn).mock.calls[0][2]?.env?.D2L_HEADLESS).toBe("true");
     });
 
     it("keeps an explicit D2L_HEADLESS=false override for the automatic child", () => {
       process.env.D2L_HEADLESS = "false";
-      void new AuthRunner().run().catch(() => { });
+      void runner.run().catch(() => { });
 
       expect(vi.mocked(spawn).mock.calls[0][2]?.env?.D2L_HEADLESS).toBe("false");
     });
 
     it("hides the automatic child's console window on Windows", () => {
-      void new AuthRunner().run().catch(() => { });
+      void runner.run().catch(() => { });
 
       expect(vi.mocked(spawn).mock.calls[0][2]).toMatchObject({ windowsHide: true });
     });
   });
 
   it("joins the login already in flight instead of spawning a second child", async () => {
-    const runner = new AuthRunner();
     const first = runner.run();
     const second = runner.run();
 
     expect(spawn).toHaveBeenCalledTimes(1);
-    child.emit("close", 0);
-
-    expect(await first).toBe(true);
+    await expectSuccess(first);
     expect(await second).toBe(true);
   });
 
   it("hands the same failure to every caller that joined", async () => {
-    const runner = new AuthRunner();
     const first = expect(runner.run()).rejects.toMatchObject({ kind: "cooldown" });
     const second = expect(runner.run()).rejects.toMatchObject({ kind: "cooldown" });
     child.emit("close", 3);
@@ -238,42 +223,34 @@ describe("AuthRunner", () => {
   });
 
   it("starts a fresh login after a failed one rather than replaying it", async () => {
-    const runner = new AuthRunner();
     const failed = expect(runner.run()).rejects.toMatchObject({ kind: "failed" });
     child.emit("close", 1);
     await failed;
 
-    child = mockChild();
-    vi.mocked(spawn).mockReturnValue(child as never);
-    const retry = runner.run();
-    child.emit("close", 0);
-
-    expect(await retry).toBe(true);
+    child = nextChild();
+    await expectSuccess(runner.run());
     expect(spawn).toHaveBeenCalledTimes(2);
   });
 
   it.each([[2, "busy"], [3, "cooldown"], [4, "unsupported"], [5, "secureStorage"], [6, "transport"], [1, "failed"], [7, "cooldown"], [8, "browserInstall"], [9, "dependencyMissing"]])(
     "preserves child exit %s as a %s error", async (code, kind) => {
-      const result = new AuthRunner().run();
-      const failure = expect(result).rejects.toMatchObject({ kind });
+      const failure = expect(runner.run()).rejects.toMatchObject({ kind });
       child.emit("close", code);
       await failure;
     },
   );
 
   it("retries once by itself when the sign-in page jams before anything reached the user", async () => {
-    const result = new AuthRunner().run();
+    const result = runner.run();
     child.emit("close", 10);
     await vi.advanceTimersByTimeAsync(0);
     expect(spawn).toHaveBeenCalledTimes(2);
 
-    child.emit("close", 0);
-    expect(await result).toBe(true);
+    await expectSuccess(result);
   });
 
   it("reports stuck after the one retry is stuck too, without a third attempt", async () => {
-    const result = new AuthRunner().run();
-    const failure = expect(result).rejects.toMatchObject({ kind: "stuck" });
+    const failure = expect(runner.run()).rejects.toMatchObject({ kind: "stuck" });
     child.emit("close", 10);
     await vi.advanceTimersByTimeAsync(0);
     child.emit("close", 10);
@@ -282,18 +259,14 @@ describe("AuthRunner", () => {
   });
 
   it("does not retry a stuck sign-in that already showed a number, so no second prompt is sent", async () => {
-    const result = new AuthRunner().run();
-    const failure = expect(result).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-    child.stdout.write("MFA_NUMBER:47\n");
-    await failure;
+    await answerEarly();
     child.emit("close", 10);
     await vi.advanceTimersByTimeAsync(0);
     expect(spawn).toHaveBeenCalledTimes(1);
   });
 
   it("parses the MFA_NUMBER stdout marker into the mfaPending error, not the logs", async () => {
-    const result = new AuthRunner().run();
-    const failure = expect(result).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
+    const failure = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
     child.stdout.write("some progress line\n");
     child.stdout.write("MFA_NUMBER:47\n");
     child.emit("close", 7);
@@ -301,47 +274,31 @@ describe("AuthRunner", () => {
   });
 
   it("never treats a malformed marker as structured data", async () => {
-    const result = new AuthRunner().run();
-    const failure = expect(result).rejects.toMatchObject({ kind: "mfaPending", numberMatch: undefined });
+    const failure = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: undefined });
     child.stdout.write("MFA_NUMBER:not-a-number\n");
     child.stdout.write("MFA_PENDING\n");
     await failure;
   });
 
   it("settles run() early on the MFA_NUMBER marker without killing or timing out the child", async () => {
-    const result = new AuthRunner().run();
-    const failure = expect(result).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-    child.stdout.write("MFA_NUMBER:47\n");
-    await failure;
+    await answerEarly();
 
-    expect(kill).not.toHaveBeenCalled();
-    expect(child.kill).not.toHaveBeenCalled();
+    expectChildRunning();
     expect(vi.getTimerCount()).toBeGreaterThan(0);
   });
 
   it("settles run() early on the number-less MFA_PENDING marker", async () => {
-    const result = new AuthRunner().run();
-    const failure = expect(result).rejects.toMatchObject({ kind: "mfaPending", numberMatch: undefined });
+    const failure = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: undefined });
     child.stdout.write("MFA_PENDING\n");
     await failure;
 
-    expect(kill).not.toHaveBeenCalled();
-    expect(child.kill).not.toHaveBeenCalled();
+    expectChildRunning();
   });
 
   it("joins the background child after an early MFA_NUMBER answer instead of spawning again", async () => {
-    const first = new AuthRunner();
-    const firstResult = first.run();
-    const firstFailure = expect(firstResult).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-    child.stdout.write("MFA_NUMBER:47\n");
-    await firstFailure;
-    // A real retry comes after the model has answered, past SIBLING_GRACE_MS.
-    await vi.advanceTimersByTimeAsync(2000);
+    await afterSiblingGrace();
 
-    const second = first.run();
-    child.emit("close", 0);
-
-    expect(await second).toBe(true);
+    await expectSuccess(runner.run());
     expect(spawn).toHaveBeenCalledTimes(1);
   });
 
@@ -349,18 +306,10 @@ describe("AuthRunner", () => {
   // the caller still polling to enter a number that no longer works, then
   // answering its next call with the cooldown, contradicted itself (#229).
   it("gives a joined caller the cooldown, not the stale number, when the background child's MFA loop gives up", async () => {
-    const runner = new AuthRunner();
-    const firstResult = runner.run();
-    const firstFailure = expect(firstResult).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-    child.stdout.write("MFA_NUMBER:47\n");
-    await firstFailure;
-    // A real retry comes after the model has answered, past SIBLING_GRACE_MS.
-    await vi.advanceTimersByTimeAsync(2000);
+    await afterSiblingGrace();
 
-    const second = runner.run();
-    const secondFailure = expect(second).rejects.toMatchObject({ kind: "cooldown", numberMatch: undefined });
-    child.stdout.write("MFA_NUMBER:47\n");
-    await vi.advanceTimersByTimeAsync(0);
+    const secondFailure = expect(runner.run()).rejects.toMatchObject({ kind: "cooldown", numberMatch: undefined });
+    await reportNumber("47");
     child.emit("close", 7);
     await secondFailure;
     expect(spawn).toHaveBeenCalledTimes(1);
@@ -370,11 +319,8 @@ describe("AuthRunner", () => {
     // The timeout is set below the 45-second abandonment window so this pins
     // the timeout alone; a caller nobody returns to is stopped sooner (see
     // "a background sign-in nobody is waiting on").
-    const runner = new AuthRunner({ timeoutMs: 30000 });
-    const firstResult = runner.run();
-    const firstFailure = expect(firstResult).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-    child.stdout.write("MFA_NUMBER:47\n");
-    await firstFailure;
+    runner = new AuthRunner({ timeoutMs: 30000 });
+    await answerEarly();
 
     // Advance past the parent timeout firing (SIGTERM already sent) but
     // before its 5s kill-grace elapses, then join: the child's real timeout
@@ -382,30 +328,21 @@ describe("AuthRunner", () => {
     // "timeout" directly rather than a re-answered mfaPending.
     await vi.advanceTimersByTimeAsync(30000 + 3000);
     if (process.platform !== "win32") expect(kill).toHaveBeenCalledWith(-child.pid, "SIGTERM");
-    const joined = runner.run();
-    const joinedFailure = expect(joined).rejects.toMatchObject({ kind: "timeout" });
+    const joinedFailure = expect(runner.run()).rejects.toMatchObject({ kind: "timeout" });
     await vi.advanceTimersByTimeAsync(2000); // the remaining 2s of the 5s kill grace
     await joinedFailure;
     if (process.platform !== "win32") expect(kill).toHaveBeenCalledWith(-child.pid, "SIGKILL");
   });
 
   it("re-answers a joiner with the same challenge once the 45-second poll window lapses while the child still runs", async () => {
-    const runner = new AuthRunner();
-    const first = runner.run();
-    const firstFailure = expect(first).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-    child.stdout.write("MFA_NUMBER:47\n");
-    await firstFailure;
-    // A real retry comes after the model has answered, past SIBLING_GRACE_MS.
-    await vi.advanceTimersByTimeAsync(2000);
+    await afterSiblingGrace();
 
-    const second = runner.run();
-    const secondFailure = expect(second).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
+    const secondFailure = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
     await vi.advanceTimersByTimeAsync(45000);
     await secondFailure;
 
     expect(spawn).toHaveBeenCalledTimes(1);
-    expect(kill).not.toHaveBeenCalled();
-    expect(child.kill).not.toHaveBeenCalled();
+    expectChildRunning();
   });
 
   it("re-answers a joiner with a changed number after a later MFA_NUMBER marker", async () => {
@@ -413,16 +350,12 @@ describe("AuthRunner", () => {
     // re-announces a changed number (purdue-sso.ts's Fix 1) by printing a
     // fresh MFA_NUMBER marker, a later join must surface that new number
     // instead of the stale one from the early answer.
-    const runner = new AuthRunner();
-    const first = runner.run();
-    const firstFailure = expect(first).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "42" });
-    child.stdout.write("MFA_NUMBER:42\n");
-    await firstFailure;
+
+    await answerEarly("42");
 
     child.stdout.write("MFA_NUMBER:73\n");
 
-    const second = runner.run();
-    const secondFailure = expect(second).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "73" });
+    const secondFailure = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "73" });
     await vi.advanceTimersByTimeAsync(45000);
     await secondFailure;
 
@@ -433,24 +366,17 @@ describe("AuthRunner", () => {
   // The user is approving the old one, so a retry already polling hears the
   // new number at once instead of when its 45-second wait ends.
   it("answers a polling joiner at once when the background child reports a changed number", async () => {
-    const runner = new AuthRunner();
-    const first = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "42" });
-    child.stdout.write("MFA_NUMBER:42\n");
-    await first;
-    await vi.advanceTimersByTimeAsync(2000);
+    await afterSiblingGrace("42");
 
     const second = track(runner.run());
-    await vi.advanceTimersByTimeAsync(10000);
-    expect(second.settled).toBe(false);
-    child.stdout.write("MFA_NUMBER:73\n");
-    await vi.advanceTimersByTimeAsync(0);
+    await expectWaiting(second, 10000);
+    await reportNumber("73");
     expect(second.error).toMatchObject({ kind: "mfaPending", numberMatch: "73", duplicate: false });
 
     // Told 73 now, the next retry waits on it as usual.
     await vi.advanceTimersByTimeAsync(2000);
     const third = track(runner.run());
-    await vi.advanceTimersByTimeAsync(30000);
-    expect(third.settled).toBe(false);
+    await expectWaiting(third, 30000);
     child.emit("close", 0);
     await vi.advanceTimersByTimeAsync(0);
     expect(third.value).toBe(true);
@@ -458,11 +384,7 @@ describe("AuthRunner", () => {
   });
 
   it("answers a retry at once with a number that changed after the last answer", async () => {
-    const runner = new AuthRunner();
-    const first = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "42" });
-    child.stdout.write("MFA_NUMBER:42\n");
-    await first;
-    await vi.advanceTimersByTimeAsync(2000);
+    await afterSiblingGrace("42");
     child.stdout.write("MFA_NUMBER:73\n");
     await vi.advanceTimersByTimeAsync(5000);
 
@@ -472,33 +394,20 @@ describe("AuthRunner", () => {
   });
 
   it("keeps a polling joiner waiting when the child repeats the number it was told", async () => {
-    const runner = new AuthRunner();
-    const first = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "42" });
-    child.stdout.write("MFA_NUMBER:42\n");
-    await first;
-    await vi.advanceTimersByTimeAsync(2000);
+    await afterSiblingGrace("42");
 
     const second = track(runner.run());
     child.stdout.write("MFA_NUMBER:42\n");
     child.stdout.write("MFA_PENDING\n");
-    await vi.advanceTimersByTimeAsync(30000);
-    expect(second.settled).toBe(false);
+    await expectWaiting(second, 30000);
   });
 
   it("resolves a joiner early when the background child closes within the poll window", async () => {
-    const runner = new AuthRunner();
-    const first = runner.run();
-    const firstFailure = expect(first).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-    child.stdout.write("MFA_NUMBER:47\n");
-    await firstFailure;
-    // A real retry comes after the model has answered, past SIBLING_GRACE_MS.
-    await vi.advanceTimersByTimeAsync(2000);
+    await afterSiblingGrace();
 
     const second = runner.run();
     await vi.advanceTimersByTimeAsync(2000);
-    child.emit("close", 0);
-
-    expect(await second).toBe(true);
+    await expectSuccess(second);
     expect(spawn).toHaveBeenCalledTimes(1);
   });
 
@@ -508,27 +417,17 @@ describe("AuthRunner", () => {
   // phone, not re-answer after a few seconds and make the model ask the user
   // to confirm by hand.
   it("keeps a joiner without onChallenge waiting most of a minute and resolves when the approval lands", async () => {
-    const runner = new AuthRunner();
-    const first = runner.run();
-    const firstFailure = expect(first).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-    child.stdout.write("MFA_NUMBER:47\n");
-    await firstFailure;
-    // A real retry comes after the model has answered, past SIBLING_GRACE_MS.
-    await vi.advanceTimersByTimeAsync(2000);
+    await afterSiblingGrace();
 
-    let settled = false;
     const second = runner.run();
-    void second.then(() => { settled = true; }, () => { settled = true; });
-    await vi.advanceTimersByTimeAsync(44000);
-    expect(settled).toBe(false);
+    const state = track(second);
+    await expectWaiting(state, 44000);
 
-    child.emit("close", 0);
-    expect(await second).toBe(true);
+    await expectSuccess(second);
     expect(spawn).toHaveBeenCalledTimes(1);
   });
 
   it("rejects a caller that joined before any marker as soon as one arrives, without waiting for close", async () => {
-    const runner = new AuthRunner();
     const first = runner.run();
     const second = runner.run(); // joins the same in-flight login before any marker
     const firstFailure = expect(first).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
@@ -541,82 +440,54 @@ describe("AuthRunner", () => {
   });
 
   it("spawns a fresh child once the background child from an early answer has closed", async () => {
-    const runner = new AuthRunner();
-    const firstResult = runner.run();
-    const firstFailure = expect(firstResult).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-    child.stdout.write("MFA_NUMBER:47\n");
-    await firstFailure;
-    // A real retry comes after the model has answered, past SIBLING_GRACE_MS.
-    await vi.advanceTimersByTimeAsync(2000);
+    await afterSiblingGrace();
 
-    const second = runner.run();
-    child.emit("close", 0);
-    expect(await second).toBe(true);
+    await expectSuccess(runner.run());
 
-    child = mockChild();
-    vi.mocked(spawn).mockReturnValue(child as never);
-    const third = runner.run();
-    child.emit("close", 0);
-    expect(await third).toBe(true);
+    child = nextChild();
+    await expectSuccess(runner.run());
     expect(spawn).toHaveBeenCalledTimes(2);
   });
 
   it("allows five minutes of MFA plus preflight before timing out", async () => {
-    const runner = new AuthRunner();
     void runner.run().catch(() => { });
     await vi.advanceTimersByTimeAsync(6 * 60000);
-    expect(kill).not.toHaveBeenCalled();
-    expect(child.kill).not.toHaveBeenCalled();
-    const joined = runner.run();
-    child.emit("close", 0);
-    expect(await joined).toBe(true);
+    expectChildRunning();
+    await expectSuccess(runner.run());
   });
 
   describe("a sign-in that has not reached MFA by the end of the call budget", () => {
-    it("answers the caller 55 seconds into the call that it is still signing in", async () => {
-      const result = new AuthRunner().run();
-      const failure = expect(result).rejects.toMatchObject({ kind: "inProgress" });
+    async function expectInProgress(onChallenge?: () => void) {
+      const failure = expect(runner.run(onChallenge)).rejects.toMatchObject({ kind: "inProgress" });
       await vi.advanceTimersByTimeAsync(55000);
       await failure;
+    }
+
+    it("answers the caller 55 seconds into the call that it is still signing in", async () => {
+      await expectInProgress();
     });
 
     it("is still waiting just before 55 seconds into the call", async () => {
-      let settled = false;
-      void new AuthRunner().run().then(() => { settled = true; }, () => { settled = true; });
-      await vi.advanceTimersByTimeAsync(54000);
-
-      expect(settled).toBe(false);
+      await expectWaiting(track(runner.run()), 54000);
     });
 
     it("keeps the sign-in running in the background", async () => {
-      const result = new AuthRunner().run();
-      const failure = expect(result).rejects.toMatchObject({ kind: "inProgress" });
-      await vi.advanceTimersByTimeAsync(55000);
-      await failure;
+      await expectInProgress();
 
-      expect(kill).not.toHaveBeenCalled();
-      expect(child.kill).not.toHaveBeenCalled();
+      expectChildRunning();
     });
 
     it("lets the next call join that same sign-in and answer with its challenge", async () => {
-      const runner = new AuthRunner();
-      const first = expect(runner.run()).rejects.toMatchObject({ kind: "inProgress" });
-      await vi.advanceTimersByTimeAsync(55000);
-      await first;
+      await expectInProgress();
 
-      const second = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-      child.stdout.write("MFA_NUMBER:47\n");
-      await second;
+      await answerEarly();
 
       expect(spawn).toHaveBeenCalledTimes(1);
     });
 
     it("bounds a caller who would otherwise poll for the approval", async () => {
       const onChallenge = vi.fn();
-      const result = new AuthRunner().run(onChallenge);
-      const failure = expect(result).rejects.toMatchObject({ kind: "inProgress" });
-      await vi.advanceTimersByTimeAsync(55000);
-      await failure;
+      await expectInProgress(onChallenge);
 
       expect(onChallenge).not.toHaveBeenCalled();
     });
@@ -627,7 +498,7 @@ describe("AuthRunner", () => {
       const firstChild = child;
       const secondChild = mockChild();
       vi.mocked(spawn).mockReturnValueOnce(firstChild as never).mockReturnValueOnce(secondChild as never);
-      const first = new AuthRunner().run();
+      const first = runner.run();
       const second = new AuthRunner().run();
       secondChild.stdout.write("MFA_NUMBER:11\n");
       firstChild.stdout.write("MFA_NUMBER:22\n");
@@ -652,7 +523,7 @@ describe("AuthRunner", () => {
     it("gives the child a recovery id it cannot inherit from the parent's environment", () => {
       process.env.D2L_RECOVERY_ID = "00000000-0000-4000-8000-000000000000";
       try {
-        void new AuthRunner().run().catch(() => {});
+        void runner.run().catch(() => {});
         expect(vi.mocked(spawn).mock.calls[0][2]?.env?.D2L_RECOVERY_ID).not.toBe("00000000-0000-4000-8000-000000000000");
       } finally {
         delete process.env.D2L_RECOVERY_ID;
@@ -662,7 +533,7 @@ describe("AuthRunner", () => {
 
   describe("sign-in phase timings", () => {
     it("records each phase the child reports as a dev activity event, not a log line", async () => {
-      const result = new AuthRunner().run();
+      const result = runner.run();
       child.stdout.write("AUTH_PHASE:launch:1234\nAUTH_PHASE:approvalWait:20500\n");
       child.emit("close", 0);
       await result;
@@ -676,7 +547,7 @@ describe("AuthRunner", () => {
 
     it.each(["AUTH_PHASE:password:10", "AUTH_PHASE:launch:-5", "AUTH_PHASE:launch:12 extra", "AUTH_PHASE:launch"])(
       "never records a malformed or unknown phase marker (%s)", async (line) => {
-        const result = new AuthRunner().run();
+        const result = runner.run();
         child.stdout.write(`${line}\n`);
         child.emit("close", 0);
         await result;
@@ -703,17 +574,13 @@ describe("AuthRunner", () => {
     } else expect(execFileSync).toHaveBeenCalledWith("taskkill", ["/pid", "12345", "/t", "/f"], expect.objectContaining({ windowsHide: true }));
     expect(process.listenerCount("exit")).toBe(exits);
 
-    child = mockChild();
-    vi.mocked(spawn).mockReturnValue(child as never);
-    const retry = runner.run();
-    child.emit("close", 0);
-    expect(await retry).toBe(true);
+    child = nextChild();
+    await expectSuccess(runner.run());
   });
 
   it("reports spawn errors and cleans up timeout listeners", async () => {
     const exits = process.listenerCount("exit");
-    const result = new AuthRunner().run();
-    const failure = expect(result).rejects.toMatchObject({ kind: "failed" });
+    const failure = expect(runner.run()).rejects.toMatchObject({ kind: "failed" });
     child.emit("error", new Error("ENOENT"));
     await failure;
     expect(process.listenerCount("exit")).toBe(exits);
@@ -724,12 +591,6 @@ describe("AuthRunner", () => {
   // child used to keep its browser and the cross-process lock for the whole
   // 5-minute MFA window, blocking every other server sharing the session.
   describe("a background sign-in nobody is waiting on", () => {
-    async function answerEarly(runner: AuthRunner) {
-      const failure = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-      child.stdout.write("MFA_NUMBER:47\n");
-      await failure;
-    }
-
     function childTreeStopped(): boolean {
       return process.platform === "win32"
         ? vi.mocked(execFileSync).mock.calls.some(([command]) => command === "taskkill")
@@ -737,8 +598,7 @@ describe("AuthRunner", () => {
     }
 
     it("is stopped 45 seconds after its number was given when no caller came back", async () => {
-      const runner = new AuthRunner();
-      await answerEarly(runner);
+      await answerEarly();
 
       await vi.advanceTimersByTimeAsync(45000);
 
@@ -749,7 +609,7 @@ describe("AuthRunner", () => {
       // Nothing is waiting on it and nobody was asked to approve anything, but
       // it still holds the cross-process sign-in lock every other server
       // process is queued behind.
-      const runner = new AuthRunner();
+
       const failure = expect(runner.run()).rejects.toMatchObject({ kind: "automaticPending" });
       child.stdout.write("AUTH_AUTOMATIC_PENDING\n");
       await vi.advanceTimersByTimeAsync(45000);
@@ -762,7 +622,6 @@ describe("AuthRunner", () => {
 
     describe("while its approval prompt is parked with a 2026-07-28 client", () => {
       it("is not stopped at 45 seconds, and a retry that joins it sees the sign-in finish", async () => {
-        const runner = new AuthRunner();
         const failure = runner.run().catch((error: AuthProcessError) => error);
         child.stdout.write("MFA_NUMBER:47\n");
         const first = (await failure) as AuthProcessError;
@@ -781,8 +640,7 @@ describe("AuthRunner", () => {
       });
 
       it("is stopped once the hold has run out", async () => {
-        const runner = new AuthRunner();
-        await answerEarly(runner);
+        await answerEarly();
         runner.holdApproval(Date.now() + 55_000);
         await vi.advanceTimersByTimeAsync(54_000);
         expect(childTreeStopped()).toBe(false);
@@ -791,8 +649,7 @@ describe("AuthRunner", () => {
       });
 
       it("goes back to the normal clock when the hold is released, as for a declined retry", async () => {
-        const runner = new AuthRunner();
-        await answerEarly(runner);
+        await answerEarly();
         const release = runner.holdApproval(Date.now() + 55_000);
         await vi.advanceTimersByTimeAsync(30_000);
         release();
@@ -802,8 +659,7 @@ describe("AuthRunner", () => {
     });
 
     it("keeps running just before 45 seconds without a caller", async () => {
-      const runner = new AuthRunner();
-      await answerEarly(runner);
+      await answerEarly();
 
       await vi.advanceTimersByTimeAsync(44000);
 
@@ -811,8 +667,7 @@ describe("AuthRunner", () => {
     });
 
     it("keeps running while a caller that came back is polling it", async () => {
-      const runner = new AuthRunner();
-      await answerEarly(runner);
+      await answerEarly();
       await vi.advanceTimersByTimeAsync(30000);
 
       void runner.run().catch(() => { });
@@ -822,8 +677,7 @@ describe("AuthRunner", () => {
     });
 
     it("counts its 45 seconds from when the last polling caller was answered", async () => {
-      const runner = new AuthRunner();
-      await answerEarly(runner);
+      await answerEarly();
       await vi.advanceTimersByTimeAsync(30000);
       const poll = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending" });
       await vi.advanceTimersByTimeAsync(45000);
@@ -835,16 +689,11 @@ describe("AuthRunner", () => {
     });
 
     it("lets the next call start a fresh sign-in once it was stopped", async () => {
-      const runner = new AuthRunner();
-      await answerEarly(runner);
+      await answerEarly();
       await vi.advanceTimersByTimeAsync(45000);
 
-      child = mockChild();
-      vi.mocked(spawn).mockReturnValue(child as never);
-      const retry = runner.run();
-      child.emit("close", 0);
-
-      expect(await retry).toBe(true);
+      child = nextChild();
+      await expectSuccess(runner.run());
       expect(spawn).toHaveBeenCalledTimes(2);
     });
 
@@ -864,8 +713,8 @@ describe("AuthRunner", () => {
       });
 
       it("keeps running for 45 seconds after that relay", async () => {
-        const runner = new AuthRunner({ sessionDir });
-        await answerEarly(runner);
+        runner = new AuthRunner({ sessionDir });
+        await answerEarly();
         await vi.advanceTimersByTimeAsync(30000);
 
         const relayedAt = new Date(Date.now());
@@ -882,10 +731,8 @@ describe("AuthRunner", () => {
   // relays the number that sign-in is showing before exiting "busy".
   it("answers a caller told another process's number with that number, not busy", async () => {
     const onChallenge = vi.fn();
-    const result = new AuthRunner().run(onChallenge);
-    const failure = expect(result).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "90" });
-    child.stdout.write("MFA_NUMBER:90\n");
-    await vi.advanceTimersByTimeAsync(0);
+    const failure = expect(runner.run(onChallenge)).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "90" });
+    await reportNumber("90");
 
     child.emit("close", 2);
 
@@ -897,16 +744,14 @@ describe("AuthRunner", () => {
   // right behind the one that got the number is its sibling: answered at
   // once, or the model cannot show the user the number until it times out.
   describe("a call queued right behind the one that got the number", () => {
-    async function firstTold(runner: AuthRunner) {
+    async function firstTold() {
       const first = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-      child.stdout.write("MFA_NUMBER:47\n");
-      await vi.advanceTimersByTimeAsync(0);
+      await reportNumber("47");
       await first;
     }
 
     it("is answered at once, with the number in full", async () => {
-      const runner = new AuthRunner();
-      await firstTold(runner);
+      await firstTold();
       await vi.advanceTimersByTimeAsync(100);
 
       let answer: unknown;
@@ -918,8 +763,7 @@ describe("AuthRunner", () => {
     });
 
     it("chains a queue of siblings, each arriving just after the one before", async () => {
-      const runner = new AuthRunner();
-      await firstTold(runner);
+      await firstTold();
       for (const gap of [1000, 1000, 1000, 1000]) {
         await vi.advanceTimersByTimeAsync(gap);
         await expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
@@ -928,30 +772,24 @@ describe("AuthRunner", () => {
     });
 
     it("cuts a chain of quick calls off after 20 seconds, so a loop still has to wait", async () => {
-      const runner = new AuthRunner();
-      await firstTold(runner);
+      await firstTold();
       for (let i = 0; i < 19; i++) {
         await vi.advanceTimersByTimeAsync(1000);
         await expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending" });
       }
       await vi.advanceTimersByTimeAsync(1000);
 
-      let settled = false;
-      void runner.run().then(() => { settled = true; }, () => { settled = true; });
-      await vi.advanceTimersByTimeAsync(10000);
-      expect(settled).toBe(false);
+      const call = track(runner.run());
+      await expectWaiting(call, 10000);
     });
 
     it("waits like any retry once the grace has passed", async () => {
-      const runner = new AuthRunner();
-      await firstTold(runner);
+      await firstTold();
       await vi.advanceTimersByTimeAsync(1500);
 
       const retry = runner.run();
       await vi.advanceTimersByTimeAsync(20000);
-      child.emit("close", 0);
-
-      expect(await retry).toBe(true);
+      await expectSuccess(retry);
     });
   });
 
@@ -959,25 +797,21 @@ describe("AuthRunner", () => {
   // the number from. That wait starts the instant after the answer, which is
   // exactly when run() would treat it as a queued sibling and answer again.
   describe("joinApproval: waiting on the running sign-in for a caller just told its number", () => {
-    async function firstTold(runner: AuthRunner) {
+    async function firstTold() {
       let told: unknown;
       const first = runner.run().catch((error: unknown) => { told = error; });
-      child.stdout.write("MFA_NUMBER:47\n");
-      await vi.advanceTimersByTimeAsync(0);
+      await reportNumber("47");
       await first;
       return told as AuthProcessError;
     }
     const inSeconds = (seconds: number) => Date.now() + seconds * 1000;
 
     it("does not answer at once the way run() does, and finishes when the sign-in does", async () => {
-      const runner = new AuthRunner();
-      const first = await firstTold(runner);
+      const first = await firstTold();
       const join = track(runner.joinApproval(first, { deadline: inSeconds(50) }));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(join.settled).toBe(false);
+      await expectWaiting(join, 0);
 
-      await vi.advanceTimersByTimeAsync(20000);
-      expect(join.settled).toBe(false);
+      await expectWaiting(join, 20000);
       child.emit("close", 0);
       await vi.advanceTimersByTimeAsync(0);
 
@@ -986,11 +820,9 @@ describe("AuthRunner", () => {
     });
 
     it("answers with the latest number at its deadline, and starts no sign-in", async () => {
-      const runner = new AuthRunner();
-      const first = await firstTold(runner);
+      const first = await firstTold();
       const join = track(runner.joinApproval(first, { deadline: inSeconds(5) }));
-      await vi.advanceTimersByTimeAsync(4999);
-      expect(join.settled).toBe(false);
+      await expectWaiting(join, 4999);
       await vi.advanceTimersByTimeAsync(1);
 
       expect(join.error).toMatchObject({ kind: "mfaPending", numberMatch: "47" });
@@ -998,26 +830,22 @@ describe("AuthRunner", () => {
     });
 
     it("answers at once when the number changed, as a retry would", async () => {
-      const runner = new AuthRunner();
-      const first = await firstTold(runner);
+      const first = await firstTold();
       const join = track(runner.joinApproval(first, { deadline: inSeconds(50) }));
       await vi.advanceTimersByTimeAsync(0);
-      child.stdout.write("MFA_NUMBER:52\n");
-      await vi.advanceTimersByTimeAsync(0);
+      await reportNumber("52");
 
       expect(join.error).toMatchObject({ kind: "mfaPending", numberMatch: "52" });
     });
 
     it("throws the number it was given when no sign-in is running to wait on", async () => {
-      const runner = new AuthRunner();
       const first = new AuthProcessError("mfaPending", "enter 47", "47");
       await expect(runner.joinApproval(first, { deadline: inSeconds(50) })).rejects.toBe(first);
       expect(spawn).not.toHaveBeenCalled();
     });
 
     it("stops waiting when aborted, and then no longer keeps the sign-in alive", async () => {
-      const runner = new AuthRunner();
-      const first = await firstTold(runner);
+      const first = await firstTold();
       const controller = new AbortController();
       const join = track(runner.joinApproval(first, { deadline: inSeconds(300), signal: controller.signal }));
       // Windows stops a sign-in with taskkill, everything else with process.kill.
@@ -1038,8 +866,7 @@ describe("AuthRunner", () => {
     });
 
     it("leaves what callers were told alone: the next call is still a sibling or a waiting retry", async () => {
-      const runner = new AuthRunner();
-      const first = await firstTold(runner);
+      const first = await firstTold();
       const controller = new AbortController();
       const join = track(runner.joinApproval(first, { deadline: inSeconds(50), signal: controller.signal }));
       await vi.advanceTimersByTimeAsync(10000);
@@ -1049,8 +876,7 @@ describe("AuthRunner", () => {
 
       // Long past the sibling grace: an ordinary retry waits on the sign-in.
       const retry = track(runner.run());
-      await vi.advanceTimersByTimeAsync(20000);
-      expect(retry.settled).toBe(false);
+      await expectWaiting(retry, 20000);
       child.emit("close", 0);
       await vi.advanceTimersByTimeAsync(0);
       expect(retry.value).toBe(true);
@@ -1058,22 +884,15 @@ describe("AuthRunner", () => {
   });
 
   describe("a caller that can be told the challenge mid-call", () => {
-    it("tells the caller the number to enter as soon as the challenge appears", async () => {
+    it.each([
+      ["tells the caller the number to enter as soon as the challenge appears", "MFA_NUMBER:47", "47"],
+      ["tells the caller a number-less challenge appeared", "MFA_PENDING", undefined],
+    ] as const)("%s", async (_, marker, number) => {
       const onChallenge = vi.fn();
-      void new AuthRunner().run(onChallenge).catch(() => { });
-      child.stdout.write("MFA_NUMBER:47\n");
+      void runner.run(onChallenge).catch(() => {});
+      child.stdout.write(marker + "\n");
       await vi.advanceTimersByTimeAsync(0);
-
-      expect(onChallenge).toHaveBeenCalledWith("47");
-    });
-
-    it("tells the caller a number-less challenge appeared", async () => {
-      const onChallenge = vi.fn();
-      void new AuthRunner().run(onChallenge).catch(() => { });
-      child.stdout.write("MFA_PENDING\n");
-      await vi.advanceTimersByTimeAsync(0);
-
-      expect(onChallenge).toHaveBeenCalledWith(undefined);
+      expect(onChallenge).toHaveBeenCalledWith(number);
     });
 
     // Claude Desktop sends a progress token but never shows progress
@@ -1081,10 +900,8 @@ describe("AuthRunner", () => {
     // from the user for up to 45 seconds. The first answer carries it.
     it("still answers the first call with the number at once, even though it announced it", async () => {
       const onChallenge = vi.fn();
-      const result = new AuthRunner().run(onChallenge);
-      const failure = expect(result).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-      child.stdout.write("MFA_NUMBER:47\n");
-      await vi.advanceTimersByTimeAsync(0);
+      const failure = expect(runner.run(onChallenge)).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
+      await reportNumber("47");
       await failure;
 
       expect(onChallenge).toHaveBeenCalledWith("47");
@@ -1092,35 +909,27 @@ describe("AuthRunner", () => {
     });
 
     it("answers with the number as soon as a late challenge appears", async () => {
-      const result = new AuthRunner().run(() => { });
-      const failure = expect(result).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
+      const failure = expect(runner.run(() => { })).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
       await vi.advanceTimersByTimeAsync(30000);
-      child.stdout.write("MFA_NUMBER:47\n");
-      await vi.advanceTimersByTimeAsync(0);
+      await reportNumber("47");
       await failure;
     });
 
     it("lets the retry wait for the approval and resolve once the sign-in completes", async () => {
-      const runner = new AuthRunner();
       const first = expect(runner.run(() => { })).rejects.toMatchObject({ kind: "mfaPending" });
-      child.stdout.write("MFA_NUMBER:47\n");
-      await vi.advanceTimersByTimeAsync(0);
+      await reportNumber("47");
       await first;
       // A real retry comes after the model has answered, past SIBLING_GRACE_MS.
       await vi.advanceTimersByTimeAsync(2000);
 
       const retry = runner.run(() => { });
       await vi.advanceTimersByTimeAsync(30000);
-      child.emit("close", 0);
-
-      expect(await retry).toBe(true);
+      await expectSuccess(retry);
     });
 
     it("gives the retry the sign-in's own failure when it fails while the retry waits", async () => {
-      const runner = new AuthRunner();
       const first = expect(runner.run(() => { })).rejects.toMatchObject({ kind: "mfaPending" });
-      child.stdout.write("MFA_NUMBER:47\n");
-      await vi.advanceTimersByTimeAsync(0);
+      await reportNumber("47");
       await first;
       // A real retry comes after the model has answered, past SIBLING_GRACE_MS.
       await vi.advanceTimersByTimeAsync(2000);
@@ -1138,7 +947,6 @@ describe("AuthRunner", () => {
     });
 
     it("is true as soon as the child is spawned and false once it exits", async () => {
-      const runner = new AuthRunner();
       const result = runner.run();
       const settled = expect(result).resolves.toBe(true);
       expect(spawn).toHaveBeenCalledTimes(1);
@@ -1150,10 +958,7 @@ describe("AuthRunner", () => {
     });
 
     it("stays true while a background child runs after the caller was answered early, then goes false when it exits", async () => {
-      const runner = new AuthRunner();
-      const failure = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "47" });
-      child.stdout.write("MFA_NUMBER:47\n");
-      await failure;
+      await answerEarly();
       expect(runner.busy()).toBe(true);
       child.emit("close", 0);
       await vi.advanceTimersByTimeAsync(0);
@@ -1161,7 +966,6 @@ describe("AuthRunner", () => {
     });
 
     it("is false again after a failed sign-in", async () => {
-      const runner = new AuthRunner();
       const failure = expect(runner.run()).rejects.toMatchObject({ kind: "cooldown" });
       child.emit("close", 3);
       await failure;
@@ -1179,14 +983,12 @@ describe("AuthRunner", () => {
     });
 
     it("stops a sign-in waiting on MFA, answers the call polling it at once, and lets the next call start a new one", async () => {
-      const runner = new AuthRunner();
       const first = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending", numberMatch: "27" });
       child.stdout.write("MFA_NUMBER:27\n");
       await first;
       await vi.advanceTimersByTimeAsync(2000);
       const retry = track(runner.run());
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(retry.settled).toBe(false);
+      await expectWaiting(retry, 1000);
 
       const cancelling = runner.cancel();
       await vi.advanceTimersByTimeAsync(0);
@@ -1213,7 +1015,6 @@ describe("AuthRunner", () => {
     });
 
     it("answers a call still waiting for the sign-in to reach MFA", async () => {
-      const runner = new AuthRunner();
       const waiting = expect(runner.run()).rejects.toMatchObject({ kind: "cancelled" });
       const cancelling = runner.cancel();
       child.emit("exit", null, "SIGKILL");
@@ -1222,7 +1023,6 @@ describe("AuthRunner", () => {
     });
 
     it("answers cancelled when another process killed the sign-in child", async () => {
-      const runner = new AuthRunner();
       const first = expect(runner.run()).rejects.toMatchObject({ kind: "mfaPending" });
       child.stdout.write("MFA_NUMBER:27\n");
       await first;
@@ -1242,47 +1042,27 @@ describe("AuthRunner", () => {
    * exists to prevent.
    */
   describe("visible browser request", () => {
+    afterEach(() => { vi.unstubAllEnvs(); });
     const envOf = (call: number) =>
       (vi.mocked(spawn).mock.calls[call][2] as { env: Record<string, string> }).env;
 
-    it("spawns headless by default", async () => {
-      const result = new AuthRunner().run();
-      child.emit("close", 0);
-      expect(await result).toBe(true);
-      expect(envOf(0).D2L_HEADLESS).toBe("true");
-    });
-
-    it("spawns with a window once asked", async () => {
-      const runner = new AuthRunner();
-      runner.requestVisibleBrowser();
-      const result = runner.run();
-      child.emit("close", 0);
-      expect(await result).toBe(true);
-      expect(envOf(0).D2L_HEADLESS).toBe("false");
-    });
-
-    it("wins over an inherited D2L_HEADLESS that would hide the page", async () => {
-      vi.stubEnv("D2L_HEADLESS", "true");
-      const runner = new AuthRunner();
-      runner.requestVisibleBrowser();
-      const result = runner.run();
-      child.emit("close", 0);
-      expect(await result).toBe(true);
-      expect(envOf(0).D2L_HEADLESS).toBe("false");
+    it.each([
+      ["spawns headless by default", false, "true", undefined],
+      ["spawns with a window once asked", true, "false", undefined],
+      ["wins over an inherited D2L_HEADLESS that would hide the page", true, "false", "true"],
+    ] as const)("%s", async (_, visible, expected, inherited) => {
+      if (inherited) vi.stubEnv("D2L_HEADLESS", inherited);
+      if (visible) runner.requestVisibleBrowser();
+      await expectSuccess(runner.run());
+      expect(envOf(0).D2L_HEADLESS).toBe(expected);
     });
 
     it("applies to that one child and no later sign-in", async () => {
-      const runner = new AuthRunner();
       runner.requestVisibleBrowser();
-      const first = runner.run();
-      child.emit("close", 0);
-      expect(await first).toBe(true);
+      await expectSuccess(runner.run());
 
-      child = mockChild();
-      vi.mocked(spawn).mockReturnValue(child as never);
-      const second = runner.run();
-      child.emit("close", 0);
-      expect(await second).toBe(true);
+      child = nextChild();
+      await expectSuccess(runner.run());
 
       expect(envOf(0).D2L_HEADLESS).toBe("false");
       expect(envOf(1).D2L_HEADLESS).toBe("true");

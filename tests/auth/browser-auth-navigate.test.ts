@@ -15,6 +15,10 @@ import type { AppConfig } from "../../src/types/index.js";
 
 const BASE_URL = "https://brightspace.example.edu";
 
+const HOME = `${BASE_URL}/d2l/home`;
+const SAML = "https://sso.example.edu/idp/profile/SAML2/Redirect/SSO";
+const MICROSOFT = "https://login.microsoftonline.com/common";
+const AUTHORIZE = `${MICROSOFT}/oauth2/authorize`;
 const EMAIL_SELECTOR = "input[type=email]";
 const ALTERNATE_EMAIL_SELECTOR = "input[name=loginfmt]";
 const SAOTCC_SELECTOR = "#idDiv_SAOTCC_Title";
@@ -47,13 +51,7 @@ interface FakeState {
   visible: string[];
 }
 
-interface FakePageOptions {
-  url?: string;
-  /** A live session: the cookie alone is not enough, D2L.LP has to answer too. */
-  cookies?: Array<{ name: string; value: string }>;
-  d2l?: boolean;
-  /** Selectors (and "text:..." keys) the page reports as on screen. */
-  visible?: string[];
+interface FakePageOptions extends Partial<FakeState> {
   /** Mutate the page between polls, the way a real redirect chain would. */
   onTick?: (state: FakeState) => void;
 }
@@ -64,7 +62,7 @@ interface FakePageOptions {
  */
 function makePage(options: FakePageOptions = {}) {
   const state: FakeState = {
-    url: options.url ?? `${BASE_URL}/d2l/home`,
+    url: options.url ?? HOME,
     cookies: options.cookies ?? [],
     d2l: options.d2l ?? false,
     visible: options.visible ?? [],
@@ -117,6 +115,13 @@ const LIVE_SESSION = {
   d2l: true,
 };
 
+const emailPage = () => makePage({ url: AUTHORIZE, visible: [EMAIL_SELECTOR] });
+const samlHop = () => makePage({
+  url: `${BASE_URL}/d2l/lp/auth/login/samlLogin.d2l`,
+  ...LIVE_SESSION,
+  onTick: (state) => { state.url = HOME; },
+});
+
 describe("BrowserAuth.navigateAndLogin", () => {
   let auth: BrowserAuth;
   let ssoFlow: {
@@ -132,7 +137,7 @@ describe("BrowserAuth.navigateAndLogin", () => {
       login: vi.fn(async (page: any) => {
         page.context = () => ({ cookies: async () => LIVE_SESSION.cookies });
         page.evaluate = async () => true;
-        page.url = () => `${BASE_URL}/d2l/home`;
+        page.url = () => HOME;
         return true;
       }),
       manualLogin: vi.fn(async () => true),
@@ -149,16 +154,22 @@ describe("BrowserAuth.navigateAndLogin", () => {
   const navigate = (page: unknown): Promise<boolean> =>
     (auth as any).navigateAndLogin(page);
 
+  async function expectSchoolLogin(page: unknown) {
+    await expect(navigate(page)).resolves.toBe(false);
+    expect(ssoFlow.login).toHaveBeenCalledOnce();
+  }
+
+  async function expectTransportFailure(page: unknown) {
+    await expect(navigate(page)).rejects.toBeInstanceOf(BrowserAuthTransportError);
+    expect(ssoFlow.login).not.toHaveBeenCalled();
+  }
+
   const withConfig = (overrides: Partial<AppConfig>) => {
     (auth as any).config = makeConfig(overrides);
   };
 
   it("waits for an intermediate SAML hop to reach the authenticated home page", async () => {
-    const { page } = makePage({
-      url: `${BASE_URL}/d2l/lp/auth/login/samlLogin.d2l`,
-      ...LIVE_SESSION,
-      onTick: (state) => { state.url = `${BASE_URL}/d2l/home`; },
-    });
+    const { page } = samlHop();
 
     await expect(navigate(page)).resolves.toBe(true);
     expect(ssoFlow.login).not.toHaveBeenCalled();
@@ -168,31 +179,21 @@ describe("BrowserAuth.navigateAndLogin", () => {
 
   it("does not accept the login shell even when it defines D2L.LP and stale cookies", async () => {
     const { page } = makePage({ url: `${BASE_URL}/d2l/login`, ...LIVE_SESSION });
-    await expect(navigate(page)).rejects.toBeInstanceOf(BrowserAuthTransportError);
-    expect(ssoFlow.login).not.toHaveBeenCalled();
+    await expectTransportFailure(page);
   });
 
   it("returns a temporary failure when a SAML redirect remains inconclusive", async () => {
-    const { page } = makePage({
-      url: "https://sso.example.edu/idp/profile/SAML2/Redirect/SSO",
-    });
+    const { page } = makePage({ url: SAML });
 
-    await expect(navigate(page)).rejects.toBeInstanceOf(BrowserAuthTransportError);
-    expect(ssoFlow.login).not.toHaveBeenCalled();
+    await expectTransportFailure(page);
     // The whole 30s budget was spent before giving up.
     expect(page.waitForTimeout).toHaveBeenCalledTimes(30);
   });
 
   it("hands an inconclusive page to a configured visible browser", async () => {
     withConfig({ headless: false });
-    const { page, state } = makePage({
-      url: "https://idp.example.edu/custom-login",
-    });
-    page.waitForURL.mockImplementation(async () => {
-      state.url = `${BASE_URL}/d2l/home`;
-      state.cookies = LIVE_SESSION.cookies;
-      state.d2l = true;
-    });
+    const { page, state } = makePage({ url: "https://idp.example.edu/custom-login" });
+    page.waitForURL.mockImplementation(async () => { Object.assign(state, LIVE_SESSION, { url: HOME }); });
 
     await expect(navigate(page)).resolves.toBe(false);
     expect(page.waitForTimeout).toHaveBeenCalledTimes(30);
@@ -201,7 +202,7 @@ describe("BrowserAuth.navigateAndLogin", () => {
   });
 
   it("short-circuits without waiting when the first check finds a live session", async () => {
-    const { page, clicks } = makePage({ url: `${BASE_URL}/d2l/home`, ...LIVE_SESSION });
+    const { page, clicks } = makePage({ url: HOME, ...LIVE_SESSION });
 
     await expect(navigate(page)).resolves.toBe(true);
     expect(page.waitForURL).not.toHaveBeenCalled();
@@ -212,42 +213,38 @@ describe("BrowserAuth.navigateAndLogin", () => {
 
   it("does not treat a session cookie without a D2L JS context as authenticated", async () => {
     const { page } = makePage({
-      url: `${BASE_URL}/d2l/home`,
+      url: HOME,
       cookies: [{ name: "d2lSessionVal", value: "abc123" }],
       d2l: false,
     });
 
-    await expect(navigate(page)).rejects.toBeInstanceOf(BrowserAuthTransportError);
-    expect(ssoFlow.login).not.toHaveBeenCalled();
+    await expectTransportFailure(page);
   });
 
   it("does not submit credentials after a browser cookie probe fails", async () => {
-    const { page } = makePage({ url: `${BASE_URL}/d2l/home`, visible: [EMAIL_SELECTOR] });
+    const { page } = makePage({ url: HOME, visible: [EMAIL_SELECTOR] });
     page.context = vi.fn(() => ({ cookies: vi.fn(async () => { throw new Error("Browser transport unavailable"); }) }));
-    await expect(navigate(page)).rejects.toBeInstanceOf(BrowserAuthTransportError);
-    expect(ssoFlow.login).not.toHaveBeenCalled();
+    await expectTransportFailure(page);
   });
 
   it("does not submit credentials after a D2L JavaScript probe fails", async () => {
-    const { page } = makePage({ url: `${BASE_URL}/d2l/home`, ...LIVE_SESSION, visible: [EMAIL_SELECTOR] });
+    const { page } = makePage({ url: HOME, ...LIVE_SESSION, visible: [EMAIL_SELECTOR] });
     page.evaluate = vi.fn(async () => { throw new Error("Execution context unavailable"); });
-    await expect(navigate(page)).rejects.toBeInstanceOf(BrowserAuthTransportError);
-    expect(ssoFlow.login).not.toHaveBeenCalled();
+    await expectTransportFailure(page);
   });
 
   describe("a page that navigates while it is read", () => {
     const RACE = "page.evaluate: Execution context was destroyed, most likely because of a navigation";
 
     it("keeps polling past a navigation race in the D2L probe and reaches the credential path", async () => {
-      const { page } = makePage({ url: `${BASE_URL}/d2l/home`, ...LIVE_SESSION, visible: [EMAIL_SELECTOR] });
+      const { page } = makePage({ url: HOME, ...LIVE_SESSION, visible: [EMAIL_SELECTOR] });
       page.evaluate = vi.fn(async () => { throw new Error(RACE); });
 
-      await expect(navigate(page)).resolves.toBe(false);
-      expect(ssoFlow.login).toHaveBeenCalledOnce();
+      await expectSchoolLogin(page);
     });
 
     it("treats a navigation race in a visibility check as not visible yet", async () => {
-      const { page, state } = makePage({ url: "https://login.microsoftonline.com/common", visible: [EMAIL_SELECTOR] });
+      const { page, state } = makePage({ url: MICROSOFT, visible: [EMAIL_SELECTOR] });
       let raced = false;
       const target = page.locator;
       page.locator = vi.fn((selector: string) => {
@@ -264,7 +261,7 @@ describe("BrowserAuth.navigateAndLogin", () => {
     });
 
     it("still reports a closed browser as a transport failure", async () => {
-      const { page } = makePage({ url: `${BASE_URL}/d2l/home`, ...LIVE_SESSION, visible: [EMAIL_SELECTOR] });
+      const { page } = makePage({ url: HOME, ...LIVE_SESSION, visible: [EMAIL_SELECTOR] });
       page.evaluate = vi.fn(async () => { throw new Error("page.evaluate: Target page, context or browser has been closed"); });
 
       const failure = navigate(page);
@@ -274,7 +271,7 @@ describe("BrowserAuth.navigateAndLogin", () => {
     });
 
     it("reports a page that never settles as stuck, not as a lost connection", async () => {
-      const { page } = makePage({ url: "https://sso.example.edu/idp/profile/SAML2/Redirect/SSO" });
+      const { page } = makePage({ url: SAML });
 
       const failure = navigate(page);
       await expect(failure).rejects.toBeInstanceOf(BrowserAuthStuckError);
@@ -283,7 +280,7 @@ describe("BrowserAuth.navigateAndLogin", () => {
 
     it("acts on a password field first seen on the last poll", async () => {
       const { page, state } = makePage({
-        url: "https://sso.example.edu/idp/profile/SAML2/Redirect/SSO",
+        url: SAML,
         onTick: (s) => {
           // Appears only once the 30s budget is spent.
           if (s.visible.length === 0 && page.waitForTimeout.mock.calls.length >= 30) s.visible = [PASSWORD_FIELD];
@@ -295,20 +292,21 @@ describe("BrowserAuth.navigateAndLogin", () => {
       expect(ssoFlow.login).toHaveBeenCalledOnce();
     });
 
-    it("waits a few more seconds for a challenge when the form flickers away after silent sign-in", async () => {
-      const { page } = makePage({ url: "https://login.microsoftonline.com/common" });
-      let emailChecks = 0;
+    function flickeringForm(returnsAt: number) {
+      const { page } = makePage({ url: MICROSOFT });
+      let checks = 0;
       page.locator = vi.fn((selector: string) => ({
         first: () => ({
-          isVisible: async () => {
-            if (selector !== EMAIL_SELECTOR) return false;
-            emailChecks += 1;
-            // Seen by the silent poll, gone for two re-checks, back on the fourth.
-            return emailChecks === 1 || emailChecks >= 4;
-          },
-          click: async () => { },
+          // Seen on the first silent poll, then missing on subsequent probes.
+          isVisible: async () => selector === EMAIL_SELECTOR && (++checks === 1 || checks >= returnsAt),
+          click: async () => {},
         }),
       })) as never;
+      return page;
+    }
+
+    it("waits a few more seconds for a challenge when the form flickers away after silent sign-in", async () => {
+      const page = flickeringForm(4);
 
       await expect(navigate(page)).resolves.toBe(false);
       expect(page.waitForTimeout).toHaveBeenCalled();
@@ -316,14 +314,7 @@ describe("BrowserAuth.navigateAndLogin", () => {
     });
 
     it("reports stuck when the form flickers away after silent sign-in and never comes back", async () => {
-      const { page } = makePage({ url: "https://login.microsoftonline.com/common" });
-      let emailChecks = 0;
-      page.locator = vi.fn((selector: string) => ({
-        first: () => ({
-          isVisible: async () => selector === EMAIL_SELECTOR && ++emailChecks === 1,
-          click: async () => { },
-        }),
-      })) as never;
+      const page = flickeringForm(Infinity);
 
       const failure = navigate(page);
       await expect(failure).rejects.toBeInstanceOf(BrowserAuthStuckError);
@@ -332,7 +323,7 @@ describe("BrowserAuth.navigateAndLogin", () => {
     });
 
     it("polls again when the page navigates under a silent click", async () => {
-      const { page, state } = makePage({ url: "https://sso.example.edu/idp/profile/SAML2/Redirect/SSO" });
+      const { page, state } = makePage({ url: SAML });
       let calls = 0;
       (ssoFlow as any).selectIdentityProvider = vi.fn(async () => {
         calls += 1;
@@ -340,15 +331,14 @@ describe("BrowserAuth.navigateAndLogin", () => {
         state.visible = [EMAIL_SELECTOR];
       });
 
-      await expect(navigate(page)).resolves.toBe(false);
-      expect(ssoFlow.login).toHaveBeenCalledOnce();
+      await expectSchoolLogin(page);
     });
 
     it("re-reads the home page once when it navigates right after the sign-in finished", async () => {
-      const { page } = makePage({ url: "https://login.microsoftonline.com/common", visible: [EMAIL_SELECTOR] });
+      const { page } = makePage({ url: MICROSOFT, visible: [EMAIL_SELECTOR] });
       ssoFlow.login.mockImplementation(async (p: any) => {
         p.context = () => ({ cookies: async () => LIVE_SESSION.cookies });
-        p.url = () => `${BASE_URL}/d2l/home`;
+        p.url = () => HOME;
         let reads = 0;
         p.evaluate = async () => {
           reads += 1;
@@ -358,12 +348,11 @@ describe("BrowserAuth.navigateAndLogin", () => {
         return true;
       });
 
-      await expect(navigate(page)).resolves.toBe(false);
-      expect(ssoFlow.login).toHaveBeenCalledOnce();
+      await expectSchoolLogin(page);
     });
 
     it("waits for the home page to load before reading its D2L context", async () => {
-      const { page } = makePage({ url: `${BASE_URL}/d2l/home`, ...LIVE_SESSION });
+      const { page } = makePage({ url: HOME, ...LIVE_SESSION });
 
       await expect(navigate(page)).resolves.toBe(true);
       expect(page.waitForLoadState).toHaveBeenCalledWith("domcontentloaded", expect.anything());
@@ -372,68 +361,30 @@ describe("BrowserAuth.navigateAndLogin", () => {
   });
 
   it("gives up at once on a visible email field instead of burning the budget", async () => {
-    const { page } = makePage({
-      url: "https://login.microsoftonline.com/common/oauth2/authorize",
-      visible: [EMAIL_SELECTOR],
-    });
+    const { page } = emailPage();
 
     await expect(navigate(page)).resolves.toBe(false);
     expect(page.waitForTimeout).not.toHaveBeenCalled();
     expect(ssoFlow.login).toHaveBeenCalledOnce();
   });
 
-  it("detects a visible later email selector independently", async () => {
-    const { page } = makePage({
-      url: "https://login.microsoftonline.com/common/oauth2/authorize",
-      visible: [ALTERNATE_EMAIL_SELECTOR],
-    });
-
-    await expect(navigate(page)).resolves.toBe(false);
-    expect(ssoFlow.login).toHaveBeenCalledOnce();
-  });
-
-  it("passes a SAOTCC-only MFA challenge to the school flow", async () => {
-    const { page } = makePage({
-      url: "https://login.microsoftonline.com/common/SAS/BeginAuth",
-      visible: [SAOTCC_SELECTOR],
-    });
-
-    await expect(navigate(page)).resolves.toBe(false);
-    expect(ssoFlow.login).toHaveBeenCalledOnce();
-  });
-
-  it("passes a resumed CUNY Login code challenge to the school flow", async () => {
-    const { page } = makePage({
-      url: "https://ssologin.cuny.edu/oaa-totp-factor/rui/index.html?cid=1&nonce=2",
-      visible: [CUNY_TOTP_SELECTOR],
-    });
-
-    await expect(navigate(page)).resolves.toBe(false);
-    expect(ssoFlow.login).toHaveBeenCalledOnce();
-  });
-
-  it("passes CUNY Login's text-username password page to the school flow", async () => {
-    const { page } = makePage({
-      url: "https://ssologin.cuny.edu/oam/server/obrareq.cgi?encquery=abc",
-      visible: ['input[type="password"]'],
-    });
-
-    await expect(navigate(page)).resolves.toBe(false);
-    expect(ssoFlow.login).toHaveBeenCalledOnce();
+  it.each([
+    ["detects a visible later email selector independently", AUTHORIZE, ALTERNATE_EMAIL_SELECTOR],
+    ["passes a SAOTCC-only MFA challenge to the school flow", `${MICROSOFT}/SAS/BeginAuth`, SAOTCC_SELECTOR],
+    ["passes a resumed CUNY Login code challenge to the school flow",
+      "https://ssologin.cuny.edu/oaa-totp-factor/rui/index.html?cid=1&nonce=2", CUNY_TOTP_SELECTOR],
+    ["passes CUNY Login's text-username password page to the school flow",
+      "https://ssologin.cuny.edu/oam/server/obrareq.cgi?encquery=abc", PASSWORD_FIELD],
+  ])("%s", async (_, url, selector) => {
+    const { page } = makePage({ url, visible: [selector] });
+    await expectSchoolLogin(page);
   });
 
   it("keeps a configured visible browser open for manual sign-in", async () => {
     withConfig({ headless: false, username: undefined, password: undefined });
     ssoFlow.hasCredentials.mockReturnValue(false);
-    const { page, state } = makePage({
-      url: "https://login.microsoftonline.com/common/oauth2/authorize",
-      visible: [EMAIL_SELECTOR],
-    });
-    page.waitForURL.mockImplementation(async () => {
-      state.url = `${BASE_URL}/d2l/home`;
-      state.cookies = LIVE_SESSION.cookies;
-      state.d2l = true;
-    });
+    const { page, state } = emailPage();
+    page.waitForURL.mockImplementation(async () => { Object.assign(state, LIVE_SESSION, { url: HOME }); });
 
     await expect(navigate(page)).resolves.toBe(false);
     expect(page.waitForURL).toHaveBeenCalledOnce();
@@ -442,10 +393,7 @@ describe("BrowserAuth.navigateAndLogin", () => {
 
   it("still rejects missing credentials immediately in headless mode", async () => {
     ssoFlow.hasCredentials.mockReturnValue(false);
-    const { page } = makePage({
-      url: "https://login.microsoftonline.com/common/oauth2/authorize",
-      visible: [EMAIL_SELECTOR],
-    });
+    const { page } = emailPage();
 
     await expect(navigate(page)).rejects.toThrow("Automatic sign-in requires saved credentials");
     expect(page.waitForURL).not.toHaveBeenCalled();
@@ -455,10 +403,7 @@ describe("BrowserAuth.navigateAndLogin", () => {
   it("times out a visible login with an interactive error", async () => {
     withConfig({ headless: false, username: undefined, password: undefined });
     ssoFlow.hasCredentials.mockReturnValue(false);
-    const { page } = makePage({
-      url: "https://login.microsoftonline.com/common/oauth2/authorize",
-      visible: [EMAIL_SELECTOR],
-    });
+    const { page } = emailPage();
 
     await expect(navigate(page)).rejects.toMatchObject({ step: "interactive_login" });
     expect(ssoFlow.login).not.toHaveBeenCalled();
@@ -466,20 +411,15 @@ describe("BrowserAuth.navigateAndLogin", () => {
 
   it("passes a Duo Universal Prompt to the shared flow", async () => {
     const { page } = makePage({ url: "https://api-123.duosecurity.com/frame/v4/auth" });
-    await expect(navigate(page)).resolves.toBe(false);
-    expect(ssoFlow.login).toHaveBeenCalledOnce();
+    await expectSchoolLogin(page);
   });
 
   it("continues polling after the initial navigation times out", async () => {
-    const { page } = makePage({
-      url: `${BASE_URL}/d2l/lp/auth/login/samlLogin.d2l`,
-      ...LIVE_SESSION,
-      onTick: (state) => { state.url = `${BASE_URL}/d2l/home`; },
-    });
+    const { page } = samlHop();
     page.goto.mockRejectedValue(new Error("Timeout 60000ms exceeded"));
 
     await expect(navigate(page)).resolves.toBe(true);
-    expect(page.goto).toHaveBeenCalledWith(`${BASE_URL}/d2l/home`, {
+    expect(page.goto).toHaveBeenCalledWith(HOME, {
       waitUntil: "domcontentloaded",
       timeout: 60000,
     });
@@ -487,13 +427,11 @@ describe("BrowserAuth.navigateAndLogin", () => {
   });
 
   it("lets the flow answer a federation's account picker during the silent poll", async () => {
-    const { page } = makePage({
-      url: "https://engine.surfconext.nl/authentication/idp/single-sign-on",
-    });
+    const { page } = makePage({ url: "https://engine.surfconext.nl/authentication/idp/single-sign-on" });
     const selectIdentityProvider = vi.fn(async () => {
       // A live Entra cookie takes the chosen account straight back to Brightspace.
       Object.assign(page, {
-        url: () => `${BASE_URL}/d2l/home`,
+        url: () => HOME,
         context: () => ({ cookies: async () => LIVE_SESSION.cookies }),
         evaluate: async () => true,
       });
@@ -515,80 +453,28 @@ describe("BrowserAuth.navigateAndLogin", () => {
   });
 
   it("leaves #idSIButton9 alone when nothing proves the page is the KMSI page", async () => {
-    const { page, clicks } = makePage({
-      url: "https://login.microsoftonline.com/common/login",
-      visible: [KMSI_SUBMIT],
-    });
+    const { page, clicks } = makePage({ url: "https://login.microsoftonline.com/common/login", visible: [KMSI_SUBMIT] });
 
-    await expect(navigate(page)).rejects.toBeInstanceOf(BrowserAuthTransportError);
-    expect(ssoFlow.login).not.toHaveBeenCalled();
+    await expectTransportFailure(page);
     expect(clicks).toEqual([]);
   });
 
-  it("clicks #idSIButton9 once the KMSI checkbox proves the page", async () => {
+  const kmsi = `${MICROSOFT}/kmsi`;
+  const login = `${BASE_URL}/d2l/login`;
+  it.each([
+    ["clicks #idSIButton9 once the KMSI checkbox proves the page", kmsi, [KMSI_CHECKBOX, KMSI_SUBMIT], KMSI_SUBMIT, undefined],
+    ['accepts "Stay signed in?" as the KMSI marker when the checkbox is hidden', kmsi, ["text:Stay signed in?", KMSI_SUBMIT], KMSI_SUBMIT, undefined],
+    ["clicks the campus selector only on a /d2l/login page", login, [CAMPUS_SELECTOR], CAMPUS_SELECTOR, undefined],
+    ["prefers the configured campus by name over the generic SAML link", login, ["text:Albany", CAMPUS_SELECTOR], "text:Albany", "Albany"],
+  ] as const)("%s", async (_, url, visible, expected, campus) => {
+    if (campus) withConfig({ campus });
     const { page, clicks } = makePage({
-      url: "https://login.microsoftonline.com/common/kmsi",
-      visible: [KMSI_CHECKBOX, KMSI_SUBMIT],
-      onTick: (state) => {
-        // The click lands, the SSO chain finishes, the next poll sees a session.
-        state.visible = [];
-        state.cookies = LIVE_SESSION.cookies;
-        state.d2l = true;
-        state.url = `${BASE_URL}/d2l/home`;
-      },
+      url, visible: [...visible],
+      // The click lands, the SSO chain finishes, the next poll sees a session.
+      onTick: (state) => { Object.assign(state, LIVE_SESSION, { visible: [], url: HOME }); },
     });
-
     await expect(navigate(page)).resolves.toBe(true);
-    expect(clicks).toEqual([KMSI_SUBMIT]);
-  });
-
-  it('accepts "Stay signed in?" as the KMSI marker when the checkbox is hidden', async () => {
-    const { page, clicks } = makePage({
-      url: "https://login.microsoftonline.com/common/kmsi",
-      visible: ["text:Stay signed in?", KMSI_SUBMIT],
-      onTick: (state) => {
-        state.visible = [];
-        state.cookies = LIVE_SESSION.cookies;
-        state.d2l = true;
-        state.url = `${BASE_URL}/d2l/home`;
-      },
-    });
-
-    await expect(navigate(page)).resolves.toBe(true);
-    expect(clicks).toEqual([KMSI_SUBMIT]);
-  });
-
-  it("clicks the campus selector only on a /d2l/login page", async () => {
-    const { page, clicks } = makePage({
-      url: `${BASE_URL}/d2l/login`,
-      visible: [CAMPUS_SELECTOR],
-      onTick: (state) => {
-        state.visible = [];
-        state.cookies = LIVE_SESSION.cookies;
-        state.d2l = true;
-        state.url = `${BASE_URL}/d2l/home`;
-      },
-    });
-
-    await expect(navigate(page)).resolves.toBe(true);
-    expect(clicks).toEqual([CAMPUS_SELECTOR]);
-  });
-
-  it("prefers the configured campus by name over the generic SAML link", async () => {
-    withConfig({ campus: "Albany" });
-    const { page, clicks } = makePage({
-      url: `${BASE_URL}/d2l/login`,
-      visible: ["text:Albany", CAMPUS_SELECTOR],
-      onTick: (state) => {
-        state.visible = [];
-        state.cookies = LIVE_SESSION.cookies;
-        state.d2l = true;
-        state.url = `${BASE_URL}/d2l/home`;
-      },
-    });
-
-    await expect(navigate(page)).resolves.toBe(true);
-    expect(clicks).toEqual(["text:Albany"]);
+    expect(clicks).toEqual([expected]);
   });
 
   describe("Microsoft passwordless approval surface", () => {
@@ -608,18 +494,12 @@ describe("BrowserAuth.navigateAndLogin", () => {
       return fake;
     };
 
-    it("switches to the password sign-in option and hands the password page to the school flow", async () => {
-      const { page } = passwordlessPage([PASSWORD_SWITCH, PASSWORD_SWITCH_TEXT]);
-
-      await expect(navigate(page)).resolves.toBe(false);
-      expect(ssoFlow.login).toHaveBeenCalledOnce();
-    });
-
-    it("finds the password sign-in option by its text when the id is absent", async () => {
-      const { page } = passwordlessPage([PASSWORD_SWITCH_TEXT]);
-
-      await expect(navigate(page)).resolves.toBe(false);
-      expect(ssoFlow.login).toHaveBeenCalledOnce();
+    it.each([
+      ["switches to the password sign-in option and hands the password page to the school flow", [PASSWORD_SWITCH, PASSWORD_SWITCH_TEXT]],
+      ["finds the password sign-in option by its text when the id is absent", [PASSWORD_SWITCH_TEXT]],
+    ] as const)("%s", async (_, selectors) => {
+      const { page } = passwordlessPage([...selectors]);
+      await expectSchoolLogin(page);
     });
 
     it("reports missing credentials at once instead of waiting out the silent budget", async () => {
@@ -634,8 +514,7 @@ describe("BrowserAuth.navigateAndLogin", () => {
       withConfig({ password: undefined, passwordless: true });
       const { page, clicks } = passwordlessPage([PASSWORD_SWITCH, PASSWORD_SWITCH_TEXT]);
 
-      await expect(navigate(page)).resolves.toBe(false);
-      expect(ssoFlow.login).toHaveBeenCalledOnce();
+      await expectSchoolLogin(page);
       expect(clicks).toEqual([]);
     });
 
@@ -643,8 +522,7 @@ describe("BrowserAuth.navigateAndLogin", () => {
       withConfig({ password: undefined, passwordless: true });
       const { page } = makePage({ url: PASSWORDLESS_URL, visible: [APPROVAL_SIGN] });
 
-      await expect(navigate(page)).resolves.toBe(false);
-      expect(ssoFlow.login).toHaveBeenCalledOnce();
+      await expectSchoolLogin(page);
     });
 
     it("stops clicking a password sign-in option that never leaves the approval view", async () => {
