@@ -34,3 +34,26 @@ export async function connectRaw(server: McpServer, protocolVersion: string, toC
   await client.send({ jsonrpc: "2.0", method: "notifications/initialized" });
   return { initialized, request };
 }
+
+export const TOKEN = "t".repeat(40);
+
+export async function postRpc(url: string, body: unknown, headers: Record<string, string> = {}) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${TOKEN}`,
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  let parsed: unknown = text;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // An SSE or plain-text answer is frozen as its text.
+  }
+  return { status: response.status, body: parsed };
+}

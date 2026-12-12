@@ -1,3 +1,4 @@
+import { postRpc, TOKEN } from "./raw-client.js";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +20,6 @@ import type { ServerRuntime } from "../../src/server.js";
 const SNAPSHOTS = join(__dirname, "__snapshots__");
 const render = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
 const sessionDir = mkdtempSync(join(tmpdir(), "mcp-errors-headers-"));
-const TOKEN = "t".repeat(40);
 const runtime = {
   config: { baseUrl: "https://school.example", sessionDir, tokenTtl: 3600, headless: true, courseFilter: {} },
   version: "0.0.0-contract",
@@ -60,24 +60,7 @@ describe("MCP errors over HTTP, header only", () => {
     };
     const answers: Record<string, unknown> = {};
     for (const [name, [body, headers]] of Object.entries(cases)) {
-      const response = await fetch(running.url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          authorization: `Bearer ${TOKEN}`,
-          ...headers,
-        },
-        body: JSON.stringify(body),
-      });
-      const text = await response.text();
-      let parsed: unknown = text;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        // An SSE or plain-text answer is frozen as its text.
-      }
-      answers[name] = { status: response.status, body: parsed };
+      answers[name] = await postRpc(running.url, body, headers);
     }
     await expect(render(answers)).toMatchFileSnapshot(join(SNAPSHOTS, "errors-http-headers.json"));
   });

@@ -1,8 +1,8 @@
+import { connectRaw, postRpc, TOKEN } from "./raw-client.js";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connectRaw } from "./raw-client.js";
 import { createMcpServer, type ServerRuntime } from "../../src/server.js";
 import { startHttpServer, type RunningHttpServer } from "../../src/http-server.js";
 import type { AppConfig } from "../../src/types/index.js";
@@ -98,7 +98,6 @@ describe("MCP errors", () => {
 
 describe("MCP errors over HTTP", () => {
   let running: RunningHttpServer | undefined;
-  const TOKEN = "t".repeat(40);
 
   afterEach(async () => {
     await running?.close();
@@ -118,23 +117,7 @@ describe("MCP errors over HTTP", () => {
     };
     const answers: Record<string, unknown> = {};
     for (const [name, body] of Object.entries(bodies)) {
-      const response = await fetch(running.url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          authorization: `Bearer ${TOKEN}`,
-        },
-        body: JSON.stringify(body),
-      });
-      const text = await response.text();
-      let parsed: unknown = text;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        // An SSE or plain-text answer is frozen as its text.
-      }
-      answers[name] = { status: response.status, body: parsed };
+      answers[name] = await postRpc(running.url, body);
     }
     await expect(render(answers)).toMatchFileSnapshot(join(SNAPSHOTS, "errors-http.json"));
   });
