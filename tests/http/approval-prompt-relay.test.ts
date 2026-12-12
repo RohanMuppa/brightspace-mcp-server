@@ -116,7 +116,7 @@ describe("sign-in approval prompt through the relay", { timeout: 30_000 }, () =>
   it("shows the number in a chat that declared elicitation, and finishes the call once the user approves", async () => {
     const { client, asked } = await chat({ elicitation: {} }, "accept");
     const pending = call(client);
-    await vi.waitFor(() => expect(asked).toEqual(["Open Microsoft Authenticator and enter 57, then accept this prompt to continue."]), { timeout: 10_000 });
+    await vi.waitFor(() => expect(asked).toEqual(["Open Microsoft Authenticator or Duo Mobile and enter 57, then accept this prompt to continue."]), { timeout: 10_000 });
     await vi.waitFor(() => { release.splice(0).forEach((done) => done()); expect(outcomes).toEqual(["signed in"]); }, { timeout: 10_000 });
     await pending;
   });

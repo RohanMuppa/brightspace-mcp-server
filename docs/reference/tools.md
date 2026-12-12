@@ -454,7 +454,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
     - A path such as `Notes/Lecture 1.pdf`.
     - The `quickLink.d2l?...type=coursefile` URL that `get_course_content` returns.
     - A `/content/enforced/<course folder>/...` link, as `get_assignments` returns it.
-    - The file is fetched with the saved web session, so it needs a signed-in session.
+    - The file needs a web session. A missing or expired session can start sign-in on a server that supports browser sign-in. An API token alone cannot fetch this file.
   - `downloadPath` (optional). Omit it for an inline result. Give an absolute path to an existing host directory to save the file to disk. See [Writing to disk](#writing-to-disk).
   - `customFilename` (optional, max 255 characters). Include the extension. The default is the original Brightspace filename.
 - Result field `mode` is `"inline"` or `"disk"`. A disk result has the same JSON shape as before, with `mode: "disk"` added.
@@ -537,7 +537,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - A cancel from the client stops the run the same way.
 - A client that sent a progress token gets a `notifications/progress` message for each file.
 - A second call into the same folder while one is running is refused.
-- A lost session (401) stops the run with sign-in guidance. The rest count as not attempted.
+- A lost session (401) stops the run with sign-in guidance. The rest count as not attempted. When sign-in blocks the file list itself, the answer gives no file count, including for a dry run.
 - Locked or unreleased topics count as `unavailable`, not as failures.
 - Text result: the answer counts downloaded, already on disk, failed and not attempted. It also says what was not a file (links, embedded media, broken, other).
 - Extra result blocks, set only when the matching option was on. Their files also appear in `downloaded`, `failed` and `planned` with their `Assignments/...` and `Announcements/...` paths. `included` says which phases ran.
@@ -736,7 +736,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 - Code: `src/tools/sign-in.ts`.
 - Argument: `visible` (boolean, optional). Opens a browser window so the user can sign in by hand.
 - Behaviour, by case:
-  - If the saved session is still valid, the call does nothing.
+  - If the saved session is still valid, the call does nothing. After a new sign-in, it checks that the session can be read before reporting success.
   - If no password is saved, a visible browser window opens. A headless run has nothing to type, so it would only time out.
   - Otherwise, a background sign-in runs. The response reports the MFA number that the user must approve.
   - The call that first meets the number answers with it at once, whatever the client can show.

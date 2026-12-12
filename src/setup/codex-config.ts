@@ -292,7 +292,9 @@ function readEntry(scan: Scan): Record<string, unknown> {
     if (!key || key.segments.length !== 1 || !key.rest.startsWith("=")) continue;
     const name = key.segments[0];
     const value = key.rest.slice(1).trim();
-    if (name === "command" || name === "url" || name === "type") {
+    if (name === "enabled" && value === "false") {
+      entry.enabled = false;
+    } else if (name === "command" || name === "url" || name === "type") {
       const parsed = parseTomlString(value);
       if (parsed !== undefined) entry[name] = parsed;
     } else if (name === "args") {

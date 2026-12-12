@@ -171,7 +171,7 @@ export class DuoMfaHandler {
 
     if (verificationCode && verificationCode !== this.verificationCodeAnnounced) {
       this.verificationCodeAnnounced = verificationCode;
-      log("WARN", `Duo verification code: ${verificationCode}. Enter it in Duo Mobile.`);
+      if (!this.options.onMfaChallenge) log("WARN", `Duo verification code: ${verificationCode}. Enter it in Duo Mobile.`);
       if (!this.announcedToCaller || verificationCode !== this.lastAnnouncedCode) {
         this.announcedToCaller = true;
         this.lastAnnouncedCode = verificationCode;

@@ -61,7 +61,7 @@ function quotedName(name: string): string {
 }
 
 const STOP_WORDS: Record<string, string> = {
-  auth: "the Brightspace session is gone",
+  auth: "Brightspace sign-in is required",
   cancelled: "it was cancelled",
   deadline: "the time limit passed",
   max_total_bytes: "the download size limit was reached",
@@ -135,14 +135,18 @@ function unknownLines(result: SyncResult): string[] {
 export function summarizeSync(result: SyncResult): string {
   const { nonFiles } = result;
   const lines: string[] = [];
-  if (result.dryRun) {
+  if (result.authError && result.tocTopicCount === undefined) {
+    lines.push(result.authError);
+    lines.push(`The file list for course ${result.courseId} could not be read. Nothing was downloaded. Retry after signing in.`);
+  } else if (result.dryRun) {
     lines.push(`Dry run for course ${result.courseId}: ${plural(result.planned?.length ?? 0, "file")} would be downloaded to ${result.destination}. Nothing was downloaded or created.`);
   } else {
-    lines.push(`Course ${result.courseId} saved to ${result.destination}: ${result.downloaded.length} downloaded, ${result.skippedExisting} already on disk, ${result.failed.length} failed, ${result.notAttempted} not attempted.`);
+    const status = result.authError ? "download interrupted in" : "saved to";
+    lines.push(`Course ${result.courseId} ${status} ${result.destination}: ${result.downloaded.length} downloaded, ${result.skippedExisting} already on disk, ${result.failed.length} failed, ${result.notAttempted} not attempted.`);
   }
-  if (result.authError) {
-    lines.push(`Stopped early because the Brightspace session is gone: ${result.authError}`);
-    lines.push("Nothing already downloaded is lost; run it again after signing in and it will pick up where it stopped.");
+  if (result.authError && result.tocTopicCount !== undefined) {
+    lines.push(`Stopped early. ${result.authError}`);
+    lines.push("Files already downloaded are kept. Run it again after signing in to continue.");
   } else if (result.stopped === "deadline") {
     lines.push(`Stopped at the time limit with ${plural(result.notAttempted, "file")} not attempted. Nothing is lost: call it again to continue, since files already on disk are skipped.`);
   } else if (result.stopped === "cancelled") {

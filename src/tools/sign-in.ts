@@ -22,6 +22,8 @@ const ENV_CREDENTIAL =
   "Nothing to do. This server authenticates with a credential from its configuration (D2L_ACCESS_TOKEN or D2L_SESSION_COOKIE), not with a sign-in it can start. If Brightspace is rejecting it, the user has to paste a fresh one into their AI app's configuration or .env file and restart the app.";
 const NO_RUNNER =
   `This server cannot start a sign-in itself. Tell the user to run \`${AUTH_COMMAND}\` in a terminal, prefixed with D2L_HEADLESS=false if they need to see the sign-in page and finish it by hand.`;
+const NO_SAVED_SESSION =
+  `The sign-in ended without a usable saved session. Run \`${AUTH_COMMAND}\` in a terminal to sign in again and check for a storage error.`;
 const SUCCESS =
   "Signed in to Brightspace. The session is saved on this computer, so other Brightspace apps here can use it too.";
 /** What an open window means for the caller: this one waits on a person, not on a retry. */
@@ -120,12 +122,17 @@ export function registerSignIn(
       try {
         // A window shows the number itself, and the user is already typing in
         // it, so the in-chat prompt is only for a sign-in with no window.
-        await signInWithApprovalPrompt(
+        const finished = await signInWithApprovalPrompt(
           () => authRunner.run(),
           windowOpened ? undefined : currentApprovalPrompt(),
           authRunner.joinApproval && ((first, options) => authRunner.joinApproval!(first, options)),
           authRunner.toldApproval && (() => authRunner.toldApproval!()),
         );
+        // A different app can release the sign-in lock without saving a
+        // session. Its exit alone cannot confirm that this app is signed in.
+        if (!finished) return text(NO_SAVED_SESSION, true);
+        const saved = await tokenManager.getToken().catch(() => null);
+        if (!saved || !tokenManager.isValid(saved)) return text(NO_SAVED_SESSION, true);
         return text(SUCCESS);
       } catch (error) {
         if (error instanceof AuthProcessError) {

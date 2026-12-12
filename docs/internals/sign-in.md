@@ -4,6 +4,32 @@ This file explains how sign-in works inside the server, and why. It covers the c
 
 The student-facing guides are [../sign-in.md](../sign-in.md) and [../troubleshooting.md](../troubleshooting.md). They hold the how-to steps, so this file links to them instead of repeating those steps. The tool reference is at [../reference/tools.md](../reference/tools.md), and the settings are at [../reference/settings.md](../reference/settings.md).
 
+## Sign-in and sign-out test map
+
+Run `npm run build` and then `sh tests/setup/client-matrix/run.sh` on macOS with Python 3, Claude Code and Codex CLI installed. The opt-in runner blocks network access, isolates client homes and substitutes a fake credential store and synthetic approval screens. The browser, school and phone are simulated. The tests do not verify chat rendering or app restarts.
+
+| Transition | Where to check |
+|---|---|
+| Fresh registration and retry | [Registration tests](../../tests/setup/client-matrix/registration.test.mjs) check stale, shared, disabled, malformed and unwritable configurations. They run the installed [Claude Code](https://code.claude.com/docs/en/mcp) and [Codex](https://developers.openai.com/codex/mcp/) registration commands. They inspect the [Claude Desktop JSON](https://modelcontextprotocol.io/docs/develop/connect-local-servers) and the Codex Desktop TOML fallback with no CLI on PATH. |
+| Prompt handling | [Terminal tests](../../tests/setup/client-matrix/terminal.test.mjs) launch the public setup command under Bash and Zsh and check corrected input, saved defaults, hidden values, failed sign-in, redirected output, Ctrl+C and EOF. |
+| Interactive setup and background sign-in | [Sign-in tests](../../tests/setup/client-matrix/sign-in.test.mjs) run setup on a [pseudoterminal](https://nodejs.org/api/tty.html) and compare its transcript with MCP answers. They cover [pasting](https://code.claude.com/docs/en/terminal-config), late numbers, replacements, plain pushes, cancellation and timeout. |
+| Parallel calls, cancellation and a new approval | [T3 Code simulation](../../tests/setup/client-matrix/t3.test.mjs) uses SDK clients over stdio. [T3 Code](https://t3.codes/docs/tools) can supply a server when an agent starts or use one configured in the provider. Its [integrated terminal](https://t3.codes/docs/terminal) runs on the environment host. |
+| A student asks a question before signing in | [Student requests](../../tests/setup/client-matrix/student-requests.test.mjs) run parallel calls with known course IDs and across courses. [Tool coverage](../../tests/setup/client-matrix/tool-coverage.test.mjs) checks the registered catalog, pending or incomplete answers and untouched files. |
+| A number appears late, changes or is cancelled in another app | [Changing approvals](../../tests/setup/client-matrix/approval-changes.test.mjs) use synthetic screens. In two-client cases the processes share a temporary home and the real sign-in lock, including while the process reporting a number is still exiting. |
+| Another client signs out and signs back in | [API cache tests](../../tests/api/signout-cache.test.ts) and [token manager tests](../../tests/auth/token-manager-signout.test.ts) verify that the next request discards stale data and picks up a replacement session, even with a course list still loading and an empty cache. |
+
+### Checking student language separately
+
+The MCP server receives tool calls. Only the host sees a student's original question. The default matrix checks the server with specified tool arguments. To measure tool selection independently on Apple silicon, use Python 3.12 with `mlx-lm` 0.32.2 on PATH and a local model directory. The [offline adapter](../../tests/setup/client-matrix/select-tools.py) was tested with `mlx-community/Qwen3-4B-Instruct-2507-4bit` at revision `50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b`.
+
+```sh
+BRIGHTSPACE_TEST_MLX_MODEL=/absolute/path/to/local/model sh tests/setup/client-matrix/run.sh --test-name-pattern='Offline student language'
+```
+
+The adapter receives the live tool descriptions and each [student question](../../tests/setup/client-matrix/student-prompts.json) independently. It assumes the host already knows the relevant IDs and download folder. It never sees the expected tool sets or executes generated calls.
+
+An exact match ignores order and rejects extra tools. Inspect mismatches for alternate interpretations, missing tasks and inappropriate actions. This measures the chosen local model, without testing a commercial host's routing, argument generation or rendering.
+
 ## What an agent using the tools must do
 
 - There is no authentication step and no tool to check one.
@@ -86,7 +112,7 @@ npx -y brightspace-mcp-server@latest auth
 
 **Approval prompt (elicitation)**
 
-- When the client declared it can show an elicitation, a retry made while an approval number is pending opens a prompt in the chat: "Open Microsoft Authenticator and enter 57, then accept this prompt to continue." The call then waits for the approval and answers normally.
+- When the client declared it can show an elicitation, a retry made while an approval number is pending opens a prompt in the chat: "Open Microsoft Authenticator or Duo Mobile and enter 57, then accept this prompt to continue." The call then waits for the approval and answers normally.
 - The call that first meets the number never prompts. It answers with the number at once, like a call from a client with no elicitation.
   - **Why:** a call held on the prompt held its whole parallel batch, so the number reached the chat only when the 55-second budget ran out. Seen in T3 Code on 2026-11-30: the number existed at 04:05:36 and the agent wrote it at 04:06:26, and the other call in the batch had answered without it. A 2026-07-28 client held the number until the user answered the prompt. `tests/http/time-to-number.test.ts` measures every kind of client: before, 54.7 seconds or never; after, under 15 ms.
 - Code: `signInWithApprovalPrompt` in `src/tools/mfa-prompt.ts`. The prompt itself is built in `src/tools/mfa-relay.ts` (`currentApprovalPrompt`). It is used by the API client's re-auth hook (`src/server.ts`) and by `sign_in` when no window was opened.
@@ -158,7 +184,8 @@ A client on protocol revision 2026-07-28 gets the same question, the same text a
 **Parallel batches**
 
 - While MFA is pending, call one Brightspace tool at a time.
-- Every call in a batch gets the number. Only the first gets the full instructions; the others get a short answer that leads with the number (`mfaAlreadyReported` in `src/tools/tool-helpers.ts`).
+- Every call in a batch gets the number. The first tool that formats a visible answer gives the full instructions. Other answers lead with the number (`mfaAlreadyReported` in `src/tools/tool-helpers.ts`).
+  - A grade lookup can discard an optional quiz error. A single enrollment error can also reach several tools. Count the instructions when formatting the answer so neither pattern loses or repeats the full text.
   - **Why:** the short answer used to say only that another call had the number. When the call with the full text was held, or reached the chat later, the agent had nothing to tell the user (T3 Code, 2026-11-30). The long text is still given once, because repeating it made a batch unreadable (#212).
 - **Why:** a client that holds parallel results until the whole batch finishes can keep the number from the user until it is too late.
 - The code comment on `MFA_SOLO_CALL` in `src/tools/tool-helpers.ts` cites issue #199.
@@ -172,6 +199,14 @@ A client on protocol revision 2026-07-28 gets the same question, the same text a
 - **Why:** a queued batch would otherwise make each call wait up to 45 seconds for an approval the user cannot give yet.
 
 ## MFA numbers and resends
+
+When a sign-in helper finishes, `sign_in` reads the saved session before reporting success. A second process can release the lock after cancellation or failure. The sign-in tests cover missing, expired and unreadable sessions as well as a failed write in the synthetic credential store.
+
+The shared number marker identifies the digits. It carries no provider name. The answer, progress message and approval form therefore name both Microsoft Authenticator and Duo Mobile. If another app owns the sign-in, read the current challenge and check the owner before reusing a report from a process that is still exiting.
+
+In `src/auth-cli.ts`, a headless terminal sign-in writes each new number to stderr immediately. Automatic sign-in reserves stdout for structured markers. A manual timeout must never replay an expired marker into the setup transcript.
+
+**Why:** the Microsoft poller logs the number at DEBUG. At the default INFO level, a terminal without a challenge callback showed only the five-minute wait. The synthetic screen tests check the output before each screen closes.
 
 - The Microsoft number can change while the sign-in waits. This happens when the number-match request expires, or when it is denied before approval.
 - **Seen live:** the request expired at about five minutes, on 2026-11-08. Earlier tenants showed one or two minutes.
@@ -266,7 +301,7 @@ This is the only full explanation in this file. Other sections point here.
 - Answering yes also makes Duo remember this device. Later logins from this machine skip Duo's device check.
   - Mention this to a user who signs in from a shared computer.
 - `D2L_DUO_PASSCODE` switches from waiting for a push to typing a Duo Mobile passcode (`src/auth/duo-mfa.ts`).
-- Duo does not resend a number.
+- Duo does not resend a number. Verified push can show three to six digits. A headless automatic attempt maps numbers longer than the one-to-three-digit MCP marker to `unsupported` so the user gets the terminal command before the prompt expires.
 - The automatic code path never engages after a Duo challenge.
 
 ## Remember this device

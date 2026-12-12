@@ -191,14 +191,14 @@ describe("sanitizeError", () => {
   it("leads a duplicate mfaPending with the number and asks for it to be shown before any other call", () => {
     const text = textOf(sanitizeError(new AuthProcessError("mfaPending", "internal detail", "47", true)));
 
-    expect(text.startsWith("Open Microsoft Authenticator and enter 47 within 5 minutes")).toBe(true);
+    expect(text.startsWith("Open Microsoft Authenticator or Duo Mobile and enter 47 within 5 minutes")).toBe(true);
     expect(text).toContain("before you make any other tool call");
   });
 
   it("leads a pending approval with the number, not with a failure", () => {
     const text = textOf(sanitizeError(new AuthProcessError("mfaPending", "internal detail", "47")));
 
-    expect(text.startsWith("Open Microsoft Authenticator and enter 47 within 5 minutes")).toBe(true);
+    expect(text.startsWith("Open Microsoft Authenticator or Duo Mobile and enter 47 within 5 minutes")).toBe(true);
     expect(text).not.toContain("Could not sign in");
   });
 

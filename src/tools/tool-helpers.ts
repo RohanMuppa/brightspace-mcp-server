@@ -8,7 +8,7 @@ import { CallToolResult } from "@modelcontextprotocol/server";
 import { ZodError } from "zod";
 import { ApiError, RateLimitError, NetworkError } from "../api/index.js";
 import { CredentialRejectedError, TokenRefreshError } from "../api/errors.js";
-import { AuthProcessError, type AuthFailureKind } from "../auth/auth-runner.js";
+import { approvalStep, AuthProcessError, claimChallengeInstructions, type AuthFailureKind } from "../auth/auth-runner.js";
 import { log } from "../utils/logger.js";
 import { AUTH_COMMAND, SETUP_COMMAND } from "../utils/commands.js";
 import { dependencyRepairHint, PLAYWRIGHT_INSTALL_HINT } from "../utils/browser-install.js";
@@ -235,7 +235,7 @@ const AUTH_FAILURE_GUIDANCE: Record<AuthFailureKind, string> = {
  */
 function mfaAlreadyReported(numberMatch: string | undefined): string {
   const step = numberMatch
-    ? `Open Microsoft Authenticator and enter ${numberMatch} within 5 minutes`
+    ? `${approvalStep(numberMatch)} within 5 minutes`
     : "Approve the sign-in request on your phone (Microsoft Authenticator or Duo)";
   return `${step}: Brightspace sign-in is waiting for that approval. Tell the user now, as text in your ` +
     "reply, before you make any other tool call. Another call, possibly in another open chat, has the " +
@@ -252,8 +252,8 @@ function authFailureMessage(error: AuthProcessError): string {
   // server, may be another chat's) already carries the number and the
   // instructions (issue #212). Repeating them in every response made a batch
   // unreadable; one short line is enough for this call.
-  if (error.kind === "mfaPending" && error.duplicate) return mfaAlreadyReported(error.numberMatch);
-  if (error.kind === "automaticPending" && error.duplicate) return AUTOMATIC_ALREADY_REPORTED;
+  if (error.kind === "mfaPending" && !claimChallengeInstructions(error)) return mfaAlreadyReported(error.numberMatch);
+  if (error.kind === "automaticPending" && !claimChallengeInstructions(error)) return AUTOMATIC_ALREADY_REPORTED;
   if (error.kind === "mfaPending") {
     return withShortcutTip(mfaPendingMessage(error));
   }
@@ -268,7 +268,7 @@ function withShortcutTip(message: string): string {
 
 function mfaPendingMessage(error: AuthProcessError): string {
   if (error.numberMatch) {
-    return `Open Microsoft Authenticator and enter ${error.numberMatch} within 5 minutes to finish signing in to Brightspace. ` +
+    return `${approvalStep(error.numberMatch)} within 5 minutes to finish signing in to Brightspace. ` +
       "Show the user that number now, as text in your reply, before you make any other tool call: " +
       "they can't see tool results, and some apps show nothing until you write it. Then call this " +
       "tool again right away without waiting for them " +

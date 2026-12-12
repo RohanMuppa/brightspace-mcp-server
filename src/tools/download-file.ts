@@ -500,7 +500,8 @@ async function downloadCourseFile(
   log("INFO", `Downloading course file: courseId=${courseId}, path=${filePath}`);
 
   const response = await apiClient.getPageRaw(
-    `${QUICKLINK_PATH}?ou=${courseId}&type=coursefile&fileId=${encodeURIComponent(filePath)}`
+    `${QUICKLINK_PATH}?ou=${courseId}&type=coursefile&fileId=${encodeURIComponent(filePath)}`,
+    { authenticate: !cookieRejectedMessage }
   );
   if (!response) {
     if (cookieRejectedMessage) return errorResponse(cookieRejectedMessage, "auth");

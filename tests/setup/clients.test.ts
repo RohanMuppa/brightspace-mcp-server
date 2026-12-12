@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -13,17 +13,16 @@ import { serverCommand, type CommandRunner } from "../../src/utils/mcp-client-cl
 
 let home: string;
 const silent = () => {};
-const savedClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
 
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "clients-"));
   // Claude Code's registration is read from here, never the real ~/.claude.json.
-  process.env.CLAUDE_CONFIG_DIR = home;
+  vi.stubEnv("CLAUDE_CONFIG_DIR", home);
+  vi.stubEnv("CODEX_HOME", undefined);
 });
 afterEach(() => {
   fs.rmSync(home, { recursive: true, force: true });
-  if (savedClaudeConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-  else process.env.CLAUDE_CONFIG_DIR = savedClaudeConfigDir;
+  vi.unstubAllEnvs();
 });
 
 /** A machine with no CLI apps installed. */

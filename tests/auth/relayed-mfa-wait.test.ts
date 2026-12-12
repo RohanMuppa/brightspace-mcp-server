@@ -183,6 +183,42 @@ describe("a caller whose sign-in found another process holding the lock", () => 
     expect(vi.mocked(spawn)).toHaveBeenCalledTimes(1);
   });
 
+  it("checks the live number again while a relay child is exiting", async () => {
+    const runner = new AuthRunner({ sessionDir });
+    const first = track(runner.run());
+    child.stdout.write("AUTH_RELAYED\nMFA_NUMBER:72\n");
+    await pass(1);
+    expect(first.error).toMatchObject({ numberMatch: "72" });
+    publish({ numberMatch: "33" });
+    const next = track(runner.run());
+    await pass(1);
+    expect(next.error).toMatchObject({ kind: "mfaPending", numberMatch: "33" });
+    expect(spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["released", "dead"])("discards a lingering relay when the owner is %s", async state => {
+    const runner = new AuthRunner({ sessionDir });
+    const first = track(runner.run());
+    child.stdout.write("AUTH_RELAYED\nMFA_NUMBER:72\n");
+    await pass(1);
+    expect(first.error).toMatchObject({ numberMatch: "72" });
+    if (state === "released") fs.rmSync(lockDir, { recursive: true });
+    else {
+      fs.writeFileSync(path.join(lockDir, "owner.json"), JSON.stringify({ pid: 999999, host: "h", nonce: "n", mode: "automatic" }));
+      vi.spyOn(lockOps, "isDead").mockReturnValue(true);
+    }
+
+    const fresh = nextChild();
+    const retries = [track(runner.run()), track(runner.run())];
+    await pass(5);
+    child.emit("close", 2);
+    await pass(5);
+    fresh.stdout.write("MFA_NUMBER:33\n");
+    await pass(1);
+    for (const retry of retries) expect(retry.error).toMatchObject({ kind: "mfaPending", numberMatch: "33" });
+    expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
   it("treats a queued call as a sibling by when it arrived, however slow its lock check was", async () => {
     const runner = new AuthRunner({ sessionDir });
     const first = track(runner.run());

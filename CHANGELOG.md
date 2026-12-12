@@ -6,6 +6,16 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.1.1 (2026-12-12)
+
+- Asking for grades, a rubric and a file together now gives the full sign-in instructions once. When another app changes or cancels the approval, a follow-up checks for the latest number. Number prompts cover Duo Mobile too.
+- Sign-in now checks for a readable, valid session before saying it succeeded.
+- Signing out or switching accounts in another app stops new requests from using a course list that was still loading for the previous account.
+- Downloading a linked handout can start sign-in. Course downloads and previews no longer report a saved course or zero files while sign-in blocks the file list.
+- Setup reports disabled Codex entries and leaves them off unless you ask to replace them.
+- Headless setup and `auth` show the current approval number as soon as it appears. A timeout no longer prints the expired number again. If a Duo approval number is too long to relay in chat, the assistant can now direct you to the terminal immediately.
+- **Changed behaviour**. A failed sign-in now exits 1 in the full wizard and no longer prints “Setup complete!”. Interactive setup exits 2 when its prompts would go to a file or pipe. Cancelling a prompt prints a message and exits 130 so scripts can tell that setup stopped.
+
 ## 8.1.0 (2026-12-10)
 
 8.1.0 changes no tool name, argument or setting. `get_assignments` adds fields.

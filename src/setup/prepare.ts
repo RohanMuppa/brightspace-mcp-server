@@ -143,7 +143,7 @@ function appLine(outcome: RegistrationOutcome): PrepareStep {
     case "shared_http":
       return ok("app", `${outcome.name}: already set up to use the shared server at ${outcome.url}`, false);
     case "different_left":
-      return fail("app", `${outcome.name}: "brightspace" already runs ${outcome.current} — left as is (pass --replace to change it)`, false);
+      return fail("app", `${outcome.name}: "brightspace" is configured with ${outcome.current} — left as is (pass --replace to change it)`, false);
     case "failed":
       return fail("app", `${outcome.name}: could not register (${outcome.message})`, false);
   }

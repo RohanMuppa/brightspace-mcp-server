@@ -8,6 +8,26 @@ const base: SyncResult = {
 };
 
 describe("summarizeSync stop reasons", () => {
+  it.each([false, true])("leads with sign-in before the file list is known (dryRun=%s)", dryRun => {
+    const text = summarizeSync({
+      ...base, dryRun, stopped: "auth", notAttempted: 0,
+      authError: "Open Microsoft Authenticator and enter 42 within 5 minutes.",
+    });
+    expect(text).toMatch(/^Open Microsoft Authenticator and enter 42/);
+    expect(text).not.toMatch(/saved to|0 downloaded|0 files would be downloaded|session is gone/i);
+    expect(text).toContain("file list");
+  });
+
+  it("keeps actual progress when a later file needs sign-in", () => {
+    const text = summarizeSync({
+      ...base, stopped: "auth", authError: "Sign in again.", tocTopicCount: 4,
+      downloaded: [{ path: "Week 2.pdf", bytes: 5 }],
+    });
+    expect(text).toContain("1 downloaded");
+    expect(text).toContain("Week 2.pdf");
+    expect(text).not.toContain("Course 1 saved to");
+  });
+
   it.each([
     ["deadline", /time limit.*call it again/s],
     ["cancelled", /Cancelled.*call it again/s],

@@ -30,7 +30,7 @@ const config: AppConfig = {
   courseFilter: { activeOnly: true },
 };
 const START = new Date("2026-11-28T12:00:00.000Z");
-const MESSAGE = (number: string) => `Open Microsoft Authenticator and enter ${number}, then accept this prompt to continue.`;
+const MESSAGE = (number: string) => `Open Microsoft Authenticator or Duo Mobile and enter ${number}, then accept this prompt to continue.`;
 
 type Action = "accept" | "decline" | "cancel";
 type Sent = { resultType?: string; inputRequests?: Record<string, any>; requestState?: string; content?: Array<{ text: string }>; isError?: boolean };

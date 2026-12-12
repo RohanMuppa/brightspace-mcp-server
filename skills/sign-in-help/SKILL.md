@@ -39,7 +39,7 @@ You can also call `sign_in` yourself to start or finish a sign-in without asking
 | `busy` | Another process is already signing in. | Let it finish, then try again. |
 | `stuck` | The school's sign-in page never settled. | Call `sign_in` again; no window is needed. |
 | `transport` | Brightspace could not be reached. The saved session was kept. | Call `sign_in` once more. If it fails again, ask the student to check their connection and try in a few minutes. |
-| `unsupported` | The login needs something the app cannot give, usually a code from an authenticator app. | Tell the student to run `auth` in a terminal. |
+| `unsupported` | The login needs terminal interaction, such as a code from an authenticator app or a longer Duo approval number. | Tell the student to run `auth` in a terminal. |
 | `secureStorage` | The computer's credential store is locked. | Ask the student to unlock their keychain or keyring, then try again. |
 | `failed` | The sign-in did not complete. | Tell the student to run `auth` in a terminal to see why, or `setup` if the school or username is wrong. |
 | `browserInstall` | The sign-in browser is not installed. | Tell the student to run the repair command the answer names. |

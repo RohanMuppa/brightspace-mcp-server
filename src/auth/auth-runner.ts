@@ -142,10 +142,15 @@ function pollWindowMs(elapsedMs: number): number {
 const MFA_NUMBER_MARKER = /^MFA_NUMBER:(\d{1,3})$/;
 const MFA_PENDING_MARKER = /^MFA_PENDING$/;
 
+/** The validated number marker identifies the challenge, not the phone app. */
+export function approvalStep(numberMatch: string): string {
+  return `Open Microsoft Authenticator or Duo Mobile and enter ${numberMatch}`;
+}
+
 /** The mfaPending kind and message, with or without number-match digits. */
 function mfaPendingFailure(numberMatch: string | undefined): [AuthFailureKind, string] {
   return numberMatch
-    ? ["mfaPending", `Open Microsoft Authenticator and enter ${numberMatch} within 5 minutes, then try again.`]
+    ? ["mfaPending", `${approvalStep(numberMatch)} within 5 minutes, then try again.`]
     : ["mfaPending", "An MFA approval was not completed in time. Try again."];
 }
 
@@ -394,16 +399,33 @@ function forwardLines(
  * deduplicated: the challenge relay between processes (mfa-challenge.ts) and
  * its abandonment signal are untouched.
  */
-interface Wave { openedAt: number; delivered: Set<string>; closed: boolean }
+interface Instructions { shown: boolean }
+interface Wave { openedAt: number; delivered: Map<string, Instructions>; closed: boolean }
+
+// One API read can feed multiple tools, and an optional read (such as the
+// quiz list for a gradebook) can swallow its error. Count messages when a
+// tool formats an answer, separately from the runner's retry timing.
+const instructions = new WeakMap<AuthProcessError, Instructions>();
+
+export function claimChallengeInstructions(error: AuthProcessError): boolean {
+  const batch = instructions.get(error);
+  if (!batch) return !error.duplicate;
+  if (batch.shown) return false;
+  batch.shown = true;
+  return true;
+}
 
 function dedupeChallenge(error: unknown, wave: Wave): unknown {
   // automaticPending repeats across a batch exactly as mfaPending did (#212),
   // just without digits: one sign-in, N copies of the same paragraph.
   if (!(error instanceof AuthProcessError) || error.duplicate) return error;
   if (error.kind !== "mfaPending" && error.kind !== "automaticPending") return error;
-  const key = `${error.kind}:${error.numberMatch ?? ""}`;
-  if (!wave.delivered.has(key)) {
-    wave.delivered.add(key);
+  const key = relayKey(error.kind, error.numberMatch);
+  const existing = wave.delivered.get(key);
+  if (!existing) {
+    const batch = { shown: false };
+    wave.delivered.set(key, batch);
+    instructions.set(error, batch);
     // Once a challenge has gone back to the user, the batch is over: every
     // call already in it is a sibling, but a call arriving from now on is a
     // RETRY -- quite possibly because the client hid this very answer -- and
@@ -411,7 +433,9 @@ function dedupeChallenge(error: unknown, wave: Wave): unknown {
     wave.closed = true;
     return error;
   }
-  return new AuthProcessError(error.kind, error.message, error.numberMatch, true, error.relayed);
+  const sibling = new AuthProcessError(error.kind, error.message, error.numberMatch, true, error.relayed);
+  instructions.set(sibling, existing);
+  return sibling;
 }
 
 /**
@@ -495,7 +519,7 @@ export class AuthRunner {
    * challenge. A call arriving just after is a queued sibling and is
    * answered at once (see SIBLING_GRACE_MS).
    */
-  private challengeTold: Telling | null = null;
+  private challengeTold: (Telling & { instructions?: Instructions }) | null = null;
   /**
    * What the current child reported when it only relayed another process's
    * sign-in. A later call answers from it instead of joining that child,
@@ -599,7 +623,7 @@ export class AuthRunner {
         this.challengeToldKey = relayKey(answer.kind, answer.numberMatch);
         if (!answer.duplicate) {
           const now = Date.now();
-          this.challengeTold = { anchor: now, last: now };
+          this.challengeTold = { anchor: now, last: now, instructions: instructions.get(answer) };
         }
       }
       throw answer;
@@ -694,13 +718,16 @@ export class AuthRunner {
   private queuedSiblingAnswer(arrivedAt: number): AuthProcessError | null {
     const pending = this.pendingChallenge;
     const told = this.challengeTold;
-    if (!this.childDone || pending?.kind !== "mfaPending" || !told || !isQueuedSibling(told, arrivedAt)) return null;
+    if (!this.childDone || this.relayProbe || pending?.kind !== "mfaPending" || !told || !isQueuedSibling(told, arrivedAt)) return null;
     told.last = arrivedAt;
-    this.challengeToldKey = relayKey(pending.kind, pending.numberMatch);
-    // In full, not the short sibling line: if the answer before it was lost,
-    // this one still carries the digits (#201). It never reaches catch in
-    // run(), so it extends the chain without restarting it.
-    return new AuthProcessError(...mfaPendingFailure(pending.numberMatch), pending.numberMatch);
+    const answer = new AuthProcessError(...mfaPendingFailure(pending.numberMatch), pending.numberMatch);
+    const key = relayKey(pending.kind, pending.numberMatch);
+    // Even a queued answer carries the digits. Only shorten its instructions
+    // if an earlier response already showed them for this exact challenge.
+    if (key !== this.challengeToldKey) told.instructions = { shown: false };
+    if (told.instructions) instructions.set(answer, told.instructions);
+    this.challengeToldKey = key;
+    return answer;
   }
 
   /** Relayed challenges already told to a caller here, and when (a snapshot). */
@@ -730,7 +757,7 @@ export class AuthRunner {
   private joinWave(): Wave {
     const now = Date.now();
     if (!this.wave || this.wave.closed || now - this.wave.openedAt > WAVE_MS) {
-      this.wave = { openedAt: now, delivered: new Set(), closed: false };
+      this.wave = { openedAt: now, delivered: new Map(), closed: false };
     }
     return this.wave;
   }
@@ -873,6 +900,24 @@ export class AuthRunner {
     throw new AuthProcessError(...mfaPendingFailure(latest.numberMatch), latest.numberMatch, false, true);
   }
 
+  // A local child can still be exiting after it relayed another process's
+  // number. That owner may already have replaced the number or signed out.
+  private async refreshRelay(lockPath: string, child: Promise<boolean>, startedAt: number): Promise<boolean> {
+    const challenge = await relayChallenge(lockPath);
+    const owner = await inspectLockOwner(lockPath);
+    const held = owner ? !owner.gone : await fs.access(lockPath).then(() => true, () => false);
+    if (held) {
+      if (!challenge) throw new AuthProcessError("inProgress", STILL_SIGNING_IN, undefined, false, true);
+      if (challenge.kind === "automatic") throw automaticPendingFailure(true);
+      throw new AuthProcessError(...mfaPendingFailure(challenge.numberMatch), challenge.numberMatch, false, true);
+    }
+    // The probe itself cannot sign in. Let its cleanup finish before the
+    // normal single-flight path tries again. The caller's original budget applies.
+    this.relayTold.clear();
+    await child.catch(() => {});
+    return this.runOnce(startedAt);
+  }
+
   private runOnce(startedAt: number): Promise<boolean> {
     if (this.inFlight) {
       log("DEBUG", "Joining the authentication already in flight");
@@ -883,9 +928,8 @@ export class AuthRunner {
     // running in the background (waiting on the user's phone). Join it
     // instead of spawning a second child, which would only hit the
     // cross-process lock and return "busy".
-    // That child only relayed another process's sign-in, and has said all it
-    // will: answer from its report rather than wait for it to exit.
     if (this.childDone && this.relayProbe) {
+      if (this.sessionDir) return this.refreshRelay(authLockPath(this.sessionDir), this.childDone, startedAt);
       const probe = this.relayProbe;
       return Promise.reject(new AuthProcessError(probe.kind, probe.message, probe.numberMatch, false, true));
     }
