@@ -17,7 +17,7 @@ import { assignmentLinkResolver } from "./assignment-links.js";
 import { dueIn } from "../utils/due-in.js";
 import type { AppConfig } from "../types/index.js";
 import { resolveCoursesWithHidden, type CourseRef, type ResolvedCourses } from "./resolve-courses.js";
-import { fetchCalendarEventsByCourse, eventEndsAt, type CalendarEvent } from "./calendar-events.js";
+import { fetchCalendarEventsByCourse, type CalendarEvent } from "./calendar-events.js";
 
 interface DropboxFolder {
   GroupTypeId?: number | null;
@@ -426,15 +426,12 @@ export async function readUpcomingItems(
     return [];
   });
 
-  // Keep what falls inside the window, soonest first. An all-day
-  // event counts until its last day ends, not just until its midnight start.
   const upcoming = items
     .filter((item) => {
+      // The calendar already checked the window, including local dates for all-day events.
+      if (item.type === "event") return true;
       const due = new Date(item.dueDate).getTime();
-      const until = item.allDay
-        ? eventEndsAt({ start: item.dueDate, end: item.endDate ?? undefined, allDay: true })
-        : due;
-      return Number.isFinite(due) && until >= now && due <= windowEnd;
+      return Number.isFinite(due) && due >= now && due <= windowEnd;
     })
     .sort(
       (a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()

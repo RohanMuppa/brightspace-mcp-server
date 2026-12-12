@@ -66,17 +66,14 @@ export interface CalendarEvent {
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-/**
- * When an event stops counting as upcoming (epoch ms). A timed event counts
- * only until it starts. An all-day event lasts through the end of its last
- * day — EndDay names that day, not the midnight after it — so today's exam
- * day or a week-long break still underway is not dropped as already past.
- */
-export function eventEndsAt(event: Pick<CalendarEvent, "start" | "end" | "allDay">): number {
-  const start = new Date(event.start).getTime();
-  if (!event.allDay) return start;
-  const lastDay = event.end ? new Date(event.end).getTime() : start;
-  return Math.max(start, Number.isFinite(lastDay) ? lastDay : start) + DAY_MS;
+/** Brightspace encodes a calendar date as UTC midnight. The day itself runs on the server's local clock. */
+function localMidnight(day: Date, daysLater = 0): number {
+  return new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + daysLater).getTime();
+}
+
+function utcLabelForLocalDay(ms: number): number {
+  const date = new Date(ms);
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
 function descriptionMarkdown(description: EventDataInfo["Description"]): string {
@@ -122,10 +119,7 @@ function toCalendarEvent(raw: EventDataInfo, baseUrl: string, course: CourseRef)
  * Every calendar event in one course that starts inside [from, to] (epoch ms),
  * plus any all-day event still underway at `from`.
  *
- * The request window is widened to whole hours so repeated calls within the
- * cache TTL share one cached response, and its start reaches back a day so an
- * all-day event that began at today's midnight is in the response at all; the
- * exact window is applied here.
+ * Whole-hour requests let repeated calls share a cached response.
  */
 export async function fetchCourseCalendarEvents(
   apiClient: D2LApiClient,
@@ -142,10 +136,12 @@ export async function fetchCourseCalendarEvents(
   return eventsInWindow(raw, baseUrl, course, from, to);
 }
 
-/** The request window for [from, to], widened as `fetchCourseCalendarEvents` explains. */
+/** Start no later than the first local day's UTC label and request through the hour of the last. */
 function calendarWindowQuery(from: number, to: number): string {
-  const requestFrom = new Date(Math.floor((from - DAY_MS) / HOUR_MS) * HOUR_MS).toISOString();
-  const requestTo = new Date(Math.ceil(to / HOUR_MS) * HOUR_MS).toISOString();
+  const earliest = Math.min(from - DAY_MS, utcLabelForLocalDay(from));
+  const latest = Math.max(to, utcLabelForLocalDay(to) + HOUR_MS);
+  const requestFrom = new Date(Math.floor(earliest / HOUR_MS) * HOUR_MS).toISOString();
+  const requestTo = new Date(Math.ceil(latest / HOUR_MS) * HOUR_MS).toISOString();
   return `startDateTime=${encodeURIComponent(requestFrom)}&endDateTime=${encodeURIComponent(requestTo)}`;
 }
 
@@ -155,8 +151,13 @@ function eventsInWindow(raw: EventDataInfo[], baseUrl: string, course: CourseRef
     .map((event) => toCalendarEvent(event, baseUrl, course))
     .filter((event): event is CalendarEvent => {
       if (!event) return false;
-      const start = new Date(event.start).getTime();
-      return Number.isFinite(start) && eventEndsAt(event) >= from && start <= to;
+      const start = new Date(event.start);
+      if (!event.allDay) return start.getTime() >= from && start.getTime() <= to;
+
+      // **Why:** EndDay is inclusive. Local midnights can be 23 or 25 hours apart (#221).
+      const end = event.end ? new Date(event.end) : start;
+      const lastDay = end > start ? end : start;
+      return localMidnight(start) <= to && localMidnight(lastDay, 1) > from;
     });
 }
 
