@@ -651,25 +651,27 @@ describe("byte budget without Content-Length", () => {
 });
 
 describe("manifest writes are batched", () => {
+  async function syncBatch(length: number, options?: Partial<SyncOptions>) {
+    const topics = Array.from({ length }, (_, i) => fileTopic(100 + i, url(`f${i}.pdf`)));
+    const plan = Object.fromEntries(topics.map(({ TopicId }, i) => [TopicId, ok(`f${i}`)]));
+    await run({ Modules: [module_(1, "M", topics)] }, plan, options);
+    const manifest = JSON.parse(await fs.readFile(path.join(disk.root, MANIFEST_NAME), "utf8"));
+    return Object.keys(manifest.courses["42"]);
+  }
+
   it("writes it every 25 files and at the end, not after every file, and it lists all of them", async () => {
-    const topics = Array.from({ length: 60 }, (_, i) => fileTopic(100 + i, url(`f${i}.pdf`)));
-    const plan = Object.fromEntries(topics.map((t, i) => [100 + i, ok(`f${i}`)]));
     vi.mocked(writeFileAtomic).mockClear();
-    await run({ Modules: [module_(1, "M", topics)] }, plan);
+    const recorded = await syncBatch(60);
     const writes = vi.mocked(writeFileAtomic).mock.calls.filter(([target]) => String(target).endsWith(MANIFEST_NAME)).length;
     expect(writes).toBeGreaterThanOrEqual(2);
     expect(writes).toBeLessThanOrEqual(5);
-    const manifest = JSON.parse(await fs.readFile(path.join(disk.root, MANIFEST_NAME), "utf8"));
-    expect(Object.keys(manifest.courses["42"])).toHaveLength(60);
+    expect(recorded).toHaveLength(60);
   });
 
   it("is written when the run stops early, so nothing downloaded is forgotten", async () => {
-    const topics = Array.from({ length: 6 }, (_, i) => fileTopic(100 + i, url(`f${i}.pdf`)));
-    const plan = Object.fromEntries(topics.map((t, i) => [100 + i, ok(`f${i}`)]));
     const controller = new AbortController();
-    await run({ Modules: [module_(1, "M", topics)] }, plan, { signal: controller.signal, onProgress: (e) => { if (e.done === 3) controller.abort(); } });
-    const manifest = JSON.parse(await fs.readFile(path.join(disk.root, MANIFEST_NAME), "utf8"));
-    expect(Object.keys(manifest.courses["42"])).toHaveLength(3);
+    const recorded = await syncBatch(6, { signal: controller.signal, onProgress: (e) => { if (e.done === 3) controller.abort(); } });
+    expect(recorded).toHaveLength(3);
   });
 });
 
