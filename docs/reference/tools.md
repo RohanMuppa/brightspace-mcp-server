@@ -378,7 +378,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Scoring uses in-memory term matches. Matching is case-insensitive and tokenised on non-alphanumeric characters.
 - A result that matches every query term always ranks above one that matches only some terms.
 - Within the same tier, a title match ranks above a body-only match.
-- One failing source (for example, a 403 on discussions) is skipped, not fatal. The response's `note` names it.
+- The response keeps results from sources it could search. Its `note` names any failed sources and says if the module depth limit stopped the search (#542).
 
 ### get_syllabus
 

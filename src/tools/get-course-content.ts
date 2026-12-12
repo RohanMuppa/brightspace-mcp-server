@@ -438,7 +438,7 @@ function findModulesByTitle(tree: any[], searchTerm: string, parents: string[] =
   return found;
 }
 
-function summarizeTree(tree: any[], counts = { topicCount: 0, moduleCount: 0, unreadable: 0, truncated: false }) {
+export function summarizeContentTree(tree: any[], counts = { topicCount: 0, moduleCount: 0, unreadable: 0, truncated: false }) {
   for (const item of tree) {
     if (item.type === 'topic') {
       counts.topicCount++;
@@ -446,14 +446,10 @@ function summarizeTree(tree: any[], counts = { topicCount: 0, moduleCount: 0, un
       counts.moduleCount++;
       if (item.childrenUnavailable) counts.unreadable++;
       if (item.truncated) counts.truncated = true;
-      if (item.children?.length) summarizeTree(item.children, counts);
+      if (item.children?.length) summarizeContentTree(item.children, counts);
     }
   }
   return counts;
-}
-
-export function countUnreadableModules(tree: any[]): number {
-  return summarizeTree(tree).unreadable;
 }
 
 /**
@@ -490,7 +486,7 @@ export function registerGetCourseContent(
         // root modules. It reads the tree just built (the same fetches, and
         // cache entries, a call without moduleTitle makes): no extra calls.
         let titleNotice: string | undefined;
-        const beforeTitle = moduleTitle ? summarizeTree(contentTree) : undefined;
+        const beforeTitle = moduleTitle ? summarizeContentTree(contentTree) : undefined;
         if (moduleTitle) {
           contentTree = findModulesByTitle(contentTree, moduleTitle.toLowerCase());
           if (contentTree.length === 0) {
@@ -508,12 +504,12 @@ export function registerGetCourseContent(
         // Apply modifiedSince filter, if requested, after the tree is built:
         // a module's own timestamp may not change when a child topic does, so
         // filtering has to see the whole tree to know which modules to keep.
-        const beforeDate = modifiedSince ? summarizeTree(contentTree) : undefined;
+        const beforeDate = modifiedSince ? summarizeContentTree(contentTree) : undefined;
         if (modifiedSince) {
           contentTree = filterTreeByModifiedSince(contentTree, new Date(modifiedSince));
         }
 
-        const summary = summarizeTree(contentTree);
+        const summary = summarizeContentTree(contentTree);
         const { topicCount, moduleCount, unreadable } = summary;
         const filteredOut = beforeDate ? beforeDate.topicCount - topicCount : 0;
         const unreadableOutsideMatches = beforeTitle ? beforeTitle.unreadable - unreadable : 0;
