@@ -10,7 +10,7 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 - Maintenance release. Your tools, saved settings, sign-in and downloads work the same way. No setup changes are needed.
 
-<!-- refactor/reduce-mcp-code through 03ddcdb, unreleased. Shared HTTP handling, course reads, sign-in messages, download checks and test fixtures remove duplication. -->
+<!-- refactor/reduce-mcp-code through 9e8ecd0, unreleased. Shared HTTP handling, course reads, sign-in messages, download checks and test fixtures remove duplication. Assignment and module tests control reply order after timers fired out of order on macOS Node 22 in #550. -->
 
 ## 8.2.0 (2026-12-12)
 
