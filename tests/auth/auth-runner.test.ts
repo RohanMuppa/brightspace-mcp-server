@@ -2,7 +2,7 @@ import { nextChild, closeChildren, type Child, mockChild, track } from "./runner
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { spawn, execFileSync } from "node:child_process";
 import { AuthProcessError, AuthRunner } from "../../src/auth/auth-runner.js";
 import { devActivity } from "../../src/utils/dev-activity.js";
@@ -10,7 +10,7 @@ import { devActivity } from "../../src/utils/dev-activity.js";
 describe("AuthRunner", () => {
   let child: Child;
   let runner: AuthRunner;
-  let kill: ReturnType<typeof vi.spyOn>;
+  let kill: MockInstance<typeof process.kill>;
   let exitListeners: number;
 
   beforeEach(() => {

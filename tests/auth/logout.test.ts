@@ -316,7 +316,7 @@ describe("runLogout", () => {
 
   it("reports a session write that holds its lock as in progress, not as a file that won't delete", async () => {
     await fs.writeFile(path.join(dir, "session.json"), "x");
-    const remove = vi.spyOn(SessionStore.prototype, "remove").mockRejectedValue(new AuthenticationInProgressError("session write in progress"));
+    const remove = vi.spyOn(SessionStore.prototype, "remove").mockRejectedValue(new AuthenticationInProgressError());
     try {
       expect(await runLogout({ sessionDir: dir, print })).toBe(2);
     } finally {

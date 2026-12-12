@@ -81,7 +81,7 @@ function makePage(options: FakePageOptions = {}) {
   const page = {
     goto: vi.fn(async () => null),
     url: vi.fn(() => state.url),
-    waitForURL: vi.fn(async () => {
+    waitForURL: vi.fn(async (): Promise<void> => {
       throw new Error("Timeout waiting for URL");
     }),
     waitForLoadState: vi.fn(async () => {}),

@@ -57,7 +57,7 @@ describe("dev activity", () => {
     const c = await connect(s => {
       s.registerTool("courses", { inputSchema: { password: z.string() } }, async () => {
         devActivity("http_response", { status: 200 });
-        return { content: [{ type: "text", text: "private-grade" }] };
+        return { content: [{ type: "text" as const, text: "private-grade" }] };
       });
       s.registerTool("pending", {}, async () => {
         devActivity("mfa_observed");
@@ -293,7 +293,7 @@ describe("dev activity", () => {
       load: async () => stale, save: async () => {}, clear: async () => {}, saveIfCurrent: async () => true, clearIfCurrent: async () => true,
     }, mint: async () => {
       if (outcome === "transport") throw new Error("private-error");
-      return outcome === "success" ? { ok: true, accessToken: "private-new-token" } : { ok: false, reason: "sessionExpired" };
+      return outcome === "success" ? { ok: true, accessToken: "private-new-token" } as const : { ok: false, reason: "sessionExpired" } as const;
     } });
     try { await manager.getToken(); } catch { /* transport preserves session */ }
     expect(records().map(r => r.event)).toEqual(["token_mint_started", "token_mint_finished"]);

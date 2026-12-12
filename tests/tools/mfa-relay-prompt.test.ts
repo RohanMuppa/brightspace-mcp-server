@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { McpServer } from "@modelcontextprotocol/server";
+import { McpServer, type ClientCapabilities } from "@modelcontextprotocol/server";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 
@@ -21,7 +21,7 @@ describe("the approval prompt on a tool call", () => {
    * reports what came back.
    */
   async function connect(
-    declare: Record<string, unknown> | undefined,
+    declare: ClientCapabilities["elicitation"],
     answer: (ask: Ask) => { action: Action },
     options: RelayMfaOptions = {},
   ) {

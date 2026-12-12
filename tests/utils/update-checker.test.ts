@@ -1,3 +1,4 @@
+import { check, registry, seedNotice } from "./update-fixtures.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -24,7 +25,6 @@ vi.mock("node:child_process", () => ({
 import * as childProcess from "node:child_process";
 import {
   isNewerVersion,
-  initUpdateChecker,
   startUpdateChecks,
   getUpdateNotice,
   peekUpdateNotice,
@@ -33,21 +33,7 @@ import {
   safeVersionLabel,
   ownNpxCacheDir,
   installKindOf,
-  type UpdateCheckDeps,
 } from "../../src/utils/update-checker.js";
-
-const okJson = (body: unknown) => ({
-  ok: true,
-  status: 200,
-  json: async () => body,
-});
-
-const registry = (version = "2.0.0") => vi.fn(async () => okJson({ version })) as unknown as typeof fetch;
-const check = (options: UpdateCheckDeps) => initUpdateChecker({ env: {}, installedVersion: "1.0.0", ...options });
-
-function seedNotice(installedVersion = "1.0.0", latest = "2.0.0") {
-  return check({ installedVersion, installKind: "npm-install", fetchImpl: registry(latest) });
-}
 
 describe("isNewerVersion", () => {
   it("is true only when latest is strictly newer", () => {
@@ -355,7 +341,7 @@ describe("startUpdateChecks", () => {
     const setIntervalImpl = vi.fn(() => ({ unref }));
 
     startUpdateChecks({
-      fetchImpl: vi.fn(async () => okJson({ version: "1.0.0" })) as unknown as typeof fetch,
+      fetchImpl: registry("1.0.0"),
       env: { D2L_NO_UPDATE_CHECK: "1" },
       setIntervalImpl,
     });

@@ -1,3 +1,4 @@
+import { registry } from "./update-fixtures.js";
 import { describe, it, expect, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import {
@@ -13,12 +14,6 @@ import {
  * asking the user anything, and must never recurse or strand the user when
  * npx is unavailable.
  */
-
-const okJson = (version: string) => ({
-  ok: true,
-  status: 200,
-  json: async () => ({ version }),
-});
 
 /** A fake child process that exits with `code` on the next tick. */
 function fakeChild(code: number | null, emit: "exit" | "error" = "exit") {
@@ -72,7 +67,7 @@ describe("reexecLatestIfStale", () => {
   function run(overrides: ReexecDeps, latest = "2.0.0") {
     return reexecLatestIfStale({
       env: {}, installedVersion: "1.2.6",
-      fetchImpl: vi.fn(async () => okJson(latest)) as unknown as typeof fetch,
+      fetchImpl: registry(latest),
       ...overrides,
     });
   }
@@ -133,7 +128,7 @@ describe("reexecLatestIfStale", () => {
   });
 
   it("does not query the registry for automatic sign-in", async () => {
-    const fetchImpl = vi.fn(async () => okJson("3.7.5")) as unknown as typeof fetch;
+    const fetchImpl = registry("3.7.5");
     await automatic({ fetchImpl, spawnImpl: vi.fn() });
     expect(fetchImpl).not.toHaveBeenCalled();
   });

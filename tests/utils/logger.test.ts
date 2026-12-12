@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from "vitest";
 import { log, setLogLevel } from "../../src/utils/logger.js";
 
 /**
@@ -10,7 +10,7 @@ const JWT =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
 
 describe("log redaction", () => {
-  let spy: ReturnType<typeof vi.spyOn>;
+  let spy: MockInstance<typeof console.error>;
 
   beforeEach(() => {
     setLogLevel("DEBUG");

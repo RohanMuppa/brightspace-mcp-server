@@ -23,7 +23,13 @@ export function toolHandler<T extends unknown[]>(register: Register<T>, client: 
 }
 
 export const parse = (result: any) => JSON.parse(result.content[0].text);
-export const textOf = (result: any) => result.content.map((c: any) => c.text ?? "").join("\n");
+type ToolResult = { content: Array<{ type: string; text?: string }> };
+export const textOf = (result: ToolResult) => result.content.map(part => part.text ?? "").join("\n");
+export function textBlock(result: ToolResult, index = 0) {
+  const block = result.content[index];
+  if (typeof block.text !== "string") throw new Error(`Expected text in content[${index}]`);
+  return block.text;
+}
 
 export const le = (id: number, path: string) => `/d2l/api/le/1.0/${id}${path}`;
 export const lp = (path: string) => `/d2l/api/lp/1.0${path}`;
