@@ -17,10 +17,12 @@ import type { AppConfig } from "../types/index.js";
 export function registerGetMyCourses(server: McpServer, apiClient: D2LApiClient, config: AppConfig): void {
   readTools(server).registerTool("get_my_courses", {
     title: "Get My Courses",
+    annotations: { readOnlyHint: true },
     inputSchema: GetMyCoursesSchema,
     description:
       "Fetch your enrolled Brightspace courses with names, codes, and IDs. Use this when the user asks about their courses, enrolled classes, what they're taking this semester, or needs a course ID for other queries.",
-  }, async ({ activeOnly: activeOnlyArg }) => {
+  },
+  async ({ activeOnly: activeOnlyArg }) => {
     // An explicit per-call argument wins; otherwise fall back to the configured
     // policy. Resolving once here keeps the API query and the post-fetch filter
     // in agreement — previously the argument shaped the query but the filter

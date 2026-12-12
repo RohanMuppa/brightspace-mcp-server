@@ -115,10 +115,12 @@ export async function fetchForumTopics(
 export function registerGetDiscussions(server: McpServer, apiClient: D2LApiClient, baseUrl?: string): void {
   readTools(server).registerTool("get_discussions", {
     title: "Get Discussions",
+    annotations: { readOnlyHint: true },
     inputSchema: GetDiscussionsSchema,
     description:
       "Fetch discussion board content for a course including forums, topics, and posts. Use this when the user asks about discussion boards, forum posts, class discussions, or wants to see what's been posted. Provide just courseId to list all forums and their topics. Add forumId to get topics and posts for a specific forum. Add both forumId and topicId to get all posts in a specific discussion topic.",
-  }, async ({ courseId, forumId, topicId }) => {
+  },
+  async ({ courseId, forumId, topicId }) => {
     // topicId requires forumId
     if (topicId !== undefined && forumId === undefined) {
       return errorResponse(

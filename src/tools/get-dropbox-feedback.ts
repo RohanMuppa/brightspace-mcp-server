@@ -41,6 +41,7 @@ interface D2LFeedback {
 export function registerGetDropboxFeedback(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_dropbox_feedback", {
     title: "Get Dropbox Feedback",
+    annotations: { readOnlyHint: true },
     inputSchema: GetDropboxFeedbackSchema,
     description:
       "Retrieve the feedback saved for a dropbox folder — score, graded state, feedback text, and rubric " +
@@ -49,7 +50,8 @@ export function registerGetDropboxFeedback(server: McpServer, apiClient: D2LApiC
       "Instructors and TAs: pass entityType and entityId to read what is already saved for any user or " +
       "group, e.g. before drafting new feedback; reading another user's feedback requires instructor or TA " +
       "access to the course.",
-  }, async (parsed) => {
+  },
+  async (parsed) => {
     const { courseId, folderId } = parsed;
 
     // Omitted entity = the signed-in user's own feedback, which Brightspace

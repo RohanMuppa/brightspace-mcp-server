@@ -437,10 +437,12 @@ export async function fetchAssignmentRubrics(
 export function registerGetAssignmentRubric(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_assignment_rubric", {
     title: "Get Assignment Rubric",
+    annotations: { readOnlyHint: true },
     inputSchema: GetAssignmentRubricSchema,
     description:
       "Fetch the full grading rubric for a dropbox assignment: every criteria group, criterion, and achievement level with its points and description, plus the student's own graded outcome per criterion once it has been released. If the rubric lookup fails with anything but a 403/404, rubricsUnreadable is true and an empty rubrics list is not proof the assignment has no rubric. Use this when the user asks what a rubric wants, how an assignment will be graded, or why they got a particular score on a criterion.",
-  }, async ({ courseId, assignmentId }) => {
+  },
+  async ({ courseId, assignmentId }) => {
     const result = await fetchAssignmentRubrics(apiClient, courseId, assignmentId);
 
     log(

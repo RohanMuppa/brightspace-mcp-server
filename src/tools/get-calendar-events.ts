@@ -19,10 +19,12 @@ const DEFAULT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 export function registerGetCalendarEvents(server: McpServer, apiClient: D2LApiClient, config: AppConfig): void {
   readTools(server).registerTool("get_calendar_events", {
     title: "Get Calendar Events",
+    annotations: { readOnlyHint: true },
     inputSchema: GetCalendarEventsSchema,
     description:
       "Fetch course calendar events — exams, midterms, labs, recitations, review sessions, schedule changes, and deadlines instructors typed straight onto the calendar — across all your courses or one course, in a time window (default: the next 7 days). Use this when the user asks when an exam is, what's on their calendar, or what's happening this week.",
-  }, async ({ courseId, from, to, includeGenerated }) => {
+  },
+  async ({ courseId, from, to, includeGenerated }) => {
     const windowStart = from ? new Date(from).getTime() : Date.now();
     const windowEnd = to ? new Date(to).getTime() : windowStart + DEFAULT_WINDOW_MS;
 

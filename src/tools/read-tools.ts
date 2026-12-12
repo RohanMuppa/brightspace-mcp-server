@@ -8,12 +8,11 @@ export function readTools(server: McpServer) {
   return {
     registerTool<S extends z.ZodObject>(
       name: string,
-      config: { title: string; description: string; inputSchema: S },
+      config: { title: string; annotations: { readOnlyHint: true }; description: string; inputSchema: S },
       handle: (args: z.output<S>) => Promise<CallToolResult>,
     ) {
-      const { title, description } = config;
+      const { title, annotations, description } = config;
       const inputSchema: z.ZodObject = config.inputSchema;
-      const annotations = { readOnlyHint: true };
       server.registerTool(name, { title, annotations, description, inputSchema }, async (args: unknown) => {
         try {
           log("DEBUG", `${name} tool called`, { args });

@@ -30,10 +30,12 @@ export { fileKind } from "./attachment-reader.js";
 export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiClient, baseUrl?: string): void {
   readTools(server).registerTool("get_assignment_files", {
     title: "Get Assignment Files",
+    annotations: { readOnlyHint: true },
     inputSchema: GetAssignmentFilesSchema,
     description:
       "Read the files an instructor attached to an assignment: the spec or instructions PDF, a starter workbook, a rubric document. Call it with just courseId to see which assignments have attachments, then with folderId and fileId to read one. Use this when the user asks what an assignment requires, what the instructions say, or to summarize a handout. Returns the text itself. Use download_file instead when the user wants the file saved to disk.",
-  }, async ({ courseId, folderId, fileId, extractText, maxChars }) => {
+  },
+  async ({ courseId, folderId, fileId, extractText, maxChars }) => {
     const raw = await apiClient.get<FolderList | null>(apiClient.le(courseId, "/dropbox/folders/"), {
       ttl: DEFAULT_CACHE_TTLS.assignments,
     });

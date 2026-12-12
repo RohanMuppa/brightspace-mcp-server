@@ -119,10 +119,12 @@ function quizzesUnavailableNotice(courseIds: number[]): string {
 export function registerGetMyGrades(server: McpServer, apiClient: D2LApiClient, config: AppConfig): void {
   readTools(server).registerTool("get_my_grades", {
     title: "Get My Grades",
+    annotations: { readOnlyHint: true },
     inputSchema: GetMyGradesSchema,
     description:
       "Fetch your grade breakdown for a specific course or all enrolled courses. Shows grade items with points, percentages, and comments. Use this when the user asks about grades, scores, marks, GPA, academic performance, or how they're doing in a class.",
-  }, async ({ courseId }) => {
+  },
+  async ({ courseId }) => {
     // Single course case
     if (courseId) {
       const path = myGradeValuesPath(apiClient, courseId);

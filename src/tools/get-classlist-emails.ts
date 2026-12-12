@@ -15,12 +15,14 @@ import { log } from "../utils/logger.js";
 export function registerGetClasslistEmails(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_classlist_emails", {
     title: "Get Classlist Emails",
+    annotations: { readOnlyHint: true },
     inputSchema: GetClasslistEmailsSchema,
     description:
       "Fetch all email addresses for everyone in a course — instructors, TAs, and students. " +
       "Use this when the user wants a list of emails for a class, needs to email the whole class, " +
       "or wants contact info for everyone enrolled.",
-  }, async ({ courseId }) => {
+  },
+  async ({ courseId }) => {
     const users = await fetchClasslistUsers(apiClient, courseId);
 
     // Extract emails, filtering out nulls (privacy-hidden)

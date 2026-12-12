@@ -20,13 +20,15 @@ import { log } from "../utils/logger.js";
 export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_dropbox_user_submissions", {
     title: "Get Dropbox User Submissions",
+    annotations: { readOnlyHint: true },
     inputSchema: GetDropboxUserSubmissionsSchema,
     description:
       "Retrieve all submissions made by one specific student (or group) in a dropbox folder, for an " +
       "instructor or TA — useful for reviewing a single student's work before drafting feedback. " +
       "Use get_dropbox_submissions or get_roster to find the userId first. Requires instructor or TA " +
       "access to the course.",
-  }, async ({ courseId, folderId, userId, ignoreFeedback }) => {
+  },
+  async ({ courseId, folderId, userId, ignoreFeedback }) => {
     const submissionsPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/submissions/users/${userId}`);
 
     let rawSubmissions: DropboxSubmission[];

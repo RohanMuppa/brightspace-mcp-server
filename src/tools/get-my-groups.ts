@@ -55,11 +55,13 @@ function isMissingOrForbidden(error: unknown): boolean {
 export function registerGetMyGroups(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_my_groups", {
     title: "Get My Groups",
+    annotations: { readOnlyHint: true },
     inputSchema: GetMyGroupsSchema,
     description:
       "List the current user's project/discussion groups in a course, with each group's members. " +
       "Use this when a student asks who is in their project group, lab group, or discussion group.",
-  }, async ({ courseId }) => {
+  },
+  async ({ courseId }) => {
     const { matches, categoriesUnavailable, categoriesStatus, unreadCategories } =
       await fetchMyGroupMemberships(apiClient, courseId);
     // An empty `groups` here means "not read", not "none": the field lets a

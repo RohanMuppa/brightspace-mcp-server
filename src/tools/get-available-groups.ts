@@ -160,12 +160,14 @@ export function registerGetAvailableGroups(
 ): void {
   readTools(server).registerTool("get_available_groups", {
     title: "Get Available Groups",
+    annotations: { readOnlyHint: true },
     inputSchema: GetAvailableGroupsSchema,
     description:
       "List the groups the current user can still join themselves (self-enrollment), with spots left " +
       "and when sign-up closes. Use this when a student asks which project or lab groups are open. " +
       "This tool only reads; joining happens in Brightspace under Groups > Available Groups.",
-  }, async ({ courseId, includeOlder }) => {
+  },
+  async ({ courseId, includeOlder }) => {
     const now = Date.now();
     const myId = await fetchCurrentUserId(apiClient);
     const { courses: enrolled, hidden } = await resolveCoursesWithHidden(apiClient, config, courseId);

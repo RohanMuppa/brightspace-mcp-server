@@ -133,11 +133,13 @@ function tocNote(moduleId: number | undefined): string {
 export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_whats_new", {
     title: "Get What's New",
+    annotations: { readOnlyHint: true },
     inputSchema: GetWhatsNewSchema,
     description:
       "Say what is new in a course: the file topics in its Content area that the student has not saved yet, found by comparing topic ids with what download_file (when it saved to disk) and download_course_files saved. Use this whenever the user asks what is new, what the instructor released, what they are missing, or to pull or sync a course. It checks the Content area only: " + CONTENT_ONLY_SCOPE + " An empty unsaved list does not mean the whole course is saved. It reads the course's current table of contents fresh, so it also finds a file that was uploaded long ago and only released now. IMPORTANT: unsaved means the server has no record of saving it. A file the student already has from before this version, or saved another way (browser download, manual copy), appears as unsaved, so ask the user before downloading everything again; for files they already have, use mark_course_files_saved to record them without downloading (ask first, and never mark files as saved just to shorten this list). A listed topic may not be open yet (locked, hidden or outside its release dates); download_file explains why when it can. A saved file that has since been deleted is listed in savedFileMissing and needs downloading again. markedSavedCount counts topics the student marked saved: the server never checked a file for them. Each listed topic has downloadArgs for download_file, plus its title and lastModified when known; ask the user where to save before downloading, and never guess a folder. If complete is false, or there is a notice, something could not be read: say so, and never tell the user there is nothing new. syncFolder is read for this call only (it is not remembered): pass it again on every call. " +
       FIND_NEW_FILES_GUIDANCE,
-  }, async ({ courseId, moduleId, syncFolder }) => {
+  },
+  async ({ courseId, moduleId, syncFolder }) => {
     validateContentId(courseId);
     if (syncFolder !== undefined) {
       if (isNetworkOrDevicePath(syncFolder)) return errorResponse("syncFolder is a network or device path (starting with \\\\ or //), which is never opened. Use a local folder or a mapped drive letter.", "invalidInput");

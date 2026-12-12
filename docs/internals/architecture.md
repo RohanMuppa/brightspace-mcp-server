@@ -355,7 +355,7 @@ The `skills/` folder at the repository root holds the skills the server serves (
 3. Export it from `src/tools/index.ts`.
 4. Register it in `src/server.ts`, next to the other `register*` calls.
 5. Add it to [docs/reference/tools.md](../reference/tools.md) and to the README's tool list. `tests/docs/doc-coverage.test.ts` fails until both name it.
-6. Use `readTools(server).registerTool` for reads that can log their arguments and use the standard error handler. It sets the read-only hint and infers arguments from the schema. Register other tools directly and set their annotations explicitly.
+6. Use `readTools(server).registerTool` for reads that can log their arguments and use the standard error handler. Declare the read-only hint on each tool. The helper checks it at compile time and infers arguments from the schema. Register other tools directly.
 
 Rules a new tool must follow:
 

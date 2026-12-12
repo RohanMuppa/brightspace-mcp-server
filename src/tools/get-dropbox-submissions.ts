@@ -42,6 +42,7 @@ async function mapWithConcurrency<T>(
 export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_dropbox_submissions", {
     title: "Get Dropbox Submissions",
+    annotations: { readOnlyHint: true },
     inputSchema: GetDropboxSubmissionsSchema,
     description:
       "List every student's (or group's) submission to a dropbox folder, for an instructor or TA — " +
@@ -50,7 +51,8 @@ export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LA
       "account gets a clear note instead of data (a student's own download_file / get_assignments " +
       "already cover their own submission). Results are capped by limit (default 100, max 1000); " +
       "a truncated response says so and only fetches feedback for the returned slice.",
-  }, async ({ courseId, folderId, activeOnly, ignoreFeedback, limit }) => {
+  },
+  async ({ courseId, folderId, activeOnly, ignoreFeedback, limit }) => {
     const folderPath = apiClient.le(courseId, "/dropbox/folders/");
     const submissionsPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/submissions/`);
 

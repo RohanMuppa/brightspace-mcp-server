@@ -30,6 +30,7 @@ function submissionTypeLabel(t: number | null): string {
 export function registerGetDropboxFolders(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_dropbox_folders", {
     title: "Get Dropbox Folders",
+    annotations: { readOnlyHint: true },
     inputSchema: GetDropboxFoldersSchema,
     description:
       "List all assignment/dropbox folders for a course, for an instructor or TA. Returns folder ID, " +
@@ -39,7 +40,8 @@ export function registerGetDropboxFolders(server: McpServer, apiClient: D2LApiCl
       "This reads the same folder listing a student's own client uses, so it is not gated to " +
       "instructor/TA accounts the way get_dropbox_submissions, get_dropbox_feedback, and " +
       "download_dropbox_submission_file are.",
-  }, async ({ courseId }) => {
+  },
+  async ({ courseId }) => {
     const listing = await readFolders(apiClient, courseId, {
       courseId, folders: [], note: "No dropbox folders found for this course.",
     });

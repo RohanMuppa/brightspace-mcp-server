@@ -102,13 +102,15 @@ function criteriaOf(rubric: D2LRubricFull): OutputCriterion[] | null {
 export function registerGetRubricsForObject(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_rubrics_for_object", {
     title: "Get Rubrics for Dropbox Folder",
+    annotations: { readOnlyHint: true },
     inputSchema: GetRubricsForObjectSchema,
     description:
       "Retrieve the full rubric table (criteria, levels, and point values) attached to a dropbox " +
       "folder, for an instructor or TA. Use get_dropbox_folders first to find folderId. Like " +
       "get_dropbox_folders, this reads the folder listing's embedded rubric data, so it is not " +
       "gated to instructor/TA accounts the way get_dropbox_submissions and get_dropbox_feedback are.",
-  }, async ({ courseId, folderId }) => {
+  },
+  async ({ courseId, folderId }) => {
     const listing = await readFolders(apiClient, courseId, {
       courseId, folderId, folderName: null, rubrics: [], note: `Course ${courseId} was not found.`,
     });

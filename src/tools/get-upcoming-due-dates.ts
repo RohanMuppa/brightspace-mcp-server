@@ -446,10 +446,12 @@ export function registerGetUpcomingDueDates(
 ): void {
   readTools(server).registerTool("get_upcoming_due_dates", {
     title: "Get Upcoming Due Dates",
+    annotations: { readOnlyHint: true },
     inputSchema: GetUpcomingDueDatesSchema,
     description:
       "Fetch upcoming due dates across all your courses, derived from the due dates on assignments (dropbox folders), quizzes, and graded discussion topics themselves, plus course calendar events such as exams and labs (type: event). Use this when the user asks about deadlines, what's due, upcoming work, or what they need to do this week.",
-  }, async ({ daysAhead, courseId }) => {
+  },
+  async ({ daysAhead, courseId }) => {
     const { items: upcoming, courses, hidden, pendingCourseIds, firstAuthError, failedCourses } =
       await readUpcomingItems(apiClient, config, { daysAhead, courseId });
 

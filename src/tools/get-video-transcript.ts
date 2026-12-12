@@ -188,6 +188,7 @@ export function registerGetVideoTranscript(
 ): void {
   readTools(server).registerTool("get_video_transcript", {
     title: "Get Video Transcript",
+    annotations: { readOnlyHint: true },
     inputSchema: GetVideoTranscriptSchema,
     description:
       "Read the transcript of a video embedded in course content, such as a recorded lecture or explainer clip. " +
@@ -198,7 +199,8 @@ export function registerGetVideoTranscript(
       "for a YouTube bot check) and recovery steps for the user; never present a failed call as a read transcript. Each call returns at most maxChars characters (up to 100000); to read a whole " +
       "transcript, call again with offset set to the returned nextOffset until truncated is false. Read only — this " +
       "never marks the video as watched.",
-  }, async ({ courseId, topicId, videoUrl, offset, maxChars }) => {
+  },
+  async ({ courseId, topicId, videoUrl, offset, maxChars }) => {
     let resolvedUrl: string;
     if (videoUrl) {
       resolvedUrl = videoUrl;

@@ -167,10 +167,12 @@ export function mapNewsItem(item: NewsItem) {
 export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiClient, config: AppConfig): void {
   readTools(server).registerTool("get_announcements", {
     title: "Get Announcements",
+    annotations: { readOnlyHint: true },
     inputSchema: GetAnnouncementsSchema,
     description:
       "Fetch announcements from one course with courseId, or all courses when omitted, newest first. count is 1-50 per page. Each body is the full announcement text as markdown (links kept); pagination.truncated only means more announcements remain, never that a body was cut. Continue with offset= pagination.nextOffset until it is null. Pagination metadata is in a separate JSON text block for array responses, or the pagination field with modifiedSince. A false coverageComplete means some courses were not fetched: retry from offset 0 after recovery. Without courseId, courses in unreadCourses could not be read at all; never report them as having no announcements. Offsets reflect the current filtered list; new posts can shift pages. Attachments are listed per announcement; fetch them with download_file (newsId + fileId) or read them with get_announcement_files.",
-  }, async ({ courseId, count, offset, modifiedSince }) => {
+  },
+  async ({ courseId, count, offset, modifiedSince }) => {
     const cutoff = modifiedSince ? new Date(modifiedSince) : null;
 
     // Single course case

@@ -481,10 +481,12 @@ export function countUnreadableModules(tree: any[]): number {
 export function registerGetCourseContent(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_course_content", {
     title: "Get Course Content",
+    annotations: { readOnlyHint: true },
     inputSchema: GetCourseContentSchema,
     description:
       "Fetch the content tree for a course showing modules, topics, files, and links. Use this when the user asks about course materials, lecture slides, uploaded files, content structure, or what's in a course module. Use moduleTitle to filter to a specific module at any depth (e.g. 'Labs', 'Staff', 'HW12') instead of fetching the entire tree. Do not use modifiedSince to decide whether a file exists: it filters on when the instructor last edited an item, so early-uploaded files are missed (see its description). Use maxDepth to limit recursion depth for a table-of-contents view. A module or topic that isn't currently available carries isAvailable/availabilityStatus/availabilityMessage (and startDate/endDate when known) explaining why; absence of these fields means it's available now. " + FIND_NEW_FILES_GUIDANCE,
-  }, async ({ courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince }) => {
+  },
+  async ({ courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince }) => {
     // Progress and the root listing are independent reads, so both go out
     // at once. Progress is only consulted per topic, once the tree is built.
     const progressRead = readProgress(apiClient, courseId);

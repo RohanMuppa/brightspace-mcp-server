@@ -23,10 +23,12 @@ import { log } from "../utils/logger.js";
 export function registerGetAnnouncementFiles(server: McpServer, apiClient: D2LApiClient): void {
   readTools(server).registerTool("get_announcement_files", {
     title: "Get Announcement Files",
+    annotations: { readOnlyHint: true },
     inputSchema: GetAnnouncementFilesSchema,
     description:
       "Read the files an instructor attached to an announcement: prompt questions, a rubric, an updated schedule, slides. Call it with just courseId to see which announcements have attachments, then with newsId and fileId to read one. Use this when the user asks what a file attached to an announcement says. Returns the text itself. Use download_file (newsId + fileId) instead when the user wants the file saved to disk.",
-  }, async ({ courseId, newsId, fileId, extractText, maxChars }) => {
+  },
+  async ({ courseId, newsId, fileId, extractText, maxChars }) => {
     if (fileId !== undefined && newsId === undefined) {
       return toolResponse({
         courseId,
