@@ -1,6 +1,6 @@
 import type { spawn as spawnChild, SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runRepair } from "../../src/repair.js";
@@ -59,6 +59,36 @@ describe("Chromium repair on slow connections (#547)", () => {
     f.child.emit("close", 0);
     expect(await result).toEqual({ ok: true });
     expect(stderr).toHaveBeenCalledWith("100% of 314 MiB");
+    expect(f.child.kill).not.toHaveBeenCalled();
+  });
+
+  it.each(["success", "stall"])("allows a quiet transition between archives (%s)", async (next) => {
+    vi.useFakeTimers();
+    const f = installer();
+    const result = f.install();
+    f.download();
+    await vi.advanceTimersByTimeAsync(120_000);
+    rmSync(join(f.temp()!, "playwright-download-fixture"), { recursive: true });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(f.child.kill).not.toHaveBeenCalled();
+    if (next === "success") f.child.emit("close", 0);
+    else await vi.advanceTimersByTimeAsync(120_000);
+    expect(await result).toMatchObject({ ok: next === "success" });
+    expect(f.child.kill).toHaveBeenCalledTimes(next === "success" ? 0 : 1);
+  });
+
+  it("recognizes an archive downloaded and removed entirely between checks", async () => {
+    vi.useFakeTimers();
+    const f = installer();
+    const result = f.install();
+    f.download();
+    rmSync(join(f.temp()!, "playwright-download-fixture"), { recursive: true });
+    // Fake timers do not advance the filesystem clock.
+    const finished = new Date(Date.now() + 110_000);
+    utimesSync(f.temp()!, finished, finished);
+    await vi.advanceTimersByTimeAsync(120_000);
+    f.child.emit("close", 0);
+    expect(await result).toEqual({ ok: true });
     expect(f.child.kill).not.toHaveBeenCalled();
   });
 
