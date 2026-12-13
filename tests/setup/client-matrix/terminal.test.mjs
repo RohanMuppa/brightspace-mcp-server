@@ -103,6 +103,14 @@ for (const [name, settings, answers, expected] of [
   });
 }
 
+test("setup never repeats a usage question shown in the app", t => {
+  const home = savedHome(t, { telemetryInstallation: "existing", telemetryNotice: 2 });
+  const result = setup(t, savedPrompts, { home });
+  assert.equal(result.status, 0, result.stdout);
+  assert.doesNotMatch(result.stdout, /Share usage reports/);
+  assert.equal(result.config.telemetryConsent, undefined);
+});
+
 test("a damaged settings file does not enable reporting as a fresh installation", t => {
   const home = savedHome(t, {});
   writeFileSync(join(home, ".brightspace-mcp/config.json"), "{");
