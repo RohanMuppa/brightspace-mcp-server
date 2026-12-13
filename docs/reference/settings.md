@@ -61,7 +61,7 @@ More on `D2L_DOWNLOAD_ROOTS`:
 |----------|---------|--------------|
 | `D2L_NO_UPDATE_CHECK` | unset | Any non-empty value turns off the npm new-version notice and the auth CLI's self-update re-exec |
 | `D2L_NOTIFY` | on (macOS) | `0`, `false`, `no` or `off` turns off system notifications: the sign-in approval number and `sync --notify`. Other platforms do nothing |
-| `D2L_ANONYMOUS_TELEMETRY` | `true` after the [setup notice](cli.md#setup) | `false` disables [usage reports](../sign-in.md#usage-reports). This build has no reporting endpoint, so it collects and sends no counts even when set to `true` |
+| `D2L_ANONYMOUS_TELEMETRY` | `true` after the [setup notice](cli.md#setup) | `false` disables [usage reports](../sign-in.md#usage-reports). |
 | `DO_NOT_TRACK` | unset | `1` disables usage reports even when `D2L_ANONYMOUS_TELEMETRY=true` |
 | `D2L_DEV_MODE` | unset | Exactly `true` writes a local, content-free activity log ([docs/dev-mode.md](../dev-mode.md)) |
 | `D2L_RUNTIME_IDLE_SECONDS` | `600` | Default command only: seconds the shared runtime waits with no request in progress before stopping |
@@ -79,7 +79,7 @@ If no notification ever appears, see [No notification appears](../troubleshootin
 | `~/Library/LaunchAgents/com.brightspace-mcp-server.sync.<course id>.plist` | macOS only: a daily sync made by `schedule`. Holds the course id, destination folder, time, node and script paths, and the non-secret `D2L_*` settings in effect when it was made. Never a password, cookie or token | 0600 |
 | `<session root>/logs/sync-<course id>.log` | Output of that scheduled sync: file names and results, no credentials | folder 0700 |
 | `~/.brightspace-mcp/config.json` | School URL, username, and public settings | 0600 |
-| `~/.brightspace-mcp/telemetry-id` | Random installation ID shared across accounts. Only a build with reporting enabled reads or creates it, when sending the first batch. Deleting it with the server stopped resets the ID | 0600 |
+| `~/.brightspace-mcp/telemetry-id` | Random installation ID shared across accounts. The server reads or creates it only when sending the first batch. Deleting it with the server stopped resets the ID | 0600 |
 | `~/.brightspace-mcp/saved-topics.json` | Which content topics `download_file` saved to disk, with the absolute path, size, save time and file identity when available. The ledger remembers the folders a course sync wrote into. No file contents and no credentials. It also holds topics the student marked saved. Delete it to forget them; see [downloads.md](../internals/downloads.md#what-is-already-saved) | 0600 |
 | `~/.brightspace-mcp/saved-topics.json.lock` | Held for milliseconds while the ledger is rewritten, so two servers do not drop each other's entries. A leftover from a crash is taken over after 30 seconds or when its process is gone | 0600 |
 | `~/.brightspace-mcp/saved-topics.json.corrupt-<time>` | A ledger that was damaged, moved aside. While one exists, `get_whats_new` reports that earlier saves are unknown. Delete it once you have checked what is saved | 0600 |

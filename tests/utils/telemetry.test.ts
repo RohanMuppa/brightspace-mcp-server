@@ -45,14 +45,25 @@ describe("usage reports", () => {
     rmSync(file, { force: true });
   });
 
-  it("does nothing on startup, without a pinned endpoint, or with reporting disabled", async () => {
-    expect(createTelemetry(true, version)).toBeUndefined();
+  it("does nothing on startup, or with reporting disabled", async () => {
+    expect(createTelemetry(true, version)).toBeDefined();
+    expect(createTelemetry(false, version)).toBeUndefined();
     expect(createTelemetry(false, version, send)).toBeUndefined();
     expect(createTelemetry(true, version, send)).toBeDefined();
     await flush(0);
     expect(existsSync(file)).toBe(false);
     expect(readFile).not.toHaveBeenCalledWith(file, "utf8");
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("sends a batch to the fixed collector without credentials or redirects", async () => {
+    const usage = createTelemetry(true, version)!;
+    usage("get_server_info", "unknown").finish("success", 15);
+    expect(fetch).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expect(fetch).toHaveBeenCalledWith("https://brightspace-analytics.goony-worker.workers.dev/v1/counts",
+      expect.objectContaining({ method: "POST", credentials: "omit", redirect: "error" }));
   });
 
   it("only counts registered calls and allowlisted sign-in stages, even after an early MFA answer", async () => {

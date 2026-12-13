@@ -5,7 +5,7 @@ import { AUTH_PHASES, type AuthPhase } from "../auth/auth-phases.js";
 import type { AuthFailureKind } from "../auth/auth-runner.js";
 import { getConfigStorePath } from "./config-store.js";
 import { ERROR_KINDS, type ErrorKind } from "./error-kind.js";
-import { clientLabel, ENDPOINT, reportingAvailable, type Client } from "./telemetry-settings.js";
+import { clientLabel, ENDPOINT, type Client } from "./telemetry-settings.js";
 
 type Protocol = "legacy" | "modern" | "unknown";
 type Reason = "none" | ErrorKind | AuthFailureKind;
@@ -79,9 +79,9 @@ export type Telemetry = (tool: string, clientName: unknown, era?: Protocol) => T
 
 /** One buffer per runtime, shared by all of its short-lived MCP servers. */
 export function createTelemetry(
-  enabled: boolean | undefined, version: string, send: Transport | undefined = reportingAvailable ? post : undefined,
+  enabled: boolean | undefined, version: string, send: Transport = post,
 ): Telemetry | undefined {
-  if (!enabled || !send || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version)) return;
+  if (!enabled || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version)) return;
   const nodeMajor = Number(process.versions.node.split(".")[0]);
   if (!Number.isInteger(nodeMajor) || nodeMajor < 22 || nodeMajor > 99) return;
   const os = process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows"

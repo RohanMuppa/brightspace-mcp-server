@@ -8,9 +8,9 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 ## 8.1.3 (2026-12-13)
 
-- Setup and the [README settings](README.md#settings-you-might-want) explain how to turn usage reports on or off with `D2L_ANONYMOUS_TELEMETRY`. This build sends no usage reports.
+- [Usage reports](docs/sign-in.md#usage-reports) are on by default after interactive setup shows the notice and saves your settings. To opt out, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` and restart the app.
 
-<!-- 2026-12-13, t3/brightspace-client-telemetry through 303151a, unreleased. Only D2L_ANONYMOUS_TELEMETRY ships as the project setting. No deployment. -->
+<!-- 2026-12-13, t3/brightspace-client-telemetry through 646bd50. Cloudflare Worker and D1 deployed. Client release pending. -->
 
 ## 8.1.2 (2026-12-12)
 

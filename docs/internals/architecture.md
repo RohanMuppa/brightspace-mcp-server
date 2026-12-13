@@ -8,9 +8,9 @@ An MCP (Model Context Protocol) server that connects an AI app to D2L Brightspac
 
 It is published on npm as `brightspace-mcp-server` and started by AI apps as `npx -y brightspace-mcp-server@latest`, so each app start picks up the newest version.
 
-## Local usage reporting
+## Usage reporting
 
-This build has no reporting URL. Do not enable network reporting as part of a routine release. The [privacy section](../sign-in.md#whats-stored-where) describes the fields and opt-out. The separate local dev log is never an input to the collector.
+The server sends one-minute batches to the Cloudflare Worker configured in `src/utils/telemetry-settings.ts`. The [privacy section](../sign-in.md#usage-reports) describes the fields and opt-out. The separate local dev log is never an input to the collector.
 
 The collector accepts only versioned JSON counters at `POST /v1/counts`. It rejects unknown fields, including arbitrary tool names, and counts a retried batch once. A random installation ID is pseudonymous. Its SHA-256 digest and UTC day go into a separate activity table only for batches with a tool call. The report table stores no installation ID. The daily cleanup deletes both kinds of records outside the latest 30 UTC days.
 
@@ -28,7 +28,12 @@ After sending local test batches, generate a private snapshot in a second termin
 npx wrangler d1 execute DB --local --config telemetry/wrangler.jsonc --file telemetry/dashboard.sql --json | node telemetry/dashboard.mjs > telemetry/.wrangler/dashboard.html
 ```
 
-There is no dashboard route. The snapshot contains only aggregate results and does not expire automatically. The client and collector are not proof of a unique human: reports are self-reported, may be lost on exit and can be fabricated. Before any separate deployment, review rate limits, request logging, deletion schedules and access controls. A future network endpoint will see source IPs even though the application does not store them in D1.
+There is no dashboard route. The snapshot contains only aggregate results and does not expire automatically. The client and collector are not proof of a unique human: reports are self-reported, may be lost on exit and can be fabricated. Production uses `telemetry/production.jsonc`, with Worker logs and preview URLs disabled. The write limit is 600 valid requests per minute per Cloudflare location. To refresh the private snapshot with D1 read access, run the following from the repository root.
+
+```sh
+mkdir -p telemetry/.wrangler
+npx wrangler d1 execute DB --remote --config telemetry/production.jsonc --command "$(cat telemetry/dashboard.sql)" --json | node telemetry/dashboard.mjs > telemetry/.wrangler/dashboard.html
+```
 
 ## How a request travels
 

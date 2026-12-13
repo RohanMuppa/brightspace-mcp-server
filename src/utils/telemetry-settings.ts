@@ -1,6 +1,4 @@
-// No collector is deployed. Only a package change can enable network reporting.
-export const ENDPOINT = "";
-export const reportingAvailable = Boolean(ENDPOINT);
+export const ENDPOINT = "https://brightspace-analytics.goony-worker.workers.dev/v1/counts";
 export const CLIENT_LABEL_HEADER = "x-brightspace-client-label";
 
 export type Client = "claude-code" | "claude-desktop" | "codex-cli" | "codex-desktop" | "unknown";

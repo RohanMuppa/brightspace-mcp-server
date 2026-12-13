@@ -84,7 +84,7 @@ test("the wizard accepts corrections and keeps the displayed defaults on Enter",
   assert.match(stdout, /sign in later.*setup --url https:\/\/school.invalid --sign-in.*Setup complete!/s);
   assert.doesNotMatch(stdout, /Signing you in|Signed in!/);
   assert.equal(config.baseUrl, "https://school.invalid");
-  assert.match(stdout, /no usage reports.*30 days.*random installation ID.*D2L_ANONYMOUS_TELEMETRY=false.*DO_NOT_TRACK=1.*What is your Brightspace address/s);
+  assert.match(stdout, /Usage reports are on by default.*30 days.*random installation ID.*D2L_ANONYMOUS_TELEMETRY=false.*DO_NOT_TRACK=1.*What is your Brightspace address/s);
   assert.equal(config.telemetryNotice, 1);
   assert.equal(config.username, "student");
   assert.equal(config.headless, true);
