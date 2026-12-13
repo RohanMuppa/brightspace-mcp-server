@@ -44,13 +44,13 @@ export interface WizardAnswers {
   campus?: string;
 }
 
-/** The settings already on disk, or null when there are none to read. */
+/** The settings already on disk, or null only when the file is absent. */
 export function readExistingConfig(): ConfigStoreData | null {
   try {
-    return configStoreExists() ? loadConfigStore() : null;
+    return configStoreExists() ? (loadConfigStore() ?? {}) : null;
   } catch {
-    // An unreadable config is replaced by the setup values.
-    return null;
+    // A damaged file still belongs to an existing installation.
+    return {};
   }
 }
 
@@ -96,6 +96,8 @@ export function buildConfigToSave(
   const carried = existing && sameSchool(existing.baseUrl, answers.baseUrl) ? existing : null;
   const config: ConfigStoreData = {
     ...carried,
+    // Reporting preferences follow this installation even when the school changes.
+    telemetryInstallation: !existing || existing.telemetryInstallation === "new" ? "new" : "existing",
     baseUrl: answers.baseUrl,
     username: savedUsername(carried?.username, answers.username),
     // Always the freshly typed one: a carried v1 plaintext password would
@@ -107,6 +109,8 @@ export function buildConfigToSave(
     ...(answers.totpUri ? { totpUri: answers.totpUri } : {}),
     headless: answers.headless,
   };
+  if (existing?.telemetryNotice !== undefined) config.telemetryNotice = existing.telemetryNotice;
+  if (existing?.telemetryConsent !== undefined) config.telemetryConsent = existing.telemetryConsent;
   if (answers.rememberMfa !== undefined) config.rememberMfa = answers.rememberMfa;
   // Setup no longer offers passwordless sign-in and always saves a password,
   // so a carried `passwordless: true` would make sign-in ignore that password.

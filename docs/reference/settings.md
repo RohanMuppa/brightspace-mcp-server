@@ -61,6 +61,8 @@ More on `D2L_DOWNLOAD_ROOTS`:
 |----------|---------|--------------|
 | `D2L_NO_UPDATE_CHECK` | unset | Any non-empty value turns off the npm new-version notice and the auth CLI's self-update re-exec |
 | `D2L_NOTIFY` | on (macOS) | `0`, `false`, `no` or `off` turns off system notifications: the sign-in approval number and `sync --notify`. Other platforms do nothing |
+| `D2L_ANONYMOUS_TELEMETRY` | [Setup choice](cli.md#setup) | `false` disables [usage reports](../sign-in.md#usage-reports). Setting `true` does not override a saved no. |
+| `DO_NOT_TRACK` | unset | `1` disables usage reports even when `D2L_ANONYMOUS_TELEMETRY=true` |
 | `D2L_DEV_MODE` | unset | Exactly `true` writes a local, content-free activity log ([docs/dev-mode.md](../dev-mode.md)) |
 | `D2L_RUNTIME_IDLE_SECONDS` | `600` | Default command only: seconds the shared runtime waits with no request in progress before stopping |
 | `D2L_HTTP_TOKEN` | none | `http` only, and required there: the bearer token every request to the shared server must carry. At least 32 characters; never logged ([docs/shared-server.md](../shared-server.md)) |
@@ -77,7 +79,8 @@ If no notification ever appears, see [No notification appears](../troubleshootin
 | `~/Library/LaunchAgents/com.brightspace-mcp-server.sync.<course id>.plist` | macOS only: a daily sync made by `schedule`. Holds the course id, destination folder, time, node and script paths, and the non-secret `D2L_*` settings in effect when it was made. Never a password, cookie or token | 0600 |
 | `<session root>/logs/sync-<course id>.log` | Output of that scheduled sync: file names and results, no credentials | folder 0700 |
 | `~/.brightspace-mcp/config.json` | School URL, username, and public settings | 0600 |
-| `~/.brightspace-mcp/saved-topics.json` | Which content topics `download_file` saved to disk, with the absolute path, size and save time, and the folders a course sync wrote into. No file contents and no credentials. It also holds topics the student marked saved. Delete it to forget them; see [downloads.md](../internals/downloads.md#what-is-already-saved) | 0600 |
+| `~/.brightspace-mcp/telemetry-id` | Random installation ID shared across accounts. The server reads or creates it only when sending the first batch. Deleting it with the server stopped resets the ID | 0600 |
+| `~/.brightspace-mcp/saved-topics.json` | Which content topics `download_file` saved to disk, with the absolute path, size, save time and file identity when available. The ledger remembers the folders a course sync wrote into. No file contents and no credentials. It also holds topics the student marked saved. Delete it to forget them; see [downloads.md](../internals/downloads.md#what-is-already-saved) | 0600 |
 | `~/.brightspace-mcp/saved-topics.json.lock` | Held for milliseconds while the ledger is rewritten, so two servers do not drop each other's entries. A leftover from a crash is taken over after 30 seconds or when its process is gone | 0600 |
 | `~/.brightspace-mcp/saved-topics.json.corrupt-<time>` | A ledger that was damaged, moved aside. While one exists, `get_whats_new` reports that earlier saves are unknown. Delete it once you have checked what is saved | 0600 |
 | `~/.d2l-session/accounts/<account-hash>/session.json` | Encrypted access token, session cookies, and XSRF token (AES-256-GCM) | 0600 |
@@ -87,7 +90,9 @@ If no notification ever appears, see [No notification appears](../troubleshootin
 | `<session dir>/shared-runtime/<hash>/` | The shared runtime's `state.json` (port and random token) and `runtime.log` | 0600 |
 | Native operating-system credential store | Password, authenticator key if one was saved, and a random encryption key | OS access controls |
 
-- **`config.json` keys:** `baseUrl`, `username`, `campus`, `sessionDir`, `tokenTtl`, `headless`, `rememberMfa`, `passwordless`, `includeCourses`, `excludeCourses`, `activeOnly`, `currentOnly`. A password or authenticator key is never written there; saving one throws.
+- **`config.json` keys:** `baseUrl`, `username`, `campus`, `sessionDir`, `tokenTtl`, `headless`, `rememberMfa`, `passwordless`, `includeCourses`, `excludeCourses`, `activeOnly`, `currentOnly`, `telemetryInstallation`, `telemetryNotice`, `telemetryConsent`. A password or authenticator key is never written there; saving one throws.
+- **Installation type.** Setup saves `telemetryInstallation` locally as `new` when creating the first settings file or `existing` when updating older settings. It keeps that label across school changes. The label is never sent.
+- **Usage reports.** Change `telemetryConsent` to `true` or `false` and restart the app to change your answer. Without an answer, only a new installation with `telemetryNotice: 2` can send reports. Existing installations record notice 2 when the question starts, so an interrupted prompt leaves reports off without asking again.
 - **Account hash:** `<account-hash>` is `sha256([origin, username])`, so saved state is bound to one school and one username. With no username configured, state sits directly under the session directory.
 - **Environment password:** an environment password is input for the native store. The server does not rewrite the user's `.env` or AI app configuration.
 - **Legacy state:** unnamed state from older versions stays in the session root and is not replayed for a newly configured account. On upgrade, v1 secrets migrate only after verified secure writes. Retired v1 browser data may remain recoverable in the Trash.

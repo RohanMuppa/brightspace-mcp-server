@@ -16,6 +16,7 @@ import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/server";
 import { CLIENT_ELICITATION_HEADER, readRuntimeAddress, type RuntimeAddress } from "./shared-runtime.js";
 import { log } from "./utils/logger.js";
 import { startupPhase } from "./utils/startup-phase.js";
+import { clientLabel, CLIENT_LABEL_HEADER } from "./utils/telemetry-settings.js";
 
 /** How long a chat waits for a runtime it started to publish its address. */
 const DEFAULT_START_TIMEOUT_MS = 30_000;
@@ -40,6 +41,7 @@ export interface RelayOptions {
    */
   startRuntime: () => Promise<RuntimeExit> | void;
   startTimeoutMs?: number;
+  telemetry?: boolean;
 }
 
 /** How a runtime started by this chat exited, and why, when its log says. */
@@ -66,7 +68,7 @@ class Unreachable extends Error {}
  */
 export async function relaySharedRuntime(
   transport: Transport,
-  { dir, startRuntime, startTimeoutMs = DEFAULT_START_TIMEOUT_MS }: RelayOptions,
+  { dir, startRuntime, startTimeoutMs = DEFAULT_START_TIMEOUT_MS, telemetry }: RelayOptions,
 ): Promise<void> {
   const disconnected = new AbortController();
   /**
@@ -84,6 +86,7 @@ export async function relaySharedRuntime(
    * the relay repeats it on each request it forwards.
    */
   let elicitation: string | undefined;
+  let client = "unknown";
 
   /** The address to use, after `failed` (if given) did not answer. */
   const locate = (failed?: RuntimeAddress): Promise<RuntimeAddress> => {
@@ -123,7 +126,10 @@ export async function relaySharedRuntime(
       const target = (message.params as { requestId?: RequestId } | undefined)?.requestId;
       if (target !== undefined) inProgress.get(target)?.abort();
     }
-    if ("method" in message && message.method === "initialize") elicitation = declaredElicitation(message.params);
+    if ("method" in message && message.method === "initialize") {
+      elicitation = declaredElicitation(message.params);
+      if (telemetry) client = clientLabel((message.params as { clientInfo?: { name?: unknown } } | undefined)?.clientInfo?.name);
+    }
     // A 2026-07-28 request says what its client can do in its own `_meta`, with
     // or without an initialize before it, so that is what it is forwarded with.
     const envelope = requestEnvelope(message);
@@ -137,11 +143,13 @@ export async function relaySharedRuntime(
       void transport.send(out).catch(() => {});
     };
     try {
+      const headers = envelope ? modernHeaders(message, envelope) : {};
+      if (!envelope && client !== "unknown") headers[CLIENT_LABEL_HEADER] = client;
       let failed: RuntimeAddress | undefined;
       for (let attempt = 1; ; attempt += 1) {
         const address = await locate(failed);
         try {
-          await post(address, message, signal, reply, forwardedElicitation, envelope ? modernHeaders(message, envelope) : {});
+          await post(address, message, signal, reply, forwardedElicitation, headers);
           if (id !== undefined && !answered) throw new Error("the runtime ended the call without answering it");
           return;
         } catch (error) {

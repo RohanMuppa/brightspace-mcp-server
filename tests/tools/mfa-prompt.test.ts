@@ -21,7 +21,7 @@ import {
  */
 
 const pending = (numberMatch: string | undefined = "57", duplicate = false) =>
-  new AuthProcessError("mfaPending", `Open Microsoft Authenticator and enter ${numberMatch} within 5 minutes, then try again.`, numberMatch, duplicate);
+  new AuthProcessError("mfaPending", `Open Microsoft Authenticator or Duo Mobile and enter ${numberMatch} within 5 minutes, then try again.`, numberMatch, duplicate);
 
 /** Lets promise callbacks run; timers are fake, so this never waits in real time. */
 const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
@@ -211,7 +211,7 @@ describe("the approval prompt's content", () => {
   });
 
   it("names the number to enter, or tells the user to approve on the phone", () => {
-    expect(approvalMessage("57")).toBe("Open Microsoft Authenticator and enter 57, then accept this prompt to continue.");
+    expect(approvalMessage("57")).toBe("Open Microsoft Authenticator or Duo Mobile and enter 57, then accept this prompt to continue.");
     expect(approvalMessage(undefined)).toBe("Approve the sign-in request on your phone (Microsoft Authenticator or Duo), then accept this prompt to continue.");
   });
 });

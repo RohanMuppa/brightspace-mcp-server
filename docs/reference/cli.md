@@ -28,6 +28,8 @@ An unknown command exits with an error that lists the valid ones (`src/index.ts`
 | `setup --prepare` | an AI agent | Everything that needs no person: checks, Chromium download, settings, registering AI apps. No prompts, no password, no sign-in (`src/setup/prepare.ts`) |
 | `setup --sign-in` | a person | The last install step: password, how they confirm sign-in, then the sign-in. Uses what `--prepare` saved |
 
+The wizard and `setup --sign-in` show the [usage reporting notice](../sign-in.md#usage-reports) before saving settings if it is still due. Existing installations get a yes/no question only if the app has not already asked. If `--prepare` creates the first settings file, it marks the installation as new and leaves reporting off until interactive setup shows the notice.
+
 The step-by-step install an agent follows, including the `--prepare --json` result, is in [LLMs.md](../../LLMs.md).
 
 **Why three modes:** an install used to be one long interactive wizard that an agent could not run, and a person who gave up at the MFA step ended with no app registered. Splitting it lets the agent do everything first and leaves the person only the sign-in (issue #258).
@@ -46,11 +48,11 @@ The step-by-step install an agent follows, including the `--prepare --json` resu
 - Both `--url x` and `--url=x` work.
 - An unknown flag is an error (exit 2), not ignored, so a mistyped `--prepare` can never fall through to the wizard.
 - `--prepare` and `--sign-in` together is an error.
-- The wizard and `--sign-in` need a terminal. Without one they exit 2 instead of waiting for typing.
+- The wizard and `--sign-in` need terminal input and output. If either is redirected, they exit 2 and print the corresponding `--prepare` command. Cancelling a prompt with Ctrl+C or closing its input exits 130. Settings saved before cancellation remain on disk. If you choose to sign in and that attempt fails, both modes exit 1 and print a retry command. Choosing to sign in later still completes the wizard.
 
 For Antigravity, setup prefers the [current global config](https://antigravity.google/docs/mcp/) at `~/.gemini/config/mcp_config.json` when its directory exists and falls back to `~/.gemini/antigravity/mcp_config.json` for older installations.
 
-For Codex, setup uses the `codex` CLI when available. If the CLI is missing from `PATH` and the Codex directory exists, setup checks `config.toml` in `$CODEX_HOME` (or `~/.codex`).
+For Codex, setup uses the `codex` CLI when available and falls back to `config.toml` in `$CODEX_HOME` (or `~/.codex`) when the directory exists without the CLI on `PATH`. Both paths report a disabled Brightspace entry as `different_left`. Setup keeps it disabled unless you explicitly replace it. `--replace` installs the default command, including when the disabled entry points to a shared server.
 
 The `config.toml` fallback edits only a plain `[mcp_servers.brightspace]` table. If `brightspace` is written another way (dotted keys such as `brightspace.command = "npx"`, or an inline table such as `mcp_servers = { ... }`), setup reports that entry as different and leaves the file alone, and `--replace` fails with a message asking you to rewrite it as a table. A `config.toml` that is a symlink is written through to the file it points at.
 
@@ -150,7 +152,13 @@ schedule --remove --course <id>
 
 ## repair
 
-`src/repair.ts`. Restores and verifies this installation's Chromium: a full browser executable plus a real headless launch. It signs in to nothing and changes no AI app's config. `--json` is for automation. For a global install, run `brightspace-mcp-server repair`.
+`src/repair.ts`. Restores and verifies this installation's Chromium: a full browser executable plus a real headless launch. It signs in to nothing and changes no AI app's config. For a global install, run `brightspace-mcp-server repair`.
+
+Progress goes to stderr. Stdout contains the result message, or `{ok, message}` with `--json`. Exit codes are 0 for a verified browser, 1 for a failed repair and 2 for invalid arguments.
+
+The installer checks for download activity after two minutes without output. If an archive is growing or Playwright has moved on to the next download, it waits another two minutes and checks again. A timeout stops the installer and its worker. The result includes the reason and the command to retry this installation.
+
+**Why:** Playwright can print progress only every 10% of the download. On a slow connection that interval alone can exceed two minutes ([#547](https://github.com/RohanMuppa/brightspace-mcp-server/issues/547)).
 
 ## fresh-user
 

@@ -15,17 +15,19 @@ import { validateContentId } from "../utils/file-validator.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
 import { planFiles, type Plan } from "../sync/course-sync.js";
 import { ledgerFailureReason, markTopics, unmarkTopics, type LedgerWriteOptions, type MarkItem } from "../sync/saved-topics.js";
+import { fileId, SavedFileChecks } from "../sync/saved-files.js";
 import { diffCourse } from "./get-whats-new.js";
 
-/** Why a path cannot be recorded, or the size of the file if it can. Network and device paths are refused before any file call. */
-async function checkPath(file: string): Promise<{ size: number } | { reason: string }> {
+async function checkPath(file: string, checks: SavedFileChecks): Promise<{ size: number; fileId?: string } | { reason: string }> {
   if (isNetworkOrDevicePath(file)) {
     return { reason: "a network or device path (starting with \\\\ or //) is never opened; use a local path or a mapped drive letter" };
   }
   if (!path.isAbsolute(file) || file.includes("\u0000")) return { reason: "the path must be absolute" };
   try {
-    const stat = await fs.stat(file);
-    return stat.isFile() ? { size: stat.size } : { reason: "the path is not a file" };
+    await checks.requireFolder(path.dirname(file));
+    const stat = await fs.lstat(file, { bigint: true });
+    if (stat.isSymbolicLink()) return { reason: "use the original file path instead of a symbolic link" };
+    return stat.isFile() ? { size: Number(stat.size), fileId: fileId(stat) } : { reason: "the path is not a file" };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code;
     return { reason: code === "ENOENT" || code === "ENOTDIR" ? "the file does not exist" : `the path could not be checked${typeof code === "string" ? ` (${code})` : ""}` };
@@ -104,6 +106,7 @@ export function registerMarkCourseFilesSaved(server: McpServer, apiClient: D2LAp
 
         const refused: Array<{ topicId: number; reason: string }> = [];
         const items: MarkItem[] = [];
+        const checks = new SavedFileChecks();
         const seen = new Set<number>();
         for (const candidate of candidates) {
           if (seen.has(candidate.topicId)) continue;
@@ -124,9 +127,9 @@ export function registerMarkCourseFilesSaved(server: McpServer, apiClient: D2LAp
             items.push({ topicId: candidate.topicId });
             continue;
           }
-          const checked = await checkPath(candidate.path);
+          const checked = await checkPath(candidate.path, checks);
           if ("reason" in checked) refused.push({ topicId: candidate.topicId, reason: checked.reason });
-          else items.push({ topicId: candidate.topicId, path: candidate.path, size: checked.size });
+          else items.push({ topicId: candidate.topicId, path: candidate.path, ...checked });
         }
 
         // Nothing to record: the refusals are the answer, and the ledger is not touched (a failed write must not hide them).

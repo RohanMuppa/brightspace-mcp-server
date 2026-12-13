@@ -17,8 +17,9 @@ const silent = () => {};
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "clients-"));
   // Keep both clients in the temporary home even when the test runner sets CODEX_HOME.
-  vi.stubEnv("CODEX_HOME", undefined);
   vi.stubEnv("CLAUDE_CONFIG_DIR", home);
+  // Claude Code's registration is read from here, never the real ~/.claude.json.
+  vi.stubEnv("CODEX_HOME", undefined);
 });
 afterEach(() => {
   fs.rmSync(home, { recursive: true, force: true });

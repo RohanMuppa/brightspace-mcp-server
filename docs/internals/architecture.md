@@ -8,6 +8,37 @@ An MCP (Model Context Protocol) server that connects an AI app to D2L Brightspac
 
 It is published on npm as `brightspace-mcp-server` and started by AI apps as `npx -y brightspace-mcp-server@latest`, so each app start picks up the newest version.
 
+## Usage reporting
+
+The server sends one-minute batches to the Cloudflare Worker configured in `src/utils/telemetry-settings.ts`. The [privacy section](../sign-in.md#usage-reports) describes the fields and opt-out. The separate local dev log is never an input to the collector.
+
+For existing installations, `src/tools/usage-prompt.ts` records that the question was offered under the settings write lock before asking. It releases the lock while waiting and reads the latest settings before saving an answer. A client without form support does not consume the question. A cancelled or failed prompt leaves reporting off. A checked, accepted form starts counting in the running server only after the choice is saved.
+
+Older clients get a request on the tool stream with a 20-second timeout. Clients using 2026-07-28 receive `input_required` before tool execution. The runtime binds the retry to a single-use random ID and a digest of the tool and arguments for two minutes. Sign-in approval uses a separate question and state.
+
+The collector accepts only versioned JSON counters at `POST /v1/counts`. It rejects unknown fields, including arbitrary tool names, and counts a retried batch once. A random installation ID is pseudonymous. Its SHA-256 digest and UTC day go into a separate activity table only for batches with a tool call. The report table stores no installation ID. The daily cleanup deletes both kinds of records outside the latest 30 UTC days.
+
+For a local check with Node 22.13+ and Wrangler 4, run these commands from the repository root. Use synthetic reports only.
+
+```sh
+npx vitest run tests/telemetry/worker.test.ts
+npx wrangler d1 execute DB --local --config telemetry/wrangler.jsonc --file telemetry/schema.sql
+npx wrangler dev --local --config telemetry/wrangler.jsonc
+```
+
+After sending local test batches, generate a private snapshot in a second terminal:
+
+```sh
+npx wrangler d1 execute DB --local --config telemetry/wrangler.jsonc --file telemetry/dashboard.sql --json | node telemetry/dashboard.mjs > telemetry/.wrangler/dashboard.html
+```
+
+There is no dashboard route. The snapshot contains only aggregate results and does not expire automatically. The client and collector are not proof of a unique human: reports are self-reported, may be lost on exit and can be fabricated. Production uses `telemetry/production.jsonc`, with Worker logs and preview URLs disabled. The write limit is 600 valid requests per minute per Cloudflare location. To refresh the private snapshot with D1 read access, run the following from the repository root.
+
+```sh
+mkdir -p telemetry/.wrangler
+npx wrangler d1 execute DB --remote --config telemetry/production.jsonc --command "$(cat telemetry/dashboard.sql)" --json | node telemetry/dashboard.mjs > telemetry/.wrangler/dashboard.html
+```
+
 ## How a request travels
 
 ```
@@ -245,7 +276,7 @@ Read [downloads.md](downloads.md) before changing anything here.
 | `src/utils/transcript/` | Video transcripts: platform detection, Kaltura, YouTube, LTI launch pages, captions |
 | `src/utils/simple-syllabus.ts` | Finding a course in a school's public Simple Syllabus library and reading it: parsing the Brightspace code into a course key, matching library documents, and the tagged result `get_syllabus` returns ([how](../reference/tools.md#get_syllabus)) |
 | `src/utils/two-factor-shortcuts.ts` | The one "how often do you approve sign-ins" setup question, plus the wording shared by setup, the MFA tip and doctor |
-| `src/utils/browser-install.ts` | Chromium check, install through the bundled Playwright, and the missing-browser hint |
+| `src/utils/browser-install.ts`, `scripts/install-browser.cjs` | Chromium check and the missing-browser hint. The bundled Playwright [installer](../reference/cli.md#repair) also runs before TypeScript is built during npm postinstall. |
 | `src/utils/saved-session.ts` | Read-only saved sign-in checks shared by doctor and prepare |
 | `src/utils/mcp-client-cli.ts` | Registering the server through the Codex and Claude Code CLIs |
 | `src/utils/install-sites.ts`, `src/utils/update-checker.ts`, `src/utils/self-update.ts` | Finding stale copies of the package, the new-version notice, and the auth CLI re-running itself on the newest version |

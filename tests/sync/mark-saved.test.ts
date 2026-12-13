@@ -30,6 +30,14 @@ async function ownFile(name: string): Promise<string> {
 }
 
 describe("mark_course_files_saved: marking", () => {
+  it.skipIf(process.platform === "win32")("refuses links that the saved-file check cannot follow", async ({ course }) => {
+    const link = path.join(dir, "copy.pdf");
+    await fs.symlink(await ownFile("original.pdf"), link);
+    const result = json(await course.mark().call({ courseId: COURSE, topics: [{ topicId: 12, path: link }] }));
+    expect(result.marked).toEqual([]);
+    expect(result.refused).toMatchObject([{ topicId: 12, reason: expect.stringMatching(/link/i) }]);
+  });
+
   it("marks topics saved without a path, and the diff shows them distinctly", async ({ course }) => {
     const result = json(await course.mark().call({ courseId: COURSE, topics: [{ topicId: 10 }, { topicId: 12 }] }));
     expect(result.marked.map((m: any) => m.topicId)).toEqual([10, 12]);

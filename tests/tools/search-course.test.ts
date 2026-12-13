@@ -316,6 +316,13 @@ describe("search_course when signing in is unavailable", () => {
     expect(result.content[0].text).toMatch(/Authentication expired/);
   });
 
+  it("names content skipped at the depth limit when the tree repeats a module", async () => {
+    const result = await search({ moduleStructures: { [MODULE_ID]: [ROOT_MODULE] } });
+    const payload = parse(result);
+    expect(payload.note).toMatch(/content.*depth limit/);
+    expect(payload.results.length).toBeGreaterThan(0);
+  });
+
   it("notes the modules whose contents couldn't be searched (#405)", async () => {
     const result = await search({
       moduleStructures: { [MODULE_ID]: new ApiError(500, "/content/modules/10/structure/", "boom") },

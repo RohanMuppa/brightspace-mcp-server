@@ -39,7 +39,7 @@ npx -y brightspace-mcp-server@latest setup <school flag> --prepare --username <t
 
 - For a Purdue student who signs in as `jdoe`, that is `setup --purdue --prepare --username jdoe --json`.
 - For SUNY, most campuses want the full sign-in address as the username, such as `abc123@sunypoly.edu`. Add `--campus "<campus>"` only if the person gave you the name the way SUNY's sign-in page lists it, such as `SUNY Poly`. Otherwise leave it out, and step 2 asks them.
-- Allow several minutes. A first run can download Chromium (about 200 MB).
+- Allow time for the first Chromium download. [Browser repair](docs/reference/cli.md#repair) can continue even when the percentage stays the same for several minutes.
 
 What it does, all without a prompt:
 
@@ -88,6 +88,7 @@ It uses what step 1 saved and asks only what needs them:
   - 1: a phone app, either an approval or a code typed in the terminal. Chromium stays hidden. This is the answer for anyone who approves sign-ins in an app such as Microsoft Authenticator or Duo.
   - 2: another way, such as a text message. This saves `headless: false`, and the sign-in page opens for them to finish. Automatic sign-ins later stay hidden either way;
 - how often to approve.
+- On an existing installation that has not been asked, whether to [share usage reports](docs/sign-in.md#usage-reports). Let the person answer. Enter means no.
 
 Then it signs in and prints `Setup complete!`. If sign-in does not finish, it exits 1 and prints the same command to run again. Running it again is always safe.
 
@@ -95,7 +96,7 @@ It needs a terminal. Without one it exits 2 instead of waiting for typing. So ne
 
 - **Run it where the person can type.** That means a visible terminal they control: a terminal tab or panel your app shows them, or one they open themselves (Terminal on macOS, PowerShell on Windows).
 - **Say exactly where it is and what to do first.** Name the place the way they see it ("the terminal panel on the right, titled *brightspace setup*"), and link it if your app supports that. Tell them to click inside it before typing, because keystrokes go to the chat box until they do. Tell them to press Enter after each answer.
-- **Warn them about the password prompt.** Only asterisks appear as they type, and they still press Enter. Then it asks how they confirm sign-in and waits for the approval on their phone.
+- **Warn them about the password prompt.** Only asterisks appear as they type, and they still press Enter. Then it asks how they confirm sign-in. If it shows an approval number, tell them to use only the latest one.
 - **Do not take "done" on faith.** Read the terminal yourself if you can. If you cannot see it, ask them to paste its last few lines. It is finished only when it prints `Setup complete!`. If it is still on a prompt, tell the person which question it is waiting on and where to answer it. Do not just ask again whether they are done. Do not offer a one-click "I'm done" reply: a beginner will click it before they have typed anything.
 - **If typing in your panel does not work,** give them the one command to paste into their own terminal app, and say how to open that app.
 

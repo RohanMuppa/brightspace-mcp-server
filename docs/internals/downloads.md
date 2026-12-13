@@ -233,7 +233,7 @@ Names are in `src/sync/names.ts`.
 
 The manifest is `.brightspace-sync.json` in the destination root. It is written with mode `0600`, atomically.
 
-- Shape: `version: 1`, then `courses`, then the course id, then the topic id. An optional `extras` key holds the assignment and announcement files (see [Beyond Content](#beyond-content-assignments-and-announcements)). Each entry has `path`, `bytes`, `size` and `mtimeMs`. `path` is relative to the destination, with `/` separators.
+- Shape: `version: 1`, then `courses`, then the course id, then the topic id. An optional `extras` key holds the assignment and announcement files (see [Beyond Content](#beyond-content-assignments-and-announcements)). Each entry has `path`, `bytes`, `size`, `mtimeMs` and an optional [`fileId`](#what-is-already-saved). `path` is relative to the destination, with `/` separators.
 - `size` and `mtimeMs` are recorded from the file as the sync left it.
 - The manifest is written every 25 files or every 2 seconds. It is also written at the end of every run, however the run ends.
 - It is read at the start. A missing manifest is empty. A manifest that cannot be read is treated as empty, with a warning.
@@ -314,6 +314,10 @@ Each failed file gets one short reason, from `describeFailure`:
 
 Nothing from a response body or header is echoed into the message.
 
+### A linked handout
+
+An explicit `download_file` request with `coursePath` can start one sign-in if the web session is missing or rejected. The origin check runs first. A page fetched as background context by a read-only tool still skips sign-in. A pasted API token alone cannot fetch a page that requires a cookie.
+
 ### A lost sign-in
 
 - A sign-in failure stops the run. This covers a 401, and an auth process or token refresh failure.
@@ -323,7 +327,7 @@ Nothing from a response body or header is echoed into the message.
 
 ### Counts in the answer
 
-The answer is text. Its first line reads "Course N saved to D: X downloaded, Y already on disk, Z failed, W not attempted."
+The answer is text. If sign-in blocks the file list, both the preview and download lead with sign-in guidance and leave the file count unknown. If sign-in interrupts a download later, the answer includes actual progress and tells the student how to continue. A completed download begins with "Course N saved to D: X downloaded, Y already on disk, Z failed, W not attempted."
 
 - Not-file counts are listed separately: web links, embedded video and media, broken items, other non-file items, empty files, and files that are locked or not yet released. The answer says these Content items are not files, so they are not missing from the Content sync.
 - The answer always ends with a scope line (`CONTENT_ONLY_SCOPE` in `src/sync/summary.ts`): the sync covers the Content area only, and it names the tool for each thing it skipped (`NOT_COVERED`). `download_course_files`, `get_whats_new` and the `sync` command all carry it; `get_whats_new` also returns `NOT_COVERED` as `notCovered`.
@@ -405,7 +409,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 
 **The ledger** is `saved-topics.json` next to `config.json`, in `~/.brightspace-mcp/`. It is written atomically with mode `0600`.
 
-- Shape: `version: 1`, then `schools`, then the school's origin, then `courses` (course id, then topic id) and `syncRoots` (course id, then a list of folders). Each topic entry has `path` (absolute), `size`, `savedAt` and, when the saver knew it, `lastModified`.
+- Shape: `version: 1`, then `schools`, then the school's origin, then `courses` (course id, then topic id) and `syncRoots` (course id, then a list of folders). Each topic entry has `path` (absolute), `size`, `savedAt` and, when available, `fileId` and `lastModified`.
 - A topic can also be marked by the student with `mark_course_files_saved` (`src/tools/mark-course-files-saved.ts`). That entry has `marked: true`. With a path it is an ordinary entry plus `marked`. Without one it has no `path`, only `marked`, `size` 0 and `savedAt`.
 - `download_file` writes an entry when it publishes a content topic to disk. It does not know the topic's `lastModified` without another request, so it leaves it out.
 - `syncCourse` adds its destination folder to `syncRoots` at the end of a real run, next to the final manifest save, at most 20 per course.
@@ -452,8 +456,13 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
   **Why:** the new ledger starts empty, so without this the tool would report every earlier save as unsaved and say nothing was wrong. To clear it, the student checks what they have, then deletes the `.corrupt-` file (it is in `~/.brightspace-mcp/`).
 - A sync folder the ledger remembers that is not found (moved, deleted, a drive not connected) is reported as `stateUnreadable` with source `syncFolder`, not read as an empty manifest. A `syncFolder` argument that does not exist is an `invalidInput` error.
 - The course tree is read fresh with `GET /content/toc`, as the sync does, and planned with the sync's own `planFiles`, so both tools agree on what a file topic is. A failed read is an error answer, never an empty list. A table cut off at the sync's limits sets `tocTruncated`.
-- **"Saved" means something regular exists at the recorded path.** The size is not compared, so an edited or replaced file still counts as saved. `ENOENT` and `ENOTDIR` put the topic in `savedFileMissing`, unless the file's folder is not found either: then it is `couldNotCheck`, so an unmounted drive or a moved folder is not reported as a deleted file. Any other error is `couldNotCheck` too. A topic recorded in several places is saved when any copy exists, and unchecked outranks missing.
-- **`syncFolder` opens one file.** It only ever reads `<folder>/.brightspace-sync.json`, for that call, and never returns file contents. It is not remembered (the tool is read-only and a caller must not be able to plant folders), so a caller passes it on every call.
+- A regular file at the recorded path still counts as saved, even after an edit or replacement. If that path is missing, `src/sync/saved-files.ts` checks for a rename in the same folder. It never changes a record or grants the sync permission to replace the renamed file.
+  **Why:** A student changed spaces to dashes and `get_whats_new` advised downloading the file again (#541).
+  - A download, sync or mark with a path records `fileId` when available. It combines the device, file number and creation time in nanoseconds. The creation time guards against reuse of a deleted file's number.
+  - For an older manifest without `fileId`, exactly one file and one record must agree on the size, modification time and name after treating spaces, underscores and dashes alike. For a ledger entry without a file ID, a matching name and size only indicate a possible rename. The tool reports it in `couldNotCheck` because the ledger lacks a modification time.
+  - Each call checks up to 16 topics at once and indexes each affected folder once. It skips paths already recorded for the course. The search stops after 4096 folders and entries combined. It skips hidden names, follows no symlinks and reads no sibling file contents.
+  - A missing folder, an ambiguous match, an exhausted search or a failed check goes in `couldNotCheck`. A missing file goes in `savedFileMissing`. Any saved copy wins over an unchecked one, and unchecked wins over missing.
+- A caller's `syncFolder` applies to this call only. The tool reads the manifest and checks file metadata. It never returns file contents or remembers the folder.
 - **Keys are untrusted.** The ledger and the manifest are read from disk, and the manifest from a caller-supplied folder. A course or topic key must be digits (`/^\d+$/`), and the maps have no prototype, so `__proto__` cannot reach `Object.prototype`.
 - **The skip limit.** With `existing: skip`, a file already at the planned path that no manifest entry claims counts as present and is skipped (see [Existing files](#existing-files-existing)).
   - The sync writes no entry for it. Recording it would claim a file the sync does not know came from this topic, and an entry in the manifest would let `replace` overwrite it.
@@ -467,7 +476,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
   - The mark tool takes its file ids and its other ids from the same `planFiles` reading (`Plan.topicIds`), so a file topic past the cut-off is not refused as "not a file topic".
 - The tool leaves out the `unavailable` count that the sync reports: it does not read each topic's release state, so it would always be 0. Its text says a listed topic may not be open yet, and that `download_file` explains why.
 - **Why by topic id:** a file uploaded weeks before release keeps its old `lastModified`, and un-hiding does not change it. A `modifiedSince` filter on `get_course_content` missed a homework PDF that way. No date can find it, so the tool descriptions (`FIND_NEW_FILES_GUIDANCE` in `src/tools/tool-helpers.ts`) tell the agent to use this tool and never to conclude a file is absent from `modifiedSince`.
-- Tests: `tests/sync/saved-topics.test.ts`. The test setup (`tests/setup/ledger-isolation.ts`) points the home directory at a temporary folder, and removes it afterwards, so no test writes the real ledger.
+- Tests: `tests/sync/saved-topics.test.ts` and `tests/sync/saved-renames.test.ts`. The test setup (`tests/setup/ledger-isolation.ts`) points the home directory at a temporary folder, and removes it afterwards, so no test writes the real ledger.
 
 ## Limits at a glance
 

@@ -40,7 +40,7 @@
     "trash": "^10.1.1",
     "turndown": "^7.2.5",
     "undici": "7.30.5",
-    "unpdf": "^2.2.2",
+    "unpdf": "^3.0.0",
     "zod": "^4.2.0"
   },
   "devDependencies": {

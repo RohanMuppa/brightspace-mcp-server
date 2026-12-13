@@ -23,7 +23,7 @@ describe("relayedLockLines", () => {
     expect(relayedLockLines(undefined, "automatic")).toEqual(["AUTH_RELAYED_STARTING"]);
   });
 
-  it("says nothing for an explicit `auth` run, which never publishes a challenge", () => {
+  it("says nothing for an explicit `auth` run without a challenge", () => {
     expect(relayedLockLines(undefined, "explicit")).toEqual([]);
   });
 

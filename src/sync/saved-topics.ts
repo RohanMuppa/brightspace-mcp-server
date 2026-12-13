@@ -25,7 +25,8 @@ import { getConfigStorePath } from "../utils/config-store.js";
 import { log } from "../utils/logger.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
 import { alive } from "./lock.js";
-import { SyncManifest, bare, idEntries, isRecord } from "./manifest.js";
+import { SavedFileChecks, readFileId } from "./saved-files.js";
+import { MANIFEST_NAME, SyncManifest, bare, idEntries, isRecord } from "./manifest.js";
 
 export const LEDGER_NAME = "saved-topics.json";
 /** A damaged ledger is moved to `<ledger>.corrupt-<time>`; readers report any such file until it is removed. */
@@ -37,6 +38,7 @@ const MAX_SYNC_ROOTS = 20;
 export interface SavedTopic {
   /** Absolute path of the file as saved. Absent on a topic the student marked saved without naming a file. */
   path?: string;
+  fileId?: string;
   /**
    * Set when the student said "I already have this" (mark_course_files_saved) instead of the server saving it.
    * Without a path the server never saw a file. Kept in the same version-1 shape: an older server skips an
@@ -110,12 +112,12 @@ async function readLedgerFile(file: string): Promise<LedgerFile> {
     const record: SchoolRecord = { courses: bare(), syncRoots: bare() };
     for (const [courseId, topics] of idEntries(raw.courses)) {
       for (const [topicId, entry] of idEntries(topics)) {
-        const { path: saved, marked, size, savedAt, lastModified } = entry;
+        const { path: saved, marked, size, savedAt, lastModified, fileId } = entry as Partial<SavedTopic>;
         const markedOnly = saved === undefined && marked === true;
         // A network or device path is dropped on load: re-statting one on every call would contact that host.
         if (!markedOnly && (typeof saved !== "string" || !path.isAbsolute(saved) || saved.includes("\u0000") || isNetworkOrDevicePath(saved))) continue;
         (record.courses[courseId] ??= bare())[topicId] = {
-          ...(markedOnly ? {} : { path: saved }),
+          ...(markedOnly ? {} : { path: saved, fileId: readFileId(fileId) }),
           ...(marked === true ? { marked: true as const } : {}),
           size: typeof size === "number" && Number.isFinite(size) ? size : 0,
           savedAt: typeof savedAt === "string" ? savedAt : "",
@@ -289,6 +291,7 @@ export interface MarkItem {
   /** Absolute path of a file that exists, checked by the caller. */
   path?: string;
   size?: number;
+  fileId?: string;
 }
 
 const isFile = (file: string): Promise<boolean> => fs.stat(file).then((stat) => stat.isFile(), () => false);
@@ -317,7 +320,7 @@ export async function markTopics(
         continue;
       }
       topics[String(item.topicId)] = {
-        ...(item.path !== undefined ? { path: path.resolve(item.path) } : {}),
+        ...(item.path !== undefined ? { path: path.resolve(item.path), fileId: item.fileId } : {}),
         marked: true,
         size: item.size ?? 0,
         savedAt: new Date().toISOString(),
@@ -375,9 +378,11 @@ export interface SavedTopicRecord extends Pick<SavedTopic, "size" | "lastModifie
 
 /** Remember where a topic was saved. Never throws. */
 export function recordSavedTopic(record: SavedTopicRecord): Promise<void> {
-  return enqueue((school) => {
+  const identity = new SavedFileChecks().identity(record.path);
+  return enqueue(async (school) => {
     (school.courses[String(record.courseId)] ??= bare())[String(record.topicId)] = {
       path: path.resolve(record.path),
+      fileId: await identity,
       size: record.size,
       savedAt: new Date().toISOString(),
       ...(record.lastModified ? { lastModified: record.lastModified } : {}),
@@ -398,6 +403,12 @@ export function recordSyncRoot(origin: string, courseId: number, root: string): 
 /** A path can be absent when a student marks a topic saved without naming a file. */
 export interface SavedCandidate extends Partial<Omit<SavedTopic, "lastModified">> {
   source: "download_file" | "download_course_files";
+  /** The student said they have it (mark_course_files_saved). */
+  marked?: true;
+  size?: number;
+  savedAt?: string;
+  fileId?: string;
+  mtimeMs?: number;
 }
 
 export interface Unreadable {
@@ -419,9 +430,10 @@ export interface SavedState {
  * every sync folder it remembers plus `extraRoots`. A source that cannot be
  * read is named in `unreadable`; it is not treated as holding nothing.
  */
-export async function readSavedState(origin: string, courseId: number, extraRoots: string[] = []): Promise<SavedState> {
+export async function readSavedState(origin: string, courseId: number, extraRoots: string[] = [], checks = new SavedFileChecks()): Promise<SavedState> {
   const state: SavedState = { topics: new Map(), unreadable: [] };
   const add = (topicId: number, candidate: SavedCandidate): void => {
+    checks.record(candidate);
     const list = state.topics.get(topicId) ?? [];
     list.push(candidate);
     state.topics.set(topicId, list);
@@ -436,9 +448,9 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
   try {
     const school = (await readLedgerFile(file)).schools[origin];
     for (const [topicId, entry] of Object.entries(school?.courses[String(courseId)] ?? {})) {
-      add(Number(topicId), { ...(entry.path !== undefined ? { path: entry.path } : {}), source: "download_file", ...(entry.marked ? { marked: true as const } : {}), size: entry.size, savedAt: entry.savedAt });
+      add(Number(topicId), { source: "download_file", path: entry.path, marked: entry.marked, size: entry.size, savedAt: entry.savedAt, fileId: entry.fileId });
     }
-    for (const root of school?.syncRoots[String(courseId)] ?? []) roots.add(root);
+    for (const root of school?.syncRoots[String(courseId)] ?? []) roots.add(path.resolve(root));
   } catch (error) {
     const reason = error instanceof LedgerUnreadable ? error.message : describeReadError(error).message;
     log("WARN", `Saved-topic ledger could not be read (${reason})`, error);
@@ -465,7 +477,15 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
   for (const root of roots) {
     // A folder that is not found (moved, deleted, a drive not connected) says nothing about what it held.
     try {
-      if (!(await fs.stat(root)).isDirectory()) throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
+      await checks.requireFolder(root);
+      const file = await fs.lstat(path.join(root, MANIFEST_NAME)).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (!file) continue;
+      if (!file.isFile()) {
+        state.unreadable.push({ source: "manifest", where: root, reason: "the manifest is not a regular file" });
+        continue;
+      }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       state.unreadable.push({
@@ -481,7 +501,8 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
       continue;
     }
     for (const [topicId, entry] of manifest.entries(courseId)) {
-      add(topicId, { path: path.join(root, ...entry.path.split("/")), source: "download_course_files", size: entry.size });
+      const file = path.join(root, ...entry.path.split("/"));
+      add(topicId, { path: file, source: "download_course_files", size: entry.size, mtimeMs: entry.mtimeMs, fileId: entry.fileId });
     }
   }
   return state;

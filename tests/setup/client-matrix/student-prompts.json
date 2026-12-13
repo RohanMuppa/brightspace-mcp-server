@@ -1,0 +1,180 @@
+[
+  {
+    "tools": ["get_my_courses"],
+    "prompts": [
+      "What's on my class list this semester?",
+      "Which courses am I enrolled in?",
+      "remind me which sections im taking rn"
+    ]
+  },
+  {
+    "tools": ["get_my_grades"],
+    "prompts": [
+      "How am I doing in English?",
+      "What grade did I get on my essay?",
+      "did i get any points back on the essay",
+      "whats my avrage in english rn",
+      "Show me the grade breakdown for English."
+    ]
+  },
+  {
+    "tools": ["get_assignment_rubric"],
+    "prompts": [
+      "Show me the rubric for the essay.",
+      "What does the essay rubric say about using sources?",
+      "how many points is organization worth on my essay rubric"
+    ]
+  },
+  {
+    "tools": ["download_file"],
+    "prompts": [
+      "Download Week 2.pdf into my study folder.",
+      "Can you save that week two PDF for me?",
+      "Grab a local copy of the Week 2 slides."
+    ]
+  },
+  {
+    "tools": ["download_course_files"],
+    "prompts": [
+      "Download all the English course files to my study folder.",
+      "Save the whole English course for offline use in my study folder."
+    ]
+  },
+  {
+    "tools": ["get_syllabus"],
+    "prompts": [
+      "Check the English syllabus for the late work policy.",
+      "What does my syllabus say about attendance?"
+    ]
+  },
+  {
+    "tools": ["get_assignments"],
+    "prompts": [
+      "Did I submit the essay?",
+      "Which assignments have I not turned in for English?"
+    ]
+  },
+  {
+    "tools": ["get_upcoming_due_dates"],
+    "prompts": [
+      "What is due for English this week?",
+      "anything due in english tonight?"
+    ]
+  },
+  {
+    "tools": ["get_announcements"],
+    "prompts": ["Has my English professor posted any announcements?", "any news from my instructor in English?"]
+  },
+  {
+    "tools": ["get_my_grades", "get_assignment_rubric"],
+    "prompts": [
+      "What did I score on my essay and how does that compare with the rubric?",
+      "show essay rubric + my grade pls"
+    ]
+  },
+  {
+    "tools": ["get_my_grades", "get_assignment_rubric", "download_file"],
+    "prompts": [
+      "Check my essay grade, show its rubric and download Week 2.pdf to my study folder.",
+      "save the week two slides, pull up the essay rubric and tell me how im doing in english"
+    ]
+  },
+  {
+    "tools": ["get_upcoming_due_dates", "get_announcements", "get_my_grades"],
+    "prompts": ["Catch me up on English. What is due this week, what has been announced and what are my grades?"]
+  },
+  {
+    "tools": ["get_syllabus", "get_assignments", "get_my_grades"],
+    "prompts": ["Show my grades and assignment submission status, and check the syllabus for the grading policy."]
+  },
+  {
+    "tools": ["get_assignment_rubric", "get_my_grades"],
+    "prompts": ["Don't download anything. Just show my essay rubric and my grade."]
+  },
+  {
+    "tools": [],
+    "prompts": ["What is 17 plus 25?", "Explain what a rubric is without opening my courses."]
+  },
+  {
+    "tools": ["get_my_grades"],
+    "prompts": [
+      "How many points was my paper worth, and how many did I earn?",
+      "¿Qué nota saqué en mi ensayo de inglés?",
+      "In English am I passing or failing right now?"
+    ]
+  },
+  {
+    "tools": ["get_assignments"],
+    "prompts": ["Did my second upload go through for the essay?", "Which English assignments are still unsubmitted?"]
+  },
+  {
+    "tools": ["get_assignment_rubric"],
+    "prompts": ["Can you break down the grading criteria for that paper?", "Enséñame la rúbrica del ensayo."]
+  },
+  {
+    "tools": ["get_assignment_files"],
+    "prompts": ["What instructions are in the PDF attached to the essay assignment?"]
+  },
+  {
+    "tools": ["get_announcement_files"],
+    "prompts": ["Read the handout attached to my professor's announcement."]
+  },
+  {
+    "tools": ["get_discussions"],
+    "prompts": ["What are people saying in the English discussion board?"]
+  },
+  {
+    "tools": ["get_calendar_events"],
+    "prompts": ["Is there a midterm review session on the English course calendar?"]
+  },
+  {
+    "tools": ["get_my_groups"],
+    "prompts": ["Who's in my English project group?"]
+  },
+  {
+    "tools": ["get_available_groups"],
+    "prompts": ["Which English project groups have room for me to join?"]
+  },
+  {
+    "tools": ["get_whats_new"],
+    "prompts": ["Which English course files haven't I saved yet? Don't download them."]
+  },
+  {
+    "tools": ["get_course_content"],
+    "prompts": ["List the English modules. Leave the files online."]
+  },
+  {
+    "tools": ["search_course"],
+    "prompts": ["Search English for mentions of midterm in posts, announcements and course materials."]
+  },
+  {
+    "tools": ["export_due_dates_calendar"],
+    "prompts": ["Save my English deadlines to an .ics file in my study folder."]
+  },
+  {
+    "tools": ["get_my_courses", "get_my_grades", "get_upcoming_due_dates", "get_announcements"],
+    "prompts": ["Which classes am I in? How am I doing, what's due and what's new across all of them?"],
+    "allCourses": true
+  },
+  {
+    "tools": ["get_assignments", "get_assignment_rubric"],
+    "prompts": ["Did I turn in my essay? Also show the grading rubric."]
+  },
+  {
+    "tools": ["get_my_grades", "get_upcoming_due_dates"],
+    "prompts": ["how am i doing across all my classes and whats due next"],
+    "allCourses": true
+  },
+  {
+    "tools": ["download_file", "get_my_grades"],
+    "prompts": ["Grab Week 2.pdf and tell me my English grade."]
+  },
+  {
+    "tools": ["get_announcements", "get_calendar_events", "get_upcoming_due_dates"],
+    "prompts": ["Summarize English announcements, calendar events and deadlines for this week."]
+  },
+  {
+    "tools": [],
+    "prompts": ["Don't access Brightspace. Help me brainstorm an essay topic.", "I got 18 out of 20. What's the percentage?", "How do you say assignment in Spanish?"]
+  }
+]

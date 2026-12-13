@@ -122,13 +122,13 @@ Some apps also offer skills. They are listed in [docs/reference/tools.md](docs/r
 
 ## Download a whole course
 
-Ask your AI to save a course. Or run this in a terminal:
+Ask your AI or run this command:
 
 ```bash
 npx -y brightspace-mcp-server@latest sync --course 123456 --dest ~/Courses/ECE-264
 ```
 
-Run it again later and it fetches only what is new. Options, limits, and folders it refuses are in [docs/reference/cli.md](docs/reference/cli.md#sync) and [docs/internals/downloads.md](docs/internals/downloads.md).
+After sign-in, retry for missing files. [What's new](docs/reference/tools.md#get_whats_new) recognizes same-folder renames. For moves, give your AI the new path. See [docs/reference/cli.md](docs/reference/cli.md#sync) and [docs/internals/downloads.md](docs/internals/downloads.md).
 
 ## Signing in
 
@@ -142,15 +142,16 @@ Want fewer phone approvals? See [fewer 2FA prompts](docs/sign-in.md#fewer-2fa-pr
 
 ## Settings you might want
 
-You do not need any of these. All of them are in [docs/reference/settings.md](docs/reference/settings.md).
+These [settings](docs/reference/settings.md) are optional.
 
 | Setting | What it does |
 |---------|--------------|
 | `D2L_INCLUDE_COURSES` / `D2L_EXCLUDE_COURSES` | Show or hide courses by id |
-| `D2L_ACTIVE_ONLY=false` | Include courses that have ended |
-| `D2L_HEADLESS=false` | Show the browser window while signing in |
-| `D2L_REMEMBER_MFA=true` | Ask for the second step less often. Not for shared computers |
-| `D2L_DOWNLOAD_ROOTS` | Allow a download folder that is normally refused |
+| `D2L_ACTIVE_ONLY=false` | Include past courses |
+| `D2L_HEADLESS=false` | Show the sign-in window |
+| `D2L_REMEMBER_MFA=true` | Reduce MFA prompts. Avoid on shared computers |
+| `D2L_DOWNLOAD_ROOTS` | Allow additional download folders |
+| Anonymous telemetry (`D2L_ANONYMOUS_TELEMETRY`) | Default on for new installs. `false` disables reporting. [Reports](docs/sign-in.md#usage-reports) aren’t fully anonymous because they include a random installation ID. |
 
 ## Something not working?
 

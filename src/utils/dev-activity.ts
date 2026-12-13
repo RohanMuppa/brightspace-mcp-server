@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
+import type { ToolUsage } from "./telemetry.js";
 import { AUTH_PHASES, type AuthPhase } from "../auth/auth-phases.js";
 import { ERROR_KINDS, errorKind, resultErrorKind, type ErrorKind } from "./error-kind.js";
 
@@ -55,13 +56,16 @@ export function httpOperation(path: string): HttpOperation {
   const bare = path.split(/[?#]/, 1)[0]!;
   return OPERATION_PATTERNS.find(([, pattern]) => pattern.test(bare))?.[0] ?? "other";
 }
-interface CallContext { callId: string; tool: string }
+interface CallContext { callId: string; tool: string; usage?: ToolUsage }
 /** What a process says about itself once, so runs can be told apart across upgrades. */
 export interface RunInfo { version: string; role: "server" | "auth" }
 /** Names one background recovery; the parent passes it to its auth child so their events join. */
 export const RECOVERY_ID_ENV = "D2L_RECOVERY_ID";
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const calls = new AsyncLocalStorage<CallContext>();
+export function currentUsage(): ToolUsage | undefined {
+  return calls.getStore()?.usage;
+}
 const runId = randomUUID();
 const MAX_BYTES = 5 * 1024 * 1024;
 let directory: string | undefined;
@@ -99,7 +103,7 @@ function write(event: Event, fields: Fields, context = calls.getStore(), idleMs?
     "mfa_method_selected", "mfa_code_submitted"].includes(event)) return;
   const at = new Date().toISOString();
   const record: Record<string, unknown> = { at, runId, pid: process.pid, event };
-  if (context) Object.assign(record, context);
+  if (context) Object.assign(record, { callId: context.callId, tool: context.tool });
   // A child's inherited id wins: it is the one its parent recorded.
   const recoveryId = processRecoveryId ?? fields.recoveryId;
   if (recoveryId && ID.test(recoveryId)) record.recoveryId = recoveryId;
@@ -135,13 +139,17 @@ function write(event: Event, fields: Fields, context = calls.getStore(), idleMs?
 }
 
 /** Wraps registered handlers, composing with the MFA progress relay. */
-export function trackToolActivity(server: McpServer): void {
-  if (!directory) return;
+export function trackToolActivity(
+  server: McpServer,
+  startUsage?: (name: string, envelope?: Record<string, { name?: unknown }>) => ToolUsage | undefined,
+): void {
+  if (!directory && !startUsage) return;
   const register = server.registerTool.bind(server);
   server.registerTool = ((name: string, config: unknown, callback: (...args: any[]) => unknown) =>
     register(name, config as never, (async (...args: any[]) => {
       // Tool names come from registration, never the client's arguments.
-      const context = { callId: randomUUID(), tool: /^[a-zA-Z0-9_-]{1,100}$/.test(name) ? name : "other" };
+      const usage = startUsage?.(name, args.at(-1)?.mcpReq?.envelope);
+      const context = { callId: randomUUID(), tool: /^[a-zA-Z0-9_-]{1,100}$/.test(name) ? name : "other", usage };
       const started = Date.now();
       write("tool_started", {}, context, lastStart === undefined ? undefined : started - lastStart,
         lastSuccess === undefined ? undefined : started - lastSuccess);
@@ -162,7 +170,9 @@ export function trackToolActivity(server: McpServer): void {
           kind = errorKind(error);
           throw error;
         } finally {
-          write("tool_finished", { outcome, errorKind: kind, elapsedMs: Date.now() - started });
+          const elapsedMs = Date.now() - started;
+          write("tool_finished", { outcome, errorKind: kind, elapsedMs });
+          usage?.finish(outcome, elapsedMs, kind);
         }
       });
     }) as never)) as typeof server.registerTool;

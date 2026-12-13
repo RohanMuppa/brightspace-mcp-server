@@ -6,9 +6,8 @@
  * repairs only a missing executable and retries once; it never runs npm.
  */
 
-import { spawn, execFileSync } from "node:child_process";
+import type { spawn } from "node:child_process";
 import * as fs from "node:fs";
-import * as path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -25,8 +24,8 @@ export function dependencyRepairHint(): string {
 }
 
 export class BrowserInstallError extends Error {
-  constructor(readonly dependencyMissing = false) {
-    super(dependencyMissing ? dependencyRepairHint() : PLAYWRIGHT_INSTALL_HINT);
+  constructor(readonly dependencyMissing = false, detail?: string) {
+    super(dependencyMissing ? dependencyRepairHint() : [detail, PLAYWRIGHT_INSTALL_HINT].filter(Boolean).join(" "));
     this.name = "BrowserInstallError";
   }
 }
@@ -120,7 +119,7 @@ export function chromiumReady(status: ChromiumStatus): boolean {
  */
 export async function launchWithBrowserRecovery<T>(
   launch: () => Promise<T>,
-  install: () => Promise<{ ok: boolean }> = installChromium,
+  install: () => Promise<InstallResult> = installChromium,
   progress: () => void = () => console.error("Restoring Chromium for Brightspace sign-in..."),
 ): Promise<T> {
   try {
@@ -130,9 +129,9 @@ export async function launchWithBrowserRecovery<T>(
     if (!isMissingBrowserError(error)) throw error;
   }
   progress();
-  let installed: { ok: boolean };
+  let installed: InstallResult;
   try { installed = await install(); } catch { throw new BrowserInstallError(); }
-  if (!installed.ok) throw new BrowserInstallError();
+  if (!installed.ok) throw new BrowserInstallError(false, installed.message);
   try {
     return await launch();
   } catch (error) {
@@ -142,11 +141,7 @@ export async function launchWithBrowserRecovery<T>(
   }
 }
 
-/** The CLI of the Playwright this package depends on, so the browser revision matches. */
-export function playwrightCliPath(): string {
-  const require = createRequire(import.meta.url);
-  return path.join(path.dirname(require.resolve("playwright/package.json")), "cli.js");
-}
+type InstallResult = { ok: boolean; message?: string };
 
 export interface InstallChromiumOptions {
   spawnImpl?: typeof spawn;
@@ -155,42 +150,8 @@ export interface InstallChromiumOptions {
   timeoutMs?: number;
 }
 
-/**
- * Download Chromium with the package's own Playwright: `npx playwright` can
- * resolve a different Playwright whose browser this package can't launch,
- * and needs a shell on Windows. Never `--with-deps`, which needs sudo on
- * Linux. Progress goes to stderr; stdin is closed so nothing can prompt.
- */
-export function installChromium(options: InstallChromiumOptions = {}): Promise<{ ok: boolean; message?: string }> {
-  const spawnImpl = options.spawnImpl ?? spawn;
-  const execPath = options.execPath ?? process.execPath;
-  let cliPath: string;
-  try {
-    cliPath = options.cliPath ?? playwrightCliPath();
-  } catch (error) {
-    return Promise.resolve({ ok: false, message: error instanceof Error ? error.message : String(error) });
-  }
-  return new Promise((resolve) => {
-    const child = spawnImpl(execPath, [cliPath, "install", "chromium"], {
-      stdio: ["ignore", 2, 2], detached: process.platform !== "win32",
-    });
-    const timer = setTimeout(() => {
-      // Include Playwright's download worker, so a timeout cannot leave an
-      // orphan downloading into the cache or holding its installation lock.
-      try {
-        if (child.pid && process.platform === "win32") {
-          execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore", timeout: 5000 });
-        } else if (child.pid) {
-          process.kill(-child.pid, "SIGKILL");
-        } else child.kill("SIGKILL");
-      } catch { child.kill("SIGKILL"); }
-      resolve({ ok: false, message: "Chromium installation timed out. Check your connection and run repair again." });
-    }, options.timeoutMs ?? 120_000);
-    timer.unref();
-    child.once("close", () => clearTimeout(timer));
-    child.once("error", () => clearTimeout(timer));
-    child.once("error", (error) => resolve({ ok: false, message: error.message }));
-    child.once("close", (code) =>
-      resolve(code === 0 ? { ok: true } : { ok: false, message: `Playwright's installer exited with code ${code}.` }));
-  });
-}
+// npm postinstall also runs in a source checkout before TypeScript is built.
+export const { playwrightCliPath, installChromium }: {
+  playwrightCliPath: () => string;
+  installChromium: (options?: InstallChromiumOptions) => Promise<InstallResult>;
+} = createRequire(import.meta.url)("../../scripts/install-browser.cjs");

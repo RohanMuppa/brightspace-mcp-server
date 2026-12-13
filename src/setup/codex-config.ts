@@ -216,9 +216,12 @@ function readEntry(table: Chunk): Record<string, unknown> {
     if (!key || key.segments.length !== 1 || !key.rest.startsWith("=")) continue;
     const name = key.segments[0];
     const value = key.rest.slice(1).trim();
-    if (name !== "command" && name !== "url" && name !== "type" && name !== "args") continue;
-    const parsed = name === "args" ? parseTomlStringArray(value) : parseTomlString(value);
-    if (parsed !== undefined) entry[name] = parsed;
+    if (name === "enabled" && value === "false") {
+      entry.enabled = false;
+    } else if (name === "command" || name === "url" || name === "type" || name === "args") {
+      const parsed = name === "args" ? parseTomlStringArray(value) : parseTomlString(value);
+      if (parsed !== undefined) entry[name] = parsed;
+    }
   }
   return entry;
 }

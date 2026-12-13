@@ -2,6 +2,8 @@
 
 For anyone who needs the exact behaviour of a tool: each tool the server registers, its arguments, the fields it returns, and its limits. A running agent never reads this file, only the tool descriptions and answers. Tool names and existing response fields are stable, and any change must be additive, as [STABILITY.md](../../STABILITY.md) sets out.
 
+An existing installation can ask once about [usage reports](../sign-in.md#usage-reports) on a tool call in apps that support forms. Discovering tools never asks.
+
 | Tool | Purpose |
 |------|---------|
 | [`get_my_courses`](#get_my_courses) | Enrolled courses, with enrollment start and end dates |
@@ -53,10 +55,14 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Code: `src/tools/get-my-grades.ts`.
 - Arguments: `courseId` (optional). Omit it for grades in all enrolled courses.
+- After any successful grade read, the response includes `gradeCoverage: "apiOnly"` and a `gradeCoverageNote`. Each course read successfully has a `gradeUrl`, including a course with an empty `grades` list. For a single course, all three fields are at the top level.
+  - The tool keeps zeros and null scores as Brightspace returns them. A zero alone cannot distinguish a posted grade from a placeholder.
+  - For a missing-credit check, verify the rows in the browser at `gradeUrl`. A missing row or zero does not establish that a submission was missed.
+  - **Why:** Brightspace can include a zero in a category total while omitting the corresponding row from the student API (#543).
 - Single course: a 403 keeps the plain error-result shape. The error text names the course's gradebook URL, so the student can open grades directly.
-- All courses: the `courses` array is unchanged. Three more arrays can appear:
+- An all-course response includes `courses` and `restrictedCourses`. It can also include `failedCourses` and `hiddenCourseIds`.
   - `restrictedCourses` (`[{ courseId, courseName, gradeUrl }]`) lists courses where the grade API answers 403. This is an institutional access policy, not a missing enrollment. These courses are no longer silently dropped.
-  - `failedCourses` (`[{ courseId, courseName, gradeUrl }]`) lists any other per-course failure (404, 5xx, network error). It comes with a `notice`. Both arrays are present only when something failed. A course is never missing without a trace (#245).
+  - `failedCourses` (`[{ courseId, courseName, gradeUrl }]`) lists any other per-course failure (404, 5xx, network error). It comes with a `notice`. Only failed requests add this array. The response always includes `restrictedCourses`, even when empty (#245).
   - `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their grades were not read. It comes with a `notice` that names the settings and tells the agent to call again with that `courseId`, which bypasses the settings.
   - `hiddenCourseIds` is present only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`. **Why:** the agent never sees the settings, so a hidden course read as one with no grades (#486).
 - `gradeUrl` is the course gradebook deep link from `gradebookUrl()` in `src/utils/deep-links.ts`.
@@ -331,19 +337,23 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `moduleTitle` (optional). A case-insensitive substring match on module titles at any depth. See [moduleTitle at any depth](#moduletitle-at-any-depth).
   - `maxDepth` (1 to 10, optional). Depth 1 returns top-level modules with direct children only. It counts from the course root, also when `moduleTitle` is set, so a nested match deeper than `maxDepth` is not found.
   - `modifiedSince` (optional). See [lastModified and modifiedSince](#lastmodified-and-modifiedsince).
+- The response and each module the tool stops expanding at `maxDepth` or the safety limit of 12 carry `truncated: true`. A skipped module keeps `children: []` even when it contains topics. A module whose own listing returned an empty array has no truncation flag.
+  - The `notice` explains that `topicCount` and `moduleCount` count only returned items. Omit `maxDepth` to expand the outline. If the safety limit still cuts it short, check Brightspace.
+  - Both `typeFilter` and `modifiedSince` keep skipped modules because their contents are unknown. A title filter can exclude the skipped module, but the response still warns that deeper titles may match.
+  - **Why:** A depth-limited outline hid 22 file topics behind a module that appeared empty (#542).
 - Modules and topics carry `lastModified`.
 - A topic's `isCompleted` is `null` when the progress request fails (including 403 or 404) or the response is not a list. The result includes a `progressUnavailable` notice. A successful empty list means no recorded completions, so each topic has `isCompleted: false`.
 - A module is kept when any descendant topic matches, even if the module's own timestamp does not match. The module's `children` array shows only the topics that matched.
 - A kept module that lost children to `modifiedSince` says so. `hiddenByFilter` is `[{ id, title, type, lastModified }]`, one entry per dropped direct-child topic (`type` is the topic's `topicType`, such as `file` or `link`). `hiddenModulesByFilter` is the number of dropped direct-child modules. Modules are only counted, to keep the response bounded.
   - Both fields are absent when nothing was dropped.
-  - A module with nothing newer is left out entirely.
+  - A module with nothing newer is left out when the tool checked all its children.
   - The topics inside a dropped module are listed nowhere. Only the parent's `hiddenModulesByFilter` counts it, or just `filteredOut` for a root module.
   **Why:** `lastModified` is when the instructor last edited an item, not when it became visible. A PDF uploaded weeks before release, then un-hidden, keeps its old date and no `startDate`, so no date filter can return it. An agent told a student HW12 had no problems PDF (course 1632232, 2026-11-19). The tool description and the response `notice` tell an agent never to conclude a file is absent from a `modifiedSince` result.
 - A module or topic that is not available now carries `isAvailable`, `availabilityStatus` (`available`, `not_yet_open`, `ended`, `hidden` or `locked`), `availabilityMessage`, and `startDate` and `endDate` when known. The release window includes restrictions inherited from enclosing modules. With none of these fields, the item is available now.
 - `ContentService` topics (embedded video) carry `embeddedMedia: true` and a `note`. The note says `download_file` cannot fetch them.
 - Module descriptions are Markdown. Embedded links are kept, with a plain-text fallback.
 - A module that links course files from its description also carries `courseFiles`. These are the paths to pass to `download_file` as `coursePath`.
-- A module whose contents could not be read, and that the parent listing did not embed, has these fields:
+- If a module read fails and the parent supplied no children, the module has these fields:
   - `children: null`.
   - `childrenUnavailable: { status, reason }`.
   - It is kept under any `typeFilter` or `modifiedSince`.
@@ -352,10 +362,10 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 #### moduleTitle at any depth
 
-- Each module whose title matches is returned in `contentTree` with its full subtree and a `path` such as `Homeworks > HW12`. A top-level match has `path` equal to its title and is returned as before.
+- Each module whose title matches is returned in `contentTree` with its subtree up to the depth limit and a `path` such as `Homeworks > HW12`. A top-level match has `path` equal to its title and is returned as before.
 - The walk does not descend into a match, so a matching module inside another match is listed once, within its parent.
 - Matching needs the tree below the root modules, so the call builds the full tree (the same fetches and cache entries as a call without `moduleTitle`) and then picks matches. A `moduleTitle` call therefore costs what the full tree costs, not less.
-- When nothing matches, `contentTree` is `[]` and a `notice` says no module title matched at any level, that the module is not empty or missing because of that, and to try `search_course`. With `maxDepth` set, the notice says only the first N levels were checked and to retry without `maxDepth`.
+- When nothing matches, `contentTree` is `[]` and a `notice` says no module title matched at any level, that the module is not empty or missing because of that, and to try `search_course`. If the depth limit stopped the search, the notice explains how to check deeper modules.
 - A module whose contents could not be read may hold the match. The notice counts every unreadable module in the full tree that is not inside a returned match, says a match may be inside one, and says to try again. This also applies when other matches were found.
   **Why:** `moduleTitle: "HW12"` returned an empty tree although "Homeworks > HW12" existed, because only root modules were matched (course 1632232, 2026-11-19).
 
@@ -372,7 +382,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Scoring uses in-memory term matches. Matching is case-insensitive and tokenised on non-alphanumeric characters.
 - A result that matches every query term always ranks above one that matches only some terms.
 - Within the same tier, a title match ranks above a body-only match.
-- One failing source (for example, a 403 on discussions) is skipped, not fatal. The response's `note` names it.
+- The response keeps results from sources it could search. Its `note` names any failed sources and says if the module depth limit stopped the search (#542).
 
 ### get_syllabus
 
@@ -456,7 +466,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
     - A path such as `Notes/Lecture 1.pdf`.
     - The `quickLink.d2l?...type=coursefile` URL that `get_course_content` returns.
     - A `/content/enforced/<course folder>/...` link, as `get_assignments` returns it.
-    - The file is fetched with the saved web session, so it needs a signed-in session.
+    - The file needs a web session. A missing or expired session can start sign-in on a server that supports browser sign-in. An API token alone cannot fetch this file.
   - `downloadPath` (optional). Omit it for an inline result. Give an absolute path to an existing host directory to save the file to disk. See [Writing to disk](#writing-to-disk).
   - `customFilename` (optional, max 255 characters). Include the extension. The default is the original Brightspace filename.
 - Result field `mode` is `"inline"` or `"disk"`. A disk result has the same JSON shape as before, with `mode: "disk"` added.
@@ -542,7 +552,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - A cancel from the client stops the run the same way.
 - A client that sent a progress token gets a `notifications/progress` message for each file.
 - A second call into the same folder while one is running is refused.
-- A lost session (401) stops the run with sign-in guidance. The rest count as not attempted.
+- A lost session (401) stops the run with sign-in guidance. The rest count as not attempted. When sign-in blocks the file list itself, the answer gives no file count, including for a dry run.
 - Locked or unreleased topics count as `unavailable`, not as failures.
 - Text result: the answer counts downloaded, already on disk, failed and not attempted. It also says what was not a file (links, embedded media, broken, other).
 - Extra result blocks, set only when the matching option was on. Their files also appear in `downloaded`, `failed` and `planned` with their `Assignments/...` and `Announcements/...` paths. `included` says which phases ran.
@@ -569,9 +579,10 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Arguments:
   - `courseId` (required).
   - `moduleId` (optional). Only that module and the modules inside it.
-  - `syncFolder` (optional). An absolute local path (a network or device path is refused) to a folder a sync ran into that the server has not synced into itself (for example before this version). Only `<folder>/.brightspace-sync.json` is read, for this call only: the folder is not remembered, so pass it on every call. It must exist, or the call is an `invalidInput` error. No file contents are ever returned.
+  - `syncFolder` (optional). An absolute local path (a network or device path is refused) to a folder a sync ran into that the server has not synced into itself (for example before this version). The tool reads `<folder>/.brightspace-sync.json` and checks local file metadata for this call only. Pass the folder on every call. It must exist, or the call is an `invalidInput` error. No file contents are ever returned.
 - It reads `/content/toc` fresh (never cached), the same table `download_course_files` plans from. It is read-only and writes nothing.
-- A topic counts as saved when the ledger (a `download_file` save) or a sync manifest (a `download_course_files` or `sync` save) records it **and** the recorded file is still on disk. "On disk" means something regular exists at the recorded path; its size is not compared.
+- A regular file at its saved path counts as saved, even if edited. A file renamed in the same folder also counts when its [file identity or earlier sync record](../internals/downloads.md#what-is-already-saved) identifies it. The tool checks metadata without reading file contents or changing the sync manifest.
+  - **Why:** A local rename could make a file appear deleted (#541). A copy moved to another folder can still appear missing. If the student confirms its new path, record it with `mark_course_files_saved`.
 - Result fields:
   - `complete`: `false` when anything below could not be read or checked. Never read an empty `unsaved` as "nothing new" unless it is `true`.
   - `fileTopicCount`, `savedCount`. `savedCount` includes topics marked saved.
@@ -580,8 +591,8 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `unsavedNote`: one sentence on what `unsaved` means: the server has no record of saving the topic. A file the student already has from before this version, or saved another way (browser, manual copy), appears there too, so ask before downloading everything again. A listed topic may not be open yet; `download_file` says why when it can.
   - `notCovered`: a list of `{ what, tool }` for what this tool does not check, because it reads the Content area only (submissions and feedback, assignment and announcement attachments, the syllabus). An empty `unsaved` never means the whole course is saved. `unsavedNote` and the tool description say so too.
   - `unsaved`: file topics with no record. Each has `topicId`, `fileName`, `title`, `modulePath` and `downloadArgs` (`courseId`, `topicId`) for `download_file`, plus `lastModified` when the table of contents gives it. `savedFileMissing` and `couldNotCheck` entries carry `title` and `lastModified` too.
-  - `savedFileMissing`: recorded as saved, but the file is no longer at `savedTo`. Counts as not saved. Download it again.
-  - `couldNotCheck`: recorded, but the file could not be checked, or the folder it was saved in is not found (a drive that is not connected, a moved folder). Not reported as saved or missing.
+  - `savedFileMissing` lists files missing from `savedTo` with no matching rename found. Check for moves or renames before downloading again.
+  - `couldNotCheck` lists saved files whose folders are unavailable, whose possible renames are uncertain, or whose checks failed or exceeded the search limit. These entries count as neither saved nor missing.
   - `stateUnreadable`: something that records saves could not be read. Each has `source` (`ledger`, `manifest` or `syncFolder`), `where` and `reason`. The `unsaved` topics may then already be saved.
     - A damaged or newer-version ledger, a manifest that is not valid JSON or has no `courses` object, or a remembered sync folder that is not found.
     - A ledger that was damaged and set aside appears here with `lostRecords: true`. It stays until the student deletes the `saved-topics.json.corrupt-<time>` file in `~/.brightspace-mcp/`. Earlier saves are unknown until then.
@@ -605,7 +616,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - **It writes, but only the server's own record** (`saved-topics.json`). It never writes, moves or deletes a course file, and takes no download folder. So it is not read-only (`readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`).
 - Arguments (`courseId` required, then exactly one of these; naming none, or more than one, is an `invalidInput` error and writes nothing):
   - `topics`: a list of `{ topicId, path? }`, 1 to 1000.
-    - `path` is the absolute path of the student's own copy. It must exist and be a file now, or that item is refused.
+    - `path` is the absolute path of the student's own copy. It must name an existing regular file. Give the original path if the file or a parent folder is a symbolic link.
     - A network or device path (starting with `\\` or `//`, including `\\?\` and `\\.\`) is refused without being opened, so a prompt-injected request cannot make Windows contact another host. This is a string test, the same on every platform. A mapped drive letter (`Z:\`) is allowed: a string cannot tell it from a local drive.
     - Without `path`, the topic is marked saved with no file behind it.
   - `allUnsaved: true`: marks every topic that is unsaved right now. Never a default, and the agent must ask the student first. It is refused, with nothing marked, when the saved records or the table of contents could not be read in full, because "unsaved" is then unknown.
@@ -741,7 +752,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 - Code: `src/tools/sign-in.ts`.
 - Argument: `visible` (boolean, optional). Opens a browser window so the user can sign in by hand.
 - Behaviour, by case:
-  - If the saved session is still valid, the call does nothing.
+  - If the saved session is still valid, the call does nothing. After a new sign-in, it checks that the session can be read before reporting success.
   - If no password is saved, a visible browser window opens. A headless run has nothing to type, so it would only time out.
   - Otherwise, a background sign-in runs. The response reports the MFA number that the user must approve.
   - The call that first meets the number answers with it at once, whatever the client can show.
@@ -897,9 +908,9 @@ The server serves six skills over MCP, using the Skills extension (SEP-2640, ext
 | `sign-in-help` | What to tell the student and what to call next when sign-in needs the phone, shows an approval number, has a stale session, or fails (each sign-in message and its fix) |
 | `download-course` | Saving a whole course with `download_course_files`: choose a folder, preview, the whole-course options, and how to report what could not be read |
 | `weekly-briefing` | A 7-day rollup across all courses: due dates, calendar events, new announcements and grade changes, with what could not be read named |
-| `grade-check` | Reading grades with assignments and rubric feedback, flagging missing or ungraded items, what-if estimates, and never treating an unread course as having no grades |
+| `grade-check` | Checking grades against assignments and rubrics, verifying missing credit in the browser, and estimating scores |
 | `study-plan` | A study plan for the next N days from due dates and calendar events |
-| `course-summary` | A one-course rollup of syllabus, content outline, assignments and grades |
+| `course-summary` | A summary of the syllabus, content, assignments and grades for one course, including any limits on the outline |
 
 - **Who sees them:** only a client on protocol 2026-07-28 that supports the extension. Claude Code 2.1.331 or newer loads them. A client that opens with `initialize` (any older revision) is not offered them, and sees the same capabilities as before.
 - **How a client reads them:** `skills/list` and `skills/get` return each skill's name, description and file digests. `resources/read` returns a file at `skill://<name>/SKILL.md`. The server declares `resources` for this.

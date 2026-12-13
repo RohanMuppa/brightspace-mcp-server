@@ -44,7 +44,7 @@ describe("relayMfaChallenges", () => {
     await client.callTool({ name: "challenged", arguments: {} }, { onprogress: (p) => notices.push(p) });
 
     expect(notices.map((p) => p.message)).toEqual([
-      "Open Microsoft Authenticator and enter 47 within 5 minutes. Waiting for the sign-in to finish…",
+      "Open Microsoft Authenticator or Duo Mobile and enter 47 within 5 minutes. Waiting for the sign-in to finish…",
     ]);
   });
 

@@ -123,6 +123,7 @@ describe("saved settings on a repeat run", () => {
 
     expect(buildConfigToSave(existing, answers)).toEqual({
       ...existing,
+      telemetryInstallation: "existing",
       password: "new-password",
       headless: true,
     });
@@ -149,7 +150,7 @@ describe("saved settings on a repeat run", () => {
       { baseUrl: "https://purdue.brightspace.com", campus: "Purdue West Lafayette", excludeCourses: [7] },
       answers,
     );
-    expect(saved).toEqual({ ...answers, password: "new-password" });
+    expect(saved).toEqual({ ...answers, telemetryInstallation: "existing", password: "new-password" });
     expect(saved.campus).toBeUndefined();
     expect(saved.excludeCourses).toBeUndefined();
   });
@@ -196,9 +197,15 @@ describe("saved settings on a repeat run", () => {
     expect(saved.password).toBe(answers.password);
   });
 
-  it("writes just the answers when there is nothing saved yet", () => {
+  it("keeps an installation's reporting choice across school changes", () => {
+    const settings = { telemetryInstallation: "existing", telemetryConsent: false, telemetryNotice: 2 } as const;
+    expect(buildConfigToSave({ ...settings, baseUrl: "https://school.invalid" }, answers)).toMatchObject(settings);
+  });
+
+  it("marks a fresh setup as new", () => {
     expect(buildConfigToSave(null, { ...answers, campus: "SUNY Poly" })).toEqual({
       ...answers,
+      telemetryInstallation: "new",
       campus: "SUNY Poly",
     });
   });
@@ -376,8 +383,8 @@ describe("password prompt input", () => {
     expect(readPasswordInput("pä🔑", "\b").password).toBe("pä");
   });
 
-  it("cancels on Ctrl+C even inside a longer chunk", () => {
-    expect(readPasswordInput("", "abc\x03def").outcome).toBe("cancel");
+  it.each(["\x03", "\x04"])("cancels on Ctrl+C or Ctrl+D (%j) even inside a longer chunk", (key) => {
+    expect(readPasswordInput("", `abc${key}def`).outcome).toBe("cancel");
   });
 });
 

@@ -10,9 +10,9 @@ Reads only. It is always about exactly one course, so you need its id. Call `get
 ## Steps
 
 1. `get_syllabus` with `courseId`: the course description and policies. It can come back empty or fail; say which. For a Simple Syllabus course the text is in `simpleSyllabus.markdown`. If its `matchConfidence` is `likely`, say the student should confirm it is their section. Any other `simpleSyllabus` status means the syllabus was not read, not that there is none.
-2. `get_course_content` with `courseId`: the module and topic outline. Use `maxDepth` 1 or 2 first on a big course, then go deeper into a module with `moduleTitle`.
+2. `get_course_content` with `courseId`: the module and topic outline. For large courses, start with `maxDepth` 1 or 2. If `truncated` is true, call the outline partial. To expand a skipped module, use `moduleTitle` and omit `maxDepth`.
 3. `get_assignments` with `courseId`: what is assigned, due dates, and submission status.
-4. `get_my_grades` with `courseId`: where the student stands now.
+4. Call `get_my_grades` with `courseId` for scores. The API can omit rows, including zeros. Verify missing credit in the browser at `gradeUrl`.
 5. Put it together: what the course covers, how it is structured, what is outstanding, and how the grades look so far.
 
 To look for one topic across the course, use `search_course` instead of reading every module.

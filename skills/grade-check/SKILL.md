@@ -11,13 +11,15 @@ Reads only. Use it for one course or all of them.
 
 1. Call `get_my_grades`. Pass `courseId` for one course, or leave it out for all. If a name was given, find the id with `get_my_courses`.
 2. Call `get_assignments` with the same `courseId` and cross-reference the two:
-   - an assignment or quiz with no grade posted yet;
+   - an assignment or quiz with no grade returned by the API;
    - a score well below the student's own average or the class average, when the answer carries one;
    - a `gradeOnly` row: a gradebook column that matches no assignment, such as a proctored exam. It is real, so list it.
 3. To explain a score, read the feedback on the row first. Then call `get_assignment_rubric` with `courseId` and `assignmentId` (the folder id from `get_assignments`) for the criteria, levels and the student's outcome per criterion.
 4. With no `courseId`, label every finding with its course name and summarize per course before giving an overall picture.
 
 ## What-if and what is missing
+
+For a missing-credit check, explain that both tools can miss rows in the gradebook, including zeros. Give the student each course's `gradeUrl` to verify in a browser. A missing row does not prove the item is absent. Never infer a missed submission from a zero or a missing grade.
 
 No tool computes a grade for you. Work from the weights and points the gradebook returns, show the arithmetic, and call the result an estimate. If the course does not return weights or a total, say you cannot compute it rather than guessing a scheme. "What do I need on the final" is an estimate, not a promise.
 

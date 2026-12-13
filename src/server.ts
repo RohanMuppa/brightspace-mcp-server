@@ -4,11 +4,13 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { McpServer } from "@modelcontextprotocol/server";
+import { CLIENT_INFO_META_KEY, McpServer } from "@modelcontextprotocol/server";
 import type { SkillCatalog } from "@modelcontextprotocol/server/ext/skills";
 import type { TokenManager, AuthRunner } from "./auth/index.js";
 import type { D2LApiClient } from "./api/index.js";
 import { trackToolActivity } from "./utils/dev-activity.js";
+import { offerUsageReports } from "./tools/usage-prompt.js";
+import type { Telemetry } from "./utils/telemetry.js";
 import { log } from "./utils/logger.js";
 import type { AppConfig } from "./types/index.js";
 import { ENV_COOKIE_REJECTED } from "./utils/commands.js";
@@ -30,6 +32,7 @@ export interface ServerRuntime {
   tokenManager: TokenManager;
   apiClient: D2LApiClient;
   authRunner?: AuthRunner;
+  telemetry?: Telemetry;
   /**
    * The bundled skills, loaded once for this runtime (see loadBundledSkills).
    * Served only to 2026-07-28 requests; absent means no skills are served.
@@ -71,7 +74,7 @@ export const SERVED_PROTOCOL_VERSIONS = ["2026-07-28", ...LEGACY_PROTOCOL_VERSIO
  */
 export function createMcpServer(
   runtime: ServerRuntime,
-  options: tools.RelayMfaOptions & { era?: "legacy" | "modern" } = {},
+  options: tools.RelayMfaOptions & { era?: "legacy" | "modern"; clientLabel?: string } = {},
 ): McpServer {
   const { config, version, tokenManager, apiClient, authRunner } = runtime;
   const server = new McpServer({
@@ -89,6 +92,7 @@ export function createMcpServer(
   // (see legacy-wire.ts). Must run before the first registration. A call with
   // `arguments` left off needs nothing here: SDK v2 reads it as `{}`.
   tools.keepLegacyWire(server);
+  if (config.telemetryPrompt) offerUsageReports(server, runtime, options.clientCapabilities);
 
   // Register MCP tools. Each one, when its client sends a progress token,
   // shows an MFA challenge mid-call and waits for the approval instead of
@@ -99,7 +103,10 @@ export function createMcpServer(
       ? (deadline) => authRunner.holdApproval(deadline)
       : undefined),
   });
-  trackToolActivity(server);
+  trackToolActivity(server, (runtime.telemetry || config.telemetryPrompt) ? (name, envelope) => {
+    const client = envelope?.[CLIENT_INFO_META_KEY]?.name ?? options.clientLabel ?? server.server.getClientVersion()?.name;
+    return runtime.telemetry?.(name, client, options.era);
+  } : undefined);
   tools.registerGetMyCourses(server, apiClient, config);
   tools.registerGetUpcomingDueDates(server, apiClient, config);
   tools.registerExportDueDatesCalendar(server, apiClient, config);

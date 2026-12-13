@@ -29,6 +29,7 @@ import { SyncManifest, isRecord, unchangedSinceSync, type ManifestEntry } from "
 import type { PhaseContext, SaveOutcome, SaveSpec, TextSpec } from "./extras-types.js";
 import { emptyAssignmentsOutcome, syncAssignments, type AssignmentsOutcome } from "./submissions-sync.js";
 import { emptyAnnouncementsOutcome, syncAnnouncements, type AnnouncementsOutcome } from "./announcements-sync.js";
+import { fileId, mtimeMs } from "./saved-files.js";
 import { recordSyncRoot } from "./saved-topics.js";
 import { MAX_NAME_CHARS, NameSet, fileNameFromTopic, foldKey, sanitizeComponent, splitExtension } from "./names.js";
 
@@ -696,8 +697,8 @@ async function runSync(
           result.downloaded.push({ path: saved, bytes: outcome.bytes });
           totalBytes += outcome.bytes;
           // The file as left on disk, so a later edit by the user is noticed.
-          const written = await fs.stat(path.join(root, ...segments, outcome.savedName));
-          spec.onSaved({ path: saved, bytes: outcome.bytes, size: written.size, mtimeMs: written.mtimeMs });
+          const written = await fs.lstat(path.join(root, ...segments, outcome.savedName), { bigint: true });
+          spec.onSaved({ path: saved, bytes: outcome.bytes, size: Number(written.size), mtimeMs: mtimeMs(written), fileId: fileId(written) });
           // Written in batches (every 25 files or 2 s) and always when the run ends, however it ends.
           unsaved++;
           if (unsaved >= MANIFEST_BATCH_FILES || Date.now() - lastSaved >= MANIFEST_BATCH_MS) {

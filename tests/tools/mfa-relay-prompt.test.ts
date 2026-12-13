@@ -54,7 +54,7 @@ describe("the approval prompt on a tool call", () => {
     const asked = await connect({ form: {} }, () => ({ action: "accept" }));
     expect(await call()).toBe("accepted: true");
     expect(asked).toHaveLength(1);
-    expect(asked[0].message).toBe("Open Microsoft Authenticator and enter 57, then accept this prompt to continue.");
+    expect(asked[0].message).toBe("Open Microsoft Authenticator or Duo Mobile and enter 57, then accept this prompt to continue.");
     expect(asked[0].requestedSchema).toEqual({ type: "object", properties: {} });
   });
 

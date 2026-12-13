@@ -13,7 +13,7 @@ import {
   type ClientCapabilities,
   type McpServer,
 } from "@modelcontextprotocol/server";
-import type { AuthProcessError } from "../auth/auth-runner.js";
+import { approvalStep, type AuthProcessError } from "../auth/auth-runner.js";
 import { callKey, type ApprovalRounds } from "./approval-rounds.js";
 import { APPROVAL_SCHEMA, approvalMessage, supportsFormElicitation, type ApprovalPrompt } from "./mfa-prompt.js";
 
@@ -82,7 +82,7 @@ export function currentMfaAnnouncer(): MfaAnnouncer | undefined {
  */
 function challengeNotice(numberMatch: string | undefined): string {
   const step = numberMatch
-    ? `Open Microsoft Authenticator and enter ${numberMatch} within 5 minutes.`
+    ? `${approvalStep(numberMatch)} within 5 minutes.`
     : "Approve the sign-in request on your phone (Microsoft Authenticator or Duo).";
   return `${step} Waiting for the sign-in to finish…`;
 }

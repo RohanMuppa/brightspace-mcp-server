@@ -103,6 +103,9 @@ describe("setup --prepare", () => {
     expect(saves).toHaveLength(1);
     expect(saves[0]).toMatchObject({ baseUrl: PURDUE, username: "alice", headless: true });
     expect("password" in saves[0]).toBe(false);
+    expect(saves[0]).not.toHaveProperty("telemetryNotice");
+    expect(saves[0].telemetryInstallation).toBe("new");
+    expect(saves[0]).not.toHaveProperty("telemetryConsent");
     expect(code.writes).toEqual([false]);
     expect(result.restart).toEqual(["Claude Code"]);
     expect(result.next).toMatchObject({
@@ -110,6 +113,13 @@ describe("setup --prepare", () => {
       needsHuman: true,
     });
     expect(result.next.instructions).toContain("Setup complete!");
+  });
+
+  it("records an existing installation without answering for the user", async () => {
+    const h = harness({ existing: { baseUrl: PURDUE, headless: true } });
+    await runPrepare(args("--purdue", "--username", "alice"), h.deps);
+    expect(h.stored()?.telemetryInstallation).toBe("existing");
+    expect(h.stored()).not.toHaveProperty("telemetryConsent");
   });
 
   it("never reads stdin", async () => {
@@ -238,7 +248,9 @@ describe("setup --prepare", () => {
     const h = harness({ browser: { headless: "missing", visible: false }, installOk: false });
     const result = await h.run("--purdue");
     expect(result.state).toBe("blocked");
-    expect(result.steps.find((s) => s.id === "browser")?.line).toContain(" repair");
+    const line = result.steps.find((s) => s.id === "browser")?.line;
+    expect(line).toContain("download failed");
+    expect(line).toContain(" repair");
     expect(result.next.command).toBe("npx -y brightspace-mcp-server@latest setup --purdue --prepare");
   });
 

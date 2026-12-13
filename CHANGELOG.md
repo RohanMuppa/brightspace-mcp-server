@@ -19,6 +19,38 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 - All-day events stay on the calendar and upcoming list until midnight in the server's local time zone. They could disappear hours early or linger into the next day.
 - You can read the instructions and code in a Jupyter notebook (`.ipynb`) from course content, assignments or announcements. The server shows the cells in order without running code. It leaves out saved output and keeps the complete notebook when you save it to disk.
 
+## 8.1.4 (2026-12-13)
+
+- Existing users can choose whether to [share usage reports](docs/sign-in.md#usage-reports) on their first tool call in a supporting app or during setup. The question appears once. New installations show a notice and enable reporting by default.
+
+<!-- 2026-12-13, t3/setup-telemetry-tests through af09a68, unreleased. The app and setup share a locally saved reporting choice. -->
+
+## 8.1.3 (2026-12-13)
+
+- [Usage reports](docs/sign-in.md#usage-reports) are on by default after interactive setup shows the notice and saves your settings. To opt out, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` and restart the app.
+
+<!-- 2026-12-13, t3/brightspace-client-telemetry through 646bd50. Cloudflare Worker and D1 deployed. Client release pending. -->
+
+## 8.1.2 (2026-12-12)
+
+- `get_whats_new` checks files in batches and recognizes renames in the original folder. It flags uncertain matches so you can confirm your copy before downloading again (#541).
+- **Changed behaviour**. When checking or marking saved files, use the original file and folder paths. These checks now skip symbolic links (#541).
+- `get_course_content` starts reading modules while completion data loads. A shorter outline marks skipped modules and warns that its counts are partial. Course search also warns if it reaches the depth limit (#542).
+- `get_my_grades` preserves zero scores and links to each gradebook to check for rows Brightspace can omit, even when category totals include them. Repeated feedback takes less time to display (#543).
+- `repair` lets slow Chromium downloads finish, even during quiet gaps between files. It reports the reason if installation stops, including a timeout (#547).
+
+<!-- 2026-12-12, fix/elliot-course-tools through d6b2ba0, unreleased. Saved-file records keep optional file identities in version 1. Browser installation checks the temporary folder between downloads. -->
+
+## 8.1.1 (2026-12-12)
+
+- Asking for grades, a rubric and a file together now gives the full sign-in instructions once. When another app changes or cancels the approval, a follow-up checks for the latest number. Number prompts cover Duo Mobile too.
+- Sign-in now checks for a readable, valid session before saying it succeeded.
+- Signing out or switching accounts in another app stops new requests from using a course list that was still loading for the previous account.
+- Downloading a linked handout can start sign-in. Course downloads and previews no longer report a saved course or zero files while sign-in blocks the file list.
+- Setup reports disabled Codex entries and leaves them off unless you ask to replace them.
+- Headless setup and `auth` show the current approval number as soon as it appears. A timeout no longer prints the expired number again. If a Duo approval number is too long to relay in chat, the assistant can now direct you to the terminal immediately.
+- **Changed behaviour**. A failed sign-in now exits 1 in the full wizard and no longer prints “Setup complete!”. Interactive setup exits 2 when its prompts would go to a file or pipe. Cancelling a prompt prints a message and exits 130 so scripts can tell that setup stopped.
+
 ## 8.1.0 (2026-12-10)
 
 8.1.0 changes no tool name, argument or setting. `get_assignments` adds fields.

@@ -8,11 +8,11 @@ Tokens renew over HTTPS, and a background browser silently replays your saved Mi
 
 ## When MFA is asked
 
-The number to approve shows up right in the tool's response, and sign-in finishes in the background. Approve it, ask again, and use the newest number if one goes stale. A code from an authenticator app such as Google Authenticator is asked for in the terminal by `auth`. Visible-browser mode opens a window instead, though automatic recovery during a tool call still runs headless unless you set `D2L_HEADLESS=false`.
+During setup or `auth`, look for the approval number in the terminal where you started sign-in. If a browser opens, use the number on that page. In chat, the assistant gets the number in the tool answer while sign-in continues. Approve it, ask again, and use the newest number if one goes stale. A code from an authenticator app such as Google Authenticator is asked for in the terminal by `auth`. Visible-browser mode opens a window instead, though automatic recovery during a tool call still runs headless unless you set `D2L_HEADLESS=false`.
 
 The number comes back in the first answer that has it, in every AI app, so the assistant can show it to you right away. When the assistant asked for several things at once, every one of those answers carries the number.
 
-**In AI apps that can ask you a question mid-answer** (they support MCP "elicitation"), the assistant's next try also shows a box in the chat with the number: "Open Microsoft Authenticator and enter 57, then accept this prompt to continue." Enter the number on your phone, accept the box, and the answer arrives with no further question. If you decline or close the box, or the app can't show one, nothing is lost: the answer carries the number as above. The box never asks for a password, a code or a key.
+**In AI apps that can ask you a question mid-answer** (they support MCP "elicitation"), the assistant's next try also shows a box in the chat with the number: "Open Microsoft Authenticator or Duo Mobile and enter 57, then accept this prompt to continue." Enter the number on your phone, accept the box, and the answer arrives with no further question. If you decline or close the box, or the app can't show one, nothing is lost: the answer carries the number as above. The box never asks for a password, a code or a key.
 
 If `sign_in` says Brightspace "could not be reached" or that sign-in "got stuck", just call it again: a window is not needed and does not help when a password is saved. A stuck sign-in (the school's sign-in page never settled) is retried once automatically before it is reported. A window opens only when no password is saved, or when you ask for one.
 
@@ -166,3 +166,19 @@ If this is a Docker or other headless setup with no `~/.brightspace-mcp/config.j
 ## What's stored where
 
 Your password is saved in your operating system's native credential store (macOS Keychain, Windows Credential Manager, or Linux Secret Service), never in a plaintext file. Session state on disk is encrypted with AES-256-GCM. None of the server's tools submit, edit, or delete anything in your courses; they only read. An approval tap or number match stays on your phone, and the server never sees it. A code you type, or one generated from a saved authenticator key, goes only to the sign-in page.
+
+### Usage reports
+
+**New installations have reporting on by default.** [Interactive setup](reference/cli.md#setup) shows a notice without asking a question.
+
+If you already had Brightspace settings before upgrading, reporting stays off unless you agree. The first time you use a Brightspace tool in an app that supports forms, check **Share usage reports** and submit to agree. Leaving it unchecked, declining or dismissing the form keeps reporting off.
+
+The question appears once per installation. If your app cannot show forms, you can keep using Brightspace. The next interactive setup offers the same choice if no app has asked yet. Press Enter for no. You can [change your answer](reference/settings.md#files-on-disk) later.
+
+To turn reporting off, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` in your AI app's Brightspace server environment and restart the app. If you run a shared HTTP server, set it there and restart that server. This stops future collection and leaves any existing reports on their normal retention schedule.
+
+The server counts calls to each tool and stages of background sign-in by UTC day, outcome, error category and duration range. Reports include the app family when known, operating system family, server version, Node.js major version, MCP protocol generation and a random batch ID. Counts wait in memory and can be lost on exit.
+
+A random [installation ID](reference/settings.md#files-on-disk) lets the service count active installations across days. It is shared by accounts on the same installation. The Cloudflare service stores a hash of the ID with each active day separately from the counts. Daily cleanup keeps the latest 30 UTC days. Cloudflare sees the connecting IP address. The collector does not save it in the database.
+
+Reports exclude your school, account details, course content, tool inputs and answers, exact timestamps, error messages, credentials and approval numbers. The [dev activity log](dev-mode.md) stays on your computer and is never uploaded.
