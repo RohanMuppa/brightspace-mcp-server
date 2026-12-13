@@ -55,6 +55,8 @@ describe("runtimeDirectory", () => {
     expect(runtimeDirectory(config, "1.0.1")).not.toBe(dir);
     expect(runtimeDirectory({ ...config, baseUrl: "https://other.test" }, "1.0.0")).not.toBe(dir);
     expect(runtimeDirectory({ ...config, envAccessToken: "another-token" }, "1.0.0")).not.toBe(dir);
+    expect(runtimeDirectory({ ...config, telemetry: false, telemetryPrompt: true }, "1.0.0"))
+      .not.toBe(runtimeDirectory({ ...config, telemetry: false, telemetryPrompt: false }, "1.0.0"));
     expect(runtimeDirectory({ ...config, telemetry: true }, "1.0.0"))
       .not.toBe(runtimeDirectory({ ...config, telemetry: false }, "1.0.0"));
     expect(runtimeDirectory({ ...config, courseFilter: { activeOnly: false } }, "1.0.0")).not.toBe(dir);

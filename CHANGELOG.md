@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.1.4 (2026-12-13)
+
+- Existing users can choose whether to [share usage reports](docs/sign-in.md#usage-reports) on their first tool call in a supporting app or during setup. The question appears once. New installations show a notice and enable reporting by default.
+
+<!-- 2026-12-13, t3/setup-telemetry-tests through af09a68, unreleased. The app and setup share a locally saved reporting choice. -->
+
 ## 8.1.3 (2026-12-13)
 
 - [Usage reports](docs/sign-in.md#usage-reports) are on by default after interactive setup shows the notice and saves your settings. To opt out, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` and restart the app.

@@ -61,7 +61,7 @@ More on `D2L_DOWNLOAD_ROOTS`:
 |----------|---------|--------------|
 | `D2L_NO_UPDATE_CHECK` | unset | Any non-empty value turns off the npm new-version notice and the auth CLI's self-update re-exec |
 | `D2L_NOTIFY` | on (macOS) | `0`, `false`, `no` or `off` turns off system notifications: the sign-in approval number and `sync --notify`. Other platforms do nothing |
-| `D2L_ANONYMOUS_TELEMETRY` | `true` after the [setup notice](cli.md#setup) | `false` disables [usage reports](../sign-in.md#usage-reports). |
+| `D2L_ANONYMOUS_TELEMETRY` | [Setup choice](cli.md#setup) | `false` disables [usage reports](../sign-in.md#usage-reports). Setting `true` does not override a saved no. |
 | `DO_NOT_TRACK` | unset | `1` disables usage reports even when `D2L_ANONYMOUS_TELEMETRY=true` |
 | `D2L_DEV_MODE` | unset | Exactly `true` writes a local, content-free activity log ([docs/dev-mode.md](../dev-mode.md)) |
 | `D2L_RUNTIME_IDLE_SECONDS` | `600` | Default command only: seconds the shared runtime waits with no request in progress before stopping |
@@ -90,7 +90,9 @@ If no notification ever appears, see [No notification appears](../troubleshootin
 | `<session dir>/shared-runtime/<hash>/` | The shared runtime's `state.json` (port and random token) and `runtime.log` | 0600 |
 | Native operating-system credential store | Password, authenticator key if one was saved, and a random encryption key | OS access controls |
 
-- **`config.json` keys:** `baseUrl`, `username`, `campus`, `sessionDir`, `tokenTtl`, `headless`, `rememberMfa`, `passwordless`, `includeCourses`, `excludeCourses`, `activeOnly`, `currentOnly`, `telemetryNotice`. The value `telemetryNotice: 1` records that interactive setup displayed the usage notice. A password or authenticator key is never written there; saving one throws.
+- **`config.json` keys:** `baseUrl`, `username`, `campus`, `sessionDir`, `tokenTtl`, `headless`, `rememberMfa`, `passwordless`, `includeCourses`, `excludeCourses`, `activeOnly`, `currentOnly`, `telemetryInstallation`, `telemetryNotice`, `telemetryConsent`. A password or authenticator key is never written there; saving one throws.
+- **Installation type.** Setup saves `telemetryInstallation` locally as `new` when creating the first settings file or `existing` when updating older settings. It keeps that label across school changes. The label is never sent.
+- **Usage reports.** Change `telemetryConsent` to `true` or `false` and restart the app to change your answer. Without an answer, only a new installation with `telemetryNotice: 2` can send reports. Existing installations record notice 2 when the question starts, so an interrupted prompt leaves reports off without asking again.
 - **Account hash:** `<account-hash>` is `sha256([origin, username])`, so saved state is bound to one school and one username. With no username configured, state sits directly under the session directory.
 - **Environment password:** an environment password is input for the native store. The server does not rewrite the user's `.env` or AI app configuration.
 - **Legacy state:** unnamed state from older versions stays in the session root and is not replayed for a newly configured account. On upgrade, v1 secrets migrate only after verified secure writes. Retired v1 browser data may remain recoverable in the Trash.

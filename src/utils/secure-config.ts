@@ -4,7 +4,7 @@ import { acquireProcessLock } from "../auth/auth-lock.js";
 import { normalizeTotpEnrollment } from "../auth/totp.js";
 import { configStoreExists, getConfigStorePath, loadConfigStore, saveConfigStore, type ConfigStoreData } from "./config-store.js";
 
-async function withConfigWriteLock<T>(operation: () => Promise<T>): Promise<T> {
+export async function withConfigWriteLock<T>(operation: () => Promise<T>): Promise<T> {
   const release = await acquireProcessLock(path.join(path.dirname(getConfigStorePath()), ".config-write.lock"));
   try {
     return await operation();

@@ -323,11 +323,6 @@ async function interactive(args: SetupArgs): Promise<void> {
   console.log("=".repeat(title.length));
   console.log(dim("  By Rohan Muppa — github.com/rohanmuppa/brightspace-mcp-server"));
   console.log("");
-  console.log("  Usage reports are on by default after setup. Cloudflare stores 30 days of daily tool and");
-  console.log("  sign-in counts, outcomes, error categories, duration ranges, app, OS, server and Node versions,");
-  console.log("  MCP protocol and a random installation ID. They exclude course content and account details.");
-  console.log("  To opt out, set D2L_ANONYMOUS_TELEMETRY=false or DO_NOT_TRACK=1 for the server and restart your app.");
-  console.log("");
   // An assistant often opens this wizard in a side panel the user has never
   // used, and their typing keeps going to the chat box until they click here.
   console.log("  Click in this window, then type your answer to each question and press Enter.");
@@ -505,7 +500,24 @@ async function interactive(args: SetupArgs): Promise<void> {
     campus: campus || undefined,
   });
 
-  config.telemetryNotice = 1;
+  const newInstall = config.telemetryInstallation === "new";
+  if (config.telemetryConsent === undefined && config.telemetryNotice !== 2) {
+    if (newInstall) console.log("  Usage reports are on by default after setup.");
+    console.log("  Usage reports help us find slow or failing tools. Cloudflare keeps counts for 30 days.");
+    console.log("  Reports include tool and sign-in activity, outcomes, error categories, timing ranges, app,");
+    console.log("  OS, server and Node versions, MCP protocol and a random installation ID.");
+    console.log("  They exclude course content, account details, tool inputs and answers.");
+    console.log("  To turn reports off, set D2L_ANONYMOUS_TELEMETRY=false or DO_NOT_TRACK=1 and restart your app.");
+    if (!newInstall) {
+      let answer = await ask(rl2, "  Share usage reports? (yes/no) [no]: ");
+      while (answer && !/^(yes|y|no|n)$/i.test(answer)) {
+        answer = await ask(rl2, "  Please enter yes or no [no]: ");
+      }
+      config.telemetryConsent = /^y/i.test(answer);
+    }
+    // Version 8.1.3 interprets notice 1 as enabled even after a decline.
+    config.telemetryNotice = 2;
+  }
   await saveSecureConfig(config);
   console.log(green(keepPassword
     ? "  Kept the password already saved in your operating system credential store."

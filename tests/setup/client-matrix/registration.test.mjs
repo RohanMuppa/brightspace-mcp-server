@@ -116,7 +116,7 @@ function fixture(t, { name, cli, file }) {
   }
 
   function checkUnrelated() {
-    assert.deepEqual(JSON.parse(readFileSync(settingsPath, "utf8")), saved);
+    assert.deepEqual(JSON.parse(readFileSync(settingsPath, "utf8")), { ...saved, telemetryInstallation: "existing" });
     if (codex) {
       assert.match(read(), /^model = "gpt-5"$/m);
       const { command, args, env } = codexEntry("notes").transport;

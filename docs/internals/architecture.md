@@ -12,6 +12,10 @@ It is published on npm as `brightspace-mcp-server` and started by AI apps as `np
 
 The server sends one-minute batches to the Cloudflare Worker configured in `src/utils/telemetry-settings.ts`. The [privacy section](../sign-in.md#usage-reports) describes the fields and opt-out. The separate local dev log is never an input to the collector.
 
+For existing installations, `src/tools/usage-prompt.ts` records that the question was offered under the settings write lock before asking. It releases the lock while waiting and reads the latest settings before saving an answer. A client without form support does not consume the question. A cancelled or failed prompt leaves reporting off. A checked, accepted form starts counting in the running server only after the choice is saved.
+
+Older clients get a request on the tool stream with a 20-second timeout. Clients using 2026-07-28 receive `input_required` before tool execution. The runtime binds the retry to a single-use random ID and a digest of the tool and arguments for two minutes. Sign-in approval uses a separate question and state.
+
 The collector accepts only versioned JSON counters at `POST /v1/counts`. It rejects unknown fields, including arbitrary tool names, and counts a retried batch once. A random installation ID is pseudonymous. Its SHA-256 digest and UTC day go into a separate activity table only for batches with a tool call. The report table stores no installation ID. The daily cleanup deletes both kinds of records outside the latest 30 UTC days.
 
 For a local check with Node 22.13+ and Wrangler 4, run these commands from the repository root. Use synthetic reports only.
