@@ -14,6 +14,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "../utils/atomic-write.js";
 import { log } from "../utils/logger.js";
+import { readFileId } from "./saved-files.js";
 import { foldKey } from "./names.js";
 
 export const MANIFEST_NAME = ".brightspace-sync.json";
@@ -26,6 +27,7 @@ export interface ManifestEntry {
   /** Size and modification time of the file as the sync left it. Absent in an entry that cannot vouch for the file. */
   size?: number;
   mtimeMs?: number;
+  fileId?: string;
 }
 
 /**
@@ -88,9 +90,9 @@ const plainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 function readEntry(entry: unknown): ManifestEntry | null {
-  const { path: rel, bytes, size, mtimeMs } = (entry ?? {}) as Partial<ManifestEntry>;
+  const { path: rel, bytes, size, mtimeMs, fileId } = (entry ?? {}) as Partial<ManifestEntry>;
   if (!validRelativePath(rel) || typeof bytes !== "number" || !Number.isFinite(bytes)) return null;
-  return { path: rel, bytes, ...(Number.isFinite(size) && Number.isFinite(mtimeMs) ? { size, mtimeMs } : {}) };
+  return { path: rel, bytes, fileId: readFileId(fileId), ...(Number.isFinite(size) && Number.isFinite(mtimeMs) ? { size, mtimeMs } : {}) };
 }
 
 /** A root is one folder name: no separator, and a valid relative path. */
@@ -156,11 +158,8 @@ export class SyncManifest {
           if (!ID_KEY.test(courseId) || !topics || typeof topics !== "object" || Array.isArray(topics)) continue;
           for (const [topicId, entry] of Object.entries(topics as Record<string, unknown>)) {
             if (!ID_KEY.test(topicId)) continue;
-            const { path: rel, bytes, size, mtimeMs } = (entry ?? {}) as Partial<ManifestEntry>;
-            if (validRelativePath(rel) && typeof bytes === "number" && Number.isFinite(bytes)) {
-              const state = Number.isFinite(size) && Number.isFinite(mtimeMs) ? { size, mtimeMs } : {};
-              (manifest.courses[courseId] ??= {})[topicId] = { path: rel, bytes, ...state };
-            }
+            const saved = readEntry(entry);
+            if (saved) (manifest.courses[courseId] ??= {})[topicId] = saved;
           }
         }
       } else {

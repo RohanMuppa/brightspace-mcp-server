@@ -187,11 +187,15 @@ export async function runPrepare(args: SetupArgs, overrides: Partial<PrepareDeps
 
   // ── Chromium ──
   let browser = await deps.chromiumStatus();
+  let installFailure: string | undefined;
   if (!chromiumReady(browser) && args.installBrowser && browser.headless !== "dependency_missing" && browser.headless !== "unknown") {
     deps.progress("  Downloading Chromium for sign-in (this can take a few minutes)...");
     const installed = await deps.installChromium();
     browser = installed.ok ? await deps.chromiumStatus() : browser;
-    if (!installed.ok && installed.message) deps.progress(`  ${installed.message}`);
+    if (!installed.ok && installed.message) {
+      installFailure = installed.message;
+      deps.progress(`  ${installFailure}`);
+    }
   }
   if (chromiumReady(browser)) {
     steps.push(ok("browser", "Chromium is installed for sign-in"));
@@ -199,7 +203,7 @@ export async function runPrepare(args: SetupArgs, overrides: Partial<PrepareDeps
     steps.push(fail("browser", browser.headless === "dependency_missing" ? dependencyRepairHint()
       : browser.headless === "unknown" ? "Chromium's test launch failed. Check operating system permissions and browser system dependencies."
         : args.installBrowser
-          ? `Chromium could not be installed. ${PLAYWRIGHT_INSTALL_HINT}`
+          ? `${installFailure || "Chromium could not be installed."} ${PLAYWRIGHT_INSTALL_HINT}`
           : "Chromium is missing — run prepare again without --no-browser-install"));
   }
 

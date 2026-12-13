@@ -240,7 +240,7 @@ Read [downloads.md](downloads.md) before changing anything here.
 | `src/utils/transcript/` | Video transcripts: platform detection, Kaltura, YouTube, LTI launch pages, captions |
 | `src/utils/simple-syllabus.ts` | Finding a course in a school's public Simple Syllabus library and reading it: parsing the Brightspace code into a course key, matching library documents, and the tagged result `get_syllabus` returns ([how](../reference/tools.md#get_syllabus)) |
 | `src/utils/two-factor-shortcuts.ts` | The one "how often do you approve sign-ins" setup question, plus the wording shared by setup, the MFA tip and doctor |
-| `src/utils/browser-install.ts` | Chromium check, install through the bundled Playwright, and the missing-browser hint |
+| `src/utils/browser-install.ts`, `scripts/install-browser.cjs` | Chromium check and the missing-browser hint. The bundled Playwright [installer](../reference/cli.md#repair) also runs before TypeScript is built during npm postinstall. |
 | `src/utils/saved-session.ts` | Read-only saved sign-in checks shared by doctor and prepare |
 | `src/utils/mcp-client-cli.ts` | Registering the server through the Codex and Claude Code CLIs |
 | `src/utils/install-sites.ts`, `src/utils/update-checker.ts`, `src/utils/self-update.ts` | Finding stale copies of the package, the new-version notice, and the auth CLI re-running itself on the newest version |

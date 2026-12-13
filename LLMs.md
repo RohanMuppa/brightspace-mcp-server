@@ -39,7 +39,7 @@ npx -y brightspace-mcp-server@latest setup <school flag> --prepare --username <t
 
 - For a Purdue student who signs in as `jdoe`, that is `setup --purdue --prepare --username jdoe --json`.
 - For SUNY, most campuses want the full sign-in address as the username, such as `abc123@sunypoly.edu`. Add `--campus "<campus>"` only if the person gave you the name the way SUNY's sign-in page lists it, such as `SUNY Poly`. Otherwise leave it out, and step 2 asks them.
-- Allow several minutes. A first run can download Chromium (about 200 MB).
+- Allow time for the first Chromium download. [Browser repair](docs/reference/cli.md#repair) can continue even when the percentage stays the same for several minutes.
 
 What it does, all without a prompt:
 

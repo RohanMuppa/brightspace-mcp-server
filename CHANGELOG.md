@@ -6,6 +6,16 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.1.2 (2026-12-12)
+
+- `get_whats_new` checks files in batches and recognizes renames in the original folder. It flags uncertain matches so you can confirm your copy before downloading again (#541).
+- **Changed behaviour**. When checking or marking saved files, use the original file and folder paths. These checks now skip symbolic links (#541).
+- `get_course_content` starts reading modules while completion data loads. A shorter outline marks skipped modules and warns that its counts are partial. Course search also warns if it reaches the depth limit (#542).
+- `get_my_grades` preserves zero scores and links to each gradebook to check for rows Brightspace can omit, even when category totals include them. Repeated feedback takes less time to display (#543).
+- `repair` lets slow Chromium downloads finish, even during quiet gaps between files. It reports the reason if installation stops, including a timeout (#547).
+
+<!-- 2026-12-12, fix/elliot-course-tools through d6b2ba0, unreleased. Saved-file records keep optional file identities in version 1. Browser installation checks the temporary folder between downloads. -->
+
 ## 8.1.1 (2026-12-12)
 
 - Asking for grades, a rubric and a file together now gives the full sign-in instructions once. When another app changes or cancels the approval, a follow-up checks for the latest number. Number prompts cover Duo Mobile too.

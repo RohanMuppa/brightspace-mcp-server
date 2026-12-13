@@ -80,7 +80,7 @@ describe("manifest: files this sync wrote", () => {
     await run(xlsToc, { 5: xls });
     const manifest = JSON.parse(await fs.readFile(path.join(root, MANIFEST_NAME), "utf8"));
     const onDisk = await fs.stat(path.join(root, "M", "Grades.xls"));
-    expect(manifest.courses["42"]["5"]).toEqual({ path: "M/Grades.xls", bytes: cfb().length, size: onDisk.size, mtimeMs: onDisk.mtimeMs });
+    expect(manifest.courses["42"]["5"]).toEqual({ path: "M/Grades.xls", bytes: cfb().length, size: onDisk.size, mtimeMs: onDisk.mtimeMs, fileId: expect.any(String) });
     expect((await fs.readdir(root)).filter((n) => n.includes(".tmp-"))).toEqual([]);
   });
 

@@ -16,11 +16,11 @@ const base = {
 const mod = (id: number) => ({ ...base, Id: id, Title: `Module ${id}`, Type: 0 });
 const topic = (id: number) => ({ ...base, Id: id, Title: `Topic ${id}`, Type: 1, TopicType: 1 });
 
-function setup(roots: unknown[], structureFor: (moduleId: number) => Promise<unknown> | unknown) {
+function setup(roots: unknown[] | Promise<unknown[]>, structureFor: (moduleId: number) => Promise<unknown> | unknown, progress: unknown = []) {
   const apiClient = {
     le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
     get: vi.fn(async (path: string) => {
-      if (path.endsWith("/content/userprogress/")) return [];
+      if (path.endsWith("/content/userprogress/")) return progress;
       if (path.endsWith("/content/root/")) return roots;
       const m = path.match(/\/content\/modules\/(\d+)\/structure\//);
       if (m) return structureFor(Number(m[1]));
@@ -30,10 +30,37 @@ function setup(roots: unknown[], structureFor: (moduleId: number) => Promise<unk
   let handler: (args: unknown) => Promise<any>;
   const server = { registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => { handler = fn; } };
   registerGetCourseContent(server as any, apiClient as any);
-  return { call: async () => JSON.parse((await handler!({ courseId: COURSE_ID })).content[0].text), apiClient };
+  const raw = () => handler!({ courseId: COURSE_ID });
+  return { raw, call: async () => JSON.parse((await raw()).content[0].text) };
 }
 
 describe("get_course_content reads sibling modules together", () => {
+  it("reads modules while completion data is pending and applies it before answering", async () => {
+    const progress = Promise.withResolvers<unknown[]>();
+    const read = vi.fn(() => [topic(10)]);
+    const { call } = setup([mod(1)], read, progress.promise);
+    const result = call();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const started = read.mock.calls.length;
+    progress.resolve([{ ContentObjectId: 10, IsRead: true }]);
+    const { contentTree } = await result;
+    expect(started).toBe(1);
+    expect(contentTree[0].children[0]).toMatchObject({ id: 10, isCompleted: true });
+  });
+
+  it("stops scheduling module reads after progress reports that sign-in failed", async () => {
+    const roots = Promise.withResolvers<unknown[]>();
+    const read = vi.fn(() => [topic(10)]);
+    const failure = new ApiError(401, "/content/userprogress/", "Session expired");
+    const { raw } = setup(roots.promise, read, Promise.reject(failure));
+    const reply = raw();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    roots.resolve([mod(1)]);
+    expect((await reply).isError).toBe(true);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("has every module's structure request in flight before any answers, and keeps listing order", async () => {
     const ids = [1, 2, 3, 4, 5];
     let started = 0;

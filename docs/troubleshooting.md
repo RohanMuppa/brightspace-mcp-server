@@ -78,6 +78,8 @@ When a sign-in can't finish in the chat, the assistant gets one of the kinds bel
 
 **When:** the background sign-in was stopped because nobody approved its prompt in time, or it ran past its overall limit (about 18 minutes).
 
+If sign-in timed out while downloading Chromium, run [`repair`](reference/cli.md#repair) separately and let it finish before trying again. The sign-in time limit does not apply to that command.
+
 **What is happening:** the prompt it sent no longer works. When the stop comes because nobody was waiting on the sign-in, no cooldown is recorded, so the next call starts a fresh sign-in.
 
 **What to do:** don't open a window to retry, because a window doesn't skip the prompt. Ask again to start a new sign-in, or run `auth` in a terminal from your home folder to finish it with the number visible.
@@ -190,6 +192,6 @@ Then [open an issue](https://github.com/RohanMuppa/brightspace-mcp-server/issues
 
 **The app says the server timed out while starting:** open the app's MCP server log. Each startup step prints a timestamped `Startup: ...` line before it begins and `done in N ms` when it ends, and a step still running after 10 seconds prints `Startup: still ...` once. The last such line names the step it was stuck in, often the saved-password lookup in your password store. These lines never include your username, password or cookies.
 
-**Browser removed during disk cleanup:** sign-in restores a missing Chromium download once and retries automatically. It uses the installed Playwright dependency's browser revision and keeps your saved credentials, MFA enrollment and sessions. Downloads have a two-minute limit. An offline or failed repair returns an installation error instead of asking you to reset credentials.
+**Browser removed during disk cleanup:** sign-in restores a missing Chromium download once and retries automatically. It uses the installed Playwright dependency's browser revision and keeps your saved credentials, MFA enrollment and sessions. A [browser repair](reference/cli.md#repair) can take several minutes on a slow connection. Let it finish. Restarting can discard the partial download. An offline or failed repair returns an installation error instead of asking you to reset credentials.
 
 **Repair the browser without signing in:** run `npx -y brightspace-mcp-server@latest repair` (or `brightspace-mcp-server repair` for a global install; add `--json` for automation). It verifies the full browser and a real headless launch, and does not register clients, change school settings or start sign-in. Browser downloads are disposable. Files inside an installed package's `node_modules` are dependency code: if they were deleted, `doctor` prints an npm command that restores the package's declared dependencies. Browser repair never runs npm or upgrades packages on its own.

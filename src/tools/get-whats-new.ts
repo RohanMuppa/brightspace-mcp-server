@@ -4,7 +4,6 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import fs from "node:fs/promises";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
@@ -14,6 +13,7 @@ import { log } from "../utils/logger.js";
 import { validateContentId } from "../utils/file-validator.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
 import { SyncInputError, planFiles, type Plan } from "../sync/course-sync.js";
+import { SavedFileChecks, SavedFileError } from "../sync/saved-files.js";
 import { readSavedState, type SavedCandidate, type SavedState } from "../sync/saved-topics.js";
 import { CONTENT_ONLY_SCOPE, NOT_COVERED } from "../sync/summary.js";
 
@@ -32,14 +32,7 @@ type Presence =
   | { kind: "missing"; path: string }
   | { kind: "unchecked"; path: string; reason: string };
 
-/**
- * Whether any place a topic was recorded still holds a file ("saved" means something
- * regular is at the path; its size is not compared). A present copy wins. A topic the student
- * marked saved without a file counts as saved but was never checked. A copy whose
- * folder is not found, or that could not be checked, outranks a plain missing file:
- * a drive that is not connected must not read as a deleted file.
- */
-async function presenceOf(candidates: SavedCandidate[]): Promise<Presence> {
+async function presenceOf(candidates: SavedCandidate[], checks: SavedFileChecks): Promise<Presence> {
   let missing: Presence | undefined;
   let unchecked: Presence | undefined;
   let marked = false;
@@ -49,17 +42,16 @@ async function presenceOf(candidates: SavedCandidate[]): Promise<Presence> {
       continue;
     }
     try {
-      if ((await fs.stat(candidate.path)).isFile()) return { kind: "present", path: candidate.path, marked: candidate.marked === true };
+      const found = await checks.find(candidate.path, candidate);
+      if (found) return { kind: "present", path: found, marked: candidate.marked === true };
       missing ??= { kind: "missing", path: candidate.path };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
-      if (code === "ENOENT" || code === "ENOTDIR") {
-        const folderThere = await fs.stat(path.dirname(candidate.path)).then((s) => s.isDirectory(), () => false);
-        if (folderThere) missing ??= { kind: "missing", path: candidate.path };
-        else unchecked ??= { kind: "unchecked", path: candidate.path, reason: "the folder it was saved in was not found (moved, deleted, or its drive is not connected)" };
-      } else {
-        unchecked ??= { kind: "unchecked", path: candidate.path, reason: typeof code === "string" ? `it could not be checked (${code})` : "it could not be checked" };
-      }
+      let reason = "it could not be checked";
+      if (error instanceof SavedFileError) reason = error.message;
+      else if (code === "ENOENT" || code === "ENOTDIR") reason = "the folder it was saved in was not found (moved, deleted, or its drive is not connected)";
+      else if (typeof code === "string") reason += ` (${code})`;
+      unchecked ??= { kind: "unchecked", path: candidate.path, reason };
     }
   }
   if (marked) return { kind: "marked" };
@@ -72,7 +64,7 @@ export interface CourseDiff {
   unsaved: Listed[];
   savedFileMissing: Array<Listed & { savedTo: string }>;
   couldNotCheck: Array<Listed & { savedTo: string; reason: string }>;
-  /** Saved, counting both a file found at its recorded path and a topic marked saved without one. */
+  /** Includes renamed files and topics marked saved without a path. */
   savedCount: number;
   /** Of those, topics the student marked saved (with or without a path). Without a path the server never checked a file. */
   markedSavedCount: number;
@@ -81,6 +73,7 @@ export interface CourseDiff {
 }
 
 const MAX_MARKED_IDS = 500;
+const FILE_CHECK_BATCH = 16;
 
 /** The course's current file topics, set against everything recorded as saved. Shared with mark_course_files_saved. */
 export async function diffCourse(apiClient: D2LApiClient, courseId: number, moduleId: number | undefined, extraRoots: string[]): Promise<CourseDiff> {
@@ -88,9 +81,17 @@ export async function diffCourse(apiClient: D2LApiClient, courseId: number, modu
   // A failure here propagates (sign-in guidance included), never an empty list.
   const toc = await apiClient.get<unknown>(apiClient.le(courseId, "/content/toc"));
   const plan = planFiles(toc, moduleId, new Map());
-  const state = await readSavedState(apiClient.origin, courseId, extraRoots);
+  const checks = new SavedFileChecks();
+  const state = await readSavedState(apiClient.origin, courseId, extraRoots, checks);
 
   const diff: CourseDiff = { plan, state, unsaved: [], savedFileMissing: [], couldNotCheck: [], savedCount: 0, markedSavedCount: 0, markedTopicIds: [] };
+  const results = new Map<number, Presence>();
+  for (let start = 0; start < plan.files.length; start += FILE_CHECK_BATCH) {
+    await Promise.all(plan.files.slice(start, start + FILE_CHECK_BATCH).map(async ({ topicId }) => {
+      const candidates = state.topics.get(topicId);
+      if (candidates) results.set(topicId, await presenceOf(candidates, checks));
+    }));
+  }
   for (const file of plan.files) {
     const listed: Listed = {
       topicId: file.topicId,
@@ -100,12 +101,11 @@ export async function diffCourse(apiClient: D2LApiClient, courseId: number, modu
       modulePath: file.segments,
       downloadArgs: { courseId, topicId: file.topicId },
     };
-    const candidates = state.topics.get(file.topicId);
-    if (!candidates) {
+    const presence = results.get(file.topicId);
+    if (!presence) {
       diff.unsaved.push(listed);
       continue;
     }
-    const presence = await presenceOf(candidates);
     if (presence.kind === "present" || presence.kind === "marked") {
       diff.savedCount++;
       if (presence.kind === "marked" || presence.marked) {
@@ -139,7 +139,7 @@ export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient):
       title: "Get What's New",
       annotations: { readOnlyHint: true },
       description:
-        "Say what is new in a course: the file topics in its Content area that the student has not saved yet, found by comparing topic ids with what download_file (when it saved to disk) and download_course_files saved. Use this whenever the user asks what is new, what the instructor released, what they are missing, or to pull or sync a course. It checks the Content area only: " + CONTENT_ONLY_SCOPE + " An empty unsaved list does not mean the whole course is saved. It reads the course's current table of contents fresh, so it also finds a file that was uploaded long ago and only released now. IMPORTANT: unsaved means the server has no record of saving it. A file the student already has from before this version, or saved another way (browser download, manual copy), appears as unsaved, so ask the user before downloading everything again; for files they already have, use mark_course_files_saved to record them without downloading (ask first, and never mark files as saved just to shorten this list). A listed topic may not be open yet (locked, hidden or outside its release dates); download_file explains why when it can. A saved file that has since been deleted is listed in savedFileMissing and needs downloading again. markedSavedCount counts topics the student marked saved: the server never checked a file for them. Each listed topic has downloadArgs for download_file, plus its title and lastModified when known; ask the user where to save before downloading, and never guess a folder. If complete is false, or there is a notice, something could not be read: say so, and never tell the user there is nothing new. syncFolder is read for this call only (it is not remembered): pass it again on every call. " +
+        "Say what is new in a course: the file topics in its Content area that the student has not saved yet, found by comparing topic ids with what download_file (when it saved to disk) and download_course_files saved. Use this whenever the user asks what is new, what the instructor released, what they are missing, or to pull or sync a course. It checks the Content area only: " + CONTENT_ONLY_SCOPE + " An empty unsaved list does not mean the whole course is saved. It reads the course's current table of contents fresh, so it also finds a file that was uploaded long ago and only released now. IMPORTANT: unsaved means the server has no record of saving it. A file the student already has from before this version, or saved another way (browser download, manual copy), appears as unsaved, so ask the user before downloading everything again; for files they already have, use mark_course_files_saved to record them without downloading (ask first, and never mark files as saved just to shorten this list). A listed topic may not be open yet (locked, hidden or outside its release dates); download_file explains why when it can. A verified rename in the original folder counts as saved. For savedFileMissing, ask about moves or renames before downloading again. Use mark_course_files_saved with a confirmed new path. markedSavedCount counts student marks, including those without a path to check. Each listed topic has downloadArgs for download_file, plus its title and lastModified when known; ask the user where to save before downloading, and never guess a folder. If complete is false, or there is a notice, something could not be read: say so, and never tell the user there is nothing new. syncFolder is read for this call only (it is not remembered): pass it again on every call. " +
         FIND_NEW_FILES_GUIDANCE,
       inputSchema: GetWhatsNewSchema,
     },
@@ -152,9 +152,10 @@ export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient):
           if (isNetworkOrDevicePath(syncFolder)) return errorResponse("syncFolder is a network or device path (starting with \\\\ or //), which is never opened. Use a local folder or a mapped drive letter.", "invalidInput");
           if (!path.isAbsolute(syncFolder)) return errorResponse("syncFolder must be an absolute path.", "invalidInput");
           try {
-            if (!(await fs.stat(syncFolder)).isDirectory()) return errorResponse(`syncFolder is not a folder: ${syncFolder}`, "invalidInput");
+            await new SavedFileChecks().requireFolder(path.resolve(syncFolder));
           } catch (error) {
             const code = (error as NodeJS.ErrnoException)?.code;
+            if (code === "ENOTDIR") return errorResponse(`syncFolder is not a folder: ${syncFolder}`, "invalidInput");
             return errorResponse(
               code === "ENOENT"
                 ? `syncFolder does not exist: ${syncFolder}. Check the path (or that its drive is connected), then retry.`
@@ -187,7 +188,7 @@ export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient):
           notices.push(`${markedSavedCount} topic${markedSavedCount === 1 ? " is" : "s are"} marked saved (the student said they have them) and counted in savedCount, but the server never checked a file for the ones marked without a path. Their ids are in markedTopicIds.`);
         }
         if (savedFileMissing.length > 0) {
-          notices.push("savedFileMissing lists topics recorded as saved whose file is no longer at that path. They count as not saved: download them again.");
+          notices.push("savedFileMissing lists files missing from the recorded path with no matching rename found. Ask about moves or renames before downloading again. If the student confirms a new path, use mark_course_files_saved.");
         }
         if (couldNotCheck.length > 0) {
           notices.push("couldNotCheck lists topics recorded as saved whose file or folder could not be checked (for example a drive that is not connected). Do not report them as saved or as missing.");

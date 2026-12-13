@@ -8,7 +8,7 @@ export async function runRepair(deps = { status: chromiumStatus, install: instal
   if (status.headless === "dependency_missing") return { ok: false, message: dependencyRepairHint() };
   if (status.headless === "missing" || !status.visible) {
     const installed = await deps.install();
-    if (!installed.ok) return { ok: false, message: `Chromium installation failed. Check your connection and retry: ${BROWSER_REPAIR_COMMAND}` };
+    if (!installed.ok) return { ok: false, message: `${installed.message || "Chromium installation failed."} Retry with ${BROWSER_REPAIR_COMMAND}` };
     status = await deps.status();
   }
   return chromiumReady(status)
