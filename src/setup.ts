@@ -16,6 +16,7 @@ import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { getConfigStorePath } from "./utils/config-store.js";
+import { reportingAvailable } from "./utils/telemetry-settings.js";
 import { saveSecureConfig } from "./utils/secure-config.js";
 import { deleteStoredTotpUri, getStoredPassword, getStoredTotpUri } from "./auth/credential-store.js";
 import { askShortcutQuestion, type ShortcutIO } from "./utils/two-factor-shortcuts.js";
@@ -323,6 +324,12 @@ async function interactive(args: SetupArgs): Promise<void> {
   console.log("=".repeat(title.length));
   console.log(dim("  By Rohan Muppa — github.com/rohanmuppa/brightspace-mcp-server"));
   console.log("");
+  if (!reportingAvailable) console.log("  This version sends no usage reports.");
+  console.log("  When available, reports are on by default and kept for 30 days. They include daily tool and");
+  console.log("  sign-in counts, outcomes, error categories, duration ranges, app, OS, server and Node versions,");
+  console.log("  MCP protocol and a random installation ID. They exclude course content and account details.");
+  console.log("  To opt out, set D2L_TELEMETRY=false or DO_NOT_TRACK=1 for the server and restart your app.");
+  console.log("");
   // An assistant often opens this wizard in a side panel the user has never
   // used, and their typing keeps going to the chat box until they click here.
   console.log("  Click in this window, then type your answer to each question and press Enter.");
@@ -500,6 +507,7 @@ async function interactive(args: SetupArgs): Promise<void> {
     campus: campus || undefined,
   });
 
+  config.telemetryNotice = 1;
   await saveSecureConfig(config);
   console.log(green(keepPassword
     ? "  Kept the password already saved in your operating system credential store."

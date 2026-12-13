@@ -102,6 +102,7 @@ describe("setup --prepare", () => {
     expect(saves).toHaveLength(1);
     expect(saves[0]).toMatchObject({ baseUrl: PURDUE, username: "alice", headless: true });
     expect("password" in saves[0]).toBe(false);
+    expect(saves[0]).not.toHaveProperty("telemetryNotice");
     expect(code.writes).toEqual([false]);
     expect(result.restart).toEqual(["Claude Code"]);
     expect(result.next).toMatchObject({

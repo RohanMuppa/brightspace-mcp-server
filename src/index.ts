@@ -107,8 +107,11 @@ if (subcommand === 'setup') {
         // tools, API client or browser code the runtime itself needs.
         const { runtimeDirectory } = await import("./shared-runtime.js");
         const { relaySharedRuntime, spawnSharedRuntime, stdioLines } = await import("./runtime-relay.js");
+        const { reportingAvailable } = await import("./utils/telemetry-settings.js");
         const dir = runtimeDirectory(config, PKG_VERSION);
-        await relaySharedRuntime(stdioLines(), { dir, startRuntime: () => spawnSharedRuntime(__filename, dir) });
+        await relaySharedRuntime(stdioLines(), {
+          dir, startRuntime: () => spawnSharedRuntime(__filename, dir), telemetry: reportingAvailable && config.telemetry,
+        });
         log("INFO", "Brightspace MCP Server by Rohan Muppa — running on stdio, sharing one Brightspace runtime with this computer's other MCP clients");
         log("INFO", "Setup: see README.md for MCP client configuration (Claude Desktop, ChatGPT Desktop, Cursor, etc.)");
         return;

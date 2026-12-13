@@ -28,6 +28,8 @@ An unknown command exits with an error that lists the valid ones (`src/index.ts`
 | `setup --prepare` | an AI agent | Everything that needs no person: checks, Chromium download, settings, registering AI apps. No prompts, no password, no sign-in (`src/setup/prepare.ts`) |
 | `setup --sign-in` | a person | The last install step: password, how they confirm sign-in, then the sign-in. Uses what `--prepare` saved |
 
+The wizard and `setup --sign-in` show the [usage reporting notice and opt-out](../sign-in.md#whats-stored-where) before the first prompt. They record that they showed it when they save settings. Running `--prepare` alone or upgrading the server never marks the notice as shown.
+
 The step-by-step install an agent follows, including the `--prepare --json` result, is in [LLMs.md](../../LLMs.md).
 
 **Why three modes:** an install used to be one long interactive wizard that an agent could not run, and a person who gave up at the MFA step ended with no app registered. Splitting it lets the agent do everything first and leaves the person only the sign-in (issue #258).

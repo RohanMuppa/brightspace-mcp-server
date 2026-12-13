@@ -10,6 +10,8 @@ After 10 minutes with no question running, the shared server stops by itself, an
 
 ## Running the shared server yourself (optional)
 
+For [usage reporting](sign-in.md#usage-reports), the HTTP server's settings apply to every connected client. Set the opt-out on that server, not just in one chat.
+
 You run **one** copy and point every chat at it by URL. It uses the same saved password, saved session and sign-in as before, and a question that needs a sign-in still signs in once for every chat.
 
 1. **Make a secret token, once.** Chats must present it, so other programs and web pages can't read your grades:

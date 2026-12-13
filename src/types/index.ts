@@ -51,6 +51,7 @@ export interface SessionFile {
 
 // Application configuration
 export interface AppConfig {
+  telemetry?: boolean;
   baseUrl: string;
   sessionDir: string;
   /** Configured local root containing separate per-school/account session directories. */

@@ -55,6 +55,8 @@ describe("runtimeDirectory", () => {
     expect(runtimeDirectory(config, "1.0.1")).not.toBe(dir);
     expect(runtimeDirectory({ ...config, baseUrl: "https://other.test" }, "1.0.0")).not.toBe(dir);
     expect(runtimeDirectory({ ...config, envAccessToken: "another-token" }, "1.0.0")).not.toBe(dir);
+    expect(runtimeDirectory({ ...config, telemetry: true }, "1.0.0"))
+      .not.toBe(runtimeDirectory({ ...config, telemetry: false }, "1.0.0"));
     expect(runtimeDirectory({ ...config, courseFilter: { activeOnly: false } }, "1.0.0")).not.toBe(dir);
   });
 
@@ -141,10 +143,10 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
   }
 
   /** One chat: an SDK client talking to its own relay, as over stdio. */
-  async function chat(): Promise<Client> {
-    const client = new Client({ name: "chat", version: "1" });
+  async function chat(name?: string, modern = false): Promise<Client> {
+    const client = new Client({ name: name ?? "chat", version: "1" }, modern ? { versionNegotiation: { mode: { pin: "2026-07-28" } } } : {});
     const [clientSide, relaySide] = InMemoryTransport.createLinkedPair();
-    await relaySharedRuntime(relaySide, { dir, startRuntime });
+    await relaySharedRuntime(relaySide, { dir, startRuntime, telemetry: name !== undefined });
     await client.connect(clientSide);
     clients.push(client);
     return client;
@@ -154,6 +156,20 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
     const result = await client.callTool({ name: "get_my_courses", arguments: {} });
     return JSON.stringify(result.content);
   };
+
+  it("keeps client labels separate across chats and takes a modern label from its request", async () => {
+    const telemetry = vi.fn(() => ({ finish: vi.fn(), auth: vi.fn() }));
+    makeRuntime = () => ({ ...createRuntime(baseConfig(sessionDir), "test"), telemetry });
+    const known = await chat("claude-code");
+    const unknown = await chat("claude-code-private");
+    const modern = await chat("codex-desktop", true);
+    await Promise.all([known, unknown, modern].map(courseNames));
+    expect(telemetry.mock.calls).toEqual(expect.arrayContaining([
+      ["get_my_courses", "claude-code", "legacy"],
+      ["get_my_courses", "unknown", "legacy"],
+      ["get_my_courses", "codex-desktop", "modern"],
+    ]));
+  });
 
   it("starts no runtime until the client sends its first message", async () => {
     const [, relaySide] = InMemoryTransport.createLinkedPair();
