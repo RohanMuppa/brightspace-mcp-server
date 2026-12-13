@@ -8,9 +8,9 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 ## 8.1.3 (2026-12-13)
 
-- Setup explains the [usage reporting controls](docs/sign-in.md#usage-reports). This build has no reporting endpoint and sends no usage reports.
+- Setup and the [README settings](README.md#settings-you-might-want) explain how to turn usage reports on or off. This build has no reporting endpoint and sends no usage reports.
 
-<!-- 2026-12-13, t3/brightspace-client-telemetry through 89d1fe8, unreleased. Local usage counters and dashboard only. No deployment. -->
+<!-- 2026-12-13, t3/brightspace-client-telemetry through 3c917ae, unreleased. Local usage counters and dashboard only. No deployment. -->
 
 ## 8.1.2 (2026-12-12)
 
