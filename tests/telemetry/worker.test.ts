@@ -43,8 +43,8 @@ describe("local telemetry collector", () => {
     mkdirSync(dirname(getConfigStorePath()), { recursive: true });
     const reports: string[] = [];
     const telemetry = createTelemetry(true, "8.1.3", async batch => {
-      reports.push(JSON.stringify(batch));
       await send(batch);
+      reports.push(JSON.stringify(batch));
     });
     const server = createMcpServer({ ...runtime, telemetry }, { era: "legacy" });
     const client = new Client({ name: "private-app-label", version: "1.0.0" });
