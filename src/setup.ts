@@ -489,8 +489,7 @@ async function interactive(args: SetupArgs): Promise<void> {
   console.log("");
 
   // ── Step 5: Save config ──────────────────────────────────────────
-  const existing = readExistingConfig();
-  const config = buildConfigToSave(existing, {
+  const config = buildConfigToSave(readExistingConfig(), {
     baseUrl,
     username,
     // Undefined when the saved one is kept: the credential store is left alone.
@@ -501,22 +500,23 @@ async function interactive(args: SetupArgs): Promise<void> {
     campus: campus || undefined,
   });
 
-  if (!existing || existing.telemetryConsent === "pending") {
-    console.log("  Optional usage reports help us find slow or failing tools. Cloudflare keeps counts for 30 days.");
+  const newInstall = config.telemetryInstallation === "new";
+  if (typeof config.telemetryConsent !== "boolean" && (!newInstall || config.telemetryNotice !== 2)) {
+    if (newInstall) console.log("  Usage reports are on by default after setup.");
+    console.log("  Usage reports help us find slow or failing tools. Cloudflare keeps counts for 30 days.");
     console.log("  Reports include tool and sign-in activity, outcomes, error categories, timing ranges, app,");
     console.log("  OS, server and Node versions, MCP protocol and a random installation ID.");
     console.log("  They exclude course content, account details, tool inputs and answers.");
-    console.log("  D2L_ANONYMOUS_TELEMETRY=false or DO_NOT_TRACK=1 disables reporting even if you say yes.");
-    while (true) {
-      const answer = await ask(rl2, "  Share usage reports? (yes/no) [no]: ");
-      if (!answer || /^(y(es)?|n(o)?)$/i.test(answer)) {
-        config.telemetryConsent = /^y/i.test(answer);
-        // Version 8.1.3 treats notice 1 as enabled even if this user declined.
-        config.telemetryNotice = 2;
-        break;
+    console.log("  To turn reports off, set D2L_ANONYMOUS_TELEMETRY=false or DO_NOT_TRACK=1 and restart your app.");
+    if (!newInstall) {
+      let answer = await ask(rl2, "  Share usage reports? (yes/no) [no]: ");
+      while (answer && !/^(yes|y|no|n)$/i.test(answer)) {
+        answer = await ask(rl2, "  Please enter yes or no [no]: ");
       }
-      console.log(yellow("  Please enter yes or no."));
+      config.telemetryConsent = /^y/i.test(answer);
     }
+    // Version 8.1.3 interprets notice 1 as enabled even after a decline.
+    config.telemetryNotice = 2;
   }
   await saveSecureConfig(config);
   console.log(green(keepPassword

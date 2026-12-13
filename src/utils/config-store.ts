@@ -47,8 +47,9 @@ export interface ConfigStoreData {
   currentOnly?: boolean;
   /** Saved by interactive setup only, after showing the usage notice. */
   telemetryNotice?: number;
-  /** Only a new, noninteractive setup defers the question to the first sign-in. */
-  telemetryConsent?: boolean | "pending";
+  telemetryInstallation?: "new" | "existing";
+  /** An explicit answer only. The default for new installations is not consent. */
+  telemetryConsent?: boolean;
 }
 
 const CONFIG_DIR = path.join(os.homedir(), ".brightspace-mcp");

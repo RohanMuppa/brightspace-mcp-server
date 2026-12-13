@@ -103,7 +103,8 @@ describe("setup --prepare", () => {
     expect(saves[0]).toMatchObject({ baseUrl: PURDUE, username: "alice", headless: true });
     expect("password" in saves[0]).toBe(false);
     expect(saves[0]).not.toHaveProperty("telemetryNotice");
-    expect(saves[0].telemetryConsent).toBe("pending");
+    expect(saves[0].telemetryInstallation).toBe("new");
+    expect(saves[0]).not.toHaveProperty("telemetryConsent");
     expect(code.writes).toEqual([false]);
     expect(result.restart).toEqual(["Claude Code"]);
     expect(result.next).toMatchObject({
@@ -113,9 +114,10 @@ describe("setup --prepare", () => {
     expect(result.next.instructions).toContain("Setup complete!");
   });
 
-  it("does not queue a new-user question on an existing installation", async () => {
+  it("records an existing installation without answering for the user", async () => {
     const h = harness({ existing: { baseUrl: PURDUE, headless: true } });
     await runPrepare(args("--purdue", "--username", "alice"), h.deps);
+    expect(h.stored()?.telemetryInstallation).toBe("existing");
     expect(h.stored()).not.toHaveProperty("telemetryConsent");
   });
 

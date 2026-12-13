@@ -54,7 +54,6 @@ for (const [name, prompts] of [
   ["EOF at the username", [[username, "\x04"]]],
   ["EOF at the masked password", [[username, "student\r"], [password, "\x04"]]],
   ["EOF at the approval frequency", [...credentials, [method, "\r"], [frequency, "\x04"]]],
-  ["Ctrl+C at the usage reports question", [...credentials, [method, "\r"], [frequency, "\r"], [consent, "\x03"]]],
 ]) {
   test(name + " cancels setup before it saves anything", t => {
     const { stdout, status, config } = setup(t, prompts);
@@ -74,26 +73,62 @@ test("setup refuses redirected stdout even when stdin is a terminal", t => {
   assert.doesNotMatch(stderr, /What username|password\?/);
 });
 
-for (const [name, settings, firstRun] of [
-  ["prepared new user", { telemetryConsent: "pending" }, true],
-  ["existing user without a notice", {}, false],
-  ["existing user with the original notice", { telemetryNotice: 1 }, false],
+function savedHome(t, settings) {
+  const home = temporaryHome(t);
+  mkdirSync(join(home, ".brightspace-mcp"));
+  writeFileSync(join(home, ".brightspace-mcp/config.json"), JSON.stringify({
+    baseUrl: "https://school.invalid", username: "student", ...settings,
+  }));
+  return home;
+}
+
+const savedPrompts = [[password, "synthetic-only\r"], [method, "\r"], [frequency, "\r"]];
+for (const [name, settings, answers, expected] of [
+  ["old settings", {}, [[consent, "yes\r"]], true],
+  ["original notice", { telemetryNotice: 1 }, [[consent, "no\r"]], false],
+  ["Enter after a typo", {}, [[consent, "maybe\r"], ["Please enter yes or no", "\r"]], false],
 ]) {
-  test("setup --sign-in asks only new users about reports: " + name, t => {
-    const home = temporaryHome(t);
-    mkdirSync(join(home, ".brightspace-mcp"));
-    writeFileSync(join(home, ".brightspace-mcp/config.json"), JSON.stringify({
-      baseUrl: "https://school.invalid", username: "student", ...settings,
-    }));
-    const prompts = [[password, "synthetic-only\r"], [method, "\r"], [frequency, "\r"]];
-    if (firstRun) prompts.push([consent, "no\r"]);
-    const { status, stdout, config } = setup(t, prompts, { home });
-    assert.equal(status, 0, stdout);
-    assert.equal(stdout.includes(consent), firstRun);
-    assert.equal(config.telemetryConsent, firstRun ? false : undefined);
-    assert.equal(config.telemetryNotice, firstRun ? 2 : settings.telemetryNotice);
+  test("existing installations answer once: " + name, t => {
+    const home = savedHome(t, settings);
+    const first = setup(t, [...savedPrompts, ...answers], { home });
+    assert.equal(first.status, 0, first.stdout);
+    assert.equal(first.stdout.split(consent).length, 2);
+    assert.equal(first.config.telemetryInstallation, "existing");
+    assert.equal(first.config.telemetryConsent, expected);
+    assert.equal(first.config.telemetryNotice, 2);
+    const repeat = setup(t, savedPrompts, { home });
+    assert.equal(repeat.status, 0, repeat.stdout);
+    assert.doesNotMatch(repeat.stdout, /Share usage reports/);
+    assert.equal(repeat.config.telemetryConsent, expected);
   });
 }
+
+test("a damaged settings file does not enable reporting as a fresh installation", t => {
+  const home = savedHome(t, {});
+  writeFileSync(join(home, ".brightspace-mcp/config.json"), "{");
+  const result = setup(t, [...credentials, [method, "\r"], [frequency, "\r"], [consent, "no\r"]], { home });
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(result.config.telemetryInstallation, "existing");
+  assert.equal(result.config.telemetryConsent, false);
+});
+
+test("cancelling the reporting question leaves the existing configuration untouched", t => {
+  const home = savedHome(t, {});
+  const result = setup(t, [...savedPrompts, [consent, "\x03"]], { home });
+  assert.equal(result.status, 130);
+  assert.deepEqual(result.config, { baseUrl: "https://school.invalid", username: "student" });
+});
+
+test("prepared new installations see the reporting default without a question", t => {
+  const home = savedHome(t, { telemetryInstallation: "new" });
+  const result = setup(t, savedPrompts, { home });
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /Usage reports are on by default/);
+  assert.doesNotMatch(result.stdout, /Share usage reports/);
+  assert.equal(result.config.telemetryInstallation, "new");
+  assert.equal(result.config.telemetryConsent, undefined);
+  assert.equal(result.config.telemetryNotice, 2);
+});
 
 test("the wizard accepts corrections and keeps the displayed defaults on Enter", t => {
   const home = temporaryHome(t);
@@ -103,7 +138,7 @@ test("the wizard accepts corrections and keeps the displayed defaults on Enter",
     [password, "\r"], [password, "synthetic-only\r"],
     [method, "3\r"], [method, "\r"],
     [frequency, "0\r"], [frequency, "\r"],
-    [consent, "maybe\r"], [consent, "\r"], declineRegistration, ["Sign in now", "no\r"],
+    declineRegistration, ["Sign in now", "no\r"],
   ], { flags: [], home });
   assert.equal(status, 0, stdout);
   assert.equal(stdout.match(/Please enter a valid address/g)?.length, 2);
@@ -112,10 +147,10 @@ test("the wizard accepts corrections and keeps the displayed defaults on Enter",
   assert.match(stdout, /sign in later.*setup --url https:\/\/school.invalid --sign-in.*Setup complete!/s);
   assert.doesNotMatch(stdout, /Signing you in|Signed in!/);
   assert.equal(config.baseUrl, "https://school.invalid");
-  assert.match(stdout, /Choose 1, 2 or 3.*30 days.*random installation ID.*D2L_ANONYMOUS_TELEMETRY=false.*DO_NOT_TRACK=1.*Share usage reports.*Config saved/s);
+  assert.match(stdout, /Choose 1, 2 or 3.*30 days.*random installation ID.*D2L_ANONYMOUS_TELEMETRY=false.*DO_NOT_TRACK=1.*Config saved/s);
   assert.equal(config.telemetryNotice, 2);
-  assert.match(stdout, /Please enter yes or no/);
-  assert.equal(config.telemetryConsent, false);
+  assert.doesNotMatch(stdout, /Share usage reports/);
+  assert.equal(config.telemetryInstallation, "new");
   assert.equal(config.username, "student");
   assert.equal(config.headless, true);
   assert.equal(config.rememberMfa, false);
@@ -127,13 +162,13 @@ test("the wizard accepts corrections and keeps the displayed defaults on Enter",
   ], { flags: [], home });
   assert.equal(repeat.status, 0, repeat.stdout);
   assert.doesNotMatch(repeat.stdout, /Share usage reports/);
-  assert.equal(repeat.config.telemetryConsent, false);
+  assert.equal(repeat.config.telemetryInstallation, "new");
 });
 
 test("Ctrl+C at the wizard's final question keeps saved choices and skips sign-in", t => {
   const { status, stdout, config } = setup(t, [
     [address, "school.invalid\r"], ...credentials, [method, "2\r"], [frequency, "2\r"],
-    [consent, "no\r"], declineRegistration, ["Sign in now", "\x03"],
+    declineRegistration, ["Sign in now", "\x03"],
   ], { flags: [] });
   assert.equal(config.headless, false);
   assert.equal(config.rememberMfa, true);
@@ -147,7 +182,7 @@ test("an invalid setup key stays hidden and Enter returns to ordinary questions"
   const { status, stdout, config } = setup(t, [
     [address, "school.invalid\r"], ...credentials, [method, "\r"], [frequency, "3\r"],
     [key, "synthetic-invalid!\r"], [key, "\r"],
-    [consent, "no\r"], declineRegistration, ["Sign in now", "no\r"],
+    declineRegistration, ["Sign in now", "no\r"],
   ], { flags: [] });
   assert.equal(status, 0, stdout);
   assert.match(stdout, /not a setup key.*No key entered.*saved as option 2.*Setup complete!/s);
@@ -160,10 +195,10 @@ for (const shell of [["/bin/zsh", "-f"], ["/bin/bash", "--noprofile", "--norc"]]
   test(shell[0] + " launches the public setup command on a PTY", t => {
     const home = temporaryHome(t);
     const choices = [[method, "\r"], [frequency, "\r"]];
-    const { status, stdout, config } = setup(t, [...credentials, ...choices, [consent, "yes\r"]], { shell, home });
+    const { status, stdout, config } = setup(t, [...credentials, ...choices], { shell, home });
     assert.equal(status, 0, stdout);
-    assert.match(stdout, /What username.*D2L_ANONYMOUS_TELEMETRY=false.*Share usage reports.*Config saved/s);
-    assert.equal(config.telemetryConsent, true);
+    assert.match(stdout, /What username.*D2L_ANONYMOUS_TELEMETRY=false.*Config saved/s);
+    assert.equal(config.telemetryInstallation, "new");
     assert.equal(config.telemetryNotice, 2);
     assert.match(stdout, /Enter 42 .*Enter 73 .*Signed in!.*Setup complete!/s);
     assert.doesNotMatch(stdout, /MFA_NUMBER/);
@@ -171,16 +206,16 @@ for (const shell of [["/bin/zsh", "-f"], ["/bin/bash", "--noprofile", "--norc"]]
     const repeat = setup(t, [[password, "synthetic-only\r"], ...choices], { shell, home });
     assert.equal(repeat.status, 0, repeat.stdout);
     assert.doesNotMatch(repeat.stdout, /Share usage reports/);
-    assert.equal(repeat.config.telemetryConsent, true);
+    assert.equal(repeat.config.telemetryInstallation, "new");
   });
 }
 
 test("the full wizard reports a missed approval even after settings were saved", t => {
   const { status, stdout, config } = setup(t, [
     [address, "school.invalid\r"], ...credentials, [method, "\r"], [frequency, "\r"],
-    [consent, "no\r"], declineRegistration, ["Sign in now", "yes\r"],
+    declineRegistration, ["Sign in now", "yes\r"],
   ], { flags: [], scenario: "timeout" });
-  assert.equal(config.telemetryConsent, false);
+  assert.equal(config.telemetryInstallation, "new");
   assert.equal(config.username, "student");
   assert.match(stdout, /Sign-in didn't finish.*--sign-in/);
   assert.doesNotMatch(stdout, /Signed in!|Setup complete!/);

@@ -27,24 +27,27 @@ describe("resolved authentication configuration", () => {
   });
   afterEach(() => vi.unstubAllEnvs());
 
-  it("preserves prior settings, requires yes for new installations and respects opt-outs", async () => {
+  it("requires an existing user’s yes or a new installation notice and respects opt-outs", async () => {
     vi.stubEnv("DO_NOT_TRACK", undefined);
     vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", "true");
     const enabled = async () => (await loadConfig({ credentials: false })).telemetry;
     expect(await enabled()).toBe(false);
     fake.store = { telemetryNotice: "1" };
     expect(await enabled()).toBe(false);
-    fake.store = { telemetryNotice: 1 };
+    for (const store of [
+      { telemetryNotice: 1 },
+      { telemetryInstallation: "existing", telemetryNotice: 1 },
+      { telemetryInstallation: "existing", telemetryConsent: false },
+      { telemetryInstallation: "existing", telemetryConsent: "yes" },
+      { telemetryInstallation: "new" },
+      { telemetryInstallation: "new", telemetryNotice: 2, telemetryConsent: false },
+    ]) {
+      fake.store = store;
+      expect(await enabled()).toBe(false);
+    }
+    fake.store = { telemetryInstallation: "existing", telemetryNotice: 2, telemetryConsent: true };
     expect(await enabled()).toBe(true);
-    fake.store = { telemetryConsent: "pending" };
-    expect(await enabled()).toBe(false);
-    fake.store = { telemetryNotice: 2 };
-    expect(await enabled()).toBe(false);
-    fake.store = { telemetryNotice: 1, telemetryConsent: false };
-    expect(await enabled()).toBe(false);
-    fake.store = { telemetryNotice: 1, telemetryConsent: "yes" };
-    expect(await enabled()).toBe(false);
-    fake.store = { telemetryNotice: 2, telemetryConsent: true };
+    fake.store = { telemetryInstallation: "new", telemetryNotice: 2 };
     vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", undefined);
     expect(await enabled()).toBe(true);
     for (const value of ["false", "0", "No", "off"]) {
