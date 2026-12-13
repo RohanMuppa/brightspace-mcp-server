@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.1.3 (2026-12-13)
+
+- [Usage reports](docs/sign-in.md#usage-reports) are on by default after interactive setup shows the notice and saves your settings. To opt out, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` and restart the app.
+
+<!-- 2026-12-13, t3/brightspace-client-telemetry through 646bd50. Cloudflare Worker and D1 deployed. Client release pending. -->
+
 ## 8.1.2 (2026-12-12)
 
 - `get_whats_new` checks files in batches and recognizes renames in the original folder. It flags uncertain matches so you can confirm your copy before downloading again (#541).

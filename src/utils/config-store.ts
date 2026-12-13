@@ -45,6 +45,8 @@ export interface ConfigStoreData {
    * D2L_CURRENT_ONLY.
    */
   currentOnly?: boolean;
+  /** Saved by interactive setup only, after showing the usage notice. */
+  telemetryNotice?: number;
 }
 
 const CONFIG_DIR = path.join(os.homedir(), ".brightspace-mcp");

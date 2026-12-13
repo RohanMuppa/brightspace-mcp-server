@@ -142,15 +142,16 @@ Want fewer phone approvals? See [fewer 2FA prompts](docs/sign-in.md#fewer-2fa-pr
 
 ## Settings you might want
 
-You do not need any of these. All of them are in [docs/reference/settings.md](docs/reference/settings.md).
+These [settings](docs/reference/settings.md) are optional.
 
 | Setting | What it does |
 |---------|--------------|
 | `D2L_INCLUDE_COURSES` / `D2L_EXCLUDE_COURSES` | Show or hide courses by id |
-| `D2L_ACTIVE_ONLY=false` | Include courses that have ended |
-| `D2L_HEADLESS=false` | Show the browser window while signing in |
-| `D2L_REMEMBER_MFA=true` | Ask for the second step less often. Not for shared computers |
-| `D2L_DOWNLOAD_ROOTS` | Allow a download folder that is normally refused |
+| `D2L_ACTIVE_ONLY=false` | Include past courses |
+| `D2L_HEADLESS=false` | Show the sign-in window |
+| `D2L_REMEMBER_MFA=true` | Reduce MFA prompts. Avoid on shared computers |
+| `D2L_DOWNLOAD_ROOTS` | Allow additional download folders |
+| Anonymous telemetry (`D2L_ANONYMOUS_TELEMETRY`) | On by default after setup. Set `false` to disable. [Reports](docs/sign-in.md#usage-reports) aren’t fully anonymous because they include a random installation ID. |
 
 ## Something not working?
 

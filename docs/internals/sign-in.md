@@ -6,6 +6,8 @@ The student-facing guides are [../sign-in.md](../sign-in.md) and [../troubleshoo
 
 ## Sign-in and sign-out test map
 
+For [usage counters](architecture.md#usage-reporting), a background sign-in is one recovery attempt, not one per waiting tool. A phase ending gives a duration, not proof of successful sign-in. Neither a pending tool call nor a finished approval wait proves that a student signed in.
+
 Run `npm run build` and then `sh tests/setup/client-matrix/run.sh` on macOS with Python 3, Claude Code and Codex CLI installed. The opt-in runner blocks network access, isolates client homes and substitutes a fake credential store and synthetic approval screens. The browser, school and phone are simulated. The tests do not verify chat rendering or app restarts.
 
 | Transition | Where to check |

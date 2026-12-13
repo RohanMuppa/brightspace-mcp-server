@@ -84,6 +84,8 @@ test("the wizard accepts corrections and keeps the displayed defaults on Enter",
   assert.match(stdout, /sign in later.*setup --url https:\/\/school.invalid --sign-in.*Setup complete!/s);
   assert.doesNotMatch(stdout, /Signing you in|Signed in!/);
   assert.equal(config.baseUrl, "https://school.invalid");
+  assert.match(stdout, /Usage reports are on by default.*30 days.*random installation ID.*D2L_ANONYMOUS_TELEMETRY=false.*DO_NOT_TRACK=1.*What is your Brightspace address/s);
+  assert.equal(config.telemetryNotice, 1);
   assert.equal(config.username, "student");
   assert.equal(config.headless, true);
   assert.equal(config.rememberMfa, false);
@@ -118,8 +120,10 @@ test("an invalid setup key stays hidden and Enter returns to ordinary questions"
 
 for (const shell of [["/bin/zsh", "-f"], ["/bin/bash", "--noprofile", "--norc"]]) {
   test(shell[0] + " launches the public setup command on a PTY", t => {
-    const { status, stdout } = setup(t, [...credentials, [method, "\r"], [frequency, "\r"]], { shell });
+    const { status, stdout, config } = setup(t, [...credentials, [method, "\r"], [frequency, "\r"]], { shell });
     assert.equal(status, 0, stdout);
+    assert.match(stdout, /D2L_ANONYMOUS_TELEMETRY=false.*What username/s);
+    assert.equal(config.telemetryNotice, 1);
     assert.match(stdout, /Enter 42 .*Enter 73 .*Signed in!.*Setup complete!/s);
     assert.doesNotMatch(stdout, /MFA_NUMBER/);
   });

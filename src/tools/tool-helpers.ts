@@ -20,6 +20,7 @@ import {
   type DownloadFailureKind,
 } from "../utils/download-errors.js";
 import { tagErrorKind, withErrorKind, type ErrorKind } from "../utils/error-kind.js";
+import { currentUsage } from "../utils/dev-activity.js";
 
 /**
  * What an agent must do to find what is new or missing from a student's saved
@@ -248,6 +249,8 @@ const AUTOMATIC_ALREADY_REPORTED =
   "Don't ask the user to approve anything.";
 
 function authFailureMessage(error: AuthProcessError): string {
+  const usage = currentUsage();
+  if (usage) usage.authFailure = error.kind;
   // Another call in this parallel batch (which, behind the shared HTTP
   // server, may be another chat's) already carries the number and the
   // instructions (issue #212). Repeating them in every response made a batch

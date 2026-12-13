@@ -11,6 +11,7 @@ import { fileVersionCache } from "./api/version-cache.js";
 import type { AppConfig } from "./types/index.js";
 import { envCredentialRejectedMessage } from "./utils/commands.js";
 import type { ServerRuntime } from "./server.js";
+import { createTelemetry } from "./utils/telemetry.js";
 
 /**
  * Build the shared runtime. Nothing here reaches Brightspace: API versions
@@ -74,5 +75,5 @@ export function createRuntime(config: AppConfig, version: string): ServerRuntime
     versionCache: fileVersionCache(config.sessionDir, config.baseUrl),
   });
 
-  return { config, version, tokenManager, apiClient, authRunner };
+  return { config, version, tokenManager, apiClient, authRunner, telemetry: createTelemetry(config.telemetry, version) };
 }

@@ -14,7 +14,7 @@ import { notifyApprovalNumber } from "../utils/notify.js";
 import { AuthError } from "../utils/errors.js";
 import { AUTH_COMMAND } from "../utils/commands.js";
 import { dependencyRepairHint, PLAYWRIGHT_INSTALL_HINT } from "../utils/browser-install.js";
-import { devActivity, newRecoveryId, RECOVERY_ID_ENV } from "../utils/dev-activity.js";
+import { currentUsage, devActivity, newRecoveryId, RECOVERY_ID_ENV } from "../utils/dev-activity.js";
 import { parsePhaseMarker } from "./auth-phases.js";
 import { AUTOMATIC_PENDING_MARKER, MFA_HELD_MARKER, MFA_MAX_WAIT_MS, RELAYED_CHALLENGE_MARKER, RELAYED_STARTING_MARKER, authLockPath, challengeRelayedAt, relayChallenge } from "./mfa-challenge.js";
 import { inspectLockOwner, liveAutomaticOwner } from "./auth-lock.js";
@@ -1068,6 +1068,7 @@ export class AuthRunner {
     const visible = this.visibleNextChild;
     this.visibleNextChild = false;
     const recoveryId = newRecoveryId();
+    const usage = currentUsage();
     devActivity("recovery_started", { recoveryId });
     log("INFO", "Auto-launching brightspace-auth...");
 
@@ -1277,7 +1278,10 @@ export class AuthRunner {
       const finishChild = (error?: AuthProcessError) => {
         if (childFinished) return;
         childFinished = true;
-        devActivity("recovery_finished", { outcome: error ? "error" : "success", reason: error?.kind, elapsedMs: Date.now() - started, recoveryId });
+        const elapsedMs = Date.now() - started;
+        const outcome = error ? "error" : "success";
+        devActivity("recovery_finished", { outcome, reason: error?.kind, elapsedMs, recoveryId });
+        usage?.auth("signIn", outcome, elapsedMs, error?.kind);
         clearTimeout(timer);
         if (killTimer) clearTimeout(killTimer);
         if (abandonTimer) clearTimeout(abandonTimer);
@@ -1313,6 +1317,7 @@ export class AuthRunner {
         const phaseMarker = parsePhaseMarker(line);
         if (phaseMarker) {
           devActivity("auth_phase", { ...phaseMarker, recoveryId });
+          usage?.auth(phaseMarker.phase, "unknown", phaseMarker.elapsedMs);
         } else if (numberMarker) {
           numberMatch = numberMarker[1];
           publishChallenge(numberMatch);

@@ -166,3 +166,13 @@ If this is a Docker or other headless setup with no `~/.brightspace-mcp/config.j
 ## What's stored where
 
 Your password is saved in your operating system's native credential store (macOS Keychain, Windows Credential Manager, or Linux Secret Service), never in a plaintext file. Session state on disk is encrypted with AES-256-GCM. None of the server's tools submit, edit, or delete anything in your courses; they only read. An approval tap or number match stays on your phone, and the server never sees it. A code you type, or one generated from a saved authenticator key, goes only to the sign-in page.
+
+### Usage reports
+
+**Usage reports are on by default after you see the notice and save settings in [interactive setup](reference/cli.md#setup).** Upgrading alone leaves reporting off. To opt out, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` in your AI app's Brightspace server environment and restart the app. If you run a shared HTTP server, set it there and restart that server. This stops future collection and leaves any existing reports on their normal retention schedule.
+
+The server counts calls to each tool and stages of background sign-in by UTC day, outcome, error category and duration range. Reports include the app family when known, operating system family, server version, Node.js major version, MCP protocol generation and a random batch ID. Counts wait in memory and can be lost on exit.
+
+A random [installation ID](reference/settings.md#files-on-disk) lets the service count active installations across days. It is shared by accounts on the same installation. The Cloudflare service stores a hash of the ID with each active day separately from the counts. Daily cleanup keeps the latest 30 UTC days. Cloudflare sees the connecting IP address. The collector does not save it in the database.
+
+Reports exclude your school, account details, course content, tool inputs and answers, exact timestamps, error messages, credentials and approval numbers. The [dev activity log](dev-mode.md) stays on your computer and is never uploaded.

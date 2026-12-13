@@ -22,6 +22,7 @@ import { parseElicitationHeader } from "./tools/mfa-prompt.js";
 import { ServerRequestRouter } from "./utils/server-request-router.js";
 import { readEnvSecret } from "./utils/config.js";
 import { log } from "./utils/logger.js";
+import { clientLabel, CLIENT_LABEL_HEADER } from "./utils/telemetry-settings.js";
 
 const ENVELOPE_KEYS: string[] = [PROTOCOL_VERSION_META_KEY, CLIENT_INFO_META_KEY, CLIENT_CAPABILITIES_META_KEY];
 
@@ -272,7 +273,11 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
       return;
     }
 
-    const server = createMcpServer(runtime, { clientCapabilities: parseElicitationHeader(req.headers[CLIENT_ELICITATION_HEADER]) });
+    const server = createMcpServer(runtime, {
+      clientCapabilities: parseElicitationHeader(req.headers[CLIENT_ELICITATION_HEADER]),
+      era: "legacy",
+      clientLabel: runtime.telemetry && clientLabel(req.headers[CLIENT_LABEL_HEADER]),
+    });
     const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     const detach = router.attach(transport);
     res.once("close", () => {
