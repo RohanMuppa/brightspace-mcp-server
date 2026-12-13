@@ -188,8 +188,7 @@ export async function loadConfig({ credentials = true }: LoadConfigOptions = {})
     // The relay includes this setting in the runtime key, so an opted-out chat
     // cannot reuse a reporting runtime started by a different app.
     telemetry: store?.telemetryNotice === 1 && process.env.DO_NOT_TRACK !== "1"
-      && envBoolean(process.env.D2L_ANONYMOUS_TELEMETRY, "D2L_ANONYMOUS_TELEMETRY") !== false
-      && envBoolean(process.env.D2L_TELEMETRY, "D2L_TELEMETRY") !== false,
+      && envBoolean(process.env.D2L_ANONYMOUS_TELEMETRY, "D2L_ANONYMOUS_TELEMETRY") !== false,
     sessionDir,
     sessionRoot,
     legacyBrowserStateMigrated: legacyMigration?.browserState === "encrypted",

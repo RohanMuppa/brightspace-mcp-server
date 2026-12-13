@@ -62,7 +62,6 @@ More on `D2L_DOWNLOAD_ROOTS`:
 | `D2L_NO_UPDATE_CHECK` | unset | Any non-empty value turns off the npm new-version notice and the auth CLI's self-update re-exec |
 | `D2L_NOTIFY` | on (macOS) | `0`, `false`, `no` or `off` turns off system notifications: the sign-in approval number and `sync --notify`. Other platforms do nothing |
 | `D2L_ANONYMOUS_TELEMETRY` | `true` after the [setup notice](cli.md#setup) | `false` disables [usage reports](../sign-in.md#usage-reports). This build has no reporting endpoint, so it collects and sends no counts even when set to `true` |
-| `D2L_TELEMETRY` | unset | Alias for `D2L_ANONYMOUS_TELEMETRY`. If either is `false`, reporting stays off |
 | `DO_NOT_TRACK` | unset | `1` disables usage reports even when `D2L_ANONYMOUS_TELEMETRY=true` |
 | `D2L_DEV_MODE` | unset | Exactly `true` writes a local, content-free activity log ([docs/dev-mode.md](../dev-mode.md)) |
 | `D2L_RUNTIME_IDLE_SECONDS` | `600` | Default command only: seconds the shared runtime waits with no request in progress before stopping |

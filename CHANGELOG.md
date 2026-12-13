@@ -10,7 +10,7 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 - Setup and the [README settings](README.md#settings-you-might-want) explain how to turn usage reports on or off with `D2L_ANONYMOUS_TELEMETRY`. This build sends no usage reports.
 
-<!-- 2026-12-13, t3/brightspace-client-telemetry through 5d25191, unreleased. README clarifies installation IDs. No deployment. -->
+<!-- 2026-12-13, t3/brightspace-client-telemetry through 303151a, unreleased. Only D2L_ANONYMOUS_TELEMETRY ships as the project setting. No deployment. -->
 
 ## 8.1.2 (2026-12-12)
 
