@@ -103,6 +103,7 @@ describe("setup --prepare", () => {
     expect(saves[0]).toMatchObject({ baseUrl: PURDUE, username: "alice", headless: true });
     expect("password" in saves[0]).toBe(false);
     expect(saves[0]).not.toHaveProperty("telemetryNotice");
+    expect(saves[0].telemetryConsent).toBe("pending");
     expect(code.writes).toEqual([false]);
     expect(result.restart).toEqual(["Claude Code"]);
     expect(result.next).toMatchObject({
@@ -110,6 +111,12 @@ describe("setup --prepare", () => {
       needsHuman: true,
     });
     expect(result.next.instructions).toContain("Setup complete!");
+  });
+
+  it("does not queue a new-user question on an existing installation", async () => {
+    const h = harness({ existing: { baseUrl: PURDUE, headless: true } });
+    await runPrepare(args("--purdue", "--username", "alice"), h.deps);
+    expect(h.stored()).not.toHaveProperty("telemetryConsent");
   });
 
   it("never reads stdin", async () => {

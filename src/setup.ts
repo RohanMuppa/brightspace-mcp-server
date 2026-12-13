@@ -323,11 +323,6 @@ async function interactive(args: SetupArgs): Promise<void> {
   console.log("=".repeat(title.length));
   console.log(dim("  By Rohan Muppa — github.com/rohanmuppa/brightspace-mcp-server"));
   console.log("");
-  console.log("  Usage reports are on by default after setup. Cloudflare stores 30 days of daily tool and");
-  console.log("  sign-in counts, outcomes, error categories, duration ranges, app, OS, server and Node versions,");
-  console.log("  MCP protocol and a random installation ID. They exclude course content and account details.");
-  console.log("  To opt out, set D2L_ANONYMOUS_TELEMETRY=false or DO_NOT_TRACK=1 for the server and restart your app.");
-  console.log("");
   // An assistant often opens this wizard in a side panel the user has never
   // used, and their typing keeps going to the chat box until they click here.
   console.log("  Click in this window, then type your answer to each question and press Enter.");
@@ -494,7 +489,8 @@ async function interactive(args: SetupArgs): Promise<void> {
   console.log("");
 
   // ── Step 5: Save config ──────────────────────────────────────────
-  const config = buildConfigToSave(readExistingConfig(), {
+  const existing = readExistingConfig();
+  const config = buildConfigToSave(existing, {
     baseUrl,
     username,
     // Undefined when the saved one is kept: the credential store is left alone.
@@ -505,7 +501,23 @@ async function interactive(args: SetupArgs): Promise<void> {
     campus: campus || undefined,
   });
 
-  config.telemetryNotice = 1;
+  if (!existing || existing.telemetryConsent === "pending") {
+    console.log("  Optional usage reports help us find slow or failing tools. Cloudflare keeps counts for 30 days.");
+    console.log("  Reports include tool and sign-in activity, outcomes, error categories, timing ranges, app,");
+    console.log("  OS, server and Node versions, MCP protocol and a random installation ID.");
+    console.log("  They exclude course content, account details, tool inputs and answers.");
+    console.log("  D2L_ANONYMOUS_TELEMETRY=false or DO_NOT_TRACK=1 disables reporting even if you say yes.");
+    while (true) {
+      const answer = await ask(rl2, "  Share usage reports? (yes/no) [no]: ");
+      if (!answer || /^(y(es)?|n(o)?)$/i.test(answer)) {
+        config.telemetryConsent = /^y/i.test(answer);
+        // Version 8.1.3 treats notice 1 as enabled even if this user declined.
+        config.telemetryNotice = 2;
+        break;
+      }
+      console.log(yellow("  Please enter yes or no."));
+    }
+  }
   await saveSecureConfig(config);
   console.log(green(keepPassword
     ? "  Kept the password already saved in your operating system credential store."

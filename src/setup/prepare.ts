@@ -232,6 +232,7 @@ export async function runPrepare(args: SetupArgs, overrides: Partial<PrepareDeps
       campus,
     });
     if (!username) delete config.username;
+    if (!existing || existing.telemetryConsent === "pending") config.telemetryConsent = "pending";
     // Never a secret: the keychain is the person's step, at sign-in.
     delete config.password;
     delete config.totpUri;

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,12 +13,17 @@ const username = "What username do you use to sign in to Brightspace?";
 const password = "Brightspace password?";
 const method = "Choose 1 or 2 [1]:";
 const frequency = "Choose 1, 2 or 3 [1]:";
+const consent = "Share usage reports? (yes/no) [no]:";
 const credentials = [[username, "student\r"], [password, "synthetic-only\r"]];
 const declineRegistration = ["configure Claude Desktop?", "no\r"];
 
-function setup(t, prompts, { flags = signIn, redirectStdout = false, shell, scenario = "terminal" } = {}) {
+function temporaryHome(t) {
   const home = mkdtempSync(join(tmpdir(), "setup-terminal-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
+  return home;
+}
+
+function setup(t, prompts, { home = temporaryHome(t), flags = signIn, redirectStdout = false, shell, scenario = "terminal" } = {}) {
   const args = ["-I", file("terminal.py")];
   if (shell) {
     args.push(...shell, "-c", 'exec "$@"', "setup-test", process.execPath, file("../../../build/index.js"), "setup", ...flags);
@@ -49,6 +54,7 @@ for (const [name, prompts] of [
   ["EOF at the username", [[username, "\x04"]]],
   ["EOF at the masked password", [[username, "student\r"], [password, "\x04"]]],
   ["EOF at the approval frequency", [...credentials, [method, "\r"], [frequency, "\x04"]]],
+  ["Ctrl+C at the usage reports question", [...credentials, [method, "\r"], [frequency, "\r"], [consent, "\x03"]]],
 ]) {
   test(name + " cancels setup before it saves anything", t => {
     const { stdout, status, config } = setup(t, prompts);
@@ -68,15 +74,37 @@ test("setup refuses redirected stdout even when stdin is a terminal", t => {
   assert.doesNotMatch(stderr, /What username|password\?/);
 });
 
+for (const [name, settings, firstRun] of [
+  ["prepared new user", { telemetryConsent: "pending" }, true],
+  ["existing user without a notice", {}, false],
+  ["existing user with the original notice", { telemetryNotice: 1 }, false],
+]) {
+  test("setup --sign-in asks only new users about reports: " + name, t => {
+    const home = temporaryHome(t);
+    mkdirSync(join(home, ".brightspace-mcp"));
+    writeFileSync(join(home, ".brightspace-mcp/config.json"), JSON.stringify({
+      baseUrl: "https://school.invalid", username: "student", ...settings,
+    }));
+    const prompts = [[password, "synthetic-only\r"], [method, "\r"], [frequency, "\r"]];
+    if (firstRun) prompts.push([consent, "no\r"]);
+    const { status, stdout, config } = setup(t, prompts, { home });
+    assert.equal(status, 0, stdout);
+    assert.equal(stdout.includes(consent), firstRun);
+    assert.equal(config.telemetryConsent, firstRun ? false : undefined);
+    assert.equal(config.telemetryNotice, firstRun ? 2 : settings.telemetryNotice);
+  });
+}
+
 test("the wizard accepts corrections and keeps the displayed defaults on Enter", t => {
+  const home = temporaryHome(t);
   const { status, stdout, config } = setup(t, [
     [address, "\r"], [address, "invalid address\r"], [address, "school.invalid/\r"],
     [username, "   \r"], [username, " student \r"],
     [password, "\r"], [password, "synthetic-only\r"],
     [method, "3\r"], [method, "\r"],
     [frequency, "0\r"], [frequency, "\r"],
-    declineRegistration, ["Sign in now", "no\r"],
-  ], { flags: [] });
+    [consent, "maybe\r"], [consent, "\r"], declineRegistration, ["Sign in now", "no\r"],
+  ], { flags: [], home });
   assert.equal(status, 0, stdout);
   assert.equal(stdout.match(/Please enter a valid address/g)?.length, 2);
   assert.match(stdout, /Username is required.*Password is required/s);
@@ -84,18 +112,28 @@ test("the wizard accepts corrections and keeps the displayed defaults on Enter",
   assert.match(stdout, /sign in later.*setup --url https:\/\/school.invalid --sign-in.*Setup complete!/s);
   assert.doesNotMatch(stdout, /Signing you in|Signed in!/);
   assert.equal(config.baseUrl, "https://school.invalid");
-  assert.match(stdout, /Usage reports are on by default.*30 days.*random installation ID.*D2L_ANONYMOUS_TELEMETRY=false.*DO_NOT_TRACK=1.*What is your Brightspace address/s);
-  assert.equal(config.telemetryNotice, 1);
+  assert.match(stdout, /Choose 1, 2 or 3.*30 days.*random installation ID.*D2L_ANONYMOUS_TELEMETRY=false.*DO_NOT_TRACK=1.*Share usage reports.*Config saved/s);
+  assert.equal(config.telemetryNotice, 2);
+  assert.match(stdout, /Please enter yes or no/);
+  assert.equal(config.telemetryConsent, false);
   assert.equal(config.username, "student");
   assert.equal(config.headless, true);
   assert.equal(config.rememberMfa, false);
   assert.equal(config.password, undefined);
+
+  const repeat = setup(t, [
+    [address, "school.invalid\r"], ...credentials, [method, "\r"], [frequency, "\r"],
+    declineRegistration, ["Sign in now", "no\r"],
+  ], { flags: [], home });
+  assert.equal(repeat.status, 0, repeat.stdout);
+  assert.doesNotMatch(repeat.stdout, /Share usage reports/);
+  assert.equal(repeat.config.telemetryConsent, false);
 });
 
 test("Ctrl+C at the wizard's final question keeps saved choices and skips sign-in", t => {
   const { status, stdout, config } = setup(t, [
     [address, "school.invalid\r"], ...credentials, [method, "2\r"], [frequency, "2\r"],
-    declineRegistration, ["Sign in now", "\x03"],
+    [consent, "no\r"], declineRegistration, ["Sign in now", "\x03"],
   ], { flags: [] });
   assert.equal(config.headless, false);
   assert.equal(config.rememberMfa, true);
@@ -109,7 +147,7 @@ test("an invalid setup key stays hidden and Enter returns to ordinary questions"
   const { status, stdout, config } = setup(t, [
     [address, "school.invalid\r"], ...credentials, [method, "\r"], [frequency, "3\r"],
     [key, "synthetic-invalid!\r"], [key, "\r"],
-    declineRegistration, ["Sign in now", "no\r"],
+    [consent, "no\r"], declineRegistration, ["Sign in now", "no\r"],
   ], { flags: [] });
   assert.equal(status, 0, stdout);
   assert.match(stdout, /not a setup key.*No key entered.*saved as option 2.*Setup complete!/s);
@@ -120,20 +158,29 @@ test("an invalid setup key stays hidden and Enter returns to ordinary questions"
 
 for (const shell of [["/bin/zsh", "-f"], ["/bin/bash", "--noprofile", "--norc"]]) {
   test(shell[0] + " launches the public setup command on a PTY", t => {
-    const { status, stdout, config } = setup(t, [...credentials, [method, "\r"], [frequency, "\r"]], { shell });
+    const home = temporaryHome(t);
+    const choices = [[method, "\r"], [frequency, "\r"]];
+    const { status, stdout, config } = setup(t, [...credentials, ...choices, [consent, "yes\r"]], { shell, home });
     assert.equal(status, 0, stdout);
-    assert.match(stdout, /D2L_ANONYMOUS_TELEMETRY=false.*What username/s);
-    assert.equal(config.telemetryNotice, 1);
+    assert.match(stdout, /What username.*D2L_ANONYMOUS_TELEMETRY=false.*Share usage reports.*Config saved/s);
+    assert.equal(config.telemetryConsent, true);
+    assert.equal(config.telemetryNotice, 2);
     assert.match(stdout, /Enter 42 .*Enter 73 .*Signed in!.*Setup complete!/s);
     assert.doesNotMatch(stdout, /MFA_NUMBER/);
+
+    const repeat = setup(t, [[password, "synthetic-only\r"], ...choices], { shell, home });
+    assert.equal(repeat.status, 0, repeat.stdout);
+    assert.doesNotMatch(repeat.stdout, /Share usage reports/);
+    assert.equal(repeat.config.telemetryConsent, true);
   });
 }
 
 test("the full wizard reports a missed approval even after settings were saved", t => {
   const { status, stdout, config } = setup(t, [
     [address, "school.invalid\r"], ...credentials, [method, "\r"], [frequency, "\r"],
-    declineRegistration, ["Sign in now", "yes\r"],
+    [consent, "no\r"], declineRegistration, ["Sign in now", "yes\r"],
   ], { flags: [], scenario: "timeout" });
+  assert.equal(config.telemetryConsent, false);
   assert.equal(config.username, "student");
   assert.match(stdout, /Sign-in didn't finish.*--sign-in/);
   assert.doesNotMatch(stdout, /Signed in!|Setup complete!/);
