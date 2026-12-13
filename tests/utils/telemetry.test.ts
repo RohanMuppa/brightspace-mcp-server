@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createMcpServer, createRuntime } from "../../src/server.js";
-import { getConfigStorePath } from "../../src/utils/config-store.js";
+import { getConfigStorePath, saveConfigStore, loadConfigStore } from "../../src/utils/config-store.js";
 import { createTelemetry } from "../../src/utils/telemetry.js";
 import { version } from "../../package.json";
 import tools from "../contract/__snapshots__/tools-list.json";
@@ -64,6 +64,37 @@ describe("usage reports", () => {
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
     expect(fetch).toHaveBeenCalledWith("https://brightspace-analytics.goony-worker.workers.dev/v1/counts",
       expect.objectContaining({ method: "POST", credentials: "omit", redirect: "error" }));
+  });
+
+  it("starts counting only after a saved in-app yes, in the same running server", async () => {
+    saveConfigStore({ baseUrl: "https://school.invalid" });
+    const runtime = createRuntime({
+      baseUrl: "https://school.invalid", sessionDir: root, headless: true, tokenTtl: 3600,
+      courseFilter: { activeOnly: true }, telemetryPrompt: true,
+    }, version);
+    const server = createMcpServer(runtime);
+    const client = new Client({ name: "fixture", version: "1" }, { capabilities: { elicitation: {} } });
+    client.setRequestHandler("elicitation/create", async () => {
+      expect(runtime.telemetry).toBeUndefined();
+      return { action: "accept", content: { share: true } };
+    });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    try {
+      await Promise.all([server.connect(a), client.connect(b)]);
+      await client.callTool({ name: "get_server_info", arguments: {} });
+      expect(loadConfigStore().telemetryConsent).toBe(true);
+      expect(runtime.telemetry).toBeDefined();
+      expect(fetch).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      const report = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+      expect(report.rows).toMatchObject([{ name: "get_server_info", count: 1 }]);
+      expect(JSON.stringify(report)).not.toMatch(/share|consent|school\.invalid/);
+    } finally {
+      await client.close();
+      await server.close();
+      rmSync(getConfigStorePath(), { force: true });
+    }
   });
 
   it("only counts registered calls and allowlisted sign-in stages, even after an early MFA answer", async () => {

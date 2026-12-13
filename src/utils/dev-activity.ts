@@ -141,7 +141,7 @@ function write(event: Event, fields: Fields, context = calls.getStore(), idleMs?
 /** Wraps registered handlers, composing with the MFA progress relay. */
 export function trackToolActivity(
   server: McpServer,
-  startUsage?: (name: string, envelope?: Record<string, { name?: unknown }>) => ToolUsage,
+  startUsage?: (name: string, envelope?: Record<string, { name?: unknown }>) => ToolUsage | undefined,
 ): void {
   if (!directory && !startUsage) return;
   const register = server.registerTool.bind(server);

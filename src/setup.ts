@@ -501,7 +501,7 @@ async function interactive(args: SetupArgs): Promise<void> {
   });
 
   const newInstall = config.telemetryInstallation === "new";
-  if (typeof config.telemetryConsent !== "boolean" && (!newInstall || config.telemetryNotice !== 2)) {
+  if (config.telemetryConsent === undefined && config.telemetryNotice !== 2) {
     if (newInstall) console.log("  Usage reports are on by default after setup.");
     console.log("  Usage reports help us find slow or failing tools. Cloudflare keeps counts for 30 days.");
     console.log("  Reports include tool and sign-in activity, outcomes, error categories, timing ranges, app,");
