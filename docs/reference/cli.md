@@ -28,7 +28,7 @@ An unknown command exits with an error that lists the valid ones (`src/index.ts`
 | `setup --prepare` | an AI agent | Everything that needs no person: checks, Chromium download, settings, registering AI apps. No prompts, no password, no sign-in (`src/setup/prepare.ts`) |
 | `setup --sign-in` | a person | The last install step: password, how they confirm sign-in, then the sign-in. Uses what `--prepare` saved |
 
-On a new installation, the wizard and `setup --sign-in` ask whether to [share usage reports](../sign-in.md#usage-reports) before saving settings. When `--prepare` creates the first settings file, it leaves the question for the interactive step. Existing installations skip the question.
+The wizard and `setup --sign-in` show the [usage reporting notice](../sign-in.md#usage-reports) before saving settings. Only existing installations without a saved answer get a yes/no question. If `--prepare` creates the first settings file, it marks the installation as new and leaves reporting off until interactive setup shows the notice.
 
 The step-by-step install an agent follows, including the `--prepare --json` result, is in [LLMs.md](../../LLMs.md).
 

@@ -8,9 +8,9 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 ## 8.1.4 (2026-12-13)
 
-- New installations ask once whether to [share usage reports](docs/sign-in.md#usage-reports). Press Enter to decline. Existing installations keep their settings without a prompt.
+- Existing installations ask once during interactive setup whether to [share usage reports](docs/sign-in.md#usage-reports). Press Enter to decline. New installations show a notice and enable reporting by default.
 
-<!-- 2026-12-13, t3/setup-telemetry-tests through f302b31, unreleased. New installs opt in during setup. Existing preferences stay unchanged. -->
+<!-- 2026-12-13, t3/setup-telemetry-tests through 8eae44d, unreleased. Setup stores the installation type and remembers the answer locally. -->
 
 ## 8.1.3 (2026-12-13)
 
