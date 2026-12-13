@@ -1,0 +1,16 @@
+{
+  "name": "brightspace-usage-local",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "triggers": { "crons": ["15 1 * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "brightspace-usage-local",
+      "database_id": "local-only"
+    }
+  ]
+}

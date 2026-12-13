@@ -8,6 +8,28 @@ An MCP (Model Context Protocol) server that connects an AI app to D2L Brightspac
 
 It is published on npm as `brightspace-mcp-server` and started by AI apps as `npx -y brightspace-mcp-server@latest`, so each app start picks up the newest version.
 
+## Local usage reporting
+
+This build has no reporting URL. Do not enable network reporting as part of a routine release. The [privacy section](../sign-in.md#whats-stored-where) describes the fields and opt-out. The separate local dev log is never an input to the collector.
+
+The collector accepts only versioned JSON counters at `POST /v1/counts`. It rejects unknown fields, including arbitrary tool names, and counts a retried batch once. A random installation ID is pseudonymous. Its SHA-256 digest and UTC day go into a separate activity table only for batches with a tool call. The report table stores no installation ID. The daily cleanup deletes both kinds of records outside the latest 30 UTC days.
+
+For a local check with Node 22.13+ and Wrangler 4, run these commands from the repository root. Use synthetic reports only.
+
+```sh
+npx vitest run tests/telemetry/worker.test.ts
+npx wrangler d1 execute DB --local --config telemetry/wrangler.jsonc --file telemetry/schema.sql
+npx wrangler dev --local --config telemetry/wrangler.jsonc
+```
+
+After sending local test batches, generate a private snapshot in a second terminal:
+
+```sh
+npx wrangler d1 execute DB --local --config telemetry/wrangler.jsonc --file telemetry/dashboard.sql --json | node telemetry/dashboard.mjs > telemetry/.wrangler/dashboard.html
+```
+
+There is no dashboard route. The snapshot contains only aggregate results and does not expire automatically. The client and collector are not proof of a unique human: reports are self-reported, may be lost on exit and can be fabricated. Before any separate deployment, review rate limits, request logging, deletion schedules and access controls. A future network endpoint will see source IPs even though the application does not store them in D1.
+
 ## How a request travels
 
 ```
