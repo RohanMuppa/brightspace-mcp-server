@@ -328,7 +328,7 @@ async function interactive(args: SetupArgs): Promise<void> {
   console.log("  When available, reports are on by default and kept for 30 days. They include daily tool and");
   console.log("  sign-in counts, outcomes, error categories, duration ranges, app, OS, server and Node versions,");
   console.log("  MCP protocol and a random installation ID. They exclude course content and account details.");
-  console.log("  To opt out, set D2L_TELEMETRY=false or DO_NOT_TRACK=1 for the server and restart your app.");
+  console.log("  To opt out, set D2L_ANONYMOUS_TELEMETRY=false or DO_NOT_TRACK=1 for the server and restart your app.");
   console.log("");
   // An assistant often opens this wizard in a side panel the user has never
   // used, and their typing keeps going to the chat box until they click here.

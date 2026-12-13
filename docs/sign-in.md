@@ -169,7 +169,7 @@ Your password is saved in your operating system's native credential store (macOS
 
 ### Usage reports
 
-**This version collects and sends no usage reports.** It has no reporting address. To opt out in advance, set `D2L_TELEMETRY=false` or `DO_NOT_TRACK=1` in your AI app's Brightspace server environment and restart the app. If you run a shared HTTP server, set it there and restart that server. This stops future collection and leaves any existing reports on their normal retention schedule.
+**This version collects and sends no usage reports.** It has no reporting address. To opt out in advance, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` in your AI app's Brightspace server environment and restart the app. If you run a shared HTTP server, set it there and restart that server. This stops future collection and leaves any existing reports on their normal retention schedule.
 
 If a future release enables reporting, the default will be on for installations that have already seen the notice during [interactive setup](reference/cli.md#setup) and saved settings. Installations without that notice stay off. The server would count calls to each tool and stages of background sign-in by UTC day, outcome, error category and duration range. Reports would include the app family when known, operating system family, server version, Node.js major version, MCP protocol generation and a random batch ID. Counts wait in memory and can be lost on exit.
 

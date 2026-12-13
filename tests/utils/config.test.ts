@@ -29,19 +29,27 @@ describe("resolved authentication configuration", () => {
 
   it("requires the interactive setup notice and respects both reporting opt-outs", async () => {
     vi.stubEnv("DO_NOT_TRACK", undefined);
-    vi.stubEnv("D2L_TELEMETRY", "true");
+    vi.stubEnv("D2L_TELEMETRY", undefined);
+    vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", "true");
     const enabled = async () => (await loadConfig({ credentials: false })).telemetry;
     expect(await enabled()).toBe(false);
     fake.store = { telemetryNotice: "1" };
     expect(await enabled()).toBe(false);
     fake.store = { telemetryNotice: 1 };
-    vi.stubEnv("D2L_TELEMETRY", undefined);
+    vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", undefined);
     expect(await enabled()).toBe(true);
     for (const value of ["false", "0", "No", "off"]) {
-      vi.stubEnv("D2L_TELEMETRY", value);
+      vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", value);
       expect(await enabled()).toBe(false);
     }
+    vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", "true");
+    vi.stubEnv("D2L_TELEMETRY", "false");
+    expect(await enabled()).toBe(false);
     vi.stubEnv("D2L_TELEMETRY", "true");
+    vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", "false");
+    expect(await enabled()).toBe(false);
+    vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", "true");
+    expect(await enabled()).toBe(true);
     vi.stubEnv("DO_NOT_TRACK", "1");
     expect(await enabled()).toBe(false);
   });
