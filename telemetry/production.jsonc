@@ -1,0 +1,32 @@
+{
+  "name": "brightspace-analytics",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": false
+  },
+  "triggers": {
+    "crons": [
+      "15 1 * * *"
+    ]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "brightspace-analytics",
+      "database_id": "2310ad14-98a3-4f51-8453-ee94982b3af7"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "INGEST",
+      "namespace_id": "853912",
+      "simple": {
+        "limit": 600,
+        "period": 60
+      }
+    }
+  ]
+}

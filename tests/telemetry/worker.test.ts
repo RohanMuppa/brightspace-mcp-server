@@ -117,6 +117,17 @@ describe("local telemetry collector", () => {
     db.close();
   });
 
+  it("skips D1 when the collector reaches its write limit", async () => {
+    const { db, DB, dashboard } = fixture();
+    const request = new Request("https://example.test/v1/counts", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(report),
+    });
+    const INGEST = { limit: async () => ({ success: false }) };
+    expect((await worker.fetch(request, { DB, INGEST })).status).toBe(429);
+    expect(dashboard()[0].results[0].today).toBe(0);
+    db.close();
+  });
+
   it("rejects unexpected fields, arbitrary strings, stale dates and oversized reports", async () => {
     const { db, send, dashboard } = fixture();
     for (const change of [

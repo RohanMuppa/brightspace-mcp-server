@@ -55,7 +55,7 @@ async function readReport(request) {
 }
 
 export default {
-  async fetch(request, { DB }) {
+  async fetch(request, { DB, INGEST }) {
     if (request.method !== "POST" || new URL(request.url).pathname !== "/v1/counts") {
       return new Response(null, { status: 404 });
     }
@@ -64,6 +64,7 @@ export default {
     }
     const report = await readReport(request).catch(() => null);
     if (!valid(report)) return new Response(null, { status: 400 });
+    if (INGEST && !(await INGEST.limit({ key: "counts" })).success) return new Response(null, { status: 429 });
     const { installation, batch, day, version, client, os, protocol, nodeMajor, rows } = report;
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(installation));
     const writes = [
