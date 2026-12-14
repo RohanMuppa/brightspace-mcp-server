@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { D2LApiClient } from "../api/index.js";
@@ -23,6 +24,7 @@ export function registerGetClasslistEmails(server: McpServer, apiClient: D2LApiC
       "or wants contact info for everyone enrolled.",
   },
   async ({ courseId }) => {
+    diagnostic()?.begin("classlist", "classlist");
     const users = await fetchClasslistUsers(apiClient, courseId);
 
     // Extract emails, filtering out nulls (privacy-hidden)
@@ -41,6 +43,7 @@ export function registerGetClasslistEmails(server: McpServer, apiClient: D2LApiC
     // course reads as an empty one.
     const hidden = users.length - emails.length;
     if (hidden > 0) {
+      diagnostic()?.partial("emailAvailability", "filtered");
       const who = hidden === 1 ? "person" : "people";
       const has = hidden === 1 ? "has" : "have";
       return toolResponseWithNotice(

@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
@@ -213,6 +214,8 @@ export function registerSearchCourse(server: McpServer, apiClient: D2LApiClient)
       "Search a course's content (modules, topics, file names), announcements, and discussion forums/topics by keyword in a single call, instead of reading the whole content tree. Use this when the user wants to find something specific, e.g. 'find the midterm review slides' or 'did anyone post about office hours'. Results are ranked: a result matching every query term ranks above one matching only some, and within that, a match in the title ranks above one only in the body text. If one source (e.g. discussions) can't be read, it's skipped and named in `note` rather than failing the whole search. This fans out over the entire content tree, announcements, and every discussion forum, so it can be slower than calling a single tool like get_course_content directly.",
   },
   async ({ courseId, query, limit }) => {
+    diagnostic()?.begin("search", "modules");
+
     const entries: SearchEntry[] = [];
     const notes: string[] = [];
 
@@ -222,6 +225,7 @@ export function registerSearchCourse(server: McpServer, apiClient: D2LApiClient)
       const tree = await buildContentTree(apiClient, courseId, rootModules, new Map(), "all");
       entries.push(...flattenContentTree(tree));
       const { unreadable, truncated } = summarizeContentTree(tree);
+      if (unreadable || truncated) diagnostic()?.partial("modules", unreadable ? "unreadable" : "truncated");
       if (truncated) notes.push("content beyond the module depth limit");
       if (unreadable > 0) {
         notes.push(`content inside ${unreadable} module(s) whose contents couldn't be read`);
@@ -230,12 +234,14 @@ export function registerSearchCourse(server: McpServer, apiClient: D2LApiClient)
       // A pending or refused sign-in is not a source that failed: the
       // search never ran, and its answer carries what the user must do.
       if (isAuthUnavailable(error)) throw error;
+      diagnostic()?.caught("modules", error);
       log("DEBUG", `search_course: content fetch failed for course ${courseId}`, error);
       notes.push(`content: ${describeFailure(error)}`);
     }
 
     // Announcements
     try {
+      diagnostic()?.step("news");
       const newsItems = await fetchCourseNews(apiClient, courseId);
       for (const raw of newsItems.filter(isPublishedNewsItem)) {
         const announcement = mapNewsItem(raw);
@@ -250,12 +256,14 @@ export function registerSearchCourse(server: McpServer, apiClient: D2LApiClient)
       // A pending or refused sign-in is not a source that failed: the
       // search never ran, and its answer carries what the user must do.
       if (isAuthUnavailable(error)) throw error;
+      diagnostic()?.caught("news", error);
       log("DEBUG", `search_course: announcements fetch failed for course ${courseId}`, error);
       notes.push(`announcements: ${describeFailure(error)}`);
     }
 
     // Discussions: forums and their topics
     try {
+      diagnostic()?.step("forums");
       const forums = await fetchForums(apiClient, courseId);
       for (const forum of forums) {
         entries.push({
@@ -266,6 +274,7 @@ export function registerSearchCourse(server: McpServer, apiClient: D2LApiClient)
         });
 
         try {
+          diagnostic()?.step("topics");
           const topics = await fetchForumTopics(apiClient, courseId, forum.ForumId);
           for (const topic of topics) {
             entries.push({
@@ -281,16 +290,19 @@ export function registerSearchCourse(server: McpServer, apiClient: D2LApiClient)
           // every other forum, but it still has to be named in `note` so
           // a search missing those topics never reads as complete.
           if (isAuthUnavailable(error)) throw error;
+          diagnostic()?.caught("topics", error);
           log("DEBUG", `search_course: topics fetch failed for forum ${forum.ForumId}`, error);
           notes.push(`discussions: topics in "${forum.Name}" ${describeFailure(error)}`);
         }
       }
     } catch (error) {
       if (isAuthUnavailable(error)) throw error;
+      diagnostic()?.caught("forums", error);
       log("DEBUG", `search_course: discussions fetch failed for course ${courseId}`, error);
       notes.push(`discussions: ${describeFailure(error)}`);
     }
 
+    diagnostic()?.step("results");
     const results = rankEntries(entries, query, limit);
 
     log(

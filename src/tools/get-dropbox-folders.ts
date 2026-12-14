@@ -8,6 +8,7 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { readFolders } from "./dropbox.js";
@@ -42,11 +43,13 @@ export function registerGetDropboxFolders(server: McpServer, apiClient: D2LApiCl
       "download_dropbox_submission_file are.",
   },
   async ({ courseId }) => {
+    diagnostic()?.begin("staffFolders", "folders");
     const listing = await readFolders(apiClient, courseId, {
       courseId, folders: [], note: "No dropbox folders found for this course.",
-    });
+    }, "folders");
     if (listing.error) return listing.error;
 
+    diagnostic()?.step("format");
     const folders = listing.folders.map((f) => ({
       folderId: f.Id,
       name: f.Name,

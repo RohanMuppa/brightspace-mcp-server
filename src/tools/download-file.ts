@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { type DropboxSubmission, flattenDropboxSubmissions, submissionFileUrl } from "../utils/dropbox-submissions.js";
 import type { FolderList } from "./dropbox.js";
 import type { NewsItem } from "./get-announcements.js";
@@ -23,7 +24,6 @@ import {
   validateContentId,
   validateFileType,
   nameForType,
-  MAX_FILE_SIZE,
   DISK_MAX_FILE_SIZE,
 } from "../utils/file-validator.js";
 import { secureStreamDownload, readBodyCapped, expectedLength } from "../utils/download-helpers.js";
@@ -60,26 +60,30 @@ async function waitAtMost(work: Promise<unknown>, ms: number): Promise<void> {
 
 /** The size cap for a download: inline mode buffers the file, disk mode streams it. */
 function maxFileSize(downloadPath: string | undefined): number {
-  return downloadPath === undefined ? MAX_FILE_SIZE : DISK_MAX_FILE_SIZE;
+  return downloadPath === undefined ? INLINE_MAX_SIZE : DISK_MAX_FILE_SIZE;
 }
 
-/** The refusal for a file over its mode's cap, pointing inline callers at disk mode. */
+/** The refusal for a file over its mode's cap, with a recovery option for that size. */
 function tooLargeResponse(bytes: number | null, downloadPath: string | undefined): CallToolResult {
-  const hint =
-    downloadPath === undefined
-      ? " Provide an absolute downloadPath to save it to disk instead."
-      : "";
-  // null: the body was cut off at the cap, so its full size is unknown.
-  const size = bytes === null ? "over the limit" : `${Math.round(bytes / 1024 / 1024)}MB`;
+  diagnostic()?.fail("tooLarge");
+  if (downloadPath !== undefined || (bytes !== null && bytes > DISK_MAX_FILE_SIZE)) {
+    return errorResponse(
+      "File too large to save to disk (maximum 2 GB). Open it in Brightspace in a browser instead.",
+      "rejectedFile"
+    );
+  }
   return errorResponse(
-    `File too large (${size}). Maximum allowed: ${maxFileSize(downloadPath) / 1024 / 1024}MB.${hint}`, "rejectedFile"
+    "File too large for inline delivery (maximum 10 MB). Ask the user where to save it, then retry " +
+      "download_file with the same arguments and an absolute downloadPath to an existing folder on " +
+      "the server. Disk downloads support up to 2 GB.",
+    "rejectedFile"
   );
 }
 
 /**
  * Maximum bytes of a file we'll embed inline in a tool response. Base64
  * encoding (for images) adds ~33% overhead, so this stays well under typical
- * MCP response-size limits. A file over this cap still works — the caller
+ * MCP response-size limits. For larger files within the disk limit, the caller
  * just needs to pass an absolute `downloadPath` to save it to disk instead.
  */
 const INLINE_MAX_SIZE = 10 * 1024 * 1024; // 10 MB
@@ -129,6 +133,7 @@ const INLINE_TEXT_MIMES = new Set(["text/plain", "text/csv", "text/html", "appli
 /** Truncate text to `max` characters, noting how much was cut and why. */
 function truncateForInline(text: string, max: number): { body: string; truncated: boolean } {
   if (text.length <= max) return { body: text, truncated: false };
+  diagnostic()?.partial("extract", "truncated");
   const remaining = text.length - max;
   return {
     body:
@@ -161,17 +166,15 @@ async function respondInline(
 ): Promise<CallToolResult> {
   const effectiveFilename = customFilename || originalFilename;
 
-  if (buffer.length > INLINE_MAX_SIZE) {
-    return errorResponse(
-      `File too large for inline delivery (${Math.round(buffer.length / 1024 / 1024)}MB, inline max ${INLINE_MAX_SIZE / 1024 / 1024}MB). Provide an absolute downloadPath to save it to disk instead.`, "rejectedFile"
-    );
-  }
+  diagnostic()?.step("inline");
 
   // Enforces the same magic-byte allowlist as disk mode (secureStreamDownload calls
   // validateFileTypeOfFile internally); inline mode never writes to disk, so it has
   // to call this itself. Throws DownloadError on an unsupported or
   // undetectable type, handled by the caller's sanitizeError.
+  diagnostic()?.step("validateFile");
   const { mime } = await validateFileType(buffer, undefined, effectiveFilename, originalFilename);
+  diagnostic()?.step("extract");
   const isNotebook = INLINE_TEXT_MIMES.has(mime) && /\.ipynb$/i.test(originalFilename);
 
   const metadata: Record<string, unknown> = {
@@ -187,6 +190,7 @@ async function respondInline(
   if (mime === "application/pdf") {
     const extracted = await extractPdfText(buffer);
     if (!extracted || !extracted.text) {
+      diagnostic()?.fallback("extract", "noText");
       metadata.representation = "pdf_text_extraction_failed";
       metadata.note =
         "No text layer found in this PDF (it may be a scan). Re-run with an absolute downloadPath to save the raw file to disk.";
@@ -203,7 +207,10 @@ async function respondInline(
       text: `--- Extracted PDF text (${extracted.totalPages} page${extracted.totalPages === 1 ? "" : "s"})${truncated ? ", truncated" : ""} ---\n${body}`,
     });
   } else if (INLINE_IMAGE_MIMES.has(mime)) {
+    diagnostic()?.step("image");
     if (buffer.length > INLINE_IMAGE_MAX_SIZE) {
+      diagnostic()?.file("inline", "image3.5MiB");
+      diagnostic()?.fallback("image", "imageDescription");
       // Base64-encoding a file this size would exceed the model API's image
       // limit and fail the whole response, so this falls back to the same
       // "can't display inline" path as an unsupported binary format rather
@@ -219,6 +226,7 @@ async function respondInline(
   } else if (isNotebook || INLINE_OFFICE_MIMES.has(mime)) {
     const text = isNotebook ? notebookText(buffer) : officeDocumentText(buffer);
     if (!text) {
+      diagnostic()?.fallback("extract", "noText");
       metadata.representation = isNotebook ? "notebook_text_extraction_failed" : "office_text_extraction_failed";
       const reason = isNotebook
         ? "Could not read any source cells in this Jupyter notebook."
@@ -245,6 +253,7 @@ async function respondInline(
     // EmbeddedResource here would put us back in the PDF-rejection failure
     // mode described above, so this just points the caller at disk mode.
     metadata.representation = "binary_description_only";
+    diagnostic()?.fallback("extract", "binaryDescription");
     metadata.note = `This file type (${mime}) cannot be displayed inline. Re-run download_file with an absolute downloadPath to save it to disk instead.`;
     content.push({ type: "text", text: JSON.stringify(metadata) });
   }
@@ -267,8 +276,10 @@ async function finishDownload(
   topic?: { origin: string; courseId: number; topicId: number }
 ): Promise<CallToolResult> {
   // Check Content-Length BEFORE reading the body (prevent memory exhaustion)
+  diagnostic()?.header(response);
   const contentLength = parseInt(response.headers.get("Content-Length") ?? "0", 10);
   if (contentLength > maxFileSize(downloadPath)) {
+    await response.body?.cancel().catch(() => {});
     return tooLargeResponse(contentLength, downloadPath);
   }
 
@@ -277,7 +288,7 @@ async function finishDownload(
     // capped and stops at the limit rather than buffering the whole body.
     let buffer: Buffer;
     try {
-      buffer = await readBodyCapped(response, MAX_FILE_SIZE);
+      buffer = await readBodyCapped(response, INLINE_MAX_SIZE, diagnostic());
     } catch (error) {
       if (error instanceof DownloadError && error.kind === "tooLarge") {
         return tooLargeResponse(null, downloadPath);
@@ -302,6 +313,7 @@ async function finishDownload(
     filename: effectiveFilename,
     originalFilename,
     body: response.body,
+    diagnostic: diagnostic(),
     maxBytes: DISK_MAX_FILE_SIZE,
     expectedBytes: expectedLength(response),
     nameDecoded,
@@ -379,7 +391,7 @@ export function registerDownloadFile(
     {
       title: "Download File",
       description:
-        "Download a file from course content, files linked by path inside a module description (coursePath, from get_course_content's quickLink URLs with type=coursefile), instructor assignment attachments (source: assignmentAttachment with folderId + fileId), assignment submissions, or an announcement's attachments. Use this when the user wants a file from Brightspace course content, dropbox submissions, or an announcement (newsId + fileId, from get_announcements). Two response modes: (1) INLINE (default — omit downloadPath): the file comes back directly in the tool response — text for PDFs, Office documents and text files, source cells for Jupyter notebooks (.ipynb, never executed), an image block for jpeg/png/gif/webp, or a short description for anything else — so it can be read immediately without touching any filesystem. This is the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see a file the MCP server writes to its own host filesystem. (2) DISK (set downloadPath to an absolute path on the HOST filesystem the MCP server runs on): the file is saved there. The directory must already exist; it is not created for you. Ask the user where to save it before using disk mode — never guess a directory. After identifying the file, suggest a clean readable filename (e.g., 'Lecture 7 - Memory Management.pdf' instead of 'L07_CS251_2026SP_v2.pdf') and pass it as customFilename, or omit it to keep the original. If a content-topic download fails because the file isn't released yet, the response explains why when Brightspace's module/topic metadata supports it (not yet open, ended, locked, or hidden). A content topic saved with downloadPath is remembered by topic id (wherever you put it and whatever you name it), so get_whats_new can later tell what is not saved yet. " + FIND_NEW_FILES_GUIDANCE,
+        "Download a file from course content, files linked by path inside a module description (coursePath, from get_course_content's quickLink URLs with type=coursefile), instructor assignment attachments (source: assignmentAttachment with folderId + fileId), assignment submissions, or an announcement's attachments. Use this when the user wants a file from Brightspace course content, dropbox submissions, or an announcement (newsId + fileId, from get_announcements). Two response modes: (1) INLINE (up to 10 MB, default — omit downloadPath): the file comes back directly in the tool response — text for PDFs, Office documents and text files, source cells for Jupyter notebooks (.ipynb, never executed), an image block for jpeg/png/gif/webp, or a short description for anything else — so it can be read immediately without touching any filesystem. This is the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see a file the MCP server writes to its own host filesystem. (2) DISK (up to 2 GB, set downloadPath to an absolute path on the HOST filesystem the MCP server runs on): the file is saved there. The directory must already exist; it is not created for you. Ask the user where to save it before using disk mode — never guess a directory. After identifying the file, suggest a clean readable filename (e.g., 'Lecture 7 - Memory Management.pdf' instead of 'L07_CS251_2026SP_v2.pdf') and pass it as customFilename, or omit it to keep the original. If a content-topic download fails because the file isn't released yet, the response explains why when Brightspace's module/topic metadata supports it (not yet open, ended, locked, or hidden). A content topic saved with downloadPath is remembered by topic id (wherever you put it and whatever you name it), so get_whats_new can later tell what is not saved yet. " + FIND_NEW_FILES_GUIDANCE,
       inputSchema: DownloadFileSchema,
     },
     async (args: any) => {
@@ -389,6 +401,9 @@ export function registerDownloadFile(
         // Parse and validate input
         const { courseId, topicId, coursePath, folderId, newsId, fileId, downloadPath, customFilename, source } =
           DownloadFileSchema.parse(args);
+        diagnostic()?.begin(coursePath !== undefined ? "linkedFile" : topicId !== undefined ? "topic"
+          : newsId !== undefined ? "announcement" : source === "assignmentAttachment" ? "assignment" : "submission", "validate");
+        diagnostic()?.file(downloadPath === undefined ? "inline" : "disk", downloadPath === undefined ? "inline10MiB" : "disk2GiB");
 
         if (coursePath !== undefined && (topicId !== undefined || folderId !== undefined || newsId !== undefined || fileId !== undefined || source !== undefined)) {
           return errorResponse("coursePath cannot be combined with topicId, folderId, newsId, fileId, or source.", "invalidInput");
@@ -404,11 +419,13 @@ export function registerDownloadFile(
         // downloadPath is optional: omitting it means "return the file
         // inline" (see respondInline), so there is nothing on the host
         // filesystem to validate in that case.
+        diagnostic()?.step("destination");
         if (downloadPath !== undefined) {
-          const refused = await folderProblem(downloadPath, "download");
+          const refused = await folderProblem(downloadPath, "download", true, true);
           if (refused) return refused;
         }
 
+        diagnostic()?.step("metadata");
         // Determine download source
         if (coursePath !== undefined) {
           const filePath = parseCoursePath(coursePath, courseId, apiClient.origin);
@@ -458,6 +475,7 @@ async function downloadCourseFile(
 ): Promise<CallToolResult> {
   log("INFO", `Downloading course file: courseId=${courseId}, path=${filePath}`);
 
+  diagnostic()?.step("fetch");
   const response = await apiClient.getPageRaw(
     `${QUICKLINK_PATH}?ou=${courseId}&type=coursefile&fileId=${encodeURIComponent(filePath)}`,
     { authenticate: !cookieRejectedMessage }
@@ -474,6 +492,7 @@ async function downloadCourseFile(
   // or shown under the file's name.
   const contentType = (response.headers.get("Content-Type") ?? "").toLowerCase();
   if (contentType.startsWith("text/html") && !/\.html?$/i.test(filePath)) {
+    diagnostic()?.fail("unexpectedHtml");
     await response.body?.cancel();
     return errorResponse(
       `Brightspace answered with a web page instead of the course file "${filePath}". The file may have been moved or deleted, or this account may not be allowed to open it.`
@@ -520,7 +539,9 @@ async function downloadAttachment(
     const available = attachments.map((f) => `${f.FileName} (ID: ${f.FileId})`).join(", ");
     return errorResponse(`File ID ${fileId} not found on this ${kind}. Available files: ${available}`, "notFound");
   }
+  diagnostic()?.measure(file.Size, "metadata");
   if (file.Size > maxFileSize(downloadPath)) return tooLargeResponse(file.Size, downloadPath);
+  diagnostic()?.step("fetch");
   const response = await apiClient.getRaw(apiClient.le(courseId, `${parent}/attachments/${fileId}`));
   const filename = parseContentDispositionFilename(response.headers.get("Content-Disposition") ?? "") ?? file.FileName;
   const label = kind === "assignment" ? "Assignment attachment" : "Announcement attachment";
@@ -606,8 +627,12 @@ async function downloadContentFile(
     `Downloading content file: courseId=${courseId}, topicId=${topicId}`
   );
 
+  diagnostic()?.step("fetch");
   const opened = await openContentTopic(apiClient, courseId, topicId);
-  if ("unavailable" in opened) return toolResponse(opened.unavailable);
+  if ("unavailable" in opened) {
+    diagnostic()?.fallback("fetch", "unreleased");
+    return toolResponse(opened.unavailable);
+  }
   const { response } = opened;
 
   // Get filename from Content-Disposition header
@@ -687,6 +712,7 @@ async function downloadSubmissionFile(
   }
 
   // Check file size before downloading
+  diagnostic()?.measure(file.Size, "metadata");
   if (file.Size > maxFileSize(downloadPath)) {
     return tooLargeResponse(file.Size, downloadPath);
   }
@@ -698,6 +724,7 @@ async function downloadSubmissionFile(
   const downloadApiPath = submissionFileUrl(apiClient, courseId, folderId, submission.Id, fileId);
 
   // Fetch file
+  diagnostic()?.step("fetch");
   const response = await apiClient.getRaw(downloadApiPath);
 
   return finishDownload(response, file.FileName, downloadPath, customFilename, "Submission file");

@@ -1,3 +1,4 @@
+import { diagnostic } from "../utils/dev-activity.js";
 import { ApiError, type D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import type { D2LFileAttachment } from "./attachment-reader.js";
 import type { DropboxSubmission } from "../utils/dropbox-submissions.js";
@@ -64,7 +65,7 @@ export interface D2LDropboxFolder {
 export type FolderList = D2LDropboxFolder[] | { Objects?: D2LDropboxFolder[] };
 
 /** Students can read the folder list too. A 403 here differs from a staff-only refusal (#437). */
-export async function readFolders(api: D2LApiClient, courseId: number, missing: object) {
+export async function readFolders(api: D2LApiClient, courseId: number, missing: object, stage: "folder" | "folders") {
   const path = api.le(courseId, "/dropbox/folders/");
   try {
     const raw = await api.get<FolderList>(path, {
@@ -80,7 +81,10 @@ export async function readFolders(api: D2LApiClient, courseId: number, missing: 
         "Assignments tool from your role. Check the course in Brightspace.", "permission"
       ) };
     }
-    if (error instanceof ApiError && error.status === 404) return { error: toolResponse(missing) };
+    if (error instanceof ApiError && error.status === 404) {
+      diagnostic()?.fallback(stage, "notFound");
+      return { error: toolResponse(missing) };
+    }
     throw error;
   }
 }

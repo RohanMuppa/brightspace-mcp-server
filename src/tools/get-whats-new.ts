@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import path from "node:path";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -146,6 +147,7 @@ export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient):
       try {
         log("DEBUG", "get_whats_new tool called", { args });
         const { courseId, moduleId, syncFolder } = GetWhatsNewSchema.parse(args);
+        diagnostic()?.begin(syncFolder === undefined ? "ledger" : "syncFolder", "destination");
         validateContentId(courseId);
         if (syncFolder !== undefined) {
           if (isNetworkOrDevicePath(syncFolder)) return errorResponse("syncFolder is a network or device path (starting with \\\\ or //), which is never opened. Use a local folder or a mapped drive letter.", "invalidInput");
@@ -166,6 +168,7 @@ export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient):
 
         let diff: CourseDiff;
         try {
+          diagnostic()?.step("inventory");
           diff = await diffCourse(apiClient, courseId, moduleId, syncFolder === undefined ? [] : [syncFolder]);
         } catch (error) {
           if (error instanceof SyncInputError) return errorResponse(error.message, "invalidInput");
@@ -198,6 +201,9 @@ export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient):
         if (plan.unreadEntries > 0) {
           notices.push(`${plan.unreadEntries} entr${plan.unreadEntries === 1 ? "y" : "ies"} in the table of contents could not be read as topics or modules, so they are in none of these lists.`);
         }
+        if (state.unreadable.length) diagnostic()?.partial("ledger");
+        if (couldNotCheck.length) diagnostic()?.partial("verifyFiles");
+        if (plan.truncated || plan.unreadEntries) diagnostic()?.partial("inventory", plan.truncated ? "truncated" : "unreadable");
         const complete = state.unreadable.length === 0 && couldNotCheck.length === 0 && !plan.truncated && plan.unreadEntries === 0;
 
         log("INFO", `get_whats_new: course ${courseId}: ${unsaved.length} unsaved, ${savedFileMissing.length} saved but missing, ${savedCount} saved${complete ? "" : " (incomplete)"}`);

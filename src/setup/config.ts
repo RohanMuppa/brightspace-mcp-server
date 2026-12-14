@@ -109,6 +109,7 @@ export function buildConfigToSave(
     ...(answers.totpUri ? { totpUri: answers.totpUri } : {}),
     headless: answers.headless,
   };
+  if (!existing?.baseUrl) delete config.telemetryExtras;
   if (existing?.telemetryNotice !== undefined) config.telemetryNotice = existing.telemetryNotice;
   if (existing?.telemetryConsent !== undefined) config.telemetryConsent = existing.telemetryConsent;
   if (answers.rememberMfa !== undefined) config.rememberMfa = answers.rememberMfa;

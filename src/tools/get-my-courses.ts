@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { D2LApiClient } from "../api/index.js";
@@ -29,6 +30,7 @@ export function registerGetMyCourses(server: McpServer, apiClient: D2LApiClient,
     // still used config.courseFilter.activeOnly, so activeOnly:false fetched
     // inactive courses and then discarded them.
     const activeOnly = activeOnlyArg ?? config.courseFilter.activeOnly;
+    diagnostic()?.begin(activeOnly ? "active" : "all", "enrollments");
 
     const items = await readEnrollments(apiClient, activeOnly);
     const enrolled = items.map((item) => ({
@@ -42,6 +44,7 @@ export function registerGetMyCourses(server: McpServer, apiClient: D2LApiClient,
       endDate: item.Access.EndDate,
       lastAccessed: item.Access.LastAccessed,
     }));
+    diagnostic()?.step("filter");
     const courses = applyCourseFilter(enrolled, { ...config.courseFilter, activeOnly });
 
     log("INFO", `get_my_courses: Retrieved ${courses.length} courses`);
@@ -50,6 +53,7 @@ export function registerGetMyCourses(server: McpServer, apiClient: D2LApiClient,
     // other course settings, and the agent never sees those settings. A
     // course they hide must not read as one the student is not in (#484).
     const notice = settingsHiddenNotice(enrolled, courses, activeOnly, config);
+    if (notice) diagnostic()?.fallback("filter", "filtered");
     return notice ? toolResponseWithNotice(courses, notice) : toolResponse(courses);
   });
 }

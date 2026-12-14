@@ -40,6 +40,11 @@ describe("runtimeDirectory", () => {
       .not.toBe(runtimeDirectory({ ...config, telemetry: false, telemetryPrompt: false }, "1.0.0"));
     expect(runtimeDirectory({ ...config, telemetry: true }, "1.0.0"))
       .not.toBe(runtimeDirectory({ ...config, telemetry: false }, "1.0.0"));
+    const basic = { ...config, telemetry: true };
+    const choices = { school: false, arch: false, stats: false };
+    const keys = [choices, { ...choices, school: true }, { ...choices, arch: true }, { ...choices, stats: true }]
+      .map(telemetryExtras => runtimeDirectory({ ...basic, telemetryExtras }, "1.0.0"));
+    expect(new Set(keys).size).toBe(4);
     expect(runtimeDirectory({ ...config, courseFilter: { activeOnly: false } }, "1.0.0")).not.toBe(dir);
   });
 

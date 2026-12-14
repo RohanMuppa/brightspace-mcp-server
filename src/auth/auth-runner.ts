@@ -1068,6 +1068,7 @@ export class AuthRunner {
     this.visibleNextChild = false;
     const recoveryId = newRecoveryId();
     const usage = currentUsage();
+    let method: "local" | "sso" | "saved" | "unknown" = "unknown";
     devActivity("recovery_started", { recoveryId });
     log("INFO", "Auto-launching brightspace-auth...");
 
@@ -1280,7 +1281,7 @@ export class AuthRunner {
         const elapsedMs = Date.now() - started;
         const outcome = error ? "error" : "success";
         devActivity("recovery_finished", { outcome, reason: error?.kind, elapsedMs, recoveryId });
-        usage?.auth("signIn", outcome, elapsedMs, error?.kind);
+        usage?.auth("signIn", outcome, elapsedMs, error?.kind, method);
         clearTimeout(timer);
         if (killTimer) clearTimeout(killTimer);
         if (abandonTimer) clearTimeout(abandonTimer);
@@ -1314,7 +1315,10 @@ export class AuthRunner {
       forwardLines(child.stdout, (line) => {
         const numberMarker = MFA_NUMBER_MARKER.exec(line);
         const phaseMarker = parsePhaseMarker(line);
-        if (phaseMarker) {
+        if (line === "AUTH_METHOD:local") method = "local";
+        else if (line === "AUTH_METHOD:sso") method = "sso";
+        else if (line === "AUTH_METHOD:saved") method = "saved";
+        else if (phaseMarker) {
           devActivity("auth_phase", { ...phaseMarker, recoveryId });
           usage?.auth(phaseMarker.phase, "unknown", phaseMarker.elapsedMs);
         } else if (numberMarker) {

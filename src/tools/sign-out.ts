@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import type { AppConfig } from "../types/index.js";
 import type { D2LApiClient } from "../api/client.js";
@@ -95,7 +96,9 @@ export function registerSignOut(
       inputSchema: SignOutSchema,
     },
     async ({ scope }) => {
+      diagnostic()?.begin(scope === "everywhere" ? "everywhere" : "local", "cancel");
       if (config.envAccessToken || config.envSessionCookie) {
+        diagnostic()?.fallback("cancel", "environment");
         return text(
           "Nothing was signed out. This server uses a credential from its configuration (D2L_ACCESS_TOKEN or D2L_SESSION_COOKIE, set in your AI app's client configuration or a .env file), and sign_out cannot remove that. To stop using it, remove that setting and restart the app."
         );
@@ -109,10 +112,14 @@ export function registerSignOut(
         let cancelled = (await authRunner?.cancel()) ?? false;
         if (await stopElsewhere(config.sessionDir)) cancelled = true;
         const saved = scope === "everywhere" ? await readSessionForSignOut(config.sessionDir, everywhere) : undefined;
+        diagnostic()?.step("clear");
         const { removed } = await clear(config.sessionDir);
         dropInMemory();
         if (saved) {
+          diagnostic()?.step("remote");
           const server = await endBrightspaceSession(config.baseUrl, saved, everywhere.fetchImpl);
+          if (server.status === "not_confirmed") diagnostic()?.partial("remote", "notConfirmed");
+          if (server.status === "no_session") diagnostic()?.fallback("remote", "noSession");
           const lines = [
             ...(cancelled ? [CANCELLED] : []),
             ...(removed.length > 0 ? ["Signed out of Brightspace on this computer.", `Removed: ${removed.join(", ")}`] : [NOTHING_SAVED]),
@@ -150,9 +157,11 @@ export function registerSignOut(
           ].join("\n")
         );
       } catch (error) {
+        if (error instanceof AuthenticationInProgressError) diagnostic()?.fallback("cancel", "busy");
         if (error instanceof AuthenticationInProgressError) return text(IN_PROGRESS);
         dropInMemory();
         if (error instanceof RemoveError) {
+          diagnostic()?.fail("secureStorage");
           log("ERROR", "sign_out could not remove a session file", error);
           return text(
             `Sign-out is incomplete: ${error.file} could not be deleted, so part of the saved session is still on this computer. Close anything that may be using that file, then ask to sign out again to finish.`,

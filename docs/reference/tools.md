@@ -2,7 +2,7 @@
 
 For anyone who needs the exact behaviour of a tool: each tool the server registers, its arguments, the fields it returns, and its limits. A running agent never reads this file, only the tool descriptions and answers. Tool names and existing response fields are stable, and any change must be additive, as [STABILITY.md](../../STABILITY.md) sets out.
 
-An existing installation can ask once about [usage reports](../sign-in.md#usage-reports) on a tool call in apps that support forms. Discovering tools never asks.
+An existing installation can ask once about [usage reports](../sign-in.md#usage-reports) on a tool call in apps that support forms. The form offers [optional details](../sign-in.md#optional-details) in separate unchecked boxes, including anonymous tool diagnostics. Discovering tools never asks.
 
 | Tool | Purpose |
 |------|---------|
@@ -478,7 +478,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `jpeg`, `png`, `gif` and `webp` images return an image block.
   - Anything else returns a short description. The description points back to disk mode.
   - It never sends an MCP `EmbeddedResource`.
-  - Limits: 10MB of file and 400,000 characters of extracted text. Each limit has an explicit truncation or oversize message. The message names `downloadPath` as the way to get the full file.
+  - Limits: 10MB of file and 400,000 characters of extracted text. Each limit has an explicit truncation or oversize message. Ask where to save the file and retry with an absolute `downloadPath`. If the reported size exceeds 2 GB, open it in Brightspace in a browser instead.
 - Disk result: a streamed download, up to 2GB.
 - A content file that answers 403 or 404 is checked against the topic's metadata and the course table of contents. A confirmed restriction returns `{ success: false, available: false, reason, message, startDate, endDate }`, so the caller can say when the content opens or why it closed. An unexplained 404, and a server or network failure, keep their original errors.
 - A content topic (`topicId`) saved to disk is recorded by topic id, with its absolute path, in the saved-topic ledger, wherever `downloadPath` and `customFilename` put it. [`get_whats_new`](#get_whats_new) reads it. Recording never fails the download. Inline results, and every other target (`coursePath`, dropbox, announcements), record nothing.

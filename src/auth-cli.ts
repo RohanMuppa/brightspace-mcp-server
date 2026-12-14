@@ -111,12 +111,12 @@ async function main(): Promise<void> {
       }
     };
     const progress: BrowserAuthOptions = automatic ? {
-      onMfaChallenge,
       onPhase: (phase, elapsedMs) => console.log(formatPhaseMarker(phase, elapsedMs)),
       onAutomaticPending: () => console.log(AUTOMATIC_PENDING_MARKER),
       onMfaHeld: () => console.log(MFA_HELD_MARKER),
+      ...(config.telemetryExtras?.stats ? { onMethod: (method) => console.log("AUTH_METHOD:" + method) } : {}),
     } : {};
-    await new BrowserAuth(config, { requestMfaCode: codePrompt, ...progress }).authenticate({
+    await new BrowserAuth(config, { requestMfaCode: codePrompt, onMfaChallenge, ...progress }).authenticate({
       automatic,
       onAuthenticated: async (token) => {
         await tokenManager.setToken(token);

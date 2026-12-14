@@ -6,6 +6,8 @@ The arguments that callers pass are in [the tool reference](../reference/tools.m
 
 ## Where a download may be saved
 
+With [optional Stats](architecture.md#usage-reporting), the two disk writers count each successful publication inside an MCP call, including files from a course download. The collector gets counts and approximate volume in 64 KiB units. Failed writes, skipped files, dry runs, inline reads, generated feedback and standalone sync commands do not count. File names and course identifiers never enter these counters.
+
 Every write to disk goes through `sensitiveDestination` in `src/utils/sensitive-paths.ts`. The policy is a refuse list. Any folder is allowed except the places listed under Refused.
 
 **Refused:**
@@ -67,6 +69,8 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 
 ## One file: download_file
 
+[Diagnostic file evidence](diagnostics.md#file-evidence) distinguishes size refusals from typed validation and publication errors. Only single-file operations pass the observer to the body readers. Concurrent sync files and external syllabus lookup responses must never overwrite the observed attachment size.
+
 `download_file` is in `src/tools/download-file.ts`. It has two response modes. The mode follows `downloadPath`. Inline mode is the default. For assignment and announcement attachments, `downloadAttachment` checks the requested file against its parent listing and applies the size limit before fetching the bytes.
 
 ### Disk mode (`downloadPath` given)
@@ -96,8 +100,8 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 
 ### Inline mode (`downloadPath` omitted)
 
-- The body is read into memory, up to 50 MB (`MAX_FILE_SIZE`). Content-Length is checked first.
-- A file over 10 MB (`INLINE_MAX_SIZE`) is refused with error kind `rejectedFile`. The message says to give an absolute `downloadPath`.
+- Check the listed size and Content-Length before buffering. Cancel an oversized response and cap the read at 10 MB even when the header is missing or understated.
+- A file over 10 MB (`INLINE_MAX_SIZE`) is refused with error kind `rejectedFile`. The message suggests an absolute `downloadPath` unless the reported size also exceeds the disk limit.
   **Why:** base64 encoding adds about 33% overhead, so the cap keeps the response well under typical MCP response-size limits.
 - The file type is checked against the same allowlist as disk mode.
 - The response is a text block of JSON metadata, followed by content. The metadata has `mode: "inline"`, `filename`, `originalFilename`, `mimeType`, `size` and `representation`.
@@ -507,7 +511,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 | Link resolutions before a loop | 40 | `MAX_LINK_DEPTH` in `src/utils/sensitive-paths.ts` |
 | Filename numbering | 100 attempts | `resolveFilenameConflict` and `publishExclusively` in `src/utils/download-helpers.ts` |
 | Disk download | 2 GB | `DISK_MAX_FILE_SIZE` in `src/utils/file-validator.ts` |
-| In-memory download read | 50 MB | `MAX_FILE_SIZE` in `src/utils/file-validator.ts` |
+| In-memory download read for syllabus attachments | 50 MB | `MAX_FILE_SIZE` in `src/utils/file-validator.ts` |
 | Inline response | 10 MB | `INLINE_MAX_SIZE` in `src/tools/download-file.ts` |
 | Inline image | 3.5 MB | `INLINE_IMAGE_MAX_SIZE` in `src/tools/download-file.ts` |
 | Inline text | 400,000 characters | `INLINE_TEXT_MAX_CHARS` in `src/tools/download-file.ts` |

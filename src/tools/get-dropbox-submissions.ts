@@ -8,6 +8,7 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { type D2LDropboxFolder, type FolderList, submissionDetails, type Submissions } from "./dropbox.js";
 import { type DropboxSubmission, type DropboxFeedback, flattenDropboxSubmissions } from "../utils/dropbox-submissions.js";
 import { readTools } from "./read-tools.js";
@@ -53,6 +54,7 @@ export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LA
       "a truncated response says so and only fetches feedback for the returned slice.",
   },
   async ({ courseId, folderId, activeOnly, ignoreFeedback, limit }) => {
+    diagnostic()?.begin(ignoreFeedback ? "list" : "withFeedback", "submissions");
     const folderPath = apiClient.le(courseId, "/dropbox/folders/");
     const submissionsPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/submissions/`);
 
@@ -77,6 +79,7 @@ export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LA
         );
       }
       if (error instanceof ApiError && error.status === 404) {
+        diagnostic()?.fallback("submissions", "notFound");
         return toolResponse({
           courseId,
           folderId,
@@ -114,6 +117,7 @@ export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LA
     const feedbackMap = new Map<string, DropboxFeedback>();
     const feedbackUnread = new Set<string>();
     if (!ignoreFeedback) {
+      diagnostic()?.step("feedback");
       await mapWithConcurrency(kept, FEEDBACK_FETCH_CONCURRENCY, async (sub) => {
         const userId = sub.SubmittedBy.Identifier;
         try {
@@ -123,12 +127,15 @@ export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LA
         } catch (error) {
           throwIfCredentialRejected(error);
           if (!(error instanceof ApiError && error.status === 404)) {
+            diagnostic()?.caught("feedback", error);
             feedbackUnread.add(userId);
           }
         }
       });
     }
 
+    if (!folder) diagnostic()?.partial("folder", "notFound");
+    if (truncated) diagnostic()?.partial("submissions", "truncated");
     const dueDate = folder?.DueDate ? new Date(folder.DueDate) : null;
     const maxScore = folder?.Assessment?.ScoreDenominator ?? null;
 

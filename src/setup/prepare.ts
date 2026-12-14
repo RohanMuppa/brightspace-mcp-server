@@ -216,6 +216,7 @@ export async function runPrepare(args: SetupArgs, overrides: Partial<PrepareDeps
       headless: carried?.headless ?? true,
       campus,
     });
+    if (!existing) config.telemetrySetupPending = true;
     if (!username) delete config.username;
     // Never a secret: the keychain is the person's step, at sign-in.
     delete config.password;

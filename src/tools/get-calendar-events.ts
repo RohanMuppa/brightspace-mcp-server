@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
@@ -25,6 +26,8 @@ export function registerGetCalendarEvents(server: McpServer, apiClient: D2LApiCl
       "Fetch course calendar events — exams, midterms, labs, recitations, review sessions, schedule changes, and deadlines instructors typed straight onto the calendar — across all your courses or one course, in a time window (default: the next 7 days). Use this when the user asks when an exam is, what's on their calendar, or what's happening this week.",
   },
   async ({ courseId, from, to, includeGenerated }) => {
+    diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", "validate");
+
     const windowStart = from ? new Date(from).getTime() : Date.now();
     const windowEnd = to ? new Date(to).getTime() : windowStart + DEFAULT_WINDOW_MS;
 
@@ -37,8 +40,10 @@ export function registerGetCalendarEvents(server: McpServer, apiClient: D2LApiCl
       );
     }
 
+    diagnostic()?.step("enrollments");
     const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config, courseId);
 
+    diagnostic()?.step("events");
     const calendars = fetchCalendarEventsByCourse(apiClient, config.baseUrl, courses, windowStart, windowEnd);
     const results = await Promise.allSettled(courses.map((course) => calendars.get(course.id)!));
 
@@ -61,6 +66,7 @@ export function registerGetCalendarEvents(server: McpServer, apiClient: D2LApiCl
         // Anything else (a 404, a 5xx, a dropped connection) still must
         // not make the course vanish: an exam missing from a list that
         // looks complete reads as "no exam" (#262).
+        diagnostic()?.caught("events", result.reason);
         failedCourseIds.push(courses[i].id);
         log("DEBUG", `get_calendar_events: calendar unavailable for course ${courses[i].id}`, result.reason);
         return [];

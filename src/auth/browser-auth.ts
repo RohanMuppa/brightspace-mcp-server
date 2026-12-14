@@ -112,6 +112,7 @@ export interface BrowserAuthOptions {
   onAutomaticPending?: () => void;
   /** Told once when Microsoft refuses a new prompt while an earlier one is still open. */
   onMfaHeld?: () => void;
+  onMethod?: (method: "sso" | "local" | "saved") => void;
   /** Told how long each sign-in stage took, as it ends, whether it succeeded or not. */
   onPhase?: (phase: AuthPhase, elapsedMs: number) => void;
 }
@@ -121,6 +122,7 @@ export class BrowserAuth {
   private ssoFlow: SSOFlow;
   private readonly stateStore: BrowserStateStore;
   private readonly cooldown: AuthCooldown;
+  private readonly onMethod?: BrowserAuthOptions["onMethod"];
   private readonly onPhase?: (phase: AuthPhase, elapsedMs: number) => void;
   /** When the current login first reported an MFA challenge; splits credentials from approvalWait. */
   private challengeSeenAt: number | undefined;
@@ -131,6 +133,7 @@ export class BrowserAuth {
   constructor(config: AppConfig, options: BrowserAuthOptions = {}) {
     this.config = config;
     this.onPhase = options.onPhase;
+    this.onMethod = options.onMethod;
     const { onMfaChallenge } = options;
     this.lockPath = authLockPath(config.sessionDir);
     const { onAutomaticPending } = options;
@@ -247,7 +250,7 @@ export class BrowserAuth {
         if (header?.startsWith("Bearer ")) captured = header.slice(7);
       };
       page.on("request", listener);
-      await this.navigateAndLogin(page);
+      if (await this.navigateAndLogin(page)) this.onMethod?.("saved");
       // Persist the verified browser state before token acquisition. Token
       // minting can fail independently, and a temporary outage must not throw
       // away newly renewed Entra or Brightspace cookies.
@@ -494,6 +497,12 @@ export class BrowserAuth {
         "The sign-in page has not settled on a supported login challenge. Retry shortly; saved state is preserved.",
         navigationError === undefined ? undefined : { cause: navigationError }
       );
+    }
+    if (this.onMethod && credentialPrompt) {
+      try {
+        const origin = new URL(page.url()).origin;
+        if (origin.startsWith("https://")) this.onMethod(origin === new URL(this.config.baseUrl).origin ? "local" : "sso");
+      } catch { /* An unavailable page leaves the sign-in method unknown. */ }
     }
     const loginStartedAt = Date.now();
     this.challengeSeenAt = undefined;

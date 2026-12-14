@@ -8,6 +8,7 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
@@ -52,6 +53,7 @@ export function registerGetDropboxFeedback(server: McpServer, apiClient: D2LApiC
       "access to the course.",
   },
   async (parsed) => {
+    diagnostic()?.begin(parsed.entityType === "group" ? "group" : "individual", "identity");
     const { courseId, folderId } = parsed;
 
     // Omitted entity = the signed-in user's own feedback, which Brightspace
@@ -63,6 +65,7 @@ export function registerGetDropboxFeedback(server: McpServer, apiClient: D2LApiC
     const entityType = parsed.entityType ?? "user";
     const entityId = parsed.entityId ?? await fetchCurrentUserId(apiClient);
 
+    diagnostic()?.step("feedback");
     const feedbackPath = apiClient.le(
       courseId,
       `/dropbox/folders/${folderId}/feedback/${entityType}/${entityId}`
@@ -82,6 +85,7 @@ export function registerGetDropboxFeedback(server: McpServer, apiClient: D2LApiC
         );
       }
       if (error instanceof ApiError && error.status === 404) {
+        diagnostic()?.fallback("feedback", "notFound");
         return toolResponse({
           courseId,
           folderId,

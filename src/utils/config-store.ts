@@ -50,6 +50,8 @@ export interface ConfigStoreData {
   telemetryInstallation?: "new" | "existing";
   /** An explicit answer only. The default for new installations is not consent. */
   telemetryConsent?: boolean;
+  telemetrySetupPending?: boolean;
+  telemetryExtras?: import("./telemetry-settings.js").ReportChoices;
 }
 
 const CONFIG_DIR = path.join(os.homedir(), ".brightspace-mcp");

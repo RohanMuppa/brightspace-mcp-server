@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems, fetchAllObjects } from "../api/paginate.js";
@@ -260,11 +261,13 @@ async function discoverExternalSyllabusSources(
     fields.externalSyllabusNote = EXTERNAL_SYLLABUS_NOTE;
     const simple = await readSimpleSyllabusFor(apiClient, courseId, sources);
     if (simple) {
+      if (simple.status === "unavailable") diagnostic()?.partial("discovery", "unavailable");
       fields.externalSyllabusNote += SIMPLE_SYLLABUS_NOTE;
       fields.simpleSyllabus = simple;
     }
   }
   const complete = unavailable.length === 0 && notChecked.length === 0;
+  if (unavailable.length > 0) diagnostic()?.partial("discovery", "unavailable");
   if (!complete) {
     const failed =
       unavailable.length > 0
@@ -303,6 +306,7 @@ export function registerGetSyllabus(
         log("DEBUG", "get_syllabus tool called", { args });
 
         const { courseId, downloadPath } = GetSyllabusSchema.parse(args);
+        diagnostic()?.begin("overview", downloadPath ? "destination" : "overview");
 
         // Validate downloadPath if provided
         if (downloadPath !== undefined) {
@@ -311,6 +315,7 @@ export function registerGetSyllabus(
         }
 
         // Fetch overview text
+        diagnostic()?.step("overview");
         let overview: CourseOverview | null = null;
         try {
           overview = await apiClient.get<CourseOverview>(
@@ -319,6 +324,7 @@ export function registerGetSyllabus(
           );
         } catch (error) {
           if (error instanceof ApiError && error.status === 404) {
+            diagnostic()?.step("discovery");
             const discovery = await discoverExternalSyllabusSources(apiClient, courseId);
             return toolResponse({
               courseId,
@@ -350,6 +356,8 @@ export function registerGetSyllabus(
         let attachmentUnreadable = false;
 
         try {
+          diagnostic()?.file(downloadPath ? "disk" : "inline", "fetch50MiB");
+          diagnostic()?.step("fetch");
           const response = await apiClient.getRaw(
             apiClient.le(courseId, "/overview/attachment")
           );
@@ -358,11 +366,13 @@ export function registerGetSyllabus(
             hasAttachment = true;
 
             // Check Content-Length before downloading body
+            diagnostic()?.header(response);
             const contentLength = parseInt(
               response.headers.get("Content-Length") ?? "0",
               10
             );
             if (contentLength > MAX_FILE_SIZE) {
+              diagnostic()?.fail("tooLarge");
               return errorResponse(
                 `Attachment too large (${Math.round(contentLength / 1024 / 1024)}MB). Maximum allowed: ${MAX_FILE_SIZE / 1024 / 1024}MB`, "rejectedFile"
               );
@@ -378,9 +388,10 @@ export function registerGetSyllabus(
             // Download body as buffer
             // Capped read: Content-Length can be missing or understated.
             try {
-              attachmentBuffer = await readBodyCapped(response, MAX_FILE_SIZE);
+              attachmentBuffer = await readBodyCapped(response, MAX_FILE_SIZE, diagnostic());
             } catch (error) {
               if (error instanceof DownloadError && error.kind === "tooLarge") {
+                diagnostic()?.fail("tooLarge");
                 return errorResponse(
                   `Attachment too large (over ${MAX_FILE_SIZE / 1024 / 1024}MB). Maximum allowed: ${MAX_FILE_SIZE / 1024 / 1024}MB`, "rejectedFile"
                 );
@@ -393,6 +404,7 @@ export function registerGetSyllabus(
           if (error instanceof ApiError && error.status === 404) {
             hasAttachment = false;
           } else {
+            diagnostic()?.caught("fetch", error);
             attachmentUnreadable = true;
             log("INFO", `get_syllabus: Syllabus attachment for course ${courseId} could not be read`, error);
           }
@@ -402,7 +414,9 @@ export function registerGetSyllabus(
         let syllabusText: string | null = null;
         let totalPages: number | undefined;
         if (attachmentBuffer && attachmentFilename.toLowerCase().endsWith(".pdf")) {
+          diagnostic()?.step("extract");
           const extracted = await extractPdfText(attachmentBuffer);
+          if (!extracted?.text) diagnostic()?.fallback("extract", "noText");
           if (extracted) {
             syllabusText = extracted.text;
             totalPages = extracted.totalPages;
@@ -413,6 +427,7 @@ export function registerGetSyllabus(
         let download: { success: boolean; filePath?: string; fileSize?: number; mimeType?: string; error?: string } | undefined;
         if (downloadPath && attachmentBuffer) {
           try {
+            diagnostic()?.step("publish");
             const result = await secureDownload({
               targetDir: downloadPath,
               filename: attachmentFilename,
@@ -427,6 +442,7 @@ export function registerGetSyllabus(
               mimeType: result.mime,
             };
           } catch (error) {
+            diagnostic()?.caught("publish", error);
             log("ERROR", "Failed to save syllabus attachment", error);
             download = {
               success: false,
@@ -436,6 +452,7 @@ export function registerGetSyllabus(
             };
           }
         } else if (downloadPath && !attachmentBuffer) {
+          diagnostic()?.partial("fetch", "notFound");
           download = {
             success: false,
             error: attachmentUnreadable
@@ -468,7 +485,8 @@ export function registerGetSyllabus(
           result.download = download;
         }
 
-        Object.assign(result, (await discoverExternalSyllabusSources(apiClient, courseId)).fields);
+        const discovery = await discoverExternalSyllabusSources(apiClient, courseId);
+        Object.assign(result, discovery.fields);
 
         return toolResponse(result);
       } catch (error) {

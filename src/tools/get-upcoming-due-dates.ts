@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
@@ -275,7 +276,10 @@ async function fetchCourseDueItems(
     });
   } else {
     // 403 for past courses and similar: log and keep the other courses.
-    if (isReportableFailure(dropboxResult.reason)) unavailable.push("assignments");
+    if (isReportableFailure(dropboxResult.reason)) {
+      diagnostic()?.caught("assignments", dropboxResult.reason);
+      unavailable.push("assignments");
+    }
     log("DEBUG", `get_upcoming_due_dates: failed to fetch dropbox folders for course ${course.id}`, dropboxResult.reason);
   }
 
@@ -302,7 +306,10 @@ async function fetchCourseDueItems(
       });
     }
   } else {
-    if (isReportableFailure(quizResult.reason)) unavailable.push("quizzes");
+    if (isReportableFailure(quizResult.reason)) {
+      diagnostic()?.caught("quizzes", quizResult.reason);
+      unavailable.push("quizzes");
+    }
     log("DEBUG", `get_upcoming_due_dates: failed to fetch quizzes for course ${course.id}`, quizResult.reason);
   }
 
@@ -327,14 +334,20 @@ async function fetchCourseDueItems(
       });
     }
   } else {
-    if (isReportableFailure(discussionResult.reason)) unavailable.push("discussions");
+    if (isReportableFailure(discussionResult.reason)) {
+      diagnostic()?.caught("discussions", discussionResult.reason);
+      unavailable.push("discussions");
+    }
     log("DEBUG", `get_upcoming_due_dates: failed to fetch discussions for course ${course.id}`, discussionResult.reason);
   }
 
   if (calendarResult.status === "fulfilled") {
     items.push(...calendarItems(calendarResult.value, items));
   } else {
-    if (isReportableFailure(calendarResult.reason)) unavailable.push("calendar");
+    if (isReportableFailure(calendarResult.reason)) {
+      diagnostic()?.caught("calendar", calendarResult.reason);
+      unavailable.push("calendar");
+    }
     log("DEBUG", `get_upcoming_due_dates: failed to fetch calendar events for course ${course.id}`, calendarResult.reason);
   }
 
@@ -372,6 +385,7 @@ export async function readUpcomingItems(
   const now = Date.now();
   const windowEnd = now + daysAhead * 24 * 60 * 60 * 1000;
 
+  diagnostic()?.step("enrollments");
   const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config, courseId);
   log("DEBUG", `get_upcoming_due_dates: querying ${courses.length} course(s), window=${daysAhead} days`);
 
@@ -382,6 +396,7 @@ export async function readUpcomingItems(
     : null;
 
   // Fetch every course in parallel; the API client rate limits itself
+  diagnostic()?.step("deadlines");
   const results = await Promise.allSettled(
     courses.map((course) =>
       fetchCourseDueItems(apiClient, config.baseUrl, course, now, windowEnd, calendars?.get(course.id) ?? Promise.resolve([]))
@@ -436,6 +451,10 @@ export async function readUpcomingItems(
       (a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()
     );
 
+  if (refusedCourseIds.length) diagnostic()?.partial("deadlines", "permission");
+  if (failedCourses.length) diagnostic()?.partial("deadlines");
+  if (unreadableDates.length) diagnostic()?.partial("dates");
+  if (hidden) diagnostic()?.partial("enrollments", "filtered");
   return { items: upcoming, courses, hidden, pendingCourseIds, firstAuthError, failedCourses, refusedCourseIds, unreadableDates };
 }
 
@@ -452,6 +471,8 @@ export function registerGetUpcomingDueDates(
       "Fetch upcoming due dates across all your courses, derived from the due dates on assignments (dropbox folders), quizzes, and graded discussion topics themselves, plus course calendar events such as exams and labs (type: event). Use this when the user asks about deadlines, what's due, upcoming work, or what they need to do this week.",
   },
   async ({ daysAhead, courseId }) => {
+    diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", "enrollments");
+
     const { items: upcoming, courses, hidden, pendingCourseIds, firstAuthError, failedCourses } =
       await readUpcomingItems(apiClient, config, { daysAhead, courseId });
 

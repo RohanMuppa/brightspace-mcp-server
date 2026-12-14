@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
@@ -121,6 +122,8 @@ export function registerGetDiscussions(server: McpServer, apiClient: D2LApiClien
       "Fetch discussion board content for a course including forums, topics, and posts. Use this when the user asks about discussion boards, forum posts, class discussions, or wants to see what's been posted. Provide just courseId to list all forums and their topics. Add forumId to get topics and posts for a specific forum. Add both forumId and topicId to get all posts in a specific discussion topic.",
   },
   async ({ courseId, forumId, topicId }) => {
+    diagnostic()?.begin(topicId !== undefined ? "topic" : forumId !== undefined ? "forum" : "overview", "forums");
+
     // topicId requires forumId
     if (topicId !== undefined && forumId === undefined) {
       return errorResponse(
@@ -189,6 +192,7 @@ async function getForumsOverview(
     try {
       topics = await fetchForumTopics(apiClient, courseId, forum.ForumId);
     } catch (error) {
+      diagnostic()?.caught("topics", error);
       topicsUnavailable = subListUnavailable(error, "listTopics", "topics");
       log("INFO", `get_discussions: Topics for forum ${forum.ForumId} unavailable`, error);
       topics = null;
@@ -249,6 +253,7 @@ async function getForumDetail(
     courseId,
     `/discussions/forums/${forumId}/topics/`
   );
+  diagnostic()?.step("topics");
   const topics = await apiClient.get<D2LTopic[]>(topicsPath, {
     ttl: DEFAULT_CACHE_TTLS.courseContent,
   });
@@ -271,6 +276,7 @@ async function getForumDetail(
         })
       );
     } catch (error) {
+      diagnostic()?.caught("posts", error);
       postsUnavailable = subListUnavailable(error, "listPosts", "posts");
       log("INFO", `get_discussions: Posts for topic ${topic.TopicId} unavailable`, error);
       formatted = null;
@@ -352,6 +358,7 @@ async function getTopicPosts(
   topicId: number,
   baseUrl: string | undefined
 ): Promise<any> {
+  diagnostic()?.step("topics");
   const topic = await fetchTopic(apiClient, courseId, forumId, topicId);
 
   const postsPath = apiClient.le(
@@ -360,11 +367,13 @@ async function getTopicPosts(
   );
   let posts: D2LPost[];
   try {
+    diagnostic()?.step("posts");
     posts = await apiClient.get<D2LPost[]>(postsPath, {
       ttl: DEFAULT_CACHE_TTLS.announcements,
     });
   } catch (error: any) {
     if (error?.status !== 403) throw error;
+    diagnostic()?.partial("posts", "permission");
     log("INFO", `get_discussions: Posts for topic ${topicId} in forum ${forumId} refused (403)`);
     return toolResponse({
       courseId,

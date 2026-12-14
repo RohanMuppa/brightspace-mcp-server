@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
@@ -173,6 +174,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
       "Fetch announcements from one course with courseId, or all courses when omitted, newest first. count is 1-50 per page. Each body is the full announcement text as markdown (links kept); pagination.truncated only means more announcements remain, never that a body was cut. Continue with offset= pagination.nextOffset until it is null. Pagination metadata is in a separate JSON text block for array responses, or the pagination field with modifiedSince. A false coverageComplete means some courses were not fetched: retry from offset 0 after recovery. Without courseId, courses in unreadCourses could not be read at all; never report them as having no announcements. Offsets reflect the current filtered list; new posts can shift pages. Attachments are listed per announcement; fetch them with download_file (newsId + fileId) or read them with get_announcement_files.",
   },
   async ({ courseId, count, offset, modifiedSince }) => {
+    diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", courseId ? "news" : "enrollments");
     const cutoff = modifiedSince ? new Date(modifiedSince) : null;
 
     // Single course case
@@ -187,6 +189,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
           : published;
         const announcements = matched.sort(newestFirst).slice(offset, offset + count);
         const pagination = pageInfo(offset, count, announcements.length, matched.length);
+        if (pagination.truncated) diagnostic()?.step("pagination");
 
         log(
           "INFO",
@@ -239,6 +242,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     const enrollmentItems = await readEnrollments(apiClient, config.courseFilter.activeOnly);
     const { enrolled, visible: filteredEnrollments } = filterEnrollments(enrollmentItems, config.courseFilter);
 
+    diagnostic()?.step("news");
     const { courses, pending, unavailableCourseIds, unreadCourses } = await readCourses(
       "get_announcements", filteredEnrollments, async (course) => {
         const items = await fetchCourseNews(apiClient, course.courseId);
@@ -246,6 +250,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
       }
     );
     const allAnnouncements = courses.flat();
+    if (unreadCourses.length) diagnostic()?.partial("news", unreadCourses.some(c => c.status === 403) ? "permission" : "unreadable");
     const allMatched = cutoff
       ? allAnnouncements.filter((a) => matchesModifiedSince(a.lastModified, cutoff))
       : allAnnouncements;
@@ -255,6 +260,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
       .sort(newestFirst)
       .slice(offset, offset + count);
     const pagination = pageInfo(offset, count, announcements.length, allMatched.length, unavailableCourseIds);
+    if (pagination.truncated) diagnostic()?.step("pagination");
 
     log(
       "INFO",

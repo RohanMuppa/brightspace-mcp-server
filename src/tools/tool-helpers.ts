@@ -20,6 +20,7 @@ import {
   type DownloadFailureKind,
 } from "../utils/download-errors.js";
 import { tagErrorKind, withErrorKind, type ErrorKind } from "../utils/error-kind.js";
+import { failureReason } from "../utils/diagnostics.js";
 import { currentUsage } from "../utils/dev-activity.js";
 
 /**
@@ -343,6 +344,7 @@ export function authPendingNotice(error: unknown): string {
   if (error instanceof AuthProcessError) {
     return authFailureMessage(error);
   }
+  currentUsage()?.diagnostic?.caught("auth", error);
   if (error instanceof TokenRefreshError) {
     return "Brightspace could not renew your session right now. Your saved login was kept. " +
       "Try again in a few minutes.";
@@ -371,6 +373,7 @@ export function throwIfCredentialRejected(error: unknown): void {
 export function sanitizeError(error: unknown): CallToolResult {
   // Log full error to stderr for debugging (token redaction handled by logger)
   log("ERROR", "Tool error", error);
+  if (!(error instanceof AuthProcessError)) currentUsage()?.diagnostic?.fail(failureReason(error));
   return withErrorKind(describeError(error), error);
 }
 

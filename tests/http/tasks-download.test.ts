@@ -3,6 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from "@modelcontextprotocol/server";
+import { CallDiagnostic } from "../../src/utils/diagnostics.js";
+import type { Diagnostic } from "../../src/utils/diagnostic-schema.js";
 import type { SyncOptions, SyncResult } from "../../src/sync/course-sync.js";
 import { acquireSyncLock } from "../../src/sync/lock.js";
 import { LOCK_NAME } from "../../src/sync/manifest.js";
@@ -96,10 +98,11 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function start(tasks: TaskStore | undefined): Promise<void> {
+async function start(tasks: TaskStore | undefined, telemetry?: ServerRuntime["telemetry"]): Promise<void> {
   await running?.close();
   const runtime = {
     ...baseRuntime,
+    telemetry,
     tasks,
     apiClient: {
       ...baseRuntime.apiClient,
@@ -168,6 +171,31 @@ async function until(taskId: string, status: string): Promise<any> {
 }
 
 describe("download_course_files as a task", () => {
+  it.each(["success", "partial", "cancelled"])("separates acceptance from %s without counting a second call", async outcome => {
+    const rows: Diagnostic[] = [];
+    const finish = vi.fn();
+    store = new TaskStore({ now: () => clock });
+    await start(store, () => ({
+      diagnostic: new CallDiagnostic("download_course_files", row => rows.push(row)),
+      finish, auth() {},
+    }));
+    const gate = deferred();
+    synced.fake = async () => {
+      await gate.promise;
+      return { ...finished(1), notAttempted: outcome === "partial" ? 1 : 0 };
+    };
+    const task = await start1();
+    expect(rows).toMatchObject([{ event: "call", outcome: "accepted", stage: "task" }]);
+    if (outcome === "cancelled") store.cancel(task.taskId);
+    gate.resolve();
+    await until(task.taskId, outcome === "cancelled" ? "cancelled" : "completed");
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatchObject({ event: "completion", outcome: outcome === "cancelled" ? "error" : outcome,
+      reason: outcome === "cancelled" ? "cancelled" : outcome === "partial" ? "fileCap" : "none" });
+    expect(finish).toHaveBeenCalledOnce();
+    expect(JSON.stringify(rows)).not.toContain(task.taskId);
+  });
+
   it("answers at once with a task for a 2026-07-28 client that declared the extension, while the sync is still running", async () => {
     const gate = holdSync();
     const task = await start1();

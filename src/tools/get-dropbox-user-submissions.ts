@@ -8,6 +8,7 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { submissionDetails, type Submissions } from "./dropbox.js";
 import { type DropboxSubmission, type DropboxFeedback, flattenDropboxSubmissions } from "../utils/dropbox-submissions.js";
 import { readTools } from "./read-tools.js";
@@ -29,6 +30,7 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
       "access to the course.",
   },
   async ({ courseId, folderId, userId, ignoreFeedback }) => {
+    diagnostic()?.begin(ignoreFeedback ? "list" : "withFeedback", "submissions");
     const submissionsPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/submissions/users/${userId}`);
 
     let rawSubmissions: DropboxSubmission[];
@@ -43,6 +45,7 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
         );
       }
       if (error instanceof ApiError && error.status === 404) {
+        diagnostic()?.fallback("submissions", "notFound");
         return toolResponse({
           courseId,
           folderId,
@@ -70,12 +73,14 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
     let feedback: DropboxFeedback | null = null;
     let feedbackUnread = false;
     if (!ignoreFeedback) {
+      diagnostic()?.step("feedback");
       try {
         const feedbackPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/feedback/user/${userId}`);
         feedback = await apiClient.get<DropboxFeedback>(feedbackPath);
       } catch (error) {
         throwIfCredentialRejected(error);
         if (!(error instanceof ApiError && error.status === 404)) {
+          diagnostic()?.caught("feedback", error);
           feedbackUnread = true;
           log("INFO", "get_dropbox_user_submissions: Feedback could not be read", { courseId, folderId, userId });
         }

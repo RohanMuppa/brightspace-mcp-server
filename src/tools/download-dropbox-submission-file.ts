@@ -12,6 +12,7 @@
 // download_file's disk mode) instead of writing the buffer directly as the
 // fork did.
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { type DropboxSubmission, flattenDropboxSubmissions, submissionFileUrl } from "../utils/dropbox-submissions.js";
 import type { Submissions } from "./dropbox.js";
 import { McpServer } from "@modelcontextprotocol/server";
@@ -58,16 +59,19 @@ export function registerDownloadDropboxSubmissionFile(
 
         const { courseId, folderId, submissionId, fileId, downloadPath, customFilename } =
           DownloadDropboxSubmissionFileSchema.parse(args);
+        diagnostic()?.begin("staffSubmission", "destination");
 
+        diagnostic()?.file("disk", "disk2GiB");
         validateContentId(courseId);
         validateContentId(folderId);
         validateContentId(submissionId);
         validateContentId(fileId);
 
-        const refused = await folderProblem(downloadPath, "submission");
+        const refused = await folderProblem(downloadPath, "submission", true, true);
         if (refused) return refused;
 
         // Fetch submission metadata to get the file list and validate fileId.
+        diagnostic()?.step("metadata");
         const submissionsPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/submissions/`);
 
         let targetFile: DropboxSubmission["Files"][number] | null = null;
@@ -103,7 +107,9 @@ export function registerDownloadDropboxSubmissionFile(
         }
 
         // Check the size Brightspace reported before downloading anything.
+        diagnostic()?.measure(targetFile.Size, "metadata");
         if (targetFile.Size > DISK_MAX_FILE_SIZE) {
+          diagnostic()?.fail("tooLarge");
           return tooLargeResponse(targetFile.Size);
         }
 
@@ -112,6 +118,7 @@ export function registerDownloadDropboxSubmissionFile(
 
         let response: Response;
         try {
+          diagnostic()?.step("fetch");
           response = await apiClient.getRaw(downloadApiPath);
         } catch (error) {
           if (error instanceof ApiError && error.status === 403) {
@@ -126,8 +133,10 @@ export function registerDownloadDropboxSubmissionFile(
         }
 
         // Check Content-Length before reading the body.
+        diagnostic()?.header(response);
         const contentLength = parseInt(response.headers.get("Content-Length") ?? "0", 10);
         if (contentLength > DISK_MAX_FILE_SIZE) {
+          diagnostic()?.fail("tooLarge");
           return tooLargeResponse(contentLength);
         }
 
@@ -148,6 +157,7 @@ export function registerDownloadDropboxSubmissionFile(
           filename: effectiveFilename,
           originalFilename,
           body: response.body,
+          diagnostic: diagnostic(),
           maxBytes: DISK_MAX_FILE_SIZE,
           expectedBytes: expectedLength(response),
         });

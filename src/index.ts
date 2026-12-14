@@ -109,7 +109,7 @@ if (subcommand === 'setup') {
         const { relaySharedRuntime, spawnSharedRuntime, stdioLines } = await import("./runtime-relay.js");
         const dir = runtimeDirectory(config, PKG_VERSION);
         await relaySharedRuntime(stdioLines(), {
-          dir, startRuntime: () => spawnSharedRuntime(__filename, dir), telemetry: config.telemetry,
+          dir, startRuntime: () => spawnSharedRuntime(__filename, dir), telemetry: config.telemetry || config.telemetryPrompt,
         });
         log("INFO", "Brightspace MCP Server by Rohan Muppa — running on stdio, sharing one Brightspace runtime with this computer's other MCP clients");
         log("INFO", "Setup: see README.md for MCP client configuration (Claude Desktop, ChatGPT Desktop, Cursor, etc.)");
@@ -130,7 +130,7 @@ if (subcommand === 'setup') {
       // Both serve many clients, so the sign-in's progress lines go to this
       // process's log and to none of them; see createRuntime. Each call's MFA
       // challenge still reaches the client that made the call.
-      const runtime = createRuntime(config, PKG_VERSION);
+      const runtime = createRuntime({ ...config, serverMode: mode === "http" ? "http" : "stdio" }, PKG_VERSION);
       // This process stays up between calls, so it keeps its connections warm.
       // A command that exits when its work is done leaves the pool off.
       const { enableBrightspacePool } = await import("./api/http-agent.js");

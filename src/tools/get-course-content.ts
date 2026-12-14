@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
@@ -464,6 +465,7 @@ export function registerGetCourseContent(server: McpServer, apiClient: D2LApiCli
       inputSchema: GetCourseContentSchema,
     },
     async ({ courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince }) => {
+        diagnostic()?.begin(moduleTitle ? "moduleSearch" : "tree", "modules");
 
         const progress: PendingProgress = { result: readProgress(apiClient, courseId) };
         progress.result.catch(error => { progress.failure = error; });
@@ -506,6 +508,9 @@ export function registerGetCourseContent(server: McpServer, apiClient: D2LApiCli
         const truncated = beforeTitle?.truncated ?? summary.truncated;
 
         const notices: string[] = [];
+        if (unreadable || unreadableOutsideMatches) diagnostic()?.partial("modules");
+        if (progressMap === null) diagnostic()?.partial("progress");
+        if (truncated) diagnostic()?.partial("depth", "truncated");
         if (titleNotice) notices.push(titleNotice);
         if (truncated) {
           notices.push(

@@ -4,6 +4,7 @@
  * Licensed under MIT. See LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { D2LApiClient } from "../api/index.js";
@@ -29,7 +30,10 @@ export function registerGetAnnouncementFiles(server: McpServer, apiClient: D2LAp
       "Read the files an instructor attached to an announcement: prompt questions, a rubric, an updated schedule, slides. Call it with just courseId to see which announcements have attachments, then with newsId and fileId to read one. Use this when the user asks what a file attached to an announcement says. Returns the text itself. Use download_file (newsId + fileId) instead when the user wants the file saved to disk.",
   },
   async ({ courseId, newsId, fileId, extractText, maxChars }) => {
+    diagnostic()?.begin(fileId === undefined ? "list" : extractText ? "extract" : "metadata", "listing");
+
     if (fileId !== undefined && newsId === undefined) {
+      diagnostic()?.fail("invalidInput");
       return toolResponse({
         courseId,
         error: "newsId is required when fileId is given.",
@@ -41,6 +45,7 @@ export function registerGetAnnouncementFiles(server: McpServer, apiClient: D2LAp
       .filter((item) => newsId === undefined || item.Id === newsId);
 
     if (newsId !== undefined && items.length === 0) {
+      diagnostic()?.fail("notFound");
       return toolResponse({
         courseId,
         newsId,
@@ -54,6 +59,7 @@ export function registerGetAnnouncementFiles(server: McpServer, apiClient: D2LAp
       const attachments = item.Attachments ?? [];
       const attachment = attachments.find((a) => a.FileId === fileId);
       if (!attachment) {
+        diagnostic()?.fail("notFound");
         return toolResponse({
           courseId,
           newsId,
