@@ -115,6 +115,12 @@ describe("AI attribution (rule:no-ai-attribution)", () => {
     });
     expect(failures.map((f) => f.rule)).toEqual(Array(3).fill("rule:no-ai-attribution"));
   });
+
+  it("fails on attribution in a merge commit, whose subject it does not check", () => {
+    const message = "Merge branch 'main' into pr\n\nCo-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>\n";
+    const { failures } = run({ merges: [{ sha: "d".repeat(40), subject: "Merge branch 'main' into pr", message }] });
+    expect(failures).toEqual([expect.objectContaining({ rule: "rule:no-ai-attribution", message: expect.stringContaining("Merge commit ddddddd") })]);
+  });
 });
 
 describe("version bump (rule:version-bump)", () => {
@@ -257,6 +263,24 @@ describe.skipIf(!posix)("the script against a git repository", () => {
     expect(result.code, result.out).toBe(1);
     expect(result.out.split("\n").filter((line) => line.startsWith("::") && !line.startsWith("::error title=rule:"))).toEqual([]);
     expect(result.out).toContain("%0A::set-output");
+  });
+
+  it("reads a trailer on a merge commit in the PR", () => {
+    const { git, write, check } = repo();
+    write("docs/a.md", "a\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "docs: a");
+    git("checkout", "-q", "main");
+    write("docs/b.md", "b\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "docs: b");
+    git("checkout", "-q", "pr");
+    git("merge", "-q", "--no-ff", "main", "-m", "Merge main\n\nCo-authored-by: copilot-swe-agent[bot] <198982749+Copilot@users.noreply.github.com>");
+    const result = check();
+    expect(result.code, result.out).toBe(1);
+    expect(result.out).toContain("rule:no-ai-attribution");
+    expect(result.out).toContain("Merge commit");
+    expect(result.out).not.toContain("rule:conventional-commits");
   });
 
   it("sees a file renamed out of src/, so it asks for a bump", () => {

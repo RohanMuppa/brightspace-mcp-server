@@ -139,7 +139,7 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 | Rule | Fails when |
 |------|-----------|
 | `rule:conventional-commits` | the PR title or any commit subject is not `type: subject` or `type(scope): subject`. Merge commits are not read. A commit (never the title) may be a GitHub `Revert "..."` or start with `fixup!`. A dependency bot's PR is exempt. Squash merge makes the title the commit on `main`. |
-| `rule:no-ai-attribution` | a commit message, the title or the description has a `Co-Authored-By` trailer naming an AI tool (a bare first name like Devin is not enough), or "Generated with" followed by one. |
+| `rule:no-ai-attribution` | a commit message (merge commits included, since a squash merge copies their trailers to `main`), the title or the description has a `Co-Authored-By` trailer naming an AI tool (a bare first name like Devin is not enough), or "Generated with" followed by one. |
 | `rule:version-bump` | the PR changes `src/`, `README.md` or `package.json` and its `version` is not newer than the one on the base branch. A dependency bot's PR is exempt. |
 | `rule:docs-updated` | a warning only: a file in the "Read before you change" table changed, and none of the docs on its row did. A line `Not user-visible: <why>` in the description silences it. |
 
