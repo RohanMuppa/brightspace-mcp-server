@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.1.6 (2026-12-14)
+
+- `download_file` stops reading oversized inline files sooner and tells you when to use a browser instead of retrying on disk.
+
 ## 8.1.5 (2026-12-14)
 
 - The npm page shows total download counts instead of a build status badge. The examples include a lecture review request.
