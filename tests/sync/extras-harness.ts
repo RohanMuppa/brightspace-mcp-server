@@ -1,6 +1,9 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { syncCourse, type SyncOptions } from "../../src/sync/course-sync.js";
 import { vi } from "vitest";
 import { ApiError } from "../../src/api/errors.js";
-import { fakeBrightspace, type Fake, type Step } from "./harness.js";
+import { fakeBrightspace, useDestination, type Fake, type Step } from "./harness.js";
 
 const LE = "/d2l/api/le/1.99/42";
 
@@ -93,4 +96,49 @@ export async function fakeCourse(toc: unknown, topics: Record<number, Step | Ste
     });
   });
   return Object.assign(base, { rawRequests });
+}
+
+export const FOLDERS = route("/dropbox/folders/");
+export const NEWS = route("/news/");
+export const WHOAMI = "/d2l/api/lp/1.99/users/whoami";
+export const subsRoute = (id: number) => route(`/dropbox/folders/${id}/submissions/mysubmissions/`);
+export const fbRoute = (id: number) => route(`/dropbox/folders/${id}/feedback/myFeedback/`);
+export const subFile = (folder: number, sub: number, file: number) => route(`/dropbox/folders/${folder}/submissions/${sub}/files/${file}`);
+export const mdPath = "Assignments/Essay 2/feedback.md";
+
+interface Setup extends Partial<Extras> {
+  toc?: unknown;
+  topics?: Record<number, Step | Step[]>;
+}
+
+export function cancelAfterDownload(): Partial<SyncOptions> {
+  const controller = new AbortController();
+  return {
+    signal: controller.signal,
+    onProgress: (event) => { if (event.type === "downloaded") controller.abort(); },
+  };
+}
+
+/** Start a fresh course or sync the same one again after editing the live route tables. */
+export function useCourse(defaults: Partial<SyncOptions>) {
+  const disk = useDestination();
+  const extras: Extras = { routes: {}, files: {} };
+  let fake: Awaited<ReturnType<typeof fakeCourse>>;
+
+  async function start(setup: Setup) {
+    extras.routes = { ...setup.routes };
+    extras.files = { ...setup.files };
+    extras.contentDelayMs = setup.contentDelayMs;
+    fake = await fakeCourse(setup.toc ?? { Modules: [], Topics: [] }, setup.topics ?? {}, extras);
+  }
+  const sync = (options: Partial<SyncOptions> = {}) => syncCourse(fake.client, {
+    courseId: 42, destination: disk.root, sleep: async () => {}, retryDelaysMs: [], ...defaults, ...options,
+  });
+  async function run(setup: Setup, options?: Partial<SyncOptions>) {
+    await start(setup);
+    return sync(options);
+  }
+  const read = (rel: string) => fs.readFile(path.join(disk.root, ...rel.split("/")), "utf8");
+  const getPaths = (): string[] => fake.client.get.mock.calls.map((c: unknown[]) => String(c[0]));
+  return { disk, extras, start, sync, run, read, getPaths, get fake() { return fake; } };
 }

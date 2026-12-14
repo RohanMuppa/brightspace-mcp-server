@@ -165,25 +165,22 @@ describe("formatSkewNotice", () => {
     ...over,
   });
 
-  it("is silent when every copy agrees", () => {
-    const sites = [site({ version: "2.0.0" }), site({ version: "2.0.0", dir: "/other" })];
-    expect(formatSkewNotice(sites, "2.0.0", HOME)).toBeNull();
+  const noticeFor = (...sites: Partial<InstallSite>[]) => formatSkewNotice(sites.map(site), "2.0.0", HOME);
+
+  it.each([
+    ["is silent when every copy agrees", [{ version: "2.0.0" }, { version: "2.0.0", dir: "/other" }]],
+    ["is silent when the only copy is the running one", [{ isSelf: true, kind: "self" }]],
+    ["is silent with nothing found at all", []],
+    ["is silent for stale installs that are not shell-resolved", [{}, { kind: "npx-cache", dir: npxPkg("old"), version: "1.0.0" }]],
+    ["ignores copies whose version could not be read", [{ version: null }]],
+  ] as const)("%s", (_, sites) => {
+    expect(noticeFor(...sites)).toBeNull();
   });
 
-  it("is silent when the only copy is the running one", () => {
-    expect(formatSkewNotice([site({ isSelf: true, kind: "self" })], "2.0.0", HOME)).toBeNull();
-  });
-
-  it("is silent with nothing found at all", () => {
-    expect(formatSkewNotice([], "2.0.0", HOME)).toBeNull();
-  });
+  const active = { binPath: join(NVM, "v24.11.0", "bin", "brightspace-auth") };
 
   it("names an actionable stale version and shortens the home path", () => {
-    const notice = formatSkewNotice(
-      [site({ binPath: join(NVM, "v24.11.0", "bin", "brightspace-auth") })],
-      "2.0.0",
-      HOME
-    );
+    const notice = noticeFor(active);
     expect(notice).toContain("v2.0.0");
     expect(notice).toContain("v1.2.6");
     expect(notice).toContain("~");
@@ -192,28 +189,9 @@ describe("formatSkewNotice", () => {
   });
 
   it("ignores dormant installs while reporting a shell-resolved copy", () => {
-    const notice = formatSkewNotice(
-      [
-        site({ dir: join(sep, "somewhere", "else"), version: "1.5.0" }),
-        site({ binPath: join(NVM, "v24.11.0", "bin", "brightspace-auth") }),
-      ],
-      "2.0.0",
-      HOME
-    );
+    const notice = noticeFor({ dir: join(sep, "somewhere", "else"), version: "1.5.0" }, active);
     expect(notice!.split("\n")[1]).toContain("brightspace-auth");
     expect(notice).not.toContain("somewhere");
     expect(notice).toMatch(/fails during sign-in/);
-  });
-
-  it("is silent for stale installs that are not shell-resolved", () => {
-    const dormant = [
-      site({}),
-      site({ kind: "npx-cache", dir: npxPkg("old"), version: "1.0.0" }),
-    ];
-    expect(formatSkewNotice(dormant, "2.0.0", HOME)).toBeNull();
-  });
-
-  it("ignores copies whose version could not be read", () => {
-    expect(formatSkewNotice([site({ version: null })], "2.0.0", HOME)).toBeNull();
   });
 });

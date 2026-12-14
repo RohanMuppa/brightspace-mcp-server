@@ -77,7 +77,7 @@ function printed(): string {
 
 function behindBy(count: string): void {
   git.replies.set(`git rev-list --count HEAD..${RELEASE_SHA}`, count);
-  git.replies.set(`git log HEAD..${RELEASE_SHA} --oneline`, "abc feat: one\ndef fix: two");
+  git.replies.set(`git log HEAD..${RELEASE_SHA} --oneline`, count === "1" ? "abc feat: one" : "abc feat: one\ndef fix: two");
   git.replies.set(`git merge --ff-only ${RELEASE_SHA}`, "");
   git.replies.set("npm install", "");
   git.replies.set("npm run build", "");
@@ -191,11 +191,7 @@ describe("update command", () => {
   });
 
   it("tells both stdio and shared HTTP users how to load the new build", () => {
-    git.replies.set(`git rev-list --count HEAD..${RELEASE_SHA}`, "1");
-    git.replies.set(`git log HEAD..${RELEASE_SHA} --oneline`, "abc feat: one");
-    git.replies.set(`git merge --ff-only ${RELEASE_SHA}`, "");
-    git.replies.set("npm install", "");
-    git.replies.set("npm run build", "");
+    behindBy("1");
 
     main();
     const printed = vi.mocked(console.log).mock.calls.map((args) => args.join(" ")).join("\n");
@@ -325,34 +321,17 @@ describe("update command", () => {
 
     beforeEach(() => {
       // Behind the release, so only the guard stands between the user and an update.
-      git.replies.set(`git rev-list --count HEAD..${RELEASE_SHA}`, "2");
-      git.replies.set(`git log HEAD..${RELEASE_SHA} --oneline`, "abc feat: one\ndef fix: two");
-      git.replies.set(`git merge --ff-only ${RELEASE_SHA}`, "");
+      behindBy("2");
       git.replies.set("git pull", "");
-      git.replies.set("npm install", "");
-      git.replies.set("npm run build", "");
     });
 
-    it("stops when there are uncommitted changes", () => {
-      git.replies.set("git status --porcelain", " M src/index.ts");
-      expect(() => main()).toThrow(ExitCalled);
-      expect(git.commands.filter(mutating)).toEqual([]);
-    });
-
-    it("stops when HEAD is detached", () => {
-      git.replies.set("git branch --show-current", "");
-      expect(() => main()).toThrow(ExitCalled);
-      expect(git.commands.filter(mutating)).toEqual([]);
-    });
-
-    it("stops on a branch other than main", () => {
-      git.replies.set("git branch --show-current", "my-feature");
-      expect(() => main()).toThrow(ExitCalled);
-      expect(git.commands.filter(mutating)).toEqual([]);
-    });
-
-    it("stops when main has local commits origin/main lacks", () => {
-      git.replies.set("git rev-list --count origin/main..HEAD", "1");
+    it.each([
+      ["when there are uncommitted changes", "git status --porcelain", " M src/index.ts"],
+      ["when HEAD is detached", "git branch --show-current", ""],
+      ["on a branch other than main", "git branch --show-current", "my-feature"],
+      ["when main has local commits origin/main lacks", "git rev-list --count origin/main..HEAD", "1"],
+    ])("stops %s", (_, command, reply) => {
+      git.replies.set(command, reply);
       expect(() => main()).toThrow(ExitCalled);
       expect(git.commands.filter(mutating)).toEqual([]);
     });

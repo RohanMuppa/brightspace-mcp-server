@@ -83,59 +83,27 @@ describe("TokenBucket", () => {
     expect(bucket.availableTokens).toBe(10);
   });
 
-  it("should wait when bucket is empty", async () => {
-    const bucket = new TokenBucket(10, 2); // 2 tokens per second
+  // At each refill rate, check the waiter before and exactly when it has enough tokens.
+  for (const { name, rate, drain, left, need, checkAt, readyAt } of [
+    { name: "wait when bucket is empty", rate: 2, drain: 10, left: 0, need: 1, checkAt: 0, readyAt: 500 },
+    { name: "calculate correct wait time for multiple tokens", rate: 4, drain: 10, left: 0, need: 8, checkAt: 1000, readyAt: 2000 },
+    { name: "handle partial token availability correctly", rate: 5, drain: 8, left: 2, need: 5, checkAt: 0, readyAt: 600 },
+  ]) {
+    it(`should ${name}`, async () => {
+      const bucket = new TokenBucket(10, rate);
+      await bucket.consume(drain);
+      expect(bucket.availableTokens).toBe(left);
 
-    // Drain bucket
-    await bucket.consume(10);
-    expect(bucket.availableTokens).toBe(0);
-
-    // Start consuming (needs to wait for 1 token = 0.5 seconds)
-    const consumePromise = bucket.consume(1);
-
-    // Should not resolve immediately
-    let resolved = false;
-    consumePromise.then(() => {
-      resolved = true;
+      const pending = bucket.consume(need);
+      let resolved = false;
+      pending.then(() => { resolved = true; });
+      await vi.advanceTimersByTimeAsync(checkAt);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(readyAt - checkAt);
+      await pending;
+      expect(resolved).toBe(true);
     });
-
-    // Check not resolved yet
-    await vi.advanceTimersByTimeAsync(0);
-    expect(resolved).toBe(false);
-
-    // Advance time to allow refill (500ms for 1 token at 2/sec)
-    await vi.advanceTimersByTimeAsync(500);
-    await consumePromise;
-
-    expect(resolved).toBe(true);
-  });
-
-  it("should calculate correct wait time for multiple tokens", async () => {
-    const bucket = new TokenBucket(10, 4); // 4 tokens per second
-
-    // Drain bucket completely
-    await bucket.consume(10);
-    expect(bucket.availableTokens).toBe(0);
-
-    // Need 8 tokens, have 0, refill rate is 4/sec
-    // Should wait 8/4 = 2 seconds
-    const consumePromise = bucket.consume(8);
-
-    let resolved = false;
-    consumePromise.then(() => {
-      resolved = true;
-    });
-
-    // Not resolved after 1 second
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(resolved).toBe(false);
-
-    // Should resolve after 2 seconds
-    await vi.advanceTimersByTimeAsync(1000);
-    await consumePromise;
-
-    expect(resolved).toBe(true);
-  });
+  }
 
   it("paces concurrent waiters instead of releasing them all on one refill", async () => {
     const bucket = new TokenBucket(10, 2); // 2 tokens per second
@@ -149,19 +117,11 @@ describe("TokenBucket", () => {
       )
     );
 
-    // The burst capacity goes out at once, and nothing more.
-    await vi.advanceTimersByTimeAsync(0);
-    expect(released).toHaveLength(10);
-
-    // One token accrues every 500ms, so one waiter is released every 500ms.
-    await vi.advanceTimersByTimeAsync(500);
-    expect(released).toHaveLength(11);
-
-    await vi.advanceTimersByTimeAsync(500);
-    expect(released).toHaveLength(12);
-
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(released).toHaveLength(14);
+    // The burst goes out at once, then one token accrues every 500 ms.
+    for (const [elapsed, count] of [[0, 10], [500, 11], [500, 12], [1000, 14]]) {
+      await vi.advanceTimersByTimeAsync(elapsed);
+      expect(released).toHaveLength(count);
+    }
 
     await all;
     // Fourteen tokens taken, four accrued during the two seconds of waiting.
@@ -178,31 +138,5 @@ describe("TokenBucket", () => {
 
     await vi.advanceTimersByTimeAsync(2000);
     await pending;
-  });
-
-  it("should handle partial token availability correctly", async () => {
-    const bucket = new TokenBucket(10, 5); // 5 tokens per second
-
-    // Consume most tokens, leaving 2
-    await bucket.consume(8);
-    expect(bucket.availableTokens).toBe(2);
-
-    // Try to consume 5 tokens (need 3 more, at 5/sec = 0.6s wait)
-    const consumePromise = bucket.consume(5);
-
-    let resolved = false;
-    consumePromise.then(() => {
-      resolved = true;
-    });
-
-    // Not resolved yet
-    await vi.advanceTimersByTimeAsync(0);
-    expect(resolved).toBe(false);
-
-    // Advance 600ms (enough for 3 tokens at 5/sec)
-    await vi.advanceTimersByTimeAsync(600);
-    await consumePromise;
-
-    expect(resolved).toBe(true);
   });
 });

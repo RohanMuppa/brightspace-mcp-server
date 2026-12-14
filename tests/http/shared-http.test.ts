@@ -8,56 +8,25 @@ import { MAX_BODY_BYTES, resolveHttpPort, resolveHttpToken, startHttpServer, typ
 import { D2LApiClient } from "../../src/api/client.js";
 import { currentMfaAnnouncer } from "../../src/tools/mfa-relay.js";
 import type { TokenManager } from "../../src/auth/token-manager.js";
-import type { AppConfig } from "../../src/types/index.js";
+import { BASE_URL, baseConfig, stubSchool } from "./school.js";
 
 /**
  * One shared HTTP listener, several real MCP SDK clients, and a fake
  * Brightspace behind a stubbed fetch. Nothing here signs in anywhere.
  */
 
-const BASE_URL = "https://fake-brightspace.test";
 const TOKEN = "t".repeat(48);
-
-const config: AppConfig = {
-  baseUrl: BASE_URL,
-  sessionDir: "unused-session-dir",
-  tokenTtl: 3600,
-  headless: true,
-  envAccessToken: "fake-upstream-token",
-  courseFilter: { activeOnly: true },
-};
-
-const enrollment = (id: number) => ({
-  OrgUnit: { Id: id, Name: `Course ${id}`, Code: `C${id}` },
-  Access: { ClasslistRoleName: "Student", IsActive: true, CanAccess: true, StartDate: null, EndDate: null, LastAccessed: null },
-});
-
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const config = baseConfig();
 
 // Real sockets and several clients per test: a loaded CI runner needs more
 // than the 5 s default.
 describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
-  const realFetch = globalThis.fetch;
-  let upstream: string[];
-  /** Replaces the fake enrollments answer for one test. */
-  let enrollments: () => Promise<Response>;
+  let school: ReturnType<typeof stubSchool>;
   let running: RunningHttpServer | undefined;
   const clients: Client[] = [];
 
   beforeEach(() => {
-    upstream = [];
-    enrollments = async () => json({ Items: [enrollment(1), enrollment(2)], PagingInfo: { HasMoreItems: false, Bookmark: null } });
-    vi.stubGlobal("fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input instanceof Request ? input.url : input);
-      if (!url.startsWith(BASE_URL)) return realFetch(input, init);
-      upstream.push(url);
-      if (url === `${BASE_URL}/d2l/api/versions/`) {
-        return json([{ ProductCode: "lp", LatestVersion: "1.56" }, { ProductCode: "le", LatestVersion: "1.91" }]);
-      }
-      if (url.includes("/enrollments/myenrollments/")) return enrollments();
-      return json({ message: "not found" }, 404);
-    }) as typeof fetch);
+    school = stubSchool();
   });
 
   afterEach(async () => {
@@ -124,21 +93,16 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
       expect(chat.getServerVersion()).toMatchObject({ name: "brightspace", version: "test" });
     }
     expect(expectedTools.find((tool) => tool.name === "get_my_courses")?.annotations?.readOnlyHint).toBe(true);
-    expect(upstream).toEqual([]);
+    expect(school.upstream).toEqual([]);
   });
 
   it("runs parallel calls from several clients against one shared API client", async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    enrollments = async () => {
-      await held;
-      return json({ Items: [enrollment(7)], PagingInfo: { HasMoreItems: false, Bookmark: null } });
-    };
+    const release = school.hold(7);
     const { url } = await listen();
     const chats = await Promise.all([connect(url), connect(url), connect(url)]);
 
     const calls = chats.map((chat) => chat.callTool({ name: "get_my_courses", arguments: {} }));
-    await vi.waitFor(() => expect(upstream.some((u) => u.includes("myenrollments"))).toBe(true), { timeout: 15_000 });
+    await vi.waitFor(() => expect(school.upstream.some((u) => u.includes("myenrollments"))).toBe(true), { timeout: 15_000 });
     release();
     const results = await Promise.all(calls);
 
@@ -148,13 +112,13 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
     }
     // One version discovery and one enrollments fetch for all three chats:
     // the in-flight request and the cache are shared, not per connection.
-    expect(upstream.filter((u) => u.endsWith("/versions/"))).toHaveLength(1);
-    expect(upstream.filter((u) => u.includes("myenrollments"))).toHaveLength(1);
+    expect(school.upstream.filter((u) => u.endsWith("/versions/"))).toHaveLength(1);
+    expect(school.upstream.filter((u) => u.includes("myenrollments"))).toHaveLength(1);
 
     // A later call from yet another client is answered from that cache.
     const late = await connect(url);
     expect((await late.callTool({ name: "get_my_courses", arguments: {} })).isError).not.toBe(true);
-    expect(upstream.filter((u) => u.includes("myenrollments"))).toHaveLength(1);
+    expect(school.upstream.filter((u) => u.includes("myenrollments"))).toHaveLength(1);
   });
 
   it("announces each call's MFA challenge to that call's client only", async () => {
@@ -191,7 +155,7 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
   });
 
   it("keeps serving after a call fails upstream", async () => {
-    enrollments = async () => json({ message: "boom" }, 500);
+    school.enrollments.mockImplementation(async () => Response.json({ message: "boom" }, { status: 500 }));
     const { url } = await listen();
     const chat = await connect(url);
     const failed = await chat.callTool({ name: "get_my_courses", arguments: {} });
@@ -274,16 +238,11 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
   });
 
   it("finishes calls already in progress when it shuts down, and takes no new ones", async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    enrollments = async () => {
-      await held;
-      return json({ Items: [enrollment(3)], PagingInfo: { HasMoreItems: false, Bookmark: null } });
-    };
+    const release = school.hold(3);
     const server = await listen();
     const chat = await connect(server.url);
     const call = chat.callTool({ name: "get_my_courses", arguments: {} });
-    await vi.waitFor(() => expect(upstream.some((u) => u.includes("myenrollments"))).toBe(true), { timeout: 15_000 });
+    await vi.waitFor(() => expect(school.upstream.some((u) => u.includes("myenrollments"))).toBe(true), { timeout: 15_000 });
 
     let closed = false;
     const closing = server.close().then(() => { closed = true; });

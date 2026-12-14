@@ -5,7 +5,8 @@
  */
 
 import { diagnostic } from "../utils/dev-activity.js";
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems, fetchAllObjects } from "../api/paginate.js";
 import { myEnrollmentsPath, filterEnrollments, myGradeValuesPath, type EnrollmentItem } from "../api/enrollments.js";
@@ -133,14 +134,8 @@ function quizzesUnavailableNotice(courseIds: number[]): string {
 /**
  * Register get_my_grades tool
  */
-export function registerGetMyGrades(
-  server: McpServer,
-  apiClient: D2LApiClient,
-  config: AppConfig
-): void {
-  server.registerTool(
-    "get_my_grades",
-    {
+export function registerGetMyGrades(server: McpServer, apiClient: D2LApiClient, config: AppConfig): void {
+  readTools(server).registerTool("get_my_grades", {
       title: "Get My Grades",
       annotations: { readOnlyHint: true },
       description:

@@ -70,35 +70,28 @@ describe("PLAYWRIGHT_INSTALL_HINT", () => {
 describe("chromiumStatus", () => {
   const missing = new Error("browserType.launch: Executable doesn't exist at /x/chrome-headless-shell");
 
-  it("is ready when both browsers are there", async () => {
-    const status = await chromiumStatus({ launchHeadless: async () => { }, executablePath: async () => "/x/chrome", existsSync: () => true });
-    expect(status).toEqual({ headless: "present", visible: true });
-    expect(chromiumReady(status)).toBe(true);
-  });
-
-  it("is not ready when only the visible browser is installed", async () => {
-    const status = await chromiumStatus({
-      launchHeadless: async () => { throw missing; },
+  function statusWith(error?: Error, visible = true) {
+    return chromiumStatus({
+      launchHeadless: async () => { if (error) throw error; },
       executablePath: async () => "/x/chrome",
-      existsSync: () => true,
+      existsSync: () => visible,
     });
-    expect(status).toEqual({ headless: "missing", visible: true });
-    expect(chromiumReady(status)).toBe(false);
+  }
+
+  const blocked = "sandbox_host_linux.cc: Operation not permitted";
+  it.each([
+    ["is ready when both browsers are there", undefined, { headless: "present", visible: true }, true],
+    ["is not ready when only the visible browser is installed", missing, { headless: "missing", visible: true }, false],
+    ["doesn't call a launch blocked for another reason a missing browser", new Error(blocked + "\nmore"),
+      { headless: "unknown", visible: true, detail: blocked }, false],
+  ])("%s", async (_, error, expected, ready) => {
+    const status = await statusWith(error);
+    expect(status).toEqual(expected);
+    expect(chromiumReady(status)).toBe(ready);
   });
 
   it("is not ready when only the headless shell is installed", async () => {
-    const status = await chromiumStatus({ launchHeadless: async () => { }, executablePath: async () => "/x/chrome", existsSync: () => false });
-    expect(chromiumReady(status)).toBe(false);
-  });
-
-  it("doesn't call a launch blocked for another reason a missing browser", async () => {
-    const status = await chromiumStatus({
-      launchHeadless: async () => { throw new Error("sandbox_host_linux.cc: Operation not permitted\nmore"); },
-      executablePath: async () => "/x/chrome",
-      existsSync: () => true,
-    });
-    expect(status).toEqual({ headless: "unknown", visible: true, detail: "sandbox_host_linux.cc: Operation not permitted" });
-    expect(chromiumReady(status)).toBe(false);
+    expect(chromiumReady(await statusWith(undefined, false))).toBe(false);
   });
 });
 

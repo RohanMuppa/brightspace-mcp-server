@@ -68,7 +68,7 @@ describe("skills over 2026-07-28", () => {
       expect(skill.frontmatter.description.length).toBeGreaterThan(40);
       expect(skill.uri).toBe(`skill://${skill.frontmatter.name}/SKILL.md`);
       expect(skill.resources.length).toBeGreaterThan(0);
-      for (const file of skill.resources) expect(file.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      for (const file of skill.resources) expect(typeof file === "string" ? undefined : file.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
     }
   });
 

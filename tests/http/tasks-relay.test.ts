@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
-import type { JSONRPCMessage } from "@modelcontextprotocol/client";
+import { rawRequests } from "../contract/raw-client.js";
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from "@modelcontextprotocol/server";
 import type { SyncOptions } from "../../src/sync/course-sync.js";
 import { runtimeDirectory, serveSharedRuntime, type SharedRuntime } from "../../src/shared-runtime.js";
@@ -74,29 +74,17 @@ describe("tasks through the relay", { timeout: 30_000 }, () => {
 
     // What a stdio client writes: JSON-RPC, no headers.
     const [clientSide, relaySide] = InMemoryTransport.createLinkedPair();
-    const replies = new Map<number, any>();
-    clientSide.onmessage = (message: JSONRPCMessage) => {
-      if ("id" in message && typeof message.id === "number" && !("method" in message)) replies.set(message.id, message);
-    };
+    const request = rawRequests(clientSide);
     await relaySharedRuntime(relaySide, { dir, startRuntime });
     await clientSide.start();
-    let id = 0;
-    const ask = async (method: string, params: Record<string, unknown>) => {
-      id += 1;
-      await clientSide.send({
-        jsonrpc: "2.0", id, method,
-        params: {
-          ...params,
-          _meta: {
-            [PROTOCOL_VERSION_META_KEY]: "2026-07-28",
-            [CLIENT_INFO_META_KEY]: { name: "stdio-chat", version: "1" },
-            [CLIENT_CAPABILITIES_META_KEY]: { extensions: { [TASKS_EXTENSION]: {} } },
-          },
-        },
-      } as JSONRPCMessage);
-      await vi.waitFor(() => expect(replies.has(id)).toBe(true));
-      return replies.get(id);
-    };
+    const ask = (method: string, params: Record<string, unknown>, tasks = true) => request(method, {
+      ...params,
+      _meta: {
+        [PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+        [CLIENT_INFO_META_KEY]: { name: tasks ? "stdio-chat" : "x", version: "1" },
+        [CLIENT_CAPABILITIES_META_KEY]: tasks ? { extensions: { [TASKS_EXTENSION]: {} } } : {},
+      },
+    });
 
     const started = await ask("tools/call", { name: "download_course_files", arguments: { courseId: 42, downloadPath: dest } });
     const task = started.result;
@@ -124,15 +112,7 @@ describe("tasks through the relay", { timeout: 30_000 }, () => {
     expect((await ask("tasks/get", { taskId: "unknown-id" })).error).toMatchObject({ code: -32602 });
 
     // A client that did not declare the extension gets the runtime's -32021, not "could not reach the runtime".
-    id += 1;
-    await clientSide.send({
-      jsonrpc: "2.0", id, method: "tasks/get",
-      params: {
-        taskId: task.taskId,
-        _meta: { [PROTOCOL_VERSION_META_KEY]: "2026-07-28", [CLIENT_INFO_META_KEY]: { name: "x", version: "1" }, [CLIENT_CAPABILITIES_META_KEY]: {} },
-      },
-    } as JSONRPCMessage);
-    await vi.waitFor(() => expect(replies.has(id)).toBe(true));
-    expect(replies.get(id).error).toMatchObject({ code: -32021 });
+    const unsupported = await ask("tasks/get", { taskId: task.taskId }, false);
+    expect(unsupported.error).toMatchObject({ code: -32021 });
   });
 });

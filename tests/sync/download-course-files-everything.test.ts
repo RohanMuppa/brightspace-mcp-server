@@ -1,24 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { registerDownloadCourseFiles } from "../../src/tools/download-course-files.js";
 import { DownloadCourseFilesSchema } from "../../src/tools/schemas.js";
 import { CONTENT_ONLY_SCOPE } from "../../src/sync/summary.js";
-import { listTree, pdf, tempRoot, type Fake } from "./harness.js";
+import { expectContains, listTree, pdf, registerTool, tempRoot, type Fake } from "./harness.js";
 import { fakeCourse, folder, news, route, status, submission, type Extras } from "./extras-harness.js";
 
 let dir: string;
-let fake: (Fake & { rawRequests: string[] }) | undefined;
-
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   dir = await tempRoot();
-});
-afterEach(async () => {
-  vi.restoreAllMocks();
-  await fake?.close();
-  fake = undefined;
-  await fs.rm(dir, { recursive: true, force: true });
+  return () => { vi.restoreAllMocks(); };
 });
 
 const routes = (): Extras["routes"] => ({
@@ -33,14 +26,13 @@ const files = (): Extras["files"] => ({
   [route("/news/8/attachments/41")]: { body: pdf("n") },
 });
 
+let fake: Fake;
 async function register(extraRoutes: Extras["routes"] = routes()) {
   fake = await fakeCourse({ Modules: [], Topics: [] }, {}, { routes: extraRoutes, files: files() });
-  let config: any;
-  let handler: any;
-  registerDownloadCourseFiles({ registerTool: (_n: string, c: unknown, f: any) => { config = c; handler = f; } } as never, fake.client as never);
-  return { config, call: async (args: Record<string, unknown>) => (await handler({ courseId: 42, downloadPath: dir, ...args })).content[0].text as string };
+  const { config, call } = registerTool(fake, registerDownloadCourseFiles);
+  return { config, call: async (args: Record<string, unknown>) => (await call({ courseId: 42, downloadPath: dir, ...args })).content[0].text as string };
 }
-const readPaths = () => fake!.client.get.mock.calls.map((c: unknown[]) => String(c[0]));
+const readPaths = (): string[] => fake.client.get.mock.calls.map((c: unknown[]) => String(c[0]));
 
 describe("download_course_files: pulling more than Content", () => {
   it("defaults every new option and everything to false", () => {
@@ -71,8 +63,7 @@ describe("download_course_files: pulling more than Content", () => {
       "Assignments/Essay 2/my files/",
       "Assignments/Essay 2/my files/Essay.docx",
     ]);
-    expect(text).toContain("Assignments: 1 assignment read");
-    expect(text).toContain("Announcements: 1 announcement read");
+    expectContains(text, "Assignments: 1 assignment read", "Announcements: 1 announcement read");
     expect(text).toMatch(/It did not look at: the syllabus \(get_syllabus\)\.$/);
   });
 
@@ -91,14 +82,12 @@ describe("download_course_files: pulling more than Content", () => {
     broken[route("/dropbox/folders/5/submissions/mysubmissions/")] = status(403);
     const { call } = await register(broken);
     const text = await call({ everything: true });
-    expect(text).toContain("Not fully saved");
-    expect(text).toContain('assignment "Essay 2": submissions: Brightspace refused the request: 403');
+    expectContains(text, "Not fully saved", 'assignment "Essay 2": submissions: Brightspace refused the request: 403');
     expect(await fs.readFile(path.join(dir, "Assignments", "Essay 2", "feedback.md"), "utf8")).toContain("- Submitted: unknown (");
   });
 
   it("describes the options, the layout, the refresh and the unknown rule to the agent", async () => {
-    const { config } = await register();
-    const d: string = config.description;
+    const d: string = (await register()).config.description;
     for (const word of ["everything", "includeSubmissions", "includeAssignmentFiles", "includeAnnouncementFiles", "feedback.md", "Assignments/", "Announcements/", "unknown", "get_syllabus"]) {
       expect(d).toContain(word);
     }
@@ -107,8 +96,7 @@ describe("download_course_files: pulling more than Content", () => {
   });
 
   it("is consistent: it never tells the agent to fetch the extras with other tools after telling it to set everything", async () => {
-    const { config } = await register();
-    const d: string = config.description;
+    const d: string = (await register()).config.description;
     expect(d).not.toMatch(/also fetch those with the tools named/);
     // The only tool named for something still not covered is the syllabus one; the others are named only as what the default leaves out.
     expect(d).toMatch(/everything: true[^.]*\./);
@@ -121,8 +109,7 @@ describe("download_course_files: pulling more than Content", () => {
   });
 
   it("says how feedback.md behaves in each existing mode", async () => {
-    const { config } = await register();
-    const d: string = config.description;
+    const d: string = (await register()).config.description;
     expect(d).toContain("feedback (2).md");
     expect(d).toMatch(/skip and replace leave/);
   });

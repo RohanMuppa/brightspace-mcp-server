@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
-import http from "node:http";
+import type http from "node:http";
+import { pdfBuffer, pdfServer } from "../download-fixtures.js";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -38,7 +39,7 @@ vi.mock("../../src/utils/sensitive-paths.js", async (importOriginal) => {
   };
 });
 
-const PDF = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(2048)]);
+const PDF = pdfBuffer(2048);
 
 let dir: string;
 let server: http.Server;
@@ -46,15 +47,7 @@ let base: string;
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "download-gc-"));
-  server = http.createServer((req, res) => {
-    if (req.url === "/short") {
-      res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": String(PDF.length) });
-      res.write(PDF.subarray(0, PDF.length / 2), () => res.socket?.destroy());
-    } else {
-      res.writeHead(200, { "Content-Type": "application/pdf" });
-      res.end(PDF);
-    }
-  });
+  server = pdfServer(PDF);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

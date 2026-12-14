@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport } from "@modelcontextprotocol/client";
-import { registerGetAnnouncements } from "../../src/tools/get-announcements.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { createMcpServer } from "../../src/server.js";
+import { runtime, sessionDir } from "../contract/fixtures.js";
 
 /**
  * Claude Code runs MCP tool calls in parallel only when the tool says it is
@@ -37,25 +36,30 @@ const WRITES_LEDGER = new Set(["mark_course_files_saved"]);
 const SIGNS_IN = new Set(["sign_in"]);
 const toolsDir = path.join(process.cwd(), "src", "tools");
 
-function registrations(): Array<{ name: string; config: string }> {
-  const found: Array<{ name: string; config: string }> = [];
-  for (const file of fs.readdirSync(toolsDir).filter((name) => name.endsWith(".ts"))) {
-    // Normalized: a Windows checkout has CRLF line endings.
-    const source = fs.readFileSync(path.join(toolsDir, file), "utf8").replace(/\r\n/g, "\n");
-    for (const match of source.matchAll(/registerTool\(\s*"([a-z_]+)",\s*\{([\s\S]*?)\n\s*\},\n/g)) {
-      found.push({ name: match[1], config: match[2] });
-    }
+async function listTools() {
+  const server = createMcpServer(runtime);
+  const client = new Client({ name: "read-only-annotations", version: "1" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  try {
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    return (await client.listTools()).tools;
+  } finally {
+    await client.close();
+    await server.close();
+    fs.rmSync(sessionDir, { recursive: true, force: true });
   }
-  return found;
 }
+
+const tools = await listTools();
+const byName = new Map(tools.map((tool) => [tool.name, tool.annotations]));
 
 describe("read-only tool annotations", () => {
   it("finds every tool the server registers", () => {
-    expect(registrations().length).toBe(32);
+    expect(tools.length).toBe(32);
   });
 
-  it.each(registrations().filter(({ name }) => !WRITES_TO_DISK.has(name) && !WRITES_LEDGER.has(name) && !DESTRUCTIVE.has(name) && !SIGNS_IN.has(name)))("marks $name read-only", ({ config }) => {
-    expect(config).toContain("readOnlyHint: true");
+  it.each(tools.filter(({ name }) => !WRITES_TO_DISK.has(name) && !WRITES_LEDGER.has(name) && !DESTRUCTIVE.has(name) && !SIGNS_IN.has(name)))("marks $name read-only", ({ annotations }) => {
+    expect(annotations?.readOnlyHint).toBe(true);
   });
 
   it("leaves unmarked every tool whose source takes a downloadPath", () => {
@@ -70,48 +74,37 @@ describe("read-only tool annotations", () => {
   });
 
   it.each([...WRITES_TO_DISK])("does not mark %s read-only, since it can write a file", (name) => {
-    const registration = registrations().find((entry) => entry.name === name);
-    expect(registration).toBeDefined();
-    expect(registration!.config).not.toContain("readOnlyHint: true");
+    const hints = byName.get(name);
+    expect(byName.has(name)).toBe(true);
+    expect(hints?.readOnlyHint).not.toBe(true);
   });
 
   it.each([...WRITES_LEDGER])("marks %s as writing, but not destructive and not a disk writer", (name) => {
-    const registration = registrations().find((entry) => entry.name === name);
-    expect(registration).toBeDefined();
-    expect(registration!.config).toContain("readOnlyHint: false");
-    expect(registration!.config).toContain("destructiveHint: false");
+    const hints = byName.get(name);
+    expect(byName.has(name)).toBe(true);
+    expect(hints?.readOnlyHint).toBe(false);
+    expect(hints?.destructiveHint).toBe(false);
     expect(WRITES_TO_DISK.has(name)).toBe(false);
   });
 
   it.each([...SIGNS_IN])("marks %s open-world, not read-only, and not destructive", (name) => {
-    const registration = registrations().find((entry) => entry.name === name);
-    expect(registration).toBeDefined();
-    expect(registration!.config).toContain("readOnlyHint: false");
-    expect(registration!.config).toContain("openWorldHint: true");
-    expect(registration!.config).toContain("destructiveHint: false");
-    expect(registration!.config).not.toContain("readOnlyHint: true");
+    const hints = byName.get(name);
+    expect(byName.has(name)).toBe(true);
+    expect(hints?.readOnlyHint).toBe(false);
+    expect(hints?.openWorldHint).toBe(true);
+    expect(hints?.destructiveHint).toBe(false);
+    expect(hints?.readOnlyHint).not.toBe(true);
   });
 
   it.each([...DESTRUCTIVE])("marks %s destructive and never read-only", (name) => {
-    const registration = registrations().find((entry) => entry.name === name);
-    expect(registration).toBeDefined();
-    expect(registration!.config).toContain("destructiveHint: true");
-    expect(registration!.config).toContain("readOnlyHint: false");
-    expect(registration!.config).not.toContain("readOnlyHint: true");
+    const hints = byName.get(name);
+    expect(byName.has(name)).toBe(true);
+    expect(hints?.destructiveHint).toBe(true);
+    expect(hints?.readOnlyHint).toBe(false);
+    expect(hints?.readOnlyHint).not.toBe(true);
   });
 
-  it("reaches the client in tools/list", async () => {
-    const server = new McpServer({ name: "read-only-annotations", version: "1" });
-    registerGetAnnouncements(server, {} as any, {} as any);
-    const client = new Client({ name: "read-only-annotations", version: "1" });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    try {
-      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-      const { tools } = await client.listTools();
-      expect(tools.find((tool) => tool.name === "get_announcements")!.annotations).toMatchObject({ readOnlyHint: true });
-    } finally {
-      await client.close();
-      await server.close();
-    }
+  it("reaches the client in tools/list", () => {
+    expect(byName.get("get_announcements")).toMatchObject({ readOnlyHint: true });
   });
 });

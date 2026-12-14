@@ -5,10 +5,11 @@
  */
 
 import { diagnostic } from "../utils/dev-activity.js";
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetCourseContentSchema } from "./schemas.js";
-import { toolResponse, sanitizeError, isAuthUnavailable, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";
+import { toolResponse, isAuthUnavailable, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
 import { matchesModifiedSince } from "../utils/modified-since.js";
 import { log } from "../utils/logger.js";
@@ -164,31 +165,29 @@ function availabilityFields(availability: ContentAvailability): Record<string, u
 
 /**
  * The student's completion record for a course, keyed by content object.
- * A 403 or 404 means this course has no progress data for the user. Any other
- * failure leaves completion unknown, so the result is null and every topic
- * reports isCompleted: null rather than false. A pending sign-in is rethrown.
+ * If progress could not be read, completion is unknown rather than false.
+ * A pending sign-in is rethrown.
  */
 async function readProgress(
   apiClient: D2LApiClient,
   courseId: number
 ): Promise<ProgressMap> {
-  const progressMap = new Map<number, ContentProgress>();
   try {
     const progressArray = await apiClient.get<ContentProgress[]>(
       apiClient.le(courseId, '/content/userprogress/'),
       { ttl: DEFAULT_CACHE_TTLS.courseContent }
     );
-    for (const p of Array.isArray(progressArray) ? progressArray : []) {
+    if (!Array.isArray(progressArray)) return null;
+    const progressMap = new Map<number, ContentProgress>();
+    for (const p of progressArray) {
       progressMap.set(p.ContentObjectId, p);
     }
-  } catch (error: any) {
+    return progressMap;
+  } catch (error) {
     if (isAuthUnavailable(error)) throw error;
-    if (error?.status !== 404 && error?.status !== 403) {
-      log('DEBUG', `Failed to fetch progress for course ${courseId}`, error);
-      return null;
-    }
+    log('DEBUG', `Failed to fetch progress for course ${courseId}`, error);
+    return null;
   }
-  return progressMap;
 }
 
 /**
@@ -457,25 +456,15 @@ export function summarizeContentTree(tree: any[], counts = { topicCount: 0, modu
 /**
  * Register get_course_content tool
  */
-export function registerGetCourseContent(
-  server: McpServer,
-  apiClient: D2LApiClient
-): void {
-  server.registerTool(
-    "get_course_content",
-    {
+export function registerGetCourseContent(server: McpServer, apiClient: D2LApiClient): void {
+  readTools(server).registerTool("get_course_content", {
       title: "Get Course Content",
       annotations: { readOnlyHint: true },
       description:
         "Fetch the content tree for a course showing modules, topics, files, and links. Use this when the user asks about course materials, lecture slides, uploaded files, content structure, or what's in a course module. Use moduleTitle to filter to a specific module at any depth (e.g. 'Labs', 'Staff', 'HW12') instead of fetching the entire tree. Do not use modifiedSince to decide whether a file exists: it filters on when the instructor last edited an item, so early-uploaded files are missed (see its description). Use maxDepth for a shorter outline. A module marked truncated was not expanded. Retry without maxDepth before reporting it empty. A module or topic that isn't currently available carries isAvailable/availabilityStatus/availabilityMessage (and startDate/endDate when known) explaining why; absence of these fields means it's available now. " + FIND_NEW_FILES_GUIDANCE,
       inputSchema: GetCourseContentSchema,
     },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_course_content tool called", { args });
-
-        // Parse and validate input
-        const { courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince } = GetCourseContentSchema.parse(args);
+    async ({ courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince }) => {
         diagnostic()?.begin(moduleTitle ? "moduleSearch" : "tree", "modules");
 
         const progress: PendingProgress = { result: readProgress(apiClient, courseId) };
@@ -575,9 +564,6 @@ export function registerGetCourseContent(
             : {}),
           ...(notices.length > 0 ? { notice: notices.join(" ") } : {}),
         });
-      } catch (error) {
-        return sanitizeError(error);
-      }
     }
   );
 }

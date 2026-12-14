@@ -29,13 +29,9 @@
  */
 
 import { describe, it, expect } from "vitest";
-import * as fs from "node:fs";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import { authFailureKinds, registeredTools, read, listFiles, parse, sourceFiles, walk } from "./source.js";
 import ts from "typescript";
 import { SCHOOL_PRESETS } from "../../src/setup/presets.js";
-
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** Env names the server sees but a user never sets. Each needs a reason. */
 const ENV_ALLOWLIST: Record<string, string> = {
@@ -46,37 +42,6 @@ const ENV_ALLOWLIST: Record<string, string> = {
 const ENV_NAME = /^(?:D2L|BRIGHTSPACE)_[A-Z][A-Z0-9_]*$/;
 const ENV_MENTION = /\b((?:D2L|BRIGHTSPACE)_[A-Z][A-Z0-9_]*)\b/g;
 
-function read(relative: string): string {
-  return fs.readFileSync(path.join(ROOT, relative), "utf8");
-}
-
-function listFiles(relativeDir: string, keep: (file: string) => boolean): string[] {
-  const out: string[] = [];
-  const visit = (dir: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) visit(full);
-      else if (keep(full)) out.push(path.relative(ROOT, full));
-    }
-  };
-  visit(path.join(ROOT, relativeDir));
-  return out.sort();
-}
-
-function sourceFiles(): string[] {
-  return listFiles("src", (file) => file.endsWith(".ts") && !file.endsWith(".d.ts"));
-}
-
-function parse(relative: string): ts.SourceFile {
-  return ts.createSourceFile(relative, read(relative), ts.ScriptTarget.Latest, true);
-}
-
-/** Calls `visit` on every node under `node`, depth first. */
-function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
-  visit(node);
-  ts.forEachChild(node, (child) => walk(child, visit));
-}
-
 /** Every docs/*.md, plus the root files that document settings. */
 function docsCorpus(): Record<string, string> {
   const corpus: Record<string, string> = {};
@@ -84,39 +49,6 @@ function docsCorpus(): Record<string, string> {
   corpus[".env.example"] = read(".env.example");
   corpus["README.md"] = read("README.md");
   return corpus;
-}
-
-function authFailureKinds(): { kind: string; file: string }[] {
-  const file = "src/auth/auth-runner.ts";
-  const kinds: { kind: string; file: string }[] = [];
-  let found = false;
-  for (const statement of parse(file).statements) {
-    if (!ts.isTypeAliasDeclaration(statement) || statement.name.text !== "AuthFailureKind") continue;
-    found = true;
-    if (!ts.isUnionTypeNode(statement.type)) throw new Error(`AuthFailureKind in ${file} is no longer a string union`);
-    for (const member of statement.type.types) {
-      if (ts.isLiteralTypeNode(member) && ts.isStringLiteral(member.literal)) {
-        kinds.push({ kind: member.literal.text, file });
-      }
-    }
-  }
-  if (!found) throw new Error(`AuthFailureKind is not declared in ${file}`);
-  return kinds;
-}
-
-function registeredTools(): { name: string; file: string }[] {
-  const tools: { name: string; file: string }[] = [];
-  for (const file of sourceFiles()) {
-    walk(parse(file), (node) => {
-      if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
-      if (node.expression.name.text !== "registerTool") return;
-      const first = node.arguments[0];
-      if (first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) {
-        tools.push({ name: first.text, file });
-      }
-    });
-  }
-  return tools;
 }
 
 /** Env names the server reads: `process.env.X`, `env.X`, `deps.env.X`, or a name written as a string. */

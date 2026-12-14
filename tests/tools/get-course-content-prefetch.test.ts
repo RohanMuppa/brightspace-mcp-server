@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
+import { moduleFields } from "./content-fixtures.js";
+import { le } from "./tool-fixtures.js";
 import { buildContentTree, type ContentObject } from "../../src/tools/get-course-content.js";
 
 /**
@@ -10,20 +12,10 @@ import { buildContentTree, type ContentObject } from "../../src/tools/get-course
 
 const COURSE_ID = 1632232;
 
-const base = {
-  ShortTitle: null,
-  Description: null,
-  ModuleStartDate: null,
-  ModuleEndDate: null,
-  ModuleDueDate: null,
-  IsHidden: false,
-  IsLocked: false,
-  LastModifiedDate: null,
-};
 const mod = (id: number, title: string, structure?: ContentObject[]): ContentObject =>
-  ({ ...base, Id: id, Title: title, Type: 0, ...(structure ? { Structure: structure } : {}) }) as ContentObject;
+  ({ ...moduleFields, Id: id, Title: title, Type: 0, ...(structure ? { Structure: structure } : {}) }) as ContentObject;
 const topic = (id: number, title: string): ContentObject =>
-  ({ ...base, Id: id, Title: title, Type: 1, TopicType: 1 }) as ContentObject;
+  ({ ...moduleFields, Id: id, Title: title, Type: 1, TopicType: 1 }) as ContentObject;
 
 function setup(structures: Record<number, ContentObject[]>) {
   const started: number[] = [];
@@ -32,7 +24,7 @@ function setup(structures: Record<number, ContentObject[]>) {
   const reads = new Map<number, Promise<ContentObject[]>>();
   const apiClient = {
     origin: "https://example.brightspace.com",
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
+    le,
     get: vi.fn((path: string) => {
       const id = Number(path.match(/\/modules\/(\d+)\/structure\//)![1]);
       if (!reads.has(id)) {
@@ -96,7 +88,7 @@ describe("get_course_content reads nested modules beside their parents", () => {
     const calls: number[] = [];
     const apiClient = {
       origin: "https://example.brightspace.com",
-      le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
+      le,
       get: vi.fn(async (path: string) => {
         const id = Number(path.match(/\/modules\/(\d+)\/structure\//)![1]);
         calls.push(id);

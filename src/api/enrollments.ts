@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { fetchAllItems } from "./paginate.js";
 import type { D2LApiClient } from "./client.js";
 import { DEFAULT_CACHE_TTLS, type WarmUpRead } from "./types.js";
 import type { CourseFilterConfig } from "../types/index.js";
@@ -42,10 +43,14 @@ export function myEnrollmentsPath(apiClient: Pick<D2LApiClient, "lp">, activeOnl
   return apiClient.lp(`/enrollments/myenrollments/?orgUnitTypeId=3${activeOnly ? "&isActive=true" : ""}`);
 }
 
-/**
- * Every enrollment, and the ones the configured filter keeps. Shared by
- * get_my_grades and the warm-up so both pick the same courses.
- */
+/** Follow every bookmark. The first page alone can omit entire courses. */
+export function readEnrollments(apiClient: D2LApiClient, activeOnly: boolean) {
+  return fetchAllItems<EnrollmentItem>(apiClient, myEnrollmentsPath(apiClient, activeOnly), {
+    ttl: DEFAULT_CACHE_TTLS.enrollments,
+  });
+}
+
+/** Keep the full list too so a tool can tell the caller which courses its settings hid. */
 export function filterEnrollments(items: EnrollmentItem[], courseFilter: CourseFilterConfig) {
   const enrolled = items.map((item) => ({
     id: item.OrgUnit.Id,

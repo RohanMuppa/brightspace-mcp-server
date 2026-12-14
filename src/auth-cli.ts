@@ -10,7 +10,8 @@ import { loadConfig } from "./utils/config.js";
 import { BrowserAuth, TokenManager } from "./auth/index.js";
 import { MfaApprovalError, UnsupportedAuthenticationError } from "./auth/sso-flow.js";
 import { retireLegacyProfile } from "./auth/legacy-profile.js";
-import { formatPhaseMarker, type AuthPhase } from "./auth/auth-phases.js";
+import type { BrowserAuthOptions } from "./auth/browser-auth.js";
+import { formatPhaseMarker } from "./auth/auth-phases.js";
 import { AuthenticationInProgressError } from "./auth/auth-lock.js";
 import { AUTOMATIC_PENDING_MARKER, MFA_HELD_MARKER, challengeMarker, relayedLockLines } from "./auth/mfa-challenge.js";
 import { chooseLogoutScope, LogoutUsageError, runLogout } from "./auth/logout.js";
@@ -97,12 +98,10 @@ async function main(): Promise<void> {
       tokenTtl: config.tokenTtl,
     });
     const codePrompt = config.headless && !automatic && process.stdin.isTTY ? requestMfaCode : undefined;
-    // AuthRunner reads structured markers from stdout. People see the current
-    // number on stderr in headless mode or on the provider page in visible mode.
-    const onMfaChallenge = !automatic && !config.headless ? undefined : (number: string | null) => {
+    // AuthRunner reads structured markers only from stdout. Report each
+    // status immediately so the caller can answer while sign-in continues.
+    const onMfaChallenge: BrowserAuthOptions["onMfaChallenge"] = !automatic && !config.headless ? undefined : (number) => {
       if (automatic) {
-        // Duo can show up to six digits. AuthRunner accepts only one to three,
-        // so a longer marker would leave a headless caller waiting in silence.
         if (number && number.length > 3 && config.headless) {
           throw new UnsupportedAuthenticationError(`Run ${AUTH_COMMAND} in a terminal to see the Duo approval code.`);
         }
@@ -111,23 +110,13 @@ async function main(): Promise<void> {
         console.error(`Enter ${number} in your authenticator app. Use only the latest number for the sign-in you started.`);
       }
     };
-    // Stage timings for the server's dev activity log, same stdout channel.
-    const onPhase = automatic
-      ? (phase: AuthPhase, elapsedMs: number) => console.log(formatPhaseMarker(phase, elapsedMs))
-      : undefined;
-    // No digits and nothing to approve: just "this sign-in is answering its
-    // own verification code", so the parent can say so instead of sending the
-    // user to their phone.
-    const onAutomaticPending = automatic
-      ? () => console.log(AUTOMATIC_PENDING_MARKER)
-      : undefined;
-    // Microsoft refused a new prompt until an earlier one expires: the parent
-    // says so instead of "still starting". A terminal run reads the log line.
-    const onMfaHeld = automatic ? () => console.log(MFA_HELD_MARKER) : undefined;
-    const onMethod = automatic && config.telemetryExtras?.stats
-      ? (method: "sso" | "local" | "saved") => console.log("AUTH_METHOD:" + method)
-      : undefined;
-    await new BrowserAuth(config, { requestMfaCode: codePrompt, onMfaChallenge, onPhase, onMethod, onAutomaticPending, onMfaHeld }).authenticate({
+    const progress: BrowserAuthOptions = automatic ? {
+      onPhase: (phase, elapsedMs) => console.log(formatPhaseMarker(phase, elapsedMs)),
+      onAutomaticPending: () => console.log(AUTOMATIC_PENDING_MARKER),
+      onMfaHeld: () => console.log(MFA_HELD_MARKER),
+      ...(config.telemetryExtras?.stats ? { onMethod: (method) => console.log("AUTH_METHOD:" + method) } : {}),
+    } : {};
+    await new BrowserAuth(config, { requestMfaCode: codePrompt, onMfaChallenge, ...progress }).authenticate({
       automatic,
       onAuthenticated: async (token) => {
         await tokenManager.setToken(token);

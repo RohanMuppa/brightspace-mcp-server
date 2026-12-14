@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport } from "@modelcontextprotocol/client";
+import { withClient } from "./mcp-fixtures.js";
 import { DownloadCourseFilesSchema } from "../../src/tools/schemas.js";
 import { registerDownloadCourseFiles } from "../../src/tools/download-course-files.js";
 
@@ -35,12 +33,9 @@ describe("download_course_files boolean options", () => {
   });
 
   it("advertises type boolean to clients, and a client sending the string is served", async () => {
-    const server = new McpServer({ name: "loose-boolean", version: "1" });
-    registerDownloadCourseFiles(server, {} as any);
-    const client = new Client({ name: "loose-boolean", version: "1" });
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    try {
-      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    await withClient("loose-boolean", server => {
+      registerDownloadCourseFiles(server, {} as any);
+    }, async client => {
       const { tools } = await client.listTools();
       const schema = tools.find((tool) => tool.name === "download_course_files")!.inputSchema;
       for (const key of OPTIONS) {
@@ -53,9 +48,6 @@ describe("download_course_files boolean options", () => {
       const bad = await client.callTool({ name: "download_course_files", arguments: { courseId: 1, downloadPath: "/x", everything: "yes" } });
       expect(bad.isError).toBe(true);
       expect(JSON.stringify(bad.content)).toMatch(/true or false/);
-    } finally {
-      await client.close();
-      await server.close();
-    }
+    });
   });
 });

@@ -36,210 +36,90 @@ describe("TokenManager", () => {
   let testDir: string;
   let tokenManager: TokenManager;
 
-  beforeEach(async () => {
-    // Create isolated temp directory for each test
-    testDir = path.join(
-      os.tmpdir(),
-      `token-manager-test-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    );
+  beforeEach(() => {
+    testDir = path.join(os.tmpdir(), `token-manager-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
     tokenManager = new TokenManager(testDir);
   });
 
   afterEach(async () => {
-    // Clean up test directory
-    try {
-      await fs.rm(testDir, { recursive: true, force: true });
-    } catch {
-      // Ignore cleanup errors
-    }
+    await fs.rm(testDir, { recursive: true, force: true }).catch(() => {});
   });
+
+  // Minutes relative to now. The refresh buffer is five minutes.
+  function browserToken(accessToken: string, expiresIn = 60, captured = 0): TokenData {
+    return {
+      accessToken, source: "browser",
+      capturedAt: Date.now() + captured * 60_000,
+      expiresAt: Date.now() + expiresIn * 60_000,
+    };
+  }
+
+  const stored = () => new SessionStore(testDir);
+  const freshManager = () => new TokenManager(testDir);
 
   describe("getToken", () => {
     it("returns null when no token cached and no session file", async () => {
-      const token = await tokenManager.getToken();
-      expect(token).toBeNull();
+      expect(await tokenManager.getToken()).toBeNull();
     });
 
-    it("returns null for expired token", async () => {
-      // Create token that expired 1 hour ago
-      const expiredToken: TokenData = {
-        accessToken: "expired-token",
-        capturedAt: Date.now() - 7200000, // 2 hours ago
-        expiresAt: Date.now() - 3600000, // 1 hour ago
-        source: "browser",
-      };
-
-      await tokenManager.setToken(expiredToken);
-      const retrieved = await tokenManager.getToken();
-
-      expect(retrieved).toBeNull();
-    });
-
-    it("returns null for token expiring within refresh buffer", async () => {
-      // Create token that expires in 4 minutes (buffer is 5 minutes)
-      const soonToExpireToken: TokenData = {
-        accessToken: "soon-to-expire",
-        capturedAt: Date.now(),
-        expiresAt: Date.now() + 4 * 60 * 1000, // 4 minutes from now
-        source: "browser",
-      };
-
-      await tokenManager.setToken(soonToExpireToken);
-      const retrieved = await tokenManager.getToken();
-
-      expect(retrieved).toBeNull();
+    it.each([
+      ["returns null for expired token", "expired-token", -60, -120],
+      ["returns null for token expiring within refresh buffer", "soon-to-expire", 4, 0],
+    ] as const)("%s", async (_, name, expires, captured) => {
+      await tokenManager.setToken(browserToken(name, expires, captured));
+      expect(await tokenManager.getToken()).toBeNull();
     });
 
     it("loads from session store if not in memory", async () => {
-      // Create valid token that expires in 10 minutes
-      const validToken: TokenData = {
-        accessToken: "stored-token",
-        capturedAt: Date.now(),
-        expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
-        source: "browser",
-      };
-
-      // Save directly via session store (bypassing memory cache)
-      const sessionStore = new SessionStore(testDir);
-      await sessionStore.save(validToken);
-
-      // Create new TokenManager instance (fresh memory)
-      const newTokenManager = new TokenManager(testDir);
-      const retrieved = await newTokenManager.getToken();
-
-      expect(retrieved).toEqual(validToken);
+      const token = browserToken("stored-token", 10);
+      await stored().save(token);
+      expect(await freshManager().getToken()).toEqual(token);
     });
   });
 
   describe("setToken", () => {
-    it("caches token in memory", async () => {
-      const token: TokenData = {
-        accessToken: "cached-token",
-        capturedAt: Date.now(),
-        expiresAt: Date.now() + 3600000, // 1 hour
-        source: "browser",
-      };
-
+    it.each([
+      ["caches token in memory", "cached-token", () => tokenManager],
+      ["persists token to session store", "persisted-token", freshManager],
+    ] as const)("%s", async (_, name, reader) => {
+      const token = browserToken(name);
       await tokenManager.setToken(token);
-      const retrieved = await tokenManager.getToken();
-
-      expect(retrieved).toEqual(token);
-    });
-
-    it("persists token to session store", async () => {
-      const token: TokenData = {
-        accessToken: "persisted-token",
-        capturedAt: Date.now(),
-        expiresAt: Date.now() + 3600000, // 1 hour
-        source: "browser",
-      };
-
-      await tokenManager.setToken(token);
-
-      // Create new TokenManager with same session dir (fresh memory)
-      const newTokenManager = new TokenManager(testDir);
-      const retrieved = await newTokenManager.getToken();
-
-      expect(retrieved).toEqual(token);
+      expect(await reader().getToken()).toEqual(token);
     });
   });
 
   describe("isValid", () => {
-    it("returns false for expired tokens", () => {
-      const expiredToken: TokenData = {
-        accessToken: "expired",
-        capturedAt: Date.now() - 7200000,
-        expiresAt: Date.now() - 3600000, // Expired 1 hour ago
-        source: "browser",
-      };
-
-      expect(tokenManager.isValid(expiredToken)).toBe(false);
-    });
-
-    it("returns false for tokens expiring within buffer", () => {
-      const soonExpiredToken: TokenData = {
-        accessToken: "soon-expired",
-        capturedAt: Date.now(),
-        expiresAt: Date.now() + 4 * 60 * 1000, // 4 minutes (< 5 min buffer)
-        source: "browser",
-      };
-
-      expect(tokenManager.isValid(soonExpiredToken)).toBe(false);
-    });
-
-    it("returns true for tokens with sufficient time", () => {
-      const validToken: TokenData = {
-        accessToken: "valid",
-        capturedAt: Date.now(),
-        expiresAt: Date.now() + 10 * 60 * 1000, // 10 minutes
-        source: "browser",
-      };
-
-      expect(tokenManager.isValid(validToken)).toBe(true);
+    it.each([
+      ["returns false for expired tokens", "expired", -60, -120, false],
+      ["returns false for tokens expiring within buffer", "soon-expired", 4, 0, false],
+      ["returns true for tokens with sufficient time", "valid", 10, 0, true],
+    ] as const)("%s", (_, name, expires, captured, valid) => {
+      expect(tokenManager.isValid(browserToken(name, expires, captured))).toBe(valid);
     });
   });
 
   describe("clearToken", () => {
     it("removes from memory and disk", async () => {
-      const token: TokenData = {
-        accessToken: "to-be-cleared",
-        capturedAt: Date.now(),
-        expiresAt: Date.now() + 3600000,
-        source: "browser",
-      };
-
+      const token = browserToken("to-be-cleared");
       await tokenManager.setToken(token);
-
-      // Verify it's there
-      let retrieved = await tokenManager.getToken();
-      expect(retrieved).toEqual(token);
-
-      // Clear
+      expect(await tokenManager.getToken()).toEqual(token);
       await tokenManager.clearToken();
-
-      // Verify it's gone
-      retrieved = await tokenManager.getToken();
-      expect(retrieved).toBeNull();
-
-      // Verify it's also gone from disk (new manager instance)
-      const newTokenManager = new TokenManager(testDir);
-      retrieved = await newTokenManager.getToken();
-      expect(retrieved).toBeNull();
+      expect(await tokenManager.getToken()).toBeNull();
+      expect(await freshManager().getToken()).toBeNull();
     });
   });
 
   describe("needsRefresh", () => {
     it("returns true when no valid token available", async () => {
-      const needsRefresh = await tokenManager.needsRefresh();
-      expect(needsRefresh).toBe(true);
+      expect(await tokenManager.needsRefresh()).toBe(true);
     });
 
-    it("returns true when token is expired", async () => {
-      const expiredToken: TokenData = {
-        accessToken: "expired",
-        capturedAt: Date.now() - 7200000,
-        expiresAt: Date.now() - 3600000,
-        source: "browser",
-      };
-
-      await tokenManager.setToken(expiredToken);
-      const needsRefresh = await tokenManager.needsRefresh();
-
-      expect(needsRefresh).toBe(true);
-    });
-
-    it("returns false when valid token exists", async () => {
-      const validToken: TokenData = {
-        accessToken: "valid",
-        capturedAt: Date.now(),
-        expiresAt: Date.now() + 10 * 60 * 1000,
-        source: "browser",
-      };
-
-      await tokenManager.setToken(validToken);
-      const needsRefresh = await tokenManager.needsRefresh();
-
-      expect(needsRefresh).toBe(false);
+    it.each([
+      ["returns true when token is expired", "expired", -60, -120, true],
+      ["returns false when valid token exists", "valid", 10, 0, false],
+    ] as const)("%s", async (_, name, expires, captured, refresh) => {
+      await tokenManager.setToken(browserToken(name, expires, captured));
+      expect(await tokenManager.needsRefresh()).toBe(refresh);
     });
   });
 
@@ -249,26 +129,27 @@ describe("TokenManager", () => {
 
     /** An expired token that still carries the material needed to mint. */
     const expiredWithCookies = (): TokenData => ({
-      accessToken: "stale-jwt",
+      ...browserToken("stale-jwt", -60, -120),
       tenantOrigin: BASE_URL,
-      capturedAt: Date.now() - 7200000,
-      expiresAt: Date.now() - 3600000,
-      source: "browser",
       cookieHeader: "d2lSessionVal=aaa; d2lSecureSessionVal=bbb",
       csrfToken: "xsrf-123",
     });
 
     const makeManager = (mint: MintFn) =>
-      new TokenManager({
-        sessionDir: testDir,
-        baseUrl: BASE_URL,
-        tokenTtl: TOKEN_TTL,
-        mint,
-      });
+      new TokenManager({ sessionDir: testDir, baseUrl: BASE_URL, tokenTtl: TOKEN_TTL, mint });
+
+    async function withExpiredSession(mint: MintFn) {
+      const manager = makeManager(mint);
+      await manager.setToken(expiredWithCookies());
+      return manager;
+    }
+
+    const successfulMint = (accessToken = "fresh-jwt") =>
+      vi.fn<MintFn>(async () => ({ ok: true, accessToken } as const));
 
     it("mints a fresh token when the stored one expired", async () => {
       const stale = expiredWithCookies();
-      const mint = vi.fn(async () => ({ ok: true, accessToken: "fresh-jwt" }) as const);
+      const mint = successfulMint();
       const manager = makeManager(mint);
       await manager.setToken(stale);
 
@@ -289,7 +170,7 @@ describe("TokenManager", () => {
 
     it("carries uniqueName/displayName through a cookie-mint refresh", async () => {
       const stale = { ...expiredWithCookies(), uniqueName: "jdoe", displayName: "Jane Doe" };
-      const mint = vi.fn(async () => ({ ok: true, accessToken: "fresh-jwt" }) as const);
+      const mint = successfulMint();
       const manager = makeManager(mint);
       await manager.setToken(stale);
 
@@ -297,71 +178,49 @@ describe("TokenManager", () => {
 
       expect(retrieved?.uniqueName).toBe("jdoe");
       expect(retrieved?.displayName).toBe("Jane Doe");
-      expect(await new SessionStore(testDir).load()).toMatchObject({ uniqueName: "jdoe", displayName: "Jane Doe" });
+      expect(await stored().load()).toMatchObject({ uniqueName: "jdoe", displayName: "Jane Doe" });
     });
 
     it("persists the minted token to the session store", async () => {
-      const mint = vi.fn(async () => ({ ok: true, accessToken: "fresh-jwt" }) as const);
-      const manager = makeManager(mint);
-      await manager.setToken(expiredWithCookies());
-
+      const manager = await withExpiredSession(successfulMint());
       await manager.getToken();
 
-      const persisted = await new SessionStore(testDir).load();
+      const persisted = await stored().load();
       expect(persisted?.accessToken).toBe("fresh-jwt");
       expect(persisted?.csrfToken).toBe("xsrf-123");
     });
 
     it("does not mint when the expired token carries no session material", async () => {
-      const mint = vi.fn(async () => ({ ok: true, accessToken: "fresh-jwt" }) as const);
+      const mint = successfulMint();
       const manager = makeManager(mint);
-      await manager.setToken({
-        accessToken: "stale-jwt",
-        capturedAt: Date.now() - 7200000,
-        expiresAt: Date.now() - 3600000,
-        source: "browser",
-      });
-
-      const retrieved = await manager.getToken();
-
-      expect(retrieved).toBeNull();
+      await manager.setToken(browserToken("stale-jwt", -60, -120));
+      expect(await manager.getToken()).toBeNull();
       expect(mint).not.toHaveBeenCalled();
     });
 
     it("does not mint when no base URL is configured", async () => {
-      const mint = vi.fn(async () => ({ ok: true, accessToken: "fresh-jwt" }) as const);
+      const mint = successfulMint();
       const manager = new TokenManager({ sessionDir: testDir, mint });
       await manager.setToken(expiredWithCookies());
 
-      const retrieved = await manager.getToken();
-
-      expect(retrieved).toBeNull();
+      expect(await manager.getToken()).toBeNull();
       expect(mint).not.toHaveBeenCalled();
     });
 
     it("clears the store when the session itself has expired", async () => {
-      const mint = vi.fn(
-        async () => ({ ok: false, reason: "sessionExpired" }) as const
-      );
-      const manager = makeManager(mint);
-      await manager.setToken(expiredWithCookies());
+      const mint = vi.fn(async () => ({ ok: false, reason: "sessionExpired" }) as const);
+      const manager = await withExpiredSession(mint);
 
-      const retrieved = await manager.getToken();
-
-      expect(retrieved).toBeNull();
-      expect(await new SessionStore(testDir).load()).toBeNull();
+      expect(await manager.getToken()).toBeNull();
+      expect(await stored().load()).toBeNull();
     });
 
     it("keeps the stored token on a transport failure", async () => {
-      const mint = vi.fn(
-        async () =>
-          ({ ok: false, reason: "transport", detail: "HTTP 503" }) as const
-      );
-      const manager = makeManager(mint);
-      await manager.setToken(expiredWithCookies());
+      const mint = vi.fn(async () => ({ ok: false, reason: "transport", detail: "HTTP 503" }) as const);
+      const manager = await withExpiredSession(mint);
 
       await expect(manager.getToken()).rejects.toBeInstanceOf(TokenRefreshError);
-      expect(await new SessionStore(testDir).load()).not.toBeNull();
+      expect(await stored().load()).not.toBeNull();
     });
 
     it("mints once for two concurrent getToken calls", async () => {
@@ -386,10 +245,9 @@ describe("TokenManager", () => {
     });
 
     it("prefers newly persisted cookie material over stale cached cookies", async () => {
-      const mint = vi.fn(async () => ({ ok: true, accessToken: "fresh-jwt" }) as const);
-      const manager = makeManager(mint);
-      await manager.setToken(expiredWithCookies());
-      await new SessionStore(testDir).save({ ...expiredWithCookies(), cookieHeader: "d2lSessionVal=newer" });
+      const mint = successfulMint();
+      const manager = await withExpiredSession(mint);
+      await stored().save({ ...expiredWithCookies(), cookieHeader: "d2lSessionVal=newer" });
 
       await manager.getToken();
 
@@ -400,20 +258,19 @@ describe("TokenManager", () => {
       "preserves another process's new login when an old mint returns %s", async (outcome) => {
         const current = { ...expiredWithCookies(), accessToken: "other-process-jwt", expiresAt: Date.now() + 3600000 };
         const mint = vi.fn(async () => {
-          await new SessionStore(testDir).save(current);
+          await stored().save(current);
           return outcome === "success" ? { ok: true, accessToken: "obsolete-mint" } as const :
             { ok: false, reason: outcome } as const;
         });
-        const manager = makeManager(mint);
-        await manager.setToken(expiredWithCookies());
+        const manager = await withExpiredSession(mint);
 
         expect(await manager.getToken()).toEqual(current);
-        expect(await new SessionStore(testDir).load()).toEqual(current);
+        expect(await stored().load()).toEqual(current);
       },
     );
 
     it("refreshes a rejected JWT even when its local expiry is still in the future", async () => {
-      const mint = vi.fn(async () => ({ ok: true, accessToken: "replacement-jwt" }) as const);
+      const mint = successfulMint("replacement-jwt");
       const manager = makeManager(mint);
       const stale = { ...expiredWithCookies(), expiresAt: Date.now() + 3600000 };
       await manager.setToken(stale);
@@ -423,12 +280,12 @@ describe("TokenManager", () => {
     });
 
     it("reloads a new stored JWT when a cached JWT is rejected", async () => {
-      const mint = vi.fn(async () => ({ ok: true, accessToken: "unused" }) as const);
+      const mint = successfulMint("unused");
       const manager = makeManager(mint);
       const old = { ...expiredWithCookies(), expiresAt: Date.now() + 3600000 };
       const next = { ...old, accessToken: "other-process" };
       await manager.setToken(old);
-      await new SessionStore(testDir).save(next);
+      await stored().save(next);
 
       expect(await manager.getToken(old.accessToken)).toEqual(next);
       expect(mint).not.toHaveBeenCalled();
@@ -436,20 +293,19 @@ describe("TokenManager", () => {
 
     it.each([undefined, "https://another-school.example"])(
       "never returns or mints saved credentials bound to %s for the configured school", async tenantOrigin => {
-        const mint = vi.fn(async () => ({ ok: true, accessToken: "must-not-mint" }) as const);
+        const mint = successfulMint("must-not-mint");
         const manager = makeManager(mint);
         const foreign = { ...expiredWithCookies(), tenantOrigin, expiresAt: Date.now() + 3600000 };
         await manager.setToken(foreign);
 
         expect(await manager.getToken()).toBeNull();
-        expect(await new SessionStore(testDir).load()).toEqual(foreign);
+        expect(await stored().load()).toEqual(foreign);
         expect(mint).not.toHaveBeenCalled();
       },
     );
 
     it("binds refreshed JWTs to the validated school origin", async () => {
-      const manager = makeManager(vi.fn(async () => ({ ok: true, accessToken: "fresh-jwt" }) as const));
-      await manager.setToken(expiredWithCookies());
+      const manager = await withExpiredSession(successfulMint());
       expect((await manager.getToken())?.tenantOrigin).toBe(BASE_URL);
     });
 
@@ -459,18 +315,12 @@ describe("TokenManager", () => {
       await manager.setToken(stale);
 
       await expect(manager.getToken()).rejects.toBeInstanceOf(TokenRefreshError);
-      expect(await new SessionStore(testDir).load()).toEqual(stale);
+      expect(await stored().load()).toEqual(stale);
     });
 
     it("still accepts the positional session directory constructor", async () => {
       const positional = new TokenManager(testDir);
-      const validToken: TokenData = {
-        accessToken: "valid",
-        capturedAt: Date.now(),
-        expiresAt: Date.now() + 10 * 60 * 1000,
-        source: "browser",
-      };
-
+      const validToken = browserToken("valid", 10);
       await positional.setToken(validToken);
 
       expect(await positional.getToken()).toEqual(validToken);

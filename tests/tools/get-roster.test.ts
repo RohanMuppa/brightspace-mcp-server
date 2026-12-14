@@ -1,4 +1,7 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
+import { courseTool, parse } from "./tool-fixtures.js";
+import { AuthProcessError } from "../../src/auth/auth-runner.js";
+import { ApiError } from "../../src/api/errors.js";
 import { registerGetRoster } from "../../src/tools/get-roster.js";
 
 /**
@@ -14,49 +17,31 @@ import { registerGetRoster } from "../../src/tools/get-roster.js";
 const COURSE_ID = 101;
 
 const user = (name: string) => ({
-  Identifier: name.length,
-  DisplayName: name,
-  Email: `${name}@example.edu`,
-  FirstName: name,
-  LastName: null,
-  RoleId: null,
-  ClasslistRoleDisplayName: "Student",
-  IsOnline: false,
-  LastAccessed: null,
+  Identifier: name.length, DisplayName: name, Email: `${name}@example.edu`, FirstName: name,
+  LastName: null, RoleId: null, ClasslistRoleDisplayName: "Student", IsOnline: false, LastAccessed: null,
 });
 
-function setup(respond: (path: string) => unknown) {
-  const requested: string[] = [];
-  const apiClient = {
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      requested.push(path);
-      return respond(path);
-    }),
-  };
+const page = (...Objects: unknown[]) => ({ Objects, Next: null });
 
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerGetRoster(server as any, apiClient as any);
-  return { call: (args: unknown) => handler!(args), requested };
+async function roster(respond: (path: string) => unknown, args: object = {}) {
+  const { call, requested } = courseTool(registerGetRoster, respond);
+  const result = await call({ courseId: COURSE_ID, ...args });
+  return { result, requested };
 }
 
-const parse = (result: any) => JSON.parse(result.content[0].text);
+async function students(count: number, args: object = {}) {
+  const users = Array.from({ length: count }, (_, i) => user(`student${i}`));
+  const { result } = await roster(() => page(...users), { includeStudents: true, ...args });
+  return parse(result);
+}
 
 describe("get_roster pagination", () => {
   it("returns students across both pages", async () => {
-    const { call, requested } = setup((path) =>
-      path.includes("bookmark=b1")
-        ? { Objects: [user("grace")], Next: null }
-        : { Objects: [user("ada")], Next: "b1" }
+    const { result, requested } = await roster(path =>
+      path.includes("bookmark=b1") ? page(user("grace")) : { Objects: [user("ada")], Next: "b1" },
+      { includeStudents: true }
     );
-
-    const payload = parse(await call({ courseId: COURSE_ID, includeStudents: true }));
+    const payload = parse(result);
 
     expect(payload.users.map((r: { name: string }) => r.name)).toEqual(["ada", "grace"]);
     expect(requested).toHaveLength(2);
@@ -64,13 +49,8 @@ describe("get_roster pagination", () => {
 });
 
 describe("get_roster truncation", () => {
-  const manyUsers = (count: number) =>
-    Array.from({ length: count }, (_, i) => user(`student${i}`));
-
   it("reports the total and the truncation rather than hiding it", async () => {
-    const { call } = setup(() => ({ Objects: manyUsers(340), Next: null }));
-
-    const payload = parse(await call({ courseId: COURSE_ID, includeStudents: true }));
+    const payload = await students(340);
 
     expect(payload.total).toBe(340);
     expect(payload.returned).toBe(100);
@@ -80,9 +60,7 @@ describe("get_roster truncation", () => {
   });
 
   it("is not truncated when the class fits", async () => {
-    const { call } = setup(() => ({ Objects: manyUsers(12), Next: null }));
-
-    const payload = parse(await call({ courseId: COURSE_ID, includeStudents: true }));
+    const payload = await students(12);
 
     expect(payload.total).toBe(12);
     expect(payload.returned).toBe(12);
@@ -91,11 +69,7 @@ describe("get_roster truncation", () => {
   });
 
   it("honors an explicit limit", async () => {
-    const { call } = setup(() => ({ Objects: manyUsers(340), Next: null }));
-
-    const payload = parse(
-      await call({ courseId: COURSE_ID, includeStudents: true, limit: 250 })
-    );
+    const payload = await students(340, { limit: 250 });
 
     expect(payload.returned).toBe(250);
     expect(payload.truncated).toBe(true);
@@ -109,18 +83,21 @@ describe("get_roster truncation", () => {
  * pair a caller can check instead.
  */
 
-import { AuthProcessError } from "../../src/auth/auth-runner.js";
-import { ApiError } from "../../src/api/errors.js";
 
-const mfaPending = () => new AuthProcessError("mfaPending", "MFA approval pending");
+function failedRole(role: number, failure: (path: string) => Error, other = "prof") {
+  return roster(path => {
+    if (path.includes(`roleId=${role}`)) throw failure(path);
+    return page(user(other));
+  });
+}
+
+const forbidden = () => Object.assign(new Error("Forbidden"), { status: 403 });
 
 describe("get_roster while sign-in is pending", () => {
   it("reports authPending instead of an empty list read as success (includeStudents)", async () => {
-    const { call } = setup(() => {
-      throw mfaPending();
-    });
-
-    const result = await call({ courseId: COURSE_ID, includeStudents: true });
+    const { result } = await roster(() => {
+      throw new AuthProcessError("mfaPending", "MFA approval pending");
+    }, { includeStudents: true });
 
     expect(result.isError).toBeUndefined();
     const parsed = parse(result);
@@ -129,12 +106,7 @@ describe("get_roster while sign-in is pending", () => {
   });
 
   it("reports authPending when only the TA route is rejected with 401, keeping the instructor that did answer", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("roleId=135")) throw new ApiError(401, path, "expired");
-      return { Objects: [user("prof")], Next: null };
-    });
-
-    const result = await call({ courseId: COURSE_ID });
+    const { result } = await failedRole(135, path => new ApiError(401, path, "expired"));
 
     expect(result.isError).toBeUndefined();
     const parsed = parse(result);
@@ -144,14 +116,7 @@ describe("get_roster while sign-in is pending", () => {
   });
 
   it("still returns instructors when the TA route fails for a non-auth reason", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("roleId=135")) {
-        throw Object.assign(new Error("Forbidden"), { status: 403 });
-      }
-      return { Objects: [user("prof")], Next: null };
-    });
-
-    const result = await call({ courseId: COURSE_ID });
+    const { result } = await failedRole(135, forbidden);
 
     expect(result.isError).toBeUndefined();
     const parsed = parse(result);
@@ -170,24 +135,22 @@ describe("get_roster while sign-in is pending", () => {
  * ClasslistRoleDisplayName instead.
  */
 describe("get_roster role name fallback", () => {
-  const staffUser = (name: string, roleId: number, role: string) => ({
-    ...user(name),
-    RoleId: roleId,
-    ClasslistRoleDisplayName: role,
+  const staffUser = (name: string, RoleId: number, ClasslistRoleDisplayName: string) => ({
+    ...user(name), RoleId, ClasslistRoleDisplayName,
   });
 
+  async function fallback(...users: unknown[]) {
+    const { result, requested } = await roster(path => path.includes("roleId=") ? page() : page(...users));
+    return { payload: parse(result), requested };
+  }
+
   it("still uses the role-ID fast path when it returns rows", async () => {
-    const { call, requested } = setup((path) => {
-      if (path.includes("roleId=109")) {
-        return { Objects: [staffUser("prof", 109, "Instructor")], Next: null };
-      }
-      if (path.includes("roleId=135")) {
-        return { Objects: [staffUser("ta", 135, "Teaching Assistant")], Next: null };
-      }
+    const { result, requested } = await roster(path => {
+      if (path.includes("roleId=109")) return page(staffUser("prof", 109, "Instructor"));
+      if (path.includes("roleId=135")) return page(staffUser("ta", 135, "Teaching Assistant"));
       throw new Error(`unexpected unfiltered fetch: ${path}`);
     });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
+    const payload = parse(result);
 
     expect(payload.users.map((r: { name: string }) => r.name)).toEqual(["prof", "ta"]);
     expect(payload.roleFilter).toBeUndefined();
@@ -196,19 +159,11 @@ describe("get_roster role name fallback", () => {
   });
 
   it("falls back to role display names when the role-ID path returns nothing, excluding students", async () => {
-    const { call, requested } = setup((path) => {
-      if (path.includes("roleId=")) return { Objects: [], Next: null };
-      return {
-        Objects: [
-          staffUser("prof", 501, "Instructor"),
-          staffUser("assistant", 502, "Teaching Assistant"),
-          staffUser("learner", 110, "Student"),
-        ],
-        Next: null,
-      };
-    });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
+    const { payload, requested } = await fallback(
+      staffUser("prof", 501, "Instructor"),
+      staffUser("assistant", 502, "Teaching Assistant"),
+      staffUser("learner", 110, "Student"),
+    );
 
     expect(payload.users.map((r: { name: string }) => r.name)).toEqual(["prof", "assistant"]);
     expect(payload.roleFilter).toMatch(/display name/i);
@@ -216,46 +171,28 @@ describe("get_roster role name fallback", () => {
   });
 
   it("excludes a user with a null role display name from the fallback", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("roleId=")) return { Objects: [], Next: null };
-      return {
-        Objects: [
-          staffUser("prof", 501, "Instructor"),
-          { ...user("mystery"), ClasslistRoleDisplayName: null },
-        ],
-        Next: null,
-      };
-    });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
+    const { payload } = await fallback(
+      staffUser("prof", 501, "Instructor"),
+      { ...user("mystery"), ClasslistRoleDisplayName: null },
+    );
 
     expect(payload.users.map((r: { name: string }) => r.name)).toEqual(["prof"]);
   });
 
   it("reports a classlist error instead of returning an empty staff list", async () => {
-    const { call } = setup(() => {
+    const { result } = await roster(() => {
       throw new Error("classlist unavailable");
     });
 
-    const response = await call({ courseId: COURSE_ID });
-
-    expect(response.isError).toBe(true);
+    expect(result.isError).toBe(true);
   });
 
   it("matches Course Coordinator and Grader via the fallback", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("roleId=")) return { Objects: [], Next: null };
-      return {
-        Objects: [
-          staffUser("coord", 601, "Course Coordinator"),
-          staffUser("grader", 602, "Grader"),
-          staffUser("learner", 110, "Student"),
-        ],
-        Next: null,
-      };
-    });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
+    const { payload } = await fallback(
+      staffUser("coord", 601, "Course Coordinator"),
+      staffUser("grader", 602, "Grader"),
+      staffUser("learner", 110, "Student"),
+    );
 
     expect(payload.users.map((r: { name: string }) => r.name)).toEqual(["coord", "grader"]);
   });
@@ -271,12 +208,7 @@ describe("get_roster when a role route fails", () => {
   const serverError = () => Object.assign(new Error("Internal Server Error"), { status: 500 });
 
   it("marks TAs unavailable when the TA route fails with a 5xx", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("roleId=135")) throw serverError();
-      return { Objects: [user("prof")], Next: null };
-    });
-
-    const result = await call({ courseId: COURSE_ID });
+    const { result } = await failedRole(135, serverError);
 
     expect(result.isError).toBeUndefined();
     const parsed = parse(result);
@@ -287,25 +219,25 @@ describe("get_roster when a role route fails", () => {
   });
 
   it("marks instructors unavailable when the instructor route fails with a 5xx", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("roleId=109")) throw serverError();
-      return { Objects: [user("ta")], Next: null };
-    });
-
-    const parsed = parse(await call({ courseId: COURSE_ID }));
+    const parsed = parse((await failedRole(109, serverError, "ta")).result);
 
     expect(parsed.users.map((u: any) => u.name)).toEqual(["ta"]);
     expect(parsed.unavailable).toEqual(["instructors"]);
   });
 
-  it("keeps both notices when one route is auth-pending and the other failed", async () => {
-    const { call } = setup((path) => {
+  async function coveredByFallback(taResponse: (path: string) => unknown) {
+    const { result } = await roster(path => {
       if (path.includes("roleId=109")) throw serverError();
-      if (path.includes("roleId=135")) throw new ApiError(401, path, "expired");
-      return { Objects: [{ ...user("prof"), ClasslistRoleDisplayName: "Instructor" }], Next: null };
+      if (path.includes("roleId=135")) return taResponse(path);
+      return page({ ...user("prof"), ClasslistRoleDisplayName: "Instructor" });
     });
+    return parse(result);
+  }
 
-    const parsed = parse(await call({ courseId: COURSE_ID }));
+  it("keeps both notices when one route is auth-pending and the other failed", async () => {
+    const parsed = await coveredByFallback(path => {
+      throw new ApiError(401, path, "expired");
+    });
 
     // Both role routes failed, so the unfiltered fallback ran and covered
     // every role: nothing is reported unavailable.
@@ -316,13 +248,7 @@ describe("get_roster when a role route fails", () => {
   });
 
   it("does not mark a role unavailable when the fallback covered it", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("roleId=109")) throw serverError();
-      if (path.includes("roleId=135")) return { Objects: [], Next: null };
-      return { Objects: [{ ...user("prof"), ClasslistRoleDisplayName: "Instructor" }], Next: null };
-    });
-
-    const parsed = parse(await call({ courseId: COURSE_ID }));
+    const parsed = await coveredByFallback(() => page());
 
     expect(parsed.users.map((u: any) => u.name)).toEqual(["prof"]);
     expect(parsed.unavailable).toBeUndefined();
@@ -330,14 +256,7 @@ describe("get_roster when a role route fails", () => {
   });
 
   it("stays quiet on a 403, which means the role list is restricted", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("roleId=135")) {
-        throw Object.assign(new Error("Forbidden"), { status: 403 });
-      }
-      return { Objects: [user("prof")], Next: null };
-    });
-
-    const parsed = parse(await call({ courseId: COURSE_ID }));
+    const parsed = parse((await failedRole(135, forbidden)).result);
 
     expect(parsed.unavailable).toBeUndefined();
     expect(parsed.notice).toBeUndefined();

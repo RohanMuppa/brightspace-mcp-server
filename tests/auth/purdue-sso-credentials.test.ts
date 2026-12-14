@@ -110,10 +110,15 @@ describe("PurdueSSOFlow credential choreography ported from Brightspace Bar", ()
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-  it("performs email, Next, password, then submit in that order", async () => {
-    const form = makePage();
+  async function submitForm(options: PageOptions = {}) {
+    const form = makePage(options);
     await enterCredentials(new PurdueSSOFlow({ username: USERNAME, password: PASSWORD }), form.page);
     expect(form.actions).toEqual(["email", "next", "password", "submit"]);
+    return form;
+  }
+
+  it("performs email, Next, password, then submit in that order", async () => {
+    const form = await submitForm();
     expect(form.email.fill).toHaveBeenCalledWith(USERNAME);
     expect(form.password.fill).toHaveBeenCalledWith(PASSWORD);
     expect(form.next.click).toHaveBeenCalledOnce();
@@ -121,9 +126,7 @@ describe("PurdueSSOFlow credential choreography ported from Brightspace Bar", ()
   });
 
   it("waits for the password field after Next changes before the field appears", async () => {
-    const form = makePage({ passwordDelayMs: 1000 });
-    await enterCredentials(new PurdueSSOFlow({ username: USERNAME, password: PASSWORD }), form.page);
-    expect(form.actions).toEqual(["email", "next", "password", "submit"]);
+    const form = await submitForm({ passwordDelayMs: 1000 });
     expect(form.page.waitForTimeout).toHaveBeenCalledTimes(4);
     expect(form.page.waitForTimeout).toHaveBeenNthCalledWith(1, 250);
     expect(form.password.fill).toHaveBeenCalledOnce();
@@ -135,9 +138,7 @@ describe("PurdueSSOFlow credential choreography ported from Brightspace Bar", ()
     // would fill the decoy and click Next, never reaching Entra's real
     // password page. The decoy must vanish on the second check, and the
     // normal two-step choreography (Next, then the real field) must continue.
-    const form = makePage({ passwordDuringEmail: "flash" });
-    await enterCredentials(new PurdueSSOFlow({ username: USERNAME, password: PASSWORD }), form.page);
-    expect(form.actions).toEqual(["email", "next", "password", "submit"]);
+    const form = await submitForm({ passwordDuringEmail: "flash" });
     expect(form.password.fill).toHaveBeenCalledOnce();
     expect(form.password.fill).toHaveBeenCalledWith(PASSWORD);
   });
@@ -214,9 +215,7 @@ describe("PurdueSSOFlow credential choreography ported from Brightspace Bar", ()
   });
 
   it("supports Microsoft's loginfmt and passwd field-name fallbacks", async () => {
-    const form = makePage({ emailSelector: "input[name=loginfmt]", passwordSelector: "input[name=passwd]" });
-    await enterCredentials(new PurdueSSOFlow({ username: USERNAME, password: PASSWORD }), form.page);
-    expect(form.actions).toEqual(["email", "next", "password", "submit"]);
+    const form = await submitForm({ emailSelector: "input[name=loginfmt]", passwordSelector: "input[name=passwd]" });
     expect(form.page.locator).toHaveBeenCalledWith("input[name=loginfmt]");
     expect(form.page.locator).toHaveBeenCalledWith("input[name=passwd]");
   });
@@ -224,28 +223,18 @@ describe("PurdueSSOFlow credential choreography ported from Brightspace Bar", ()
   it.each(["#idSIButton9", "input[type=submit]", "button[type=submit]"])(
     "supports the %s submit selector without inspecting English button labels",
     async (submitSelector) => {
-      const form = makePage({ submitSelector });
-      await enterCredentials(new PurdueSSOFlow({ username: USERNAME, password: PASSWORD }), form.page);
-      expect(form.actions).toEqual(["email", "next", "password", "submit"]);
+      await submitForm({ submitSelector });
     },
   );
 
-  it("expands a Purdue career account to its Microsoft sign-in name", async () => {
+  it.each([
+    ["expands a Purdue career account to its Microsoft sign-in name", { username: "student", baseUrl: PURDUE }, "student@purdue.edu"],
+    ["preserves an explicitly supplied full sign-in name", { username: USERNAME }, USERNAME],
+    ["never appends Purdue's domain for another school", { username: "student", baseUrl: "https://school.example" }, "student"],
+  ] as const)("%s", async (_, account, expected) => {
     const form = makePage();
-    await enterCredentials(new PurdueSSOFlow({ username: "student", password: PASSWORD, baseUrl: PURDUE }), form.page);
-    expect(form.email.fill).toHaveBeenCalledWith("student@purdue.edu");
-  });
-
-  it("preserves an explicitly supplied full sign-in name", async () => {
-    const form = makePage();
-    await enterCredentials(new PurdueSSOFlow({ username: USERNAME, password: PASSWORD }), form.page);
-    expect(form.email.fill).toHaveBeenCalledWith(USERNAME);
-  });
-
-  it("never appends Purdue's domain for another school", async () => {
-    const form = makePage();
-    await enterCredentials(new PurdueSSOFlow({ username: "student", password: PASSWORD, baseUrl: "https://school.example" }), form.page);
-    expect(form.email.fill).toHaveBeenCalledWith("student");
+    await enterCredentials(new PurdueSSOFlow({ ...account, password: PASSWORD }), form.page);
+    expect(form.email.fill).toHaveBeenCalledWith(expected);
   });
 
   it.each([
@@ -264,9 +253,7 @@ describe("PurdueSSOFlow credential choreography ported from Brightspace Bar", ()
   });
 
   it("continues when the Next click detaches its button after navigating", async () => {
-    const form = makePage({ detachAfterNext: true });
-    await enterCredentials(new PurdueSSOFlow({ username: USERNAME, password: PASSWORD }), form.page);
-    expect(form.actions).toEqual(["email", "next", "password", "submit"]);
+    await submitForm({ detachAfterNext: true });
   });
 
   it("rejects missing saved credentials before interacting with the page", async () => {
@@ -295,18 +282,14 @@ describe("PurdueSSOFlow passwordless sign-in", () => {
     expect(form.actions).toEqual(["email", "next"]);
   });
 
-  it("names the passwordless setting when Microsoft asks for a password anyway", async () => {
-    const form = makePage({ startOn: "password" });
+  it.each([
+    ["names the passwordless setting when Microsoft asks for a password anyway", { startOn: "password" }, []],
+    ["names the passwordless setting on a single-page form that needs a password", { passwordDuringEmail: true }, ["email"]],
+  ] as const)("%s", async (_, options, actions) => {
+    const form = makePage(options);
     await expect(enterCredentials(new PurdueSSOFlow({ username: USERNAME, passwordless: true }), form.page))
       .rejects.toThrow("D2L_PASSWORDLESS");
-    expect(form.actions).toEqual([]);
-  });
-
-  it("names the passwordless setting on a single-page form that needs a password", async () => {
-    const form = makePage({ passwordDuringEmail: true });
-    await expect(enterCredentials(new PurdueSSOFlow({ username: USERNAME, passwordless: true }), form.page))
-      .rejects.toThrow("D2L_PASSWORDLESS");
-    expect(form.actions).toEqual(["email"]);
+    expect(form.actions).toEqual(actions);
   });
 });
 

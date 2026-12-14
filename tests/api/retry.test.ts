@@ -9,6 +9,8 @@ import { ApiError, RateLimitError, NetworkError } from "../../src/api/errors.js"
  */
 
 const noJitter = () => 0;
+const transient = { jitter: noJitter, shouldRetry: isRetryableFailure };
+const respectRetryAfter = { shouldRetry: isRetryableFailure, retryAfterMs: retryAfterMsFrom };
 
 function failing(sequence: Array<unknown | "ok">) {
   let call = 0;
@@ -29,20 +31,15 @@ describe("withRetry", () => {
     expect(sleep).not.toHaveBeenCalled();
   });
 
-  it("backs off 250, 500, 1000 with jitter stubbed to zero", async () => {
-    const sleep = vi.fn(async () => {});
+  it.each([
+    ["backs off 250, 500, 1000 with jitter stubbed to zero", {}, [250, 500, 1000]],
+    ["caps the backoff at maxMs", { maxMs: 600 }, [250, 500, 600]],
+  ] as const)("%s", async (_, options, delays) => {
+    const sleep = vi.fn(async (_ms: number) => {});
     const err = new NetworkError("flaky");
     const fn = failing([err, err, err, "ok"]);
-    await withRetry(fn, { maxAttempts: 4, sleep, jitter: noJitter, shouldRetry: () => true });
-    expect(sleep.mock.calls.map((c) => c[0])).toEqual([250, 500, 1000]);
-  });
-
-  it("caps the backoff at maxMs", async () => {
-    const sleep = vi.fn(async () => {});
-    const err = new NetworkError("flaky");
-    const fn = failing([err, err, err, "ok"]);
-    await withRetry(fn, { maxAttempts: 4, maxMs: 600, sleep, jitter: noJitter, shouldRetry: () => true });
-    expect(sleep.mock.calls.map((c) => c[0])).toEqual([250, 500, 600]);
+    await withRetry(fn, { maxAttempts: 4, ...options, sleep, jitter: noJitter, shouldRetry: () => true });
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual(delays);
   });
 
   it("adds up to 30 percent jitter on top of the base delay", async () => {
@@ -57,13 +54,7 @@ describe("withRetry", () => {
     const sleep = vi.fn(async () => {});
     const err = new RateLimitError("/x", 30);
     const fn = failing([err, "ok"]);
-    await withRetry(fn, {
-      maxMs: 5000,
-      sleep,
-      jitter: () => 1,
-      shouldRetry: isRetryableFailure,
-      retryAfterMs: retryAfterMsFrom,
-    });
+    await withRetry(fn, { maxMs: 5000, sleep, jitter: () => 1, ...respectRetryAfter });
     expect(sleep).toHaveBeenCalledWith(30_000);
   });
 
@@ -71,9 +62,7 @@ describe("withRetry", () => {
     const sleep = vi.fn(async () => {});
     const err = new RateLimitError("/x", 3600);
     const fn = failing([err, "ok"]);
-    await expect(
-      withRetry(fn, { sleep, shouldRetry: isRetryableFailure, retryAfterMs: retryAfterMsFrom })
-    ).rejects.toBe(err);
+    await expect(withRetry(fn, { sleep, ...respectRetryAfter })).rejects.toBe(err);
     expect(sleep).not.toHaveBeenCalled();
     expect(fn).toHaveBeenCalledTimes(1);
   });
@@ -81,19 +70,14 @@ describe("withRetry", () => {
   it("waits out a Retry-After exactly at maxRetryAfterMs", async () => {
     const sleep = vi.fn(async () => {});
     const fn = failing([new RateLimitError("/x", 10), "ok"]);
-    await withRetry(fn, {
-      maxRetryAfterMs: 10_000,
-      sleep,
-      shouldRetry: isRetryableFailure,
-      retryAfterMs: retryAfterMsFrom,
-    });
+    await withRetry(fn, { maxRetryAfterMs: 10_000, sleep, ...respectRetryAfter });
     expect(sleep).toHaveBeenCalledWith(10_000);
   });
 
   it("recovers from a 503 on the second attempt", async () => {
     const sleep = vi.fn(async () => {});
     const fn = failing([new ApiError(503, "/x", "unavailable"), "ok"]);
-    const result = await withRetry(fn, { sleep, jitter: noJitter, shouldRetry: isRetryableFailure });
+    const result = await withRetry(fn, { sleep, ...transient });
     expect(result).toBe("payload");
     expect(fn).toHaveBeenCalledTimes(2);
   });
@@ -102,9 +86,7 @@ describe("withRetry", () => {
     const sleep = vi.fn(async () => {});
     const last = new ApiError(502, "/x", "third");
     const fn = failing([new ApiError(500, "/x", "first"), new ApiError(504, "/x", "second"), last]);
-    await expect(
-      withRetry(fn, { sleep, jitter: noJitter, shouldRetry: isRetryableFailure })
-    ).rejects.toBe(last);
+    await expect(withRetry(fn, { sleep, ...transient })).rejects.toBe(last);
     expect(fn).toHaveBeenCalledTimes(3);
     expect(sleep).toHaveBeenCalledTimes(2);
   });
@@ -114,9 +96,7 @@ describe("withRetry", () => {
       const sleep = vi.fn(async () => {});
       const err = new ApiError(status, "/x", "no");
       const fn = failing([err, "ok"]);
-      await expect(
-        withRetry(fn, { sleep, jitter: noJitter, shouldRetry: isRetryableFailure })
-      ).rejects.toBe(err);
+      await expect(withRetry(fn, { sleep, ...transient })).rejects.toBe(err);
       expect(fn).toHaveBeenCalledTimes(1);
       expect(sleep).not.toHaveBeenCalled();
     }
@@ -125,9 +105,7 @@ describe("withRetry", () => {
   it("retries a network error", async () => {
     const sleep = vi.fn(async () => {});
     const fn = failing([new NetworkError("ECONNRESET"), "ok"]);
-    await expect(
-      withRetry(fn, { sleep, jitter: noJitter, shouldRetry: isRetryableFailure })
-    ).resolves.toBe("payload");
+    await expect(withRetry(fn, { sleep, ...transient })).resolves.toBe("payload");
   });
 });
 
@@ -171,11 +149,8 @@ describe("parseRetryAfter", () => {
   });
 
   it("ignores a missing, zero, or malformed header", () => {
-    expect(parseRetryAfter(null, now)).toBeUndefined();
-    expect(parseRetryAfter("", now)).toBeUndefined();
-    expect(parseRetryAfter("0", now)).toBeUndefined();
-    expect(parseRetryAfter("10abc", now)).toBeUndefined();
-    expect(parseRetryAfter("-5", now)).toBeUndefined();
-    expect(parseRetryAfter("soon", now)).toBeUndefined();
+    for (const invalid of [null, "", "0", "10abc", "-5", "soon"]) {
+      expect(parseRetryAfter(invalid, now)).toBeUndefined();
+    }
   });
 });

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { runDoctorChecks, readOnlySessionStore, type DoctorDeps } from "../src/doctor.js";
+import { runDoctorChecks, readOnlySessionStore, type DoctorDeps, type DoctorResult, type CheckId } from "../src/doctor.js";
 import { SETUP_COMMAND, AUTH_COMMAND, GLOBAL_INSTALL_COMMAND, CLEAR_NPX_CACHE_COMMAND } from "../src/utils/commands.js";
+import type { MintResult } from "../src/auth/token-mint.js";
 import { TokenManager } from "../src/auth/token-manager.js";
 import { SessionStore } from "../src/auth/session-store.js";
 import { AuthenticationInProgressError } from "../src/auth/auth-lock.js";
@@ -18,8 +19,8 @@ import { ApiError } from "../src/api/errors.js";
 
 const STORE = { baseUrl: "https://purdue.brightspace.com", username: "student42" };
 
-function deps(overrides: Partial<DoctorDeps> = {}): Partial<DoctorDeps> {
-  return {
+function doctor(overrides: Partial<DoctorDeps> = {}) {
+  return runDoctorChecks({
     nodeVersion: "v22.11.0",
     platform: "darwin",
     env: {},
@@ -35,94 +36,77 @@ function deps(overrides: Partial<DoctorDeps> = {}): Partial<DoctorDeps> {
     installKind: "npx-cache",
     installedVersion: "3.9.9",
     ...overrides,
-  };
+  });
 }
 
-const idOf = (result: Awaited<ReturnType<typeof runDoctorChecks>>, id: string) =>
-  result.checks.find((c) => c.id === id)!;
+const checkIds = ["node", "browser", "config", "credential", "network", "session", "courses", "version"];
+const idOf = (result: DoctorResult, id: string) => result.checks.find((c) => c.id === id)!;
+const rejects = (message: string) => async () => { throw new Error(message); };
+
+async function expectCheck(id: CheckId, overrides: Partial<DoctorDeps>, ok: boolean, ...messages: string[]) {
+  const result = await doctor(overrides);
+  const entry = idOf(result, id);
+  expect(entry.ok).toBe(ok);
+  for (const message of messages) expect(entry.line).toContain(message);
+  return { line: entry.line, allOk: result.allOk };
+}
 
 describe("doctor: all-pass path", () => {
   it("passes every check and reports a clean exit", async () => {
-    const result = await runDoctorChecks(deps());
+    const result = await doctor();
     expect(result.allOk).toBe(true);
     expect(result.checks.every((c) => c.ok)).toBe(true);
-    expect(result.checks.map((c) => c.id)).toEqual([
-      "node", "browser", "config", "credential", "network", "session", "courses", "version",
-    ]);
+    expect(result.checks.map((c) => c.id)).toEqual(checkIds);
   });
 
-  it("reports the course count from the real call", async () => {
-    const result = await runDoctorChecks(deps({ countCourses: async () => ({ count: 7, hasMore: false }) }));
-    expect(idOf(result, "courses").line).toBe("✓ Found 7 courses on Brightspace");
-  });
-
-  it("uses singular 'course' for exactly one", async () => {
-    const result = await runDoctorChecks(deps({ countCourses: async () => ({ count: 1, hasMore: false }) }));
-    expect(idOf(result, "courses").line).toBe("✓ Found 1 course on Brightspace");
-  });
-
-  it("says 'at least N' when the first page reports more are available", async () => {
-    const result = await runDoctorChecks(deps({ countCourses: async () => ({ count: 20, hasMore: true }) }));
-    expect(idOf(result, "courses").line).toBe("✓ Found at least 20 courses on Brightspace");
+  it.each([
+    ["reports the course count from the real call", 7, false, "✓ Found 7 courses on Brightspace"],
+    ["uses singular 'course' for exactly one", 1, false, "✓ Found 1 course on Brightspace"],
+    ["says 'at least N' when the first page reports more are available", 20, true, "✓ Found at least 20 courses on Brightspace"],
+  ])("%s", async (_, count, hasMore, expected) => {
+    const result = await doctor({ countCourses: async () => ({ count, hasMore }) });
+    expect(idOf(result, "courses").line).toBe(expected);
   });
 
   it("reports the config line with the account and school", async () => {
-    const result = await runDoctorChecks(deps());
+    const result = await doctor();
     expect(idOf(result, "config").line).toBe("✓ Setup found — signed in as student42 at https://purdue.brightspace.com");
   });
 });
 
 describe("doctor: (a) Node version", () => {
   it("fails on Node below 22 with an install link", async () => {
-    const result = await runDoctorChecks(deps({ nodeVersion: "v20.19.0" }));
-    const check = idOf(result, "node");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain("v20.19.0");
-    expect(check.line).toContain("too old");
-    expect(check.line).toContain("https://nodejs.org/");
-    expect(result.allOk).toBe(false);
+    const { allOk } = await expectCheck("node", { nodeVersion: "v20.19.0" }, false, "v20.19.0", "too old", "https://nodejs.org/");
+    expect(allOk).toBe(false);
   });
 
   it("passes on exactly Node 22", async () => {
-    const result = await runDoctorChecks(deps({ nodeVersion: "v22.0.0" }));
-    expect(idOf(result, "node").ok).toBe(true);
+    await expectCheck("node", { nodeVersion: "v22.0.0" }, true);
   });
 });
 
 describe("doctor: (b) config file", () => {
   it("fails with 'run setup' when no config file exists", async () => {
-    const result = await runDoctorChecks(deps({ configStoreExists: () => false }));
-    const check = idOf(result, "config");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain(SETUP_COMMAND);
+    await expectCheck("config", { configStoreExists: () => false }, false, SETUP_COMMAND);
   });
 
-  it("fails when the config file has no username", async () => {
-    const result = await runDoctorChecks(
-      deps({ loadConfigStore: () => ({ baseUrl: "https://purdue.brightspace.com" }) })
-    );
-    expect(idOf(result, "config").ok).toBe(false);
-  });
-
-  it("fails when the config file has no baseUrl", async () => {
-    const result = await runDoctorChecks(deps({ loadConfigStore: () => ({ username: "student42" }) }));
-    expect(idOf(result, "config").ok).toBe(false);
+  it.each([
+    ["username", { baseUrl: STORE.baseUrl }],
+    ["baseUrl", { username: STORE.username }],
+  ])("fails when the config file has no %s", async (_, store) => {
+    await expectCheck("config", { loadConfigStore: () => ({ ...store }) }, false);
   });
 
   it("fails when the config file cannot be parsed", async () => {
-    const result = await runDoctorChecks(
-      deps({
-        loadConfigStore: () => {
-          throw new Error("Unexpected token");
-        },
-      })
-    );
-    expect(idOf(result, "config").ok).toBe(false);
-    expect(idOf(result, "config").line).toContain(SETUP_COMMAND);
+    await expectCheck("config", {
+      loadConfigStore: () => {
+        throw new Error("Unexpected token");
+      },
+    }, false, SETUP_COMMAND);
   });
 
   it("skips every downstream check with a clear reason when config fails", async () => {
-    const result = await runDoctorChecks(deps({ configStoreExists: () => false }));
+    const result = await doctor({ configStoreExists: () => false });
     const expectedNames: Record<string, string> = {
       credential: "Credential store",
       network: "Brightspace reachability",
@@ -143,99 +127,44 @@ describe("doctor: (b) config file", () => {
 
 describe("doctor: (c) credential store", () => {
   it("names the sign-in step when no password is saved (prepare saves none)", async () => {
-    const result = await runDoctorChecks(deps({ getStoredPassword: async () => null }));
-    const check = idOf(result, "credential");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain(`${SETUP_COMMAND} --purdue --sign-in`);
+    await expectCheck("credential", { getStoredPassword: async () => null }, false, `${SETUP_COMMAND} --purdue --sign-in`);
   });
 
   it("explains the unlocked keyring on Linux when the store throws", async () => {
-    const result = await runDoctorChecks(
-      deps({
-        platform: "linux",
-        getStoredPassword: async () => {
-          throw new Error("Linux requires secret-tool and an unlocked Secret Service. Install libsecret-tools (Debian/Ubuntu) or your distribution's libsecret tools, unlock the desktop keyring, then retry.");
-        },
-      })
-    );
-    const check = idOf(result, "credential");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain("secret-tool");
-    expect(check.line).toContain("keyring");
+    const getStoredPassword = rejects("Linux requires secret-tool and an unlocked Secret Service. Install libsecret-tools (Debian/Ubuntu) or your distribution's libsecret tools, unlock the desktop keyring, then retry.");
+    await expectCheck("credential", { platform: "linux", getStoredPassword }, false, "secret-tool", "keyring");
   });
 
   it("names the sign-in step on a non-Linux store failure", async () => {
-    const result = await runDoctorChecks(
-      deps({
-        platform: "darwin",
-        getStoredPassword: async () => {
-          throw new Error("The native credential store is locked or unavailable.");
-        },
-      })
-    );
-    const check = idOf(result, "credential");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain(SETUP_COMMAND);
-    expect(check.line).not.toContain("secret-tool");
+    const getStoredPassword = rejects("The native credential store is locked or unavailable.");
+    const { line } = await expectCheck("credential", { platform: "darwin", getStoredPassword }, false, SETUP_COMMAND);
+    expect(line).not.toContain("secret-tool");
   });
 });
 
 describe("doctor: (d) school URL reachability", () => {
   it("fails with a plain next step when the API does not answer", async () => {
-    const result = await runDoctorChecks(
-      deps({
-        discoverVersions: async () => {
-          throw new Error("ECONNREFUSED");
-        },
-      })
-    );
-    const check = idOf(result, "network");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain("https://purdue.brightspace.com");
-    expect(check.line).toContain("internet connection");
+    await expectCheck("network", { discoverVersions: rejects("ECONNREFUSED") }, false, "https://purdue.brightspace.com", "internet connection");
   });
 });
 
 describe("doctor: (e) saved session / token without a browser", () => {
   it("fails when no token can be produced", async () => {
-    const result = await runDoctorChecks(deps({ getSessionToken: async () => null }));
-    const check = idOf(result, "session");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain(AUTH_COMMAND);
+    await expectCheck("session", { getSessionToken: async () => null }, false, AUTH_COMMAND);
   });
 
   it("fails cleanly when getSessionToken throws", async () => {
-    const result = await runDoctorChecks(
-      deps({
-        getSessionToken: async () => {
-          throw new Error("token service request failed");
-        },
-      })
-    );
-    expect(idOf(result, "session").ok).toBe(false);
+    await expectCheck("session", { getSessionToken: rejects("token service request failed") }, false);
   });
 
   it("skips the courses check with a sign-in-specific reason when session fails", async () => {
-    const result = await runDoctorChecks(deps({ getSessionToken: async () => null }));
-    const check = idOf(result, "courses");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain("Skipped");
-    expect(check.line).toContain("sign-in");
+    await expectCheck("courses", { getSessionToken: async () => null }, false, "Skipped", "sign-in");
   });
 });
 
 describe("doctor: (f) one real course-list call", () => {
   it("fails with the underlying error message", async () => {
-    const result = await runDoctorChecks(
-      deps({
-        countCourses: async () => {
-          throw new Error("API error (403) at /enrollments: Forbidden");
-        },
-      })
-    );
-    const check = idOf(result, "courses");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain("Forbidden");
+    await expectCheck("courses", { countCourses: rejects("API error (403) at /enrollments: Forbidden") }, false, "Forbidden");
   });
 
   it("truncates a long error body, strips newlines, and drops URLs", async () => {
@@ -243,97 +172,38 @@ describe("doctor: (f) one real course-list call", () => {
       "API error (403) at https://purdue.brightspace.com/d2l/api/lp/1.50/enrollments/myenrollments/?orgUnitTypeId=3:\n" +
       "<html>\n<body>\n" +
       "Forbidden. ".repeat(30);
-    const result = await runDoctorChecks(
-      deps({
-        countCourses: async () => {
-          throw new Error(htmlBody);
-        },
-      })
-    );
-    const check = idOf(result, "courses");
-    expect(check.ok).toBe(false);
-    expect(check.line).not.toContain("\n");
-    expect(check.line).not.toContain("https://");
+    const { line } = await expectCheck("courses", { countCourses: rejects(htmlBody) }, false);
+    expect(line).not.toContain("\n");
+    expect(line).not.toContain("https://");
     // The whole line (not just the error detail) stays well short of printing the raw ~300-char body.
-    expect(check.line.length).toBeLessThan(220);
+    expect(line.length).toBeLessThan(220);
   });
 
   it("never runs the course check when getSessionToken already failed", async () => {
-    let called = false;
-    await runDoctorChecks(
-      deps({
-        getSessionToken: async () => null,
-        countCourses: async () => {
-          called = true;
-          return { count: 1, hasMore: false };
-        },
-      })
-    );
-    expect(called).toBe(false);
+    const countCourses = vi.fn(async () => ({ count: 1, hasMore: false }));
+    await doctor({ getSessionToken: async () => null, countCourses });
+    expect(countCourses).not.toHaveBeenCalled();
   });
 });
 
 describe("doctor: (g) version check", () => {
-  it("passes and reports up to date", async () => {
-    const result = await runDoctorChecks(deps({ installedVersion: "3.9.9", fetchLatestVersion: async () => "3.9.9" }));
-    const check = idOf(result, "version");
-    expect(check.ok).toBe(true);
-    expect(check.line).toContain("latest version");
-    expect(check.line).toContain("3.9.9");
-  });
-
-  it("fails and names both versions plus an npx-cache next step", async () => {
-    const result = await runDoctorChecks(
-      deps({ installedVersion: "3.9.9", fetchLatestVersion: async () => "3.10.0", installKind: "npx-cache" })
-    );
-    const check = idOf(result, "version");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain("3.9.9");
-    expect(check.line).toContain("3.10.0");
-    expect(check.line).toContain(CLEAR_NPX_CACHE_COMMAND);
+  const newer = async () => "3.10.0";
+  it.each<[string, Partial<DoctorDeps>, boolean, string[]]>([
+    ["passes and reports up to date", {}, true, ["latest version", "3.9.9"]],
+    ["fails and names both versions plus an npx-cache next step", { fetchLatestVersion: newer }, false,
+      ["3.9.9", "3.10.0", CLEAR_NPX_CACHE_COMMAND]],
+    ["tells a source checkout to git pull and rebuild", { fetchLatestVersion: newer, installKind: "source-checkout" }, false,
+      ["npm run build"]],
+    ["notes a source checkout even when it is up to date", { installKind: "source-checkout" }, true, ["source checkout"]],
+    ["passes quietly when the registry cannot be reached — never fails for being offline", { fetchLatestVersion: async () => null }, true, ["offline"]],
+    ["passes quietly when fetchLatestVersion itself throws", { fetchLatestVersion: rejects("network down") }, true, []],
+  ])("%s", async (_, overrides, ok, messages) => {
+    await expectCheck("version", overrides, ok, ...messages);
   });
 
   it("tells a global npm install to upgrade with the global-install command", async () => {
-    const result = await runDoctorChecks(
-      deps({ installedVersion: "3.9.9", fetchLatestVersion: async () => "3.10.0", installKind: "npm-install" })
-    );
+    const result = await doctor({ fetchLatestVersion: newer, installKind: "npm-install" });
     expect(idOf(result, "version").line).toContain(GLOBAL_INSTALL_COMMAND);
-  });
-
-  it("tells a source checkout to git pull and rebuild", async () => {
-    const result = await runDoctorChecks(
-      deps({ installedVersion: "3.9.9", fetchLatestVersion: async () => "3.10.0", installKind: "source-checkout" })
-    );
-    const check = idOf(result, "version");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain("npm run build");
-  });
-
-  it("notes a source checkout even when it is up to date", async () => {
-    const result = await runDoctorChecks(
-      deps({ installedVersion: "3.9.9", fetchLatestVersion: async () => "3.9.9", installKind: "source-checkout" })
-    );
-    const check = idOf(result, "version");
-    expect(check.ok).toBe(true);
-    expect(check.line).toContain("source checkout");
-  });
-
-  it("passes quietly when the registry cannot be reached — never fails for being offline", async () => {
-    const result = await runDoctorChecks(deps({ fetchLatestVersion: async () => null }));
-    const check = idOf(result, "version");
-    expect(check.ok).toBe(true);
-    expect(check.line).toContain("offline");
-  });
-
-  it("passes quietly when fetchLatestVersion itself throws", async () => {
-    const result = await runDoctorChecks(
-      deps({
-        fetchLatestVersion: async () => {
-          throw new Error("network down");
-        },
-      })
-    );
-    expect(idOf(result, "version").ok).toBe(true);
   });
 });
 
@@ -341,79 +211,71 @@ describe("doctor: 2FA shortcuts line", () => {
   const URL = "https://github.com/RohanMuppa/brightspace-mcp-server/blob/main/docs/sign-in.md#fewer-2fa-prompts";
 
   it("reports both off, with the docs link, and does not change allOk or the check list", async () => {
-    const result = await runDoctorChecks(deps({ getStoredTotpUri: async () => null }));
+    const result = await doctor();
     expect(result.notes).toEqual([
       `2FA shortcuts: remember this device off, authenticator key not saved. Want fewer prompts? See ${URL}`,
     ]);
     expect(result.allOk).toBe(true);
-    expect(result.checks.map((c) => c.id)).toEqual([
-      "node", "browser", "config", "credential", "network", "session", "courses", "version",
-    ]);
+    expect(result.checks.map((c) => c.id)).toEqual(checkIds);
   });
 
   it("reports a saved key and remember-device from config.json, without the link", async () => {
-    const result = await runDoctorChecks(deps({
+    const result = await doctor({
       loadConfigStore: () => ({ ...STORE, rememberMfa: true }),
       getStoredTotpUri: async () => "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP",
-    }));
+    });
     expect(result.notes).toEqual(["2FA shortcuts: remember this device on, authenticator key saved."]);
   });
 
   it("lets D2L_REMEMBER_MFA override config.json", async () => {
-    const result = await runDoctorChecks(deps({
+    const result = await doctor({
       env: { D2L_REMEMBER_MFA: "true" },
-      getStoredTotpUri: async () => null,
-    }));
+    });
     expect(result.notes[0]).toContain("remember this device on");
-    const off = await runDoctorChecks(deps({
+    const off = await doctor({
       env: { D2L_REMEMBER_MFA: "false" },
       loadConfigStore: () => ({ ...STORE, rememberMfa: true }),
-      getStoredTotpUri: async () => null,
-    }));
+    });
     expect(off.notes[0]).toContain("remember this device off");
   });
 
   it("counts D2L_TOTP_SECRET as a saved key without reading the keychain", async () => {
     const getStoredTotpUri = vi.fn(async () => null);
-    const result = await runDoctorChecks(deps({ env: { D2L_TOTP_SECRET: "JBSWY3DPEHPK3PXP" }, getStoredTotpUri }));
+    const result = await doctor({ env: { D2L_TOTP_SECRET: "JBSWY3DPEHPK3PXP" }, getStoredTotpUri });
     expect(result.notes[0]).toContain("authenticator key saved");
     expect(getStoredTotpUri).not.toHaveBeenCalled();
   });
 
   it("says the key was not checked when the credential store cannot be read", async () => {
-    const result = await runDoctorChecks(deps({ getStoredTotpUri: async () => { throw new Error("locked"); } }));
+    const result = await doctor({ getStoredTotpUri: rejects("locked") });
     expect(result.notes).toEqual(["2FA shortcuts: remember this device off, authenticator key not checked."]);
   });
 
   it("is omitted when setup is missing (nothing to report)", async () => {
-    const result = await runDoctorChecks(deps({ configStoreExists: () => false }));
+    const result = await doctor({ configStoreExists: () => false });
     expect(result.notes).toEqual([]);
   });
 
   it("never prints the key or anything derived from it", async () => {
     const secret = "otpauth://totp/Purdue:student42?secret=JBSWY3DPEHPK3PXP&issuer=Purdue";
-    const result = await runDoctorChecks(deps({ getStoredTotpUri: async () => secret }));
+    const result = await doctor({ getStoredTotpUri: async () => secret });
     const all = [...result.checks.map((c) => c.line), ...result.notes].join("\n");
     expect(all).not.toContain("JBSWY3DPEHPK3PXP");
     expect(all).not.toContain("otpauth");
-    const viaEnv = await runDoctorChecks(deps({ env: { D2L_TOTP_SECRET: "JBSWY3DPEHPK3PXP" } }));
+    const viaEnv = await doctor({ env: { D2L_TOTP_SECRET: "JBSWY3DPEHPK3PXP" } });
     expect([...viaEnv.checks.map((c) => c.line), ...viaEnv.notes].join("\n")).not.toContain("JBSWY3DPEHPK3PXP");
   });
 });
 
 describe("doctor: never prints secrets", () => {
   it("never includes the password in any line, even on failure", async () => {
-    const result = await runDoctorChecks(
-      deps({ getStoredPassword: async () => "super-secret-password-value" })
-    );
+    const result = await doctor({ getStoredPassword: async () => "super-secret-password-value" });
     const text = result.checks.map((c) => c.line).join("\n");
     expect(text).not.toContain("super-secret-password-value");
   });
 
   it("never includes a raw token value", async () => {
-    const result = await runDoctorChecks(
-      deps({ getSessionToken: async () => ({ accessToken: "secret-jwt-value", capturedAt: 0, expiresAt: 0, source: "cache" as const }) })
-    );
+    const result = await doctor({ getSessionToken: async () => ({ accessToken: "secret-jwt-value", capturedAt: 0, expiresAt: 0, source: "cache" as const }) });
     const text = result.checks.map((c) => c.line).join("\n");
     expect(text).not.toContain("secret-jwt-value");
   });
@@ -421,15 +283,11 @@ describe("doctor: never prints secrets", () => {
 
 describe("doctor: env-based configuration (Docker/headless, no config.json)", () => {
   it("passes config and credential checks from D2L_BASE_URL + D2L_ACCESS_TOKEN alone", async () => {
-    const result = await runDoctorChecks(
-      deps({
-        configStoreExists: () => false,
-        env: { D2L_BASE_URL: "https://school.example", D2L_ACCESS_TOKEN: "a-token" },
-        getStoredPassword: async () => {
-          throw new Error("must not check the credential store when an env token is set");
-        },
-      })
-    );
+    const result = await doctor({
+      configStoreExists: () => false,
+      env: { D2L_BASE_URL: "https://school.example", D2L_ACCESS_TOKEN: "a-token" },
+      getStoredPassword: rejects("must not check the credential store when an env token is set"),
+    });
     expect(idOf(result, "config").ok).toBe(true);
     expect(idOf(result, "config").line).toContain("https://school.example");
     const credential = idOf(result, "credential");
@@ -438,43 +296,35 @@ describe("doctor: env-based configuration (Docker/headless, no config.json)", ()
   });
 
   it("passes via D2L_SESSION_COOKIE too, and never reaches the password store", async () => {
-    const result = await runDoctorChecks(
-      deps({
-        configStoreExists: () => false,
-        env: { D2L_BASE_URL: "https://school.example", D2L_SESSION_COOKIE: "d2lSessionVal=a;d2lSecureSessionVal=b" },
-        getStoredPassword: async () => {
-          throw new Error("must not be called");
-        },
-      })
-    );
+    const result = await doctor({
+      configStoreExists: () => false,
+      env: { D2L_BASE_URL: "https://school.example", D2L_SESSION_COOKIE: "d2lSessionVal=a;d2lSecureSessionVal=b" },
+      getStoredPassword: rejects("must not be called"),
+    });
     const credential = idOf(result, "credential");
     expect(credential.ok).toBe(true);
     expect(credential.line).toContain("D2L_SESSION_COOKIE");
   });
 
   it("D2L_BASE_URL / D2L_USERNAME override a saved config.json", async () => {
-    const result = await runDoctorChecks(deps({ env: { D2L_USERNAME: "otheruser" } }));
-    expect(idOf(result, "config").ok).toBe(true);
-    expect(idOf(result, "config").line).toContain("otheruser");
+    await expectCheck("config", { env: { D2L_USERNAME: "otheruser" } }, true, "otheruser");
   });
 
   it("passes the env credential through to the session and course checks", async () => {
     let sessionEnvToken: string | undefined;
     let courseEnvToken: string | undefined;
-    const result = await runDoctorChecks(
-      deps({
-        configStoreExists: () => false,
-        env: { D2L_BASE_URL: "https://school.example", D2L_ACCESS_TOKEN: "a-token" },
-        getSessionToken: async (_baseUrl, _sessionDir, envAccessToken) => {
-          sessionEnvToken = envAccessToken;
-          return { accessToken: "a-token", capturedAt: 0, expiresAt: 0, source: "env" as const };
-        },
-        countCourses: async (_baseUrl, _sessionDir, envAccessToken) => {
-          courseEnvToken = envAccessToken;
-          return { count: 2, hasMore: false };
-        },
-      })
-    );
+    const result = await doctor({
+      configStoreExists: () => false,
+      env: { D2L_BASE_URL: "https://school.example", D2L_ACCESS_TOKEN: "a-token" },
+      getSessionToken: async (_baseUrl, _sessionDir, envAccessToken) => {
+        sessionEnvToken = envAccessToken;
+        return { accessToken: "a-token", capturedAt: 0, expiresAt: 0, source: "env" as const };
+      },
+      countCourses: async (_baseUrl, _sessionDir, envAccessToken) => {
+        courseEnvToken = envAccessToken;
+        return { count: 2, hasMore: false };
+      },
+    });
     expect(idOf(result, "session").ok).toBe(true);
     expect(idOf(result, "courses").ok).toBe(true);
     expect(sessionEnvToken).toBe("a-token");
@@ -482,15 +332,11 @@ describe("doctor: env-based configuration (Docker/headless, no config.json)", ()
   });
 
   it("still fails the config check when no base URL is available anywhere", async () => {
-    const result = await runDoctorChecks(deps({ configStoreExists: () => false, env: { D2L_ACCESS_TOKEN: "a-token" } }));
-    expect(idOf(result, "config").ok).toBe(false);
+    await expectCheck("config", { configStoreExists: () => false, env: { D2L_ACCESS_TOKEN: "a-token" } }, false);
   });
 
   it("still fails when there is a base URL but neither a username nor an env credential", async () => {
-    const result = await runDoctorChecks(
-      deps({ configStoreExists: () => false, env: { D2L_BASE_URL: "https://school.example" } })
-    );
-    expect(idOf(result, "config").ok).toBe(false);
+    await expectCheck("config", { configStoreExists: () => false, env: { D2L_BASE_URL: "https://school.example" } }, false);
   });
 });
 
@@ -505,69 +351,46 @@ describe("doctor: read-only session-store wiring (doctor must never write sessio
     csrfToken: "csrf-token",
   };
 
-  it("never calls the real SessionStore's write-shaped methods, even on a sessionExpired mint", async () => {
+  function staleStore() {
     const store = new SessionStore("/does/not/matter");
     vi.spyOn(store, "peek").mockResolvedValue(STALE_TOKEN);
-    const loadSpy = vi.spyOn(store, "load");
-    const saveSpy = vi.spyOn(store, "save");
-    const clearSpy = vi.spyOn(store, "clear");
-    const saveIfCurrentSpy = vi.spyOn(store, "saveIfCurrent");
-    const clearIfCurrentSpy = vi.spyOn(store, "clearIfCurrent");
+    return store;
+  }
 
-    const tokenManager = new TokenManager({
+  function mint(store: SessionStore, expired = false) {
+    return new TokenManager({
       baseUrl: "https://school.example",
       sessionStore: readOnlySessionStore(store),
-      mint: async () => ({ ok: false, reason: "sessionExpired" }),
-    });
+      mint: async (): Promise<MintResult> => expired ? { ok: false, reason: "sessionExpired" } : { ok: true, accessToken: "fresh-jwt" },
+    }).getToken();
+  }
 
-    await expect(tokenManager.getToken()).resolves.toBeNull();
-
-    // The real SessionStore's own load/save/clear/saveIfCurrent/clearIfCurrent
-    // — the ones that take the write lock, migrate a v1 record, or trash
-    // session.json — are never reached. Only peek() is.
-    expect(loadSpy).not.toHaveBeenCalled();
-    expect(saveSpy).not.toHaveBeenCalled();
-    expect(clearSpy).not.toHaveBeenCalled();
-    expect(saveIfCurrentSpy).not.toHaveBeenCalled();
-    expect(clearIfCurrentSpy).not.toHaveBeenCalled();
+  it("never calls the real SessionStore's write-shaped methods, even on a sessionExpired mint", async () => {
+    const store = staleStore();
+    // Even load takes the write lock and can migrate a v1 record or trash session.json.
+    const methods = ["load", "save", "clear", "saveIfCurrent", "clearIfCurrent"] as const;
+    const spies = methods.map((method) => vi.spyOn(store, method));
+    await expect(mint(store, true)).resolves.toBeNull();
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 
   it("never writes on a successful mint either", async () => {
-    const store = new SessionStore("/does/not/matter");
-    vi.spyOn(store, "peek").mockResolvedValue(STALE_TOKEN);
-    const saveIfCurrentSpy = vi.spyOn(store, "saveIfCurrent");
-
-    const tokenManager = new TokenManager({
-      baseUrl: "https://school.example",
-      sessionStore: readOnlySessionStore(store),
-      mint: async () => ({ ok: true, accessToken: "fresh-jwt" }),
-    });
-
-    const token = await tokenManager.getToken();
-    expect(token?.accessToken).toBe("fresh-jwt");
-    expect(saveIfCurrentSpy).not.toHaveBeenCalled();
+    const store = staleStore();
+    const save = vi.spyOn(store, "saveIfCurrent");
+    expect((await mint(store))?.accessToken).toBe("fresh-jwt");
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("does not throw even when the real store's load() would hit an in-progress auth lock", async () => {
-    const store = new SessionStore("/does/not/matter");
-    vi.spyOn(store, "peek").mockResolvedValue(STALE_TOKEN);
-    // If doctor ever called the real load() — the write-lock path a live sign-in
-    // can be holding — this would reject. It must never be reached.
+    const store = staleStore();
     vi.spyOn(store, "load").mockRejectedValue(new AuthenticationInProgressError());
-
-    const tokenManager = new TokenManager({
-      baseUrl: "https://school.example",
-      sessionStore: readOnlySessionStore(store),
-      mint: async () => ({ ok: true, accessToken: "fresh-jwt" }),
-    });
-
-    await expect(tokenManager.getToken()).resolves.not.toBeNull();
+    await expect(mint(store)).resolves.not.toBeNull();
   });
 });
 
 describe("doctor: an install prepare got ready", () => {
   it("names the sign-in step, not the AI app, when nothing is saved yet", async () => {
-    const result = await runDoctorChecks(deps({ getStoredPassword: async () => null, getSessionToken: async () => null }));
+    const result = await doctor({ getStoredPassword: async () => null, getSessionToken: async () => null });
     expect(idOf(result, "session").line).toBe(
       `✗ Not signed in yet — run this in a terminal: ${SETUP_COMMAND} --purdue --sign-in`,
     );
@@ -576,36 +399,32 @@ describe("doctor: an install prepare got ready", () => {
 
 describe("doctor: Chromium", () => {
   it("fails with the installation-scoped repair command when Chromium is missing", async () => {
-    const result = await runDoctorChecks(deps({ chromiumStatus: async () => ({ headless: "missing", visible: true }) }));
-    const check = idOf(result, "browser");
-    expect(check.ok).toBe(false);
-    expect(check.line).toContain(" repair");
-    expect(check.line).not.toContain("npx");
-    expect(result.allOk).toBe(false);
+    const { line, allOk } = await expectCheck("browser", {
+      chromiumStatus: async () => ({ headless: "missing", visible: true }),
+    }, false, " repair");
+    expect(line).not.toContain("npx");
+    expect(allOk).toBe(false);
   });
 
   it("does not claim health when a test launch was blocked", async () => {
-    const result = await runDoctorChecks(deps({ chromiumStatus: async () => ({ headless: "unknown", visible: true, detail: "sandbox" }) }));
-    expect(idOf(result, "browser").ok).toBe(false);
+    await expectCheck("browser", { chromiumStatus: async () => ({ headless: "unknown", visible: true, detail: "sandbox" }) }, false);
   });
 
   it("distinguishes deleted Playwright code from deleted browser downloads", async () => {
-    const result = await runDoctorChecks(deps({ chromiumStatus: async () => ({ headless: "dependency_missing", visible: false }) }));
+    const result = await doctor({ chromiumStatus: async () => ({ headless: "dependency_missing", visible: false }) });
     expect(idOf(result, "browser").line).toContain("npm ci --prefix");
     expect(idOf(result, "browser").line).not.toContain("sign-in can't start");
   });
 
   it("doesn't require Chromium when an environment credential signs in", async () => {
-    const result = await runDoctorChecks(deps({
+    await expectCheck("browser", {
       env: { D2L_SESSION_COOKIE: "d2lSessionVal=a; d2lSecureSessionVal=b" },
       chromiumStatus: async () => ({ headless: "missing", visible: false }),
-    }));
-    expect(idOf(result, "browser").ok).toBe(true);
+    }, true);
   });
 
   it("reports a check that throws as a problem, not a crash", async () => {
-    const result = await runDoctorChecks(deps({ chromiumStatus: async () => { throw new Error("boom"); } }));
-    expect(idOf(result, "browser").ok).toBe(false);
+    await expectCheck("browser", { chromiumStatus: rejects("boom") }, false);
   });
 });
 
@@ -620,9 +439,7 @@ describe("doctor: a pasted credential Brightspace rejects", () => {
     ["D2L_SESSION_COOKIE", "d2lSessionVal=a;d2lSecureSessionVal=b", "Copy a fresh d2lSessionVal/d2lSecureSessionVal pair"],
     ["D2L_ACCESS_TOKEN", "a-token", "Issue a fresh token"],
   ])("%s: names the variable and says to replace it", async (name, value, fix) => {
-    const result = await runDoctorChecks(
-      deps({ env: { D2L_BASE_URL: "https://school.example", [name]: value }, countCourses: refused }),
-    );
+    const result = await doctor({ env: { D2L_BASE_URL: "https://school.example", [name]: value }, countCourses: refused });
     expect(idOf(result, "session").line).not.toContain("a token was issued");
     expect(idOf(result, "session").line).toContain(name);
     const courses = idOf(result, "courses");
@@ -634,18 +451,16 @@ describe("doctor: a pasted credential Brightspace rejects", () => {
   });
 
   it("with both variables set, names D2L_ACCESS_TOKEN, which is the one signing in", async () => {
-    const result = await runDoctorChecks(
-      deps({
-        env: { D2L_BASE_URL: "https://school.example", D2L_ACCESS_TOKEN: "a-token", D2L_SESSION_COOKIE: "d2lSessionVal=a;d2lSecureSessionVal=b" },
-        countCourses: refused,
-      }),
-    );
+    const result = await doctor({
+      env: { D2L_BASE_URL: "https://school.example", D2L_ACCESS_TOKEN: "a-token", D2L_SESSION_COOKIE: "d2lSessionVal=a;d2lSecureSessionVal=b" },
+      countCourses: refused,
+    });
     expect(idOf(result, "courses").line).toContain("Issue a fresh token");
     expect(idOf(result, "session").line).toContain("D2L_ACCESS_TOKEN");
   });
 
   it("without a pasted credential, a refused saved sign-in says to sign in again, not to check the connection", async () => {
-    const result = await runDoctorChecks(deps({ countCourses: refused }));
+    const result = await doctor({ countCourses: refused });
     const courses = idOf(result, "courses");
     expect(courses.ok).toBe(false);
     expect(courses.line).toContain(AUTH_COMMAND);

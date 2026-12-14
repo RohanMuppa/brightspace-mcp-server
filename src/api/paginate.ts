@@ -10,7 +10,7 @@ import { log } from "../utils/logger.js";
 /**
  * Bookmark pagination for the two envelopes D2L answers with.
  *
- * Both loops are bounded twice over: a page ceiling, and a set of the
+ * Both formats are bounded twice over: a page ceiling, and a set of the
  * bookmarks already followed. A server that keeps saying "there is more" and
  * hands back the same bookmark would otherwise hang the tool forever.
  */
@@ -40,89 +40,48 @@ function withBookmark(firstPath: string, bookmark: string): string {
   return `${firstPath}${separator}bookmark=${encodeURIComponent(bookmark)}`;
 }
 
-/**
- * Every item across every page of a { Items, PagingInfo } endpoint, in order.
- */
-export async function fetchAllItems<T>(
+/** Keep bookmark handling separate from Next links, which may be absolute URLs. */
+export function fetchAllItems<T>(apiClient: D2LApiClient, firstPath: string, options?: PaginateOptions) {
+  return fetchPages<T, PagedItems<T>>(apiClient, firstPath, options, "bookmark", (page) => ({
+    rows: page?.Items ?? [],
+    next: page?.PagingInfo?.HasMoreItems ? page.PagingInfo.Bookmark : null,
+  }));
+}
+
+export function fetchAllObjects<T>(apiClient: D2LApiClient, firstPath: string, options?: PaginateOptions) {
+  return fetchPages<T, PagedObjects<T> | T[]>(apiClient, firstPath, options, "next page", (page) =>
+    // Some tenants return a bare array containing the entire list.
+    Array.isArray(page) ? { rows: page } : { rows: page?.Objects ?? [], next: page?.Next }
+  );
+}
+
+async function fetchPages<T, Page>(
   apiClient: D2LApiClient,
   firstPath: string,
-  options?: PaginateOptions
+  options: PaginateOptions | undefined,
+  kind: "bookmark" | "next page",
+  unpack: (page: Page) => { rows: T[]; next?: string | null },
 ): Promise<T[]> {
   const items: T[] = [];
   const seen = new Set<string>();
   let path: string | null = firstPath;
-  let pages = 0;
 
-  while (path !== null) {
+  for (let pages = 0; path !== null; pages++) {
     if (pages >= MAX_PAGES) {
       log("WARN", `Pagination stopped at the ${MAX_PAGES} page ceiling`, { firstPath });
       break;
     }
-
-    const response: PagedItems<T> = await apiClient.get<PagedItems<T>>(path, options);
-    pages += 1;
-    items.push(...(response?.Items ?? []));
-
-    const paging = response?.PagingInfo;
-    const bookmark = paging?.Bookmark;
-    if (!paging?.HasMoreItems || !bookmark) break;
-    if (seen.has(bookmark)) {
-      log("WARN", "Pagination stopped: the server repeated a bookmark", { firstPath });
-      break;
-    }
-
-    seen.add(bookmark);
-    path = withBookmark(firstPath, bookmark);
-  }
-
-  return items;
-}
-
-/**
- * Every object across every page of a { Objects, Next } endpoint, in order.
- * A bare array response is taken as the complete list.
- *
- * Next arrives either as a full next-page URL or as a bare bookmark, so the
- * absolute form is reduced to its path and query and anything else is treated
- * as a bookmark against the first path.
- */
-export async function fetchAllObjects<T>(
-  apiClient: D2LApiClient,
-  firstPath: string,
-  options?: PaginateOptions
-): Promise<T[]> {
-  const objects: T[] = [];
-  const seen = new Set<string>();
-  let path: string | null = firstPath;
-  let pages = 0;
-
-  while (path !== null) {
-    if (pages >= MAX_PAGES) {
-      log("WARN", `Pagination stopped at the ${MAX_PAGES} page ceiling`, { firstPath });
-      break;
-    }
-
-    const response: PagedObjects<T> | T[] = await apiClient.get<PagedObjects<T> | T[]>(path, options);
-    pages += 1;
-    // Some tenants answer a paged route with a bare array: that is the whole list.
-    if (Array.isArray(response)) {
-      objects.push(...response);
-      break;
-    }
-    objects.push(...(response?.Objects ?? []));
-
-    const next = response?.Next;
+    const { rows, next } = unpack(await apiClient.get<Page>(path, options));
+    items.push(...rows);
     if (!next) break;
     if (seen.has(next)) {
-      log("WARN", "Pagination stopped: the server repeated a next page", { firstPath });
+      log("WARN", `Pagination stopped: the server repeated a ${kind}`, { firstPath });
       break;
     }
-
     seen.add(next);
-    path = nextPath(firstPath, next);
+    path = kind === "bookmark" ? withBookmark(firstPath, next) : nextPath(firstPath, next);
   }
-
-  return objects;
+  return items;
 }
 
 /**

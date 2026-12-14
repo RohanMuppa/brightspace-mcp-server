@@ -1,3 +1,4 @@
+import { minimalPdf } from "../file-fixtures.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { extractPdfText } from "../../src/utils/pdf-extractor.js";
 
@@ -20,26 +21,13 @@ describe("extractPdfText", () => {
     spy.mockRestore();
   });
 
-  it("returns null for an empty buffer", async () => {
-    await expect(extractPdfText(Buffer.alloc(0))).resolves.toBeNull();
-  });
-
-  it("returns null for bytes that are not a PDF at all", async () => {
-    await expect(extractPdfText(Buffer.from("this is plainly not a pdf"))).resolves.toBeNull();
-  });
-
-  it("returns null for a PDF header with a broken body", async () => {
-    await expect(
-      extractPdfText(Buffer.from("%PDF-1.4\nnot actually a pdf body"))
-    ).resolves.toBeNull();
-  });
-
-  it("returns null for a truncated PDF", async () => {
-    await expect(
-      extractPdfText(
-        Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\ntrailer\n")
-      )
-    ).resolves.toBeNull();
+  it.each([
+    ["an empty buffer", () => Buffer.alloc(0)],
+    ["bytes that are not a PDF at all", () => Buffer.from("this is plainly not a pdf")],
+    ["a PDF header with a broken body", () => Buffer.from("%PDF-1.4\nnot actually a pdf body")],
+    ["a truncated PDF", () => Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\ntrailer\n")],
+  ])("returns null for %s", async (_, bytes) => {
+    await expect(extractPdfText(bytes())).resolves.toBeNull();
   });
 
   it("yields no text for a PDF claiming a page count it does not have", async () => {
@@ -64,31 +52,3 @@ describe("extractPdfText", () => {
     expect(result?.text).toContain("Homework 3 is due Friday");
   });
 });
-
-/** The smallest one-page PDF that really renders the given text. */
-function minimalPdf(text: string): Buffer {
-  const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-  ];
-
-  let pdf = "%PDF-1.4\n";
-  const offsets: number[] = [];
-  objects.forEach((body, index) => {
-    offsets.push(pdf.length);
-    pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
-  });
-
-  const xrefOffset = pdf.length;
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const offset of offsets) {
-    pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
-
-  return Buffer.from(pdf, "latin1");
-}

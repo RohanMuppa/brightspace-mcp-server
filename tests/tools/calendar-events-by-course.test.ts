@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { fetchCalendarEventsByCourse } from "../../src/tools/calendar-events.js";
-import type { CourseRef } from "../../src/tools/resolve-courses.js";
+import { BASE, NOW, le, forbidden } from "./course-tool-fixtures.js";
 
 /**
  * One all-courses calendar request stands in for one request per course, but
@@ -8,11 +8,8 @@ import type { CourseRef } from "../../src/tools/resolve-courses.js";
  * answer cannot be trusted, each course is read on its own route.
  */
 
-const BASE = "https://brightspace.example.edu";
-const FROM = new Date("2026-09-02T12:00:00.000Z").getTime();
-const TO = FROM + 7 * 24 * 60 * 60 * 1000;
-
-const course = (id: number, name: string | null = `Course ${id}`): CourseRef => ({ id, name });
+const FROM = NOW.getTime();
+const TO = FROM + 7 * 86_400_000;
 
 function raw(id: number, orgUnitId: number | undefined, title: string, startDay = 3) {
   return {
@@ -29,41 +26,30 @@ function raw(id: number, orgUnitId: number | undefined, title: string, startDay 
 
 const page = (...events: unknown[]) => ({ Objects: events, Next: null });
 
-function setup(respond: (path: string) => unknown) {
+async function calendar(respond: (path: string) => unknown, ids = [101, 202]) {
   const requested: string[] = [];
   const apiClient = {
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
+    le,
     leGlobal: (p: string) => `/d2l/api/le/1.0${p}`,
     get: vi.fn(async (path: string) => {
       requested.push(path);
       return respond(path);
     }),
   };
-  return { apiClient: apiClient as any, requested };
+  const courses = ids.map(id => ({ id, name: `Course ${id}` }));
+  const reads = fetchCalendarEventsByCourse(apiClient as any, BASE, courses, FROM, TO);
+  const byCourse: Record<number, { events?: any[]; error?: any }> = {};
+  await Promise.all([...reads].map(async ([id, promise]) => {
+    byCourse[id] = await promise.then(events => ({ events }), error => ({ error }));
+  }));
+  return { byCourse, requested };
 }
-
-const settle = async (promises: Map<number, Promise<unknown>>) =>
-  Object.fromEntries(
-    await Promise.all(
-      [...promises].map(async ([id, promise]) => [
-        id,
-        await promise.then(
-          (events) => ({ events }),
-          (error) => ({ error })
-        ),
-      ])
-    )
-  ) as Record<number, { events?: any[]; error?: any }>;
 
 describe("fetchCalendarEventsByCourse", () => {
   it("reads several courses with one request and files each event under its course", async () => {
-    const { apiClient, requested } = setup(() =>
+    const { byCourse, requested } = await calendar(() =>
       page(raw(1, 101, "Midterm"), raw(2, 202, "Lab"), raw(3, 101, "Review session", 4))
-    );
-
-    const byCourse = await settle(
-      fetchCalendarEventsByCourse(apiClient, BASE, [course(101), course(202), course(303)], FROM, TO)
-    );
+    , [101, 202, 303]);
 
     expect(requested).toHaveLength(1);
     expect(requested[0]).toContain("/d2l/api/le/1.0/calendar/events/myEvents/?orgUnitIdsCSV=101,202,303&");
@@ -75,26 +61,20 @@ describe("fetchCalendarEventsByCourse", () => {
   });
 
   it("applies the exact window to events, as the per-course read does", async () => {
-    const { apiClient } = setup(() => page(raw(1, 101, "Too late", 9), raw(2, 101, "In window", 4)));
-
-    const byCourse = await settle(fetchCalendarEventsByCourse(apiClient, BASE, [course(101), course(202)], FROM, TO));
+    const { byCourse } = await calendar(() => page(raw(1, 101, "Too late", 9), raw(2, 101, "In window", 4)));
 
     expect(byCourse[101].events!.map((e) => e.title)).toEqual(["In window"]);
   });
 
   it("ignores an event of a course nobody asked about", async () => {
-    const { apiClient } = setup(() => page(raw(1, 999, "Someone else's"), raw(2, 101, "Mine")));
-
-    const byCourse = await settle(fetchCalendarEventsByCourse(apiClient, BASE, [course(101), course(202)], FROM, TO));
+    const { byCourse } = await calendar(() => page(raw(1, 999, "Someone else's"), raw(2, 101, "Mine")));
 
     expect(byCourse[101].events!.map((e) => e.title)).toEqual(["Mine"]);
     expect(byCourse[202].events).toEqual([]);
   });
 
   it("asks for a single course on its own route", async () => {
-    const { apiClient, requested } = setup(() => page(raw(1, undefined, "Midterm")));
-
-    const byCourse = await settle(fetchCalendarEventsByCourse(apiClient, BASE, [course(101)], FROM, TO));
+    const { byCourse, requested } = await calendar(() => page(raw(1, undefined, "Midterm")), [101]);
 
     expect(requested).toHaveLength(1);
     expect(requested[0]).toContain("/d2l/api/le/1.0/101/calendar/events/myEvents/");
@@ -103,10 +83,8 @@ describe("fetchCalendarEventsByCourse", () => {
   });
 
   it("splits a long course list into requests of 25 courses", async () => {
-    const courses = Array.from({ length: 30 }, (_, i) => course(1000 + i));
-    const { apiClient, requested } = setup(() => page(raw(1, 1000, "First"), raw(2, 1029, "Last")));
-
-    const byCourse = await settle(fetchCalendarEventsByCourse(apiClient, BASE, courses, FROM, TO));
+    const courses = Array.from({ length: 30 }, (_, i) => 1000 + i);
+    const { byCourse, requested } = await calendar(() => page(raw(1, 1000, "First"), raw(2, 1029, "Last")), courses);
 
     expect(requested).toHaveLength(2);
     expect(requested[0].match(/orgUnitIdsCSV=([\d,]+)&/)![1].split(",")).toHaveLength(25);
@@ -120,12 +98,10 @@ describe("fetchCalendarEventsByCourse", () => {
     const courseOf = (path: string) => Number(path.match(/\/(\d+)\/calendar/)![1]);
 
     it("reads each course on its own when the all-courses request fails", async () => {
-      const { apiClient, requested } = setup((path) => {
+      const { byCourse, requested } = await calendar((path) => {
         if (!perCourse(path)) throw Object.assign(new Error("Server error"), { status: 500 });
         return page(raw(courseOf(path), undefined, `Event of ${courseOf(path)}`));
       });
-
-      const byCourse = await settle(fetchCalendarEventsByCourse(apiClient, BASE, [course(101), course(202)], FROM, TO));
 
       expect(requested.filter(perCourse)).toHaveLength(2);
       expect(byCourse[101].events!.map((e) => e.title)).toEqual(["Event of 101"]);
@@ -133,24 +109,20 @@ describe("fetchCalendarEventsByCourse", () => {
     });
 
     it("reports a failure only for the course whose own read failed", async () => {
-      const { apiClient } = setup((path) => {
+      const { byCourse } = await calendar((path) => {
         if (!perCourse(path)) throw Object.assign(new Error("Server error"), { status: 500 });
-        if (courseOf(path) === 202) throw Object.assign(new Error("Forbidden"), { status: 403 });
+        if (courseOf(path) === 202) throw forbidden();
         return page(raw(1, undefined, "Midterm"));
       });
-
-      const byCourse = await settle(fetchCalendarEventsByCourse(apiClient, BASE, [course(101), course(202)], FROM, TO));
 
       expect(byCourse[101].events!.map((e) => e.title)).toEqual(["Midterm"]);
       expect(byCourse[202].error).toMatchObject({ status: 403 });
     });
 
     it("never takes an empty answer for 'no events', since a tenant that ignores the course list answers that way", async () => {
-      const { apiClient, requested } = setup((path) =>
+      const { byCourse, requested } = await calendar((path) =>
         perCourse(path) && courseOf(path) === 202 ? page(raw(7, undefined, "Exam")) : page()
       );
-
-      const byCourse = await settle(fetchCalendarEventsByCourse(apiClient, BASE, [course(101), course(202)], FROM, TO));
 
       expect(requested.filter(perCourse)).toHaveLength(2);
       expect(byCourse[101].events).toEqual([]);
@@ -158,11 +130,9 @@ describe("fetchCalendarEventsByCourse", () => {
     });
 
     it("reads each course on its own when an event has no course to be filed under", async () => {
-      const { apiClient, requested } = setup((path) =>
+      const { byCourse, requested } = await calendar((path) =>
         perCourse(path) ? page() : page(raw(1, 101, "Midterm"), raw(2, undefined, "Orphan"))
       );
-
-      const byCourse = await settle(fetchCalendarEventsByCourse(apiClient, BASE, [course(101), course(202)], FROM, TO));
 
       expect(requested.filter(perCourse)).toHaveLength(2);
       expect(byCourse[101].events).toEqual([]);

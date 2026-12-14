@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import os from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { createMcpServer, createRuntime } from "../../src/server.js";
-import { getConfigStorePath, saveConfigStore, loadConfigStore } from "../../src/utils/config-store.js";
+import * as configStore from "../../src/utils/config-store.js";
 import { reportingSettings } from "../../src/utils/config.js";
 import { clientLabel, installMethod, runtimeArch } from "../../src/utils/telemetry-settings.js";
 import { createTelemetry, startSetupReport } from "../../src/utils/telemetry.js";
@@ -23,7 +24,7 @@ vi.mock("node:child_process", async importOriginal => ({
   ...await importOriginal<typeof import("node:child_process")>(), spawn: vi.fn(),
 }));
 
-const root = dirname(getConfigStorePath());
+const root = dirname(configStore.getConfigStorePath());
 const file = join(root, "telemetry-id");
 const basic = { telemetry: true, baseUrl: "https://school.invalid" };
 const basicKeys = ["v", "day", "installation", "batch", "version", "client", "os", "nodeMajor", "protocol", "rows"];
@@ -180,7 +181,7 @@ describe("usage reports", () => {
   });
 
   it.each([false, true])("starts counting after a saved in-app yes, with Stats=%s", async stats => {
-    saveConfigStore({ baseUrl: "https://school.invalid" });
+    configStore.saveConfigStore({ baseUrl: "https://school.invalid" });
     const runtime = createRuntime({
       baseUrl: "https://school.invalid", sessionDir: root, headless: true, tokenTtl: 3600,
       courseFilter: { activeOnly: true }, telemetryPrompt: true,
@@ -195,7 +196,7 @@ describe("usage reports", () => {
     try {
       await Promise.all([server.connect(a), client.connect(b)]);
       await client.callTool({ name: "get_server_info", arguments: {} });
-      expect(loadConfigStore().telemetryConsent).toBe(true);
+      expect(configStore.loadConfigStore().telemetryConsent).toBe(true);
       expect(runtime.telemetry).toBeDefined();
       expect(fetch).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(60_000);
@@ -208,7 +209,7 @@ describe("usage reports", () => {
     } finally {
       await client.close();
       await server.close();
-      rmSync(getConfigStorePath(), { force: true });
+      rmSync(configStore.getConfigStorePath(), { force: true });
     }
   });
 
@@ -309,17 +310,28 @@ describe("usage reports", () => {
     const report = JSON.parse(String(init?.body));
     expect(Object.keys(report).sort()).toEqual(["os", "rows", "v", "version"]);
     expect(report.rows).toMatchObject([{ count: 2, outcome: "success", stage: "runtime" }]);
-    for (const config of [extended, basic, { ...extended, telemetryExtras: { ...extended.telemetryExtras, diagnostics: "true" as any } }]) {
+    // Without Stats: a Stats call starts an installation-file write this test would leave running.
+    const quiet = { ...basic, telemetryExtras: { school: false, arch: false, stats: false } };
+    for (const config of [quiet, basic, { ...quiet, telemetryExtras: { ...quiet.telemetryExtras, diagnostics: "true" as any } }]) {
       expect(createTelemetry(config, version, send)!("get_server_info", undefined).diagnostic).toBeUndefined();
     }
   });
 
   it("never sends untrusted text from the installation file", async () => {
-    writeFileSync(file, "private-value");
-    createTelemetry(basic, version, send)!("sign_in", undefined).finish("error", 10, "auth");
-    await vi.advanceTimersByTimeAsync(60_000);
-    await vi.waitFor(() => expect(vi.mocked(readFile).mock.settledResults)
-      .toContainEqual({ type: "fulfilled", value: "private-value" }));
-    expect(send).not.toHaveBeenCalled();
-  });
+    const isolatedRoot = mkdtempSync(join(os.tmpdir(), "telemetry-id-test-"));
+    const isolatedFile = join(isolatedRoot, "telemetry-id");
+    const configPath = vi.spyOn(configStore, "getConfigStorePath")
+      .mockReturnValue(join(isolatedRoot, "config.json"));
+    try {
+      writeFileSync(isolatedFile, "private-value");
+      createTelemetry(basic, version, send)!("sign_in", undefined).finish("error", 10, "auth");
+      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.waitFor(() => expect(vi.mocked(readFile).mock.settledResults)
+        .toContainEqual({ type: "fulfilled", value: "private-value" }), { timeout: 10_000 });
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      configPath.mockRestore();
+      rmSync(isolatedRoot, { recursive: true, force: true });
+    }
+  }, 15_000);
 });

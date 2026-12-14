@@ -26,11 +26,6 @@ import {
 
 const yellow = (s: string) => `\x1b[33m${s}\x1b[0m`;
 
-interface McpConfig {
-  mcpServers?: Record<string, unknown>;
-  [key: string]: unknown;
-}
-
 const CLAUDE_DESKTOP_CONFIG = "claude_desktop_config.json";
 const USER_DATA_LEFT_MARKER = ".user-data-left.";
 
@@ -150,59 +145,41 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function readMcpConfig(configPath: string): unknown {
+  try {
+    return JSON.parse(fs.readFileSync(configPath, "utf-8"));
+  } catch {
+    return undefined;
+  }
+}
+
 /** How the client's existing "brightspace" entry compares with ours. */
 export function inspectMcpClient(configPath: string): Registration {
-  let config: unknown;
-  try {
-    config = JSON.parse(fs.readFileSync(configPath, "utf-8"));
-  } catch {
-    // No file, or one configureMcpClient would replace anyway.
-    return { state: "missing" };
-  }
+  const config = readMcpConfig(configPath);
   const servers = isJsonObject(config) ? config.mcpServers : undefined;
   return classifyRegistration(isJsonObject(servers) ? servers.brightspace : undefined);
 }
 
 export function configureMcpClient(configPath: string, warn: (line: string) => void = console.log): boolean {
-  let config: McpConfig = {};
-
-  // Read existing config if present
-  if (fs.existsSync(configPath)) {
-    let parsed: unknown;
-    let readable = true;
-    try {
-      parsed = JSON.parse(fs.readFileSync(configPath, "utf-8"));
-    } catch {
-      readable = false;
-    }
-    if (isJsonObject(parsed)) {
-      config = parsed as McpConfig;
-    } else {
-      // Unparseable, or valid JSON that is not an object (null, an array, a
-      // bare string). Merging into it would either throw or silently discard
-      // the entry we just reported as written, so start fresh and say so.
-      const backupDir = fs.mkdtempSync(path.join(path.dirname(configPath), ".brightspace-mcp-backup-"));
-      const backupPath = path.join(backupDir, path.basename(configPath));
-      fs.copyFileSync(configPath, backupPath);
-      warn(yellow(`  Warning: existing config was ${readable ? "not a JSON object" : "invalid"}. Saved a copy at ${backupPath}.`));
-      config = {};
-    }
-  }
-
-  // Same reasoning for the servers map itself, which is hand-edited far more
-  // often than the file around it.
-  const servers: Record<string, unknown> = isJsonObject(config.mcpServers) ? config.mcpServers : {};
-  config.mcpServers = servers;
-
-  // Add/update brightspace entry
-  const [command, ...args] = serverCommand();
-  servers["brightspace"] = { command, args };
-
-  // Ensure parent directory exists
   const dir = path.dirname(configPath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+  const parsed = fs.existsSync(configPath) ? readMcpConfig(configPath) : {};
+  let config: Record<string, unknown>;
+  if (isJsonObject(parsed)) {
+    config = parsed;
+  } else {
+    const backupDir = fs.mkdtempSync(path.join(dir, ".brightspace-mcp-backup-"));
+    const backupPath = path.join(backupDir, path.basename(configPath));
+    fs.copyFileSync(configPath, backupPath);
+    const reason = parsed === undefined ? "invalid" : "not a JSON object";
+    warn(yellow(`  Warning: existing config was ${reason}. Saved a copy at ${backupPath}.`));
+    config = {};
   }
+
+  const servers = isJsonObject(config.mcpServers) ? config.mcpServers : {};
+  config.mcpServers = servers;
+  const [command, ...args] = serverCommand();
+  servers.brightspace = { command, args };
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
   // This file holds every MCP server the user has configured, not just ours.
   // A plain write truncates it first, so a write that fails part way through
@@ -261,61 +238,45 @@ export function detectMcpClients(overrides: Partial<ClientDeps> = {}): McpClient
     ...overrides,
   };
   const targets: McpClientTarget[] = [];
-  const fileTarget = (
-    id: McpClientTarget["id"],
-    name: string,
-    configPath: string,
-    question: string,
-  ): McpClientTarget => ({
-    id,
-    name,
-    detected: deps.existsSync(path.dirname(configPath)),
-    question,
-    inspect: () => inspectMcpClient(configPath),
-    write: () => configureMcpClient(configPath, deps.warn),
-  });
+  const addFile = (id: "claude-desktop" | "cursor" | "antigravity", name: string, configPath: string | null) => {
+    if (!configPath) return;
+    const detected = deps.existsSync(path.dirname(configPath));
+    if (!detected && id !== "claude-desktop") return;
+    targets.push({
+      id, name, detected,
+      question: id === "claude-desktop"
+        ? "Would you like to automatically configure Claude Desktop? Highly recommended. (yes/no): "
+        : `${name} detected. Would you like to configure it too? (yes/no): `,
+      inspect: () => inspectMcpClient(configPath),
+      write: () => configureMcpClient(configPath, deps.warn),
+    });
+  };
 
-  const claudePath = getClaudeDesktopConfigPath(deps.platform, deps.home, deps.env);
-  if (claudePath) {
-    targets.push(fileTarget("claude-desktop", "Claude Desktop", claudePath,
-      "Would you like to automatically configure Claude Desktop? Highly recommended. (yes/no): "));
-  }
-  const cursorPath = getCursorConfigPath(deps.home);
-  if (deps.existsSync(path.dirname(cursorPath))) {
-    targets.push(fileTarget("cursor", "Cursor", cursorPath,
-      "Cursor detected. Would you like to configure it too? (yes/no): "));
-  }
-  const antigravityPath = getAntigravityConfigPath(deps.home, deps.existsSync);
-  if (deps.existsSync(path.dirname(antigravityPath))) {
-    targets.push(fileTarget("antigravity", "Antigravity", antigravityPath,
-      "Antigravity detected. Would you like to configure it too? (yes/no): "));
-  }
+  addFile("claude-desktop", "Claude Desktop", getClaudeDesktopConfigPath(deps.platform, deps.home, deps.env));
+  addFile("cursor", "Cursor", getCursorConfigPath(deps.home));
+  addFile("antigravity", "Antigravity", getAntigravityConfigPath(deps.home, deps.existsSync));
 
   for (const client of cliMcpClients(deps.platform)) {
-    if (!isCliAvailable(client, deps.runCommand)) {
-      if (client.id === "codex") {
-        const codexConfigPath = getCodexConfigPath(deps.home, deps.env);
-        if (deps.existsSync(path.dirname(codexConfigPath))) {
-          targets.push({
-            id: client.id,
-            name: client.displayName,
-            detected: true,
-            question: `${client.displayName} detected. Configure it automatically? Highly recommended. (yes/no): `,
-            inspect: () => inspectCodexConfig(codexConfigPath, deps.platform),
-            write: () => configureCodexConfig(codexConfigPath, deps.platform),
-          });
-        }
-      }
-      continue;
+    const { id, displayName: name } = client;
+    const target = {
+      id, name, detected: true,
+      question: `${name} detected. Configure it automatically? Highly recommended. (yes/no): `,
+    };
+    if (isCliAvailable(client, deps.runCommand)) {
+      targets.push({
+        ...target,
+        inspect: () => inspectCliMcpClient(client, deps.runCommand),
+        write: (replace) => registerCliMcpClient(client, { replace }, deps.runCommand),
+      });
+    } else if (id === "codex") {
+      const configPath = getCodexConfigPath(deps.home, deps.env);
+      if (!deps.existsSync(path.dirname(configPath))) continue;
+      targets.push({
+        ...target,
+        inspect: () => inspectCodexConfig(configPath, deps.platform),
+        write: () => configureCodexConfig(configPath, deps.platform),
+      });
     }
-    targets.push({
-      id: client.id,
-      name: client.displayName,
-      detected: true,
-      question: `${client.displayName} detected. Configure it automatically? Highly recommended. (yes/no): `,
-      inspect: () => inspectCliMcpClient(client, deps.runCommand),
-      write: (replace) => registerCliMcpClient(client, { replace }, deps.runCommand),
-    });
   }
   return targets;
 }

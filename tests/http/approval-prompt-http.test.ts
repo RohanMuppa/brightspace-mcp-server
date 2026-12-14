@@ -6,16 +6,12 @@ vi.mock("../../src/server.js", async (importOriginal) => {
   return { ...actual, createMcpServer: vi.fn(actual.createMcpServer) };
 });
 import { Client } from "@modelcontextprotocol/client";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createMcpServer } from "../../src/server.js";
-import { D2LApiClient } from "../../src/api/client.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
-import { startHttpServer, type RunningHttpServer } from "../../src/http-server.js";
-import { CLIENT_ELICITATION_HEADER } from "../../src/shared-runtime.js";
 import { currentApprovalPrompt } from "../../src/tools/mfa-relay.js";
 import { signInWithApprovalPrompt } from "../../src/tools/mfa-prompt.js";
-import type { TokenManager } from "../../src/auth/token-manager.js";
-import type { AppConfig } from "../../src/types/index.js";
+import { TOKEN, approvalServer } from "./approval-server.js";
+import { stubVersions } from "./school.js";
 
 /**
  * The approval prompt over the shared server, the way a chat reaches it: one
@@ -24,40 +20,10 @@ import type { AppConfig } from "../../src/types/index.js";
  * SDK clients and a real listener; the sign-in itself is a fake.
  */
 
-const TOKEN = "t".repeat(48);
-const config: AppConfig = {
-  baseUrl: "https://fake-brightspace.test",
-  sessionDir: "unused-session-dir",
-  tokenTtl: 3600,
-  headless: true,
-  courseFilter: { activeOnly: true },
-};
-
-type Action = "accept" | "decline" | "cancel";
-
 describe("sign-in approval prompt over the shared HTTP server", { timeout: 30_000 }, () => {
-  let running: RunningHttpServer | undefined;
-  const clients: Client[] = [];
-
-  const realFetch = globalThis.fetch;
-
-  beforeEach(() => {
-    // Only API version discovery is reached; the fake sign-in never gets a token.
-    vi.stubGlobal("fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const target = String(input instanceof Request ? input.url : input);
-      if (!target.startsWith(config.baseUrl)) return realFetch(input, init);
-      return new Response(JSON.stringify([{ ProductCode: "lp", LatestVersion: "1.56" }, { ProductCode: "le", LatestVersion: "1.91" }]), {
-        status: 200, headers: { "content-type": "application/json" },
-      });
-    }) as typeof fetch);
-  });
-
-  afterEach(async () => {
-    vi.unstubAllGlobals();
-    await Promise.all(clients.splice(0).map((client) => client.close().catch(() => {})));
-    await running?.close();
-    running = undefined;
-  });
+  const { start, close, connect } = approvalServer("legacy");
+  beforeEach(() => stubVersions());
+  afterEach(close);
 
   /**
    * A runtime whose sign-in stops on an approval number (one per call, taken
@@ -67,46 +33,23 @@ describe("sign-in approval prompt over the shared HTTP server", { timeout: 30_00
   async function listen(numbers: string[]) {
     const outcomes: string[] = [];
     const releases: Array<() => void> = [];
-    const tokenManager = { getToken: async () => null } as unknown as TokenManager;
-    const apiClient = new D2LApiClient({
-      baseUrl: config.baseUrl,
-      tokenManager,
-      onAuthExpired: async () => {
-        const number = numbers.shift();
-        try {
-          await signInWithApprovalPrompt(
-            () => Promise.reject(new AuthProcessError("mfaPending", `enter ${number}`, number)),
-            currentApprovalPrompt(),
-            () => new Promise<boolean>((resolve) => releases.push(() => resolve(true))),
-            // Each call is the retry of one already told this number: only a retry is prompted.
-            () => new AuthProcessError("mfaPending", `enter ${number}`, number),
-          );
-          outcomes.push(`signed in ${number}`);
-        } catch (error) {
-          outcomes.push((error as Error).message.includes(`enter ${number}`) ? `answered ${number}` : `answered ${number} with something else`);
-        }
-        return false;
-      },
+    const url = await start(async () => {
+      const number = numbers.shift();
+      try {
+        await signInWithApprovalPrompt(
+          () => Promise.reject(new AuthProcessError("mfaPending", `enter ${number}`, number)),
+          currentApprovalPrompt(),
+          () => new Promise<boolean>((resolve) => releases.push(() => resolve(true))),
+          // Each call is the retry of one already told this number: only a retry is prompted.
+          () => new AuthProcessError("mfaPending", `enter ${number}`, number),
+        );
+        outcomes.push(`signed in ${number}`);
+      } catch (error) {
+        outcomes.push((error as Error).message.includes(`enter ${number}`) ? `answered ${number}` : `answered ${number} with something else`);
+      }
+      return false;
     });
-    running = await startHttpServer({ runtime: { config, version: "test", tokenManager, apiClient }, token: TOKEN, port: 0 });
-    return { url: running.url, outcomes, approve: () => releases.splice(0).forEach((release) => release()) };
-  }
-
-  async function connect(url: string, declare: Record<string, unknown> | undefined, answer?: (message: string) => Action | Promise<Action>) {
-    const client = new Client({ name: "chat", version: "1" }, { capabilities: declare ? { elicitation: declare } : {} });
-    const asked: string[] = [];
-    if (answer) {
-      client.setRequestHandler("elicitation/create", async (request) => {
-        asked.push(request.params.message);
-        return { action: await answer(request.params.message) };
-      });
-    }
-    const headers: Record<string, string> = { Authorization: `Bearer ${TOKEN}` };
-    // What the relay adds from the client's initialize.
-    if (declare) headers[CLIENT_ELICITATION_HEADER] = JSON.stringify(Object.keys(declare).length ? declare : { form: {} });
-    await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));
-    clients.push(client);
-    return { client, asked };
+    return { url, outcomes, approve: () => releases.splice(0).forEach((release) => release()) };
   }
 
   // Different arguments, so the API client does not fold two calls into one request.
@@ -125,24 +68,14 @@ describe("sign-in approval prompt over the shared HTTP server", { timeout: 30_00
     expect(outcomes).toEqual(["signed in 57"]);
   });
 
-  it("answers with the number when the user declines the prompt", async () => {
+  it.each([
+    ["answers with the number when the user declines the prompt", { form: {} }, () => "decline" as const],
+    // Declared with no handler, so the client answers "method not found".
+    ["answers with the number when the client declared elicitation but its answer cannot be sent", { form: {} }, undefined],
+    ["does not prompt a client that sent no elicitation capability", undefined, undefined],
+  ] as const)("%s", async (_, declare, answer) => {
     const { url, outcomes } = await listen(["57"]);
-    const { client } = await connect(url, { form: {} }, () => "decline");
-    await courses(client);
-    expect(outcomes).toEqual(["answered 57"]);
-  });
-
-  it("answers with the number when the client declared elicitation but its answer cannot be sent", async () => {
-    // Declared, but with no handler: the client answers "method not found".
-    const { url, outcomes } = await listen(["57"]);
-    const { client } = await connect(url, { form: {} });
-    await courses(client);
-    expect(outcomes).toEqual(["answered 57"]);
-  });
-
-  it("does not prompt a client that sent no elicitation capability", async () => {
-    const { url, outcomes } = await listen(["57"]);
-    const { client } = await connect(url, undefined);
+    const { client } = await connect(url, declare, answer);
     await courses(client);
     expect(outcomes).toEqual(["answered 57"]);
   });

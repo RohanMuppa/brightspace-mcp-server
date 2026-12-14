@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
-import http from "node:http";
+import type http from "node:http";
+import { pdfBuffer, pdfServer } from "../download-fixtures.js";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -13,7 +14,7 @@ import { DownloadError } from "../../src/utils/download-errors.js";
  * take for a complete one.
  */
 
-const PDF = Buffer.concat([Buffer.from("%PDF-1.4\n"), Buffer.alloc(2048)]);
+const PDF = pdfBuffer(2048);
 
 let dir: string;
 let server: http.Server;
@@ -21,20 +22,7 @@ let base: string;
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "download-incomplete-"));
-  server = http.createServer((req, res) => {
-    if (req.url === "/short") {
-      // Claims the whole file, sends half of it, then closes the socket.
-      res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": String(PDF.length) });
-      res.write(PDF.subarray(0, PDF.length / 2), () => res.socket?.destroy());
-    } else if (req.url === "/whole") {
-      res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": String(PDF.length) });
-      res.end(PDF);
-    } else {
-      // No Content-Length (chunked): nothing to compare against.
-      res.writeHead(200, { "Content-Type": "application/pdf" });
-      res.end(PDF);
-    }
-  });
+  server = pdfServer(PDF);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

@@ -1,6 +1,8 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { registerGetAssignments } from "../../src/tools/get-assignments.js";
-import type { AppConfig } from "../../src/types/index.js";
+import {
+  COURSE_A, enrollments, forbidden, notFound, body, courseTool,
+} from "./course-tool-fixtures.js";
 
 /**
  * Quiz coverage.
@@ -12,24 +14,12 @@ import type { AppConfig } from "../../src/types/index.js";
  * letting a short list pass for the whole one.
  */
 
-const BASE = "https://brightspace.example.edu";
-const COURSE = { Id: 101, Name: "CS 180", Code: "cs180" };
-
-const notFound = () => Object.assign(new Error("Not Found"), { status: 404 });
-const forbidden = () => Object.assign(new Error("Forbidden"), { status: 403 });
 const badRequest = () => Object.assign(new Error("Bad Request"), { status: 400 });
 const serverError = () => Object.assign(new Error("Server Error"), { status: 500 });
 const networkDown = () => new Error("fetch failed");
 
-const config = {
-  baseUrl: BASE,
-  sessionDir: "/tmp/nope",
-  tokenTtl: 3600,
-  headless: true,
-  courseFilter: { activeOnly: true },
-} as AppConfig;
-
-const LE = `/d2l/api/le/1.0/${COURSE.Id}`;
+const setup = courseTool(registerGetAssignments);
+const LE = `/d2l/api/le/1.0/${COURSE_A.Id}`;
 const TOC_DATED = `${LE}/content/toc?ignoreDateRestrictions=true&ignoreModuleDateRestrictions=true`;
 const TOC_PLAIN = `${LE}/content/toc`;
 
@@ -38,57 +28,29 @@ type Route = "quizzes" | "toc" | "tocPlain" | "grades";
 
 /** A course with one quiz; the routes named in `failing` throw the given error. */
 function setupTool(failing: Partial<Record<Route, () => Error>> = {}) {
-  const requested: string[] = [];
-  const apiClient = {
-    lp: (p: string) => `/d2l/api/lp/1.0${p}`,
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      requested.push(path);
-      if (path.includes("/enrollments/")) {
-        return {
-          Items: [{ OrgUnit: COURSE, Access: { ClasslistRoleName: "Student", IsActive: true, LastAccessed: null } }],
-          PagingInfo: { HasMoreItems: false },
-        };
-      }
-      if (path === `${LE}/quizzes/`) {
-        if (failing.quizzes) throw failing.quizzes();
-        return { Objects: [{ QuizId: 66, Name: "Quiz 1", IsActive: true }] };
-      }
-      if (path === TOC_DATED) {
-        if (failing.toc) throw failing.toc();
-        return { Modules: [] };
-      }
-      if (path === TOC_PLAIN) {
-        if (failing.tocPlain) throw failing.tocPlain();
-        return { Modules: [] };
-      }
-      if (path === `${LE}/grades/`) {
-        if (failing.grades) throw failing.grades();
-        return [];
-      }
-      if (path === `${LE}/dropbox/folders/`) return [];
-      throw notFound();
-    }),
-  };
-
-  let handler: (args: unknown) => Promise<any>;
-  let description = "";
-  const server = {
-    registerTool: (_n: string, meta: { description: string }, fn: (args: unknown) => Promise<any>) => {
-      description = meta.description;
-      handler = fn;
-    },
-  };
-  registerGetAssignments(server as any, apiClient as any, config);
-  const call = (args: unknown) => handler!(args).then((r: any) => JSON.parse(r.content[0].text));
-  return { call, requested, description: () => description };
+  const { call, requested, meta } = setup(path => {
+    if (path.includes("/enrollments/")) {
+      return { ...enrollments(COURSE_A), PagingInfo: { HasMoreItems: false } };
+    }
+    if (path === `${LE}/dropbox/folders/`) return [];
+    const routes: Record<string, Route> = {
+      [`${LE}/quizzes/`]: "quizzes", [TOC_DATED]: "toc", [TOC_PLAIN]: "tocPlain", [`${LE}/grades/`]: "grades",
+    };
+    const route = routes[path];
+    if (!route) throw notFound();
+    const failure = failing[route];
+    if (failure) throw failure();
+    if (route === "quizzes") return { Objects: [{ QuizId: 66, Name: "Quiz 1", IsActive: true }] };
+    return route === "grades" ? [] : { Modules: [] };
+  });
+  return { call: (args: object) => call(args).then(body), requested, description: meta.description };
 }
 
 /** The note with each source's parenthetical explanation removed, leaving only the sources it names. */
 const namedSources = (note: string) => note.replace(/\([^)]*\)/g, "");
 
 const run = (failing: Partial<Record<Route, () => Error>> = {}) =>
-  setupTool(failing).call({ courseId: COURSE.Id });
+  setupTool(failing).call({ courseId: COURSE_A.Id });
 
 describe("get_assignments quiz coverage", () => {
   it("reports complete coverage when every quiz source answered", async () => {
@@ -187,7 +149,7 @@ describe("get_assignments quiz coverage: a course without the quiz tool", () => 
 });
 
 describe("get_assignments tool description", () => {
-  const text = () => setupTool().description();
+  const text = () => setupTool().description;
 
   it("says complete coverage means every source answered, not that every quiz is listed", () => {
     expect(text()).toMatch(/"complete" means every quiz source answered/);

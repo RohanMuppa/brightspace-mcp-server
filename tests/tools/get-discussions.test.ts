@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { registerGetDiscussions } from "../../src/tools/get-discussions.js";
+import { captureTool, body as parse } from "./course-tool-fixtures.js";
 import { ApiError } from "../../src/api/errors.js";
 
 /**
@@ -17,40 +18,19 @@ const TOPICS_PATH = `${FORUM_PATH}/topics/`;
 const TOPIC_PATH = `${FORUM_PATH}/topics/${TOPIC_ID}`;
 const POSTS_PATH = `${TOPIC_PATH}/posts/`;
 
-const FORUM = {
-  ForumId: FORUM_ID,
-  Name: "General",
-  Description: null,
-  StartDate: null,
-  EndDate: null,
-  IsLocked: false,
-  IsHidden: false,
-  AllowAnonymous: false,
-  RequiresApproval: false,
+const discussion = {
+  ForumId: FORUM_ID, Description: null, StartDate: null, EndDate: null,
+  IsLocked: false, IsHidden: false, RequiresApproval: false,
 };
-
+const FORUM = { ...discussion, Name: "General", AllowAnonymous: false };
 const TOPIC = {
-  ForumId: FORUM_ID,
-  TopicId: TOPIC_ID,
-  Name: "Introductions",
-  Description: null,
-  StartDate: null,
-  EndDate: null,
-  DueDate: null,
-  IsLocked: false,
-  IsHidden: false,
-  AllowAnonymousPosts: false,
-  MustPostToParticipate: false,
-  RequiresApproval: false,
-  ScoreOutOf: null,
+  ...discussion, TopicId: TOPIC_ID, Name: "Introductions", DueDate: null,
+  AllowAnonymousPosts: false, MustPostToParticipate: false, ScoreOutOf: null,
 };
 
 const post = (id: number, isDeleted: boolean) => ({
-  ForumId: FORUM_ID,
-  TopicId: TOPIC_ID,
-  PostId: id,
-  ThreadId: id,
-  ParentPostId: null,
+  ForumId: FORUM_ID, TopicId: TOPIC_ID,
+  PostId: id, ThreadId: id, ParentPostId: null,
   Subject: `Post ${id}`,
   Message: { Text: `Body ${id}`, Html: "" },
   PostingUserId: 1,
@@ -67,45 +47,36 @@ const post = (id: number, isDeleted: boolean) => ({
 
 const POSTS = [post(1, false), post(2, true), post(3, false)];
 
-function setup() {
+const TOPIC_ARGS = { courseId: COURSE_ID, forumId: FORUM_ID, topicId: TOPIC_ID };
+const FORUM_ARGS = { courseId: COURSE_ID, forumId: FORUM_ID };
+
+function setupWith(routes: Record<string, unknown>, baseUrl?: string) {
   const apiClient = {
-    le: (orgUnitId: number, p: string) => `${LE_PREFIX}/${orgUnitId}${p}`,
+    le: (id: number, p: string) => `${LE_PREFIX}/${id}${p}`,
     get: vi.fn(async (path: string) => {
-      if (path === FORUM_PATH) return FORUM;
-      if (path === TOPICS_PATH) return [TOPIC];
-      if (path === TOPIC_PATH) return TOPIC;
-      if (path === POSTS_PATH) return POSTS;
-      throw new Error(`Unexpected path requested: ${path}`);
+      if (!(path in routes)) throw new Error(`Unexpected path requested: ${path}`);
+      const value = routes[path];
+      if (value instanceof Error) throw value;
+      return value;
     }),
   };
-
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerGetDiscussions(server as any, apiClient as any);
-  return { call: (args: unknown) => handler!(args) };
+  return captureTool(server => registerGetDiscussions(server, apiClient as any, baseUrl));
 }
 
-const parse = (result: any) => JSON.parse(result.content[0].text);
+const withPosts = () => ({
+  [FORUM_PATH]: FORUM, [TOPICS_PATH]: [TOPIC], [TOPIC_PATH]: TOPIC, [POSTS_PATH]: POSTS,
+});
 
 describe("get_discussions postCount", () => {
   it("counts only the non-deleted posts returned for a topic", async () => {
-    const { call } = setup();
-
-    const payload = parse(await call({ courseId: COURSE_ID, forumId: FORUM_ID, topicId: TOPIC_ID }));
+    const payload = parse(await setupWith(withPosts()).call(TOPIC_ARGS));
 
     expect(payload.posts.map((p: any) => p.postId)).toEqual([1, 3]);
     expect(payload.postCount).toBe(2);
   });
 
   it("counts only the non-deleted posts returned for each topic of a forum", async () => {
-    const { call } = setup();
-
-    const payload = parse(await call({ courseId: COURSE_ID, forumId: FORUM_ID }));
+    const payload = parse(await setupWith(withPosts()).call(FORUM_ARGS));
 
     expect(payload.topics).toHaveLength(1);
     const [topic] = payload.topics;
@@ -124,39 +95,13 @@ function forbidden(path: string) {
   return Object.assign(new Error(`403 at ${path}`), { status: 403 });
 }
 
-function setupWith(
-  routes: Record<string, () => unknown>,
-  baseUrl?: string
-) {
-  const apiClient = {
-    le: (orgUnitId: number, p: string) => `${LE_PREFIX}/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      const route = routes[path];
-      if (!route) throw new Error(`Unexpected path requested: ${path}`);
-      return route();
-    }),
-  };
-
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerGetDiscussions(server as any, apiClient as any, baseUrl);
-  return { call: (args: unknown) => handler!(args) };
-}
-
-const TOPIC_ARGS = { courseId: COURSE_ID, forumId: FORUM_ID, topicId: TOPIC_ID };
+const topicRoutes = (topics: unknown, topic: unknown) => setupWith({
+  [TOPICS_PATH]: topics, [TOPIC_PATH]: topic, [POSTS_PATH]: POSTS,
+});
 
 describe("get_discussions topic read (#364)", () => {
   it("reads a topic whose per-topic metadata route is forbidden but which its forum lists", async () => {
-    const { call } = setupWith({
-      [TOPICS_PATH]: () => [TOPIC],
-      [TOPIC_PATH]: () => { throw forbidden(TOPIC_PATH); },
-      [POSTS_PATH]: () => POSTS,
-    });
+    const { call } = topicRoutes([TOPIC], forbidden(TOPIC_PATH));
 
     const result = await call(TOPIC_ARGS);
 
@@ -167,11 +112,7 @@ describe("get_discussions topic read (#364)", () => {
   });
 
   it("falls back to the per-topic route when the forum's list does not include the topic", async () => {
-    const { call } = setupWith({
-      [TOPICS_PATH]: () => [],
-      [TOPIC_PATH]: () => TOPIC,
-      [POSTS_PATH]: () => POSTS,
-    });
+    const { call } = topicRoutes([], TOPIC);
 
     const payload = parse(await call(TOPIC_ARGS));
 
@@ -180,13 +121,9 @@ describe("get_discussions topic read (#364)", () => {
   });
 
   it("returns the topic with posts marked unavailable, not empty, when the posts read is forbidden", async () => {
-    const { call } = setupWith(
-      {
-        [TOPICS_PATH]: () => [TOPIC],
-        [POSTS_PATH]: () => { throw forbidden(POSTS_PATH); },
-      },
-      "https://school.example.edu/"
-    );
+    const { call } = setupWith({
+      [TOPICS_PATH]: [TOPIC], [POSTS_PATH]: forbidden(POSTS_PATH),
+    }, "https://school.example.edu/");
 
     const result = await call(TOPIC_ARGS);
 
@@ -203,11 +140,7 @@ describe("get_discussions topic read (#364)", () => {
   });
 
   it("still fails the call when the topic's forum refuses its topic list and the topic route", async () => {
-    const { call } = setupWith({
-      [TOPICS_PATH]: () => { throw forbidden(TOPICS_PATH); },
-      [TOPIC_PATH]: () => { throw forbidden(TOPIC_PATH); },
-      [POSTS_PATH]: () => POSTS,
-    });
+    const { call } = topicRoutes(forbidden(TOPICS_PATH), forbidden(TOPIC_PATH));
 
     const result = await call(TOPIC_ARGS);
 
@@ -231,9 +164,9 @@ const OTHER_POSTS_PATH = `${TOPICS_PATH}${OTHER_TOPIC_ID}/posts/`;
 describe("get_discussions sub-lists that couldn't be read (#398)", () => {
   it("marks a forum's topics unavailable, not empty, when its topic list fails", async () => {
     const { call } = setupWith({
-      [FORUMS_PATH]: () => [FORUM, OTHER_FORUM],
-      [TOPICS_PATH]: () => [TOPIC],
-      [OTHER_TOPICS_PATH]: () => { throw new ApiError(500, OTHER_TOPICS_PATH, "boom"); },
+      [FORUMS_PATH]: [FORUM, OTHER_FORUM],
+      [TOPICS_PATH]: [TOPIC],
+      [OTHER_TOPICS_PATH]: new ApiError(500, OTHER_TOPICS_PATH, "boom"),
     });
 
     const result = await call({ courseId: COURSE_ID });
@@ -248,13 +181,13 @@ describe("get_discussions sub-lists that couldn't be read (#398)", () => {
 
   it("marks a topic's posts unavailable, not empty, in the forum view", async () => {
     const { call } = setupWith({
-      [FORUM_PATH]: () => FORUM,
-      [TOPICS_PATH]: () => [TOPIC, OTHER_TOPIC],
-      [POSTS_PATH]: () => POSTS,
-      [OTHER_POSTS_PATH]: () => { throw forbidden(OTHER_POSTS_PATH); },
+      [FORUM_PATH]: FORUM,
+      [TOPICS_PATH]: [TOPIC, OTHER_TOPIC],
+      [POSTS_PATH]: POSTS,
+      [OTHER_POSTS_PATH]: forbidden(OTHER_POSTS_PATH),
     });
 
-    const result = await call({ courseId: COURSE_ID, forumId: FORUM_ID });
+    const result = await call(FORUM_ARGS);
 
     expect(result.isError).toBeFalsy();
     const [readable, failed] = parse(result).topics;
@@ -267,8 +200,8 @@ describe("get_discussions sub-lists that couldn't be read (#398)", () => {
 
   it("fails the overview when the session is unusable instead of listing empty forums", async () => {
     const { call } = setupWith({
-      [FORUMS_PATH]: () => [FORUM],
-      [TOPICS_PATH]: () => { throw new ApiError(401, TOPICS_PATH, "expired"); },
+      [FORUMS_PATH]: [FORUM],
+      [TOPICS_PATH]: new ApiError(401, TOPICS_PATH, "expired"),
     });
 
     expect((await call({ courseId: COURSE_ID })).isError).toBe(true);
@@ -276,12 +209,12 @@ describe("get_discussions sub-lists that couldn't be read (#398)", () => {
 
   it("fails the forum view when the session is unusable instead of listing empty topics", async () => {
     const { call } = setupWith({
-      [FORUM_PATH]: () => FORUM,
-      [TOPICS_PATH]: () => [TOPIC],
-      [POSTS_PATH]: () => { throw new ApiError(401, POSTS_PATH, "expired"); },
+      [FORUM_PATH]: FORUM,
+      [TOPICS_PATH]: [TOPIC],
+      [POSTS_PATH]: new ApiError(401, POSTS_PATH, "expired"),
     });
 
-    expect((await call({ courseId: COURSE_ID, forumId: FORUM_ID })).isError).toBe(true);
+    expect((await call(FORUM_ARGS)).isError).toBe(true);
   });
 });
 
@@ -296,30 +229,30 @@ describe("get_discussions descriptions (#481)", () => {
     Html: '<p>Read <a href="https://x.test/r">this rubric</a> first.</p>',
   };
   const LINKED_FORUM = { ...FORUM, Description: LINKED };
-  const LINKED_TOPIC = { ...TOPIC, Description: LINKED };
+  const topicWith = (Description: typeof LINKED) => {
+    const topic = { ...TOPIC, Description };
+    return setupWith({
+      [FORUMS_PATH]: [FORUM], [TOPICS_PATH]: [topic], [TOPIC_PATH]: topic, [POSTS_PATH]: [],
+    });
+  };
 
   it("keeps a forum description's link in the course-wide list and the forum view", async () => {
     const { call } = setupWith({
-      [FORUMS_PATH]: () => [LINKED_FORUM],
-      [FORUM_PATH]: () => LINKED_FORUM,
-      [TOPICS_PATH]: () => [TOPIC],
-      [POSTS_PATH]: () => [],
+      [FORUMS_PATH]: [LINKED_FORUM],
+      [FORUM_PATH]: LINKED_FORUM,
+      [TOPICS_PATH]: [TOPIC],
+      [POSTS_PATH]: [],
     });
 
     const overview = parse(await call({ courseId: COURSE_ID }));
     expect(overview.forums[0].description).toContain("https://x.test/r");
 
-    const forumView = parse(await call({ courseId: COURSE_ID, forumId: FORUM_ID }));
+    const forumView = parse(await call(FORUM_ARGS));
     expect(forumView.forum.description).toContain("https://x.test/r");
   });
 
   it("returns the same topic description from the course-wide list and the topic view", async () => {
-    const { call } = setupWith({
-      [FORUMS_PATH]: () => [FORUM],
-      [TOPICS_PATH]: () => [LINKED_TOPIC],
-      [TOPIC_PATH]: () => LINKED_TOPIC,
-      [POSTS_PATH]: () => [],
-    });
+    const { call } = topicWith(LINKED);
 
     const listed = parse(await call({ courseId: COURSE_ID })).forums[0].topics[0].description;
     const single = parse(await call(TOPIC_ARGS)).topic.description;
@@ -328,13 +261,7 @@ describe("get_discussions descriptions (#481)", () => {
   });
 
   it("falls back to Text when Html converts to nothing", async () => {
-    const blankHtml = { ...TOPIC, Description: { Text: "See the diagram.", Html: "<p>&nbsp;</p>" } };
-    const { call } = setupWith({
-      [FORUMS_PATH]: () => [FORUM],
-      [TOPICS_PATH]: () => [blankHtml],
-      [TOPIC_PATH]: () => blankHtml,
-      [POSTS_PATH]: () => [],
-    });
+    const { call } = topicWith({ Text: "See the diagram.", Html: "<p>&nbsp;</p>" });
 
     expect(parse(await call(TOPIC_ARGS)).topic.description).toBe("See the diagram.");
   });

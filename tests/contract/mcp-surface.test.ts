@@ -1,9 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport } from "@modelcontextprotocol/client";
-import type { JSONRPCMessage } from "@modelcontextprotocol/client";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { connectRaw } from "./raw-client.js";
 import { createMcpServer } from "../../src/server.js";
 import { NOW, SNAPSHOTS, answer, render, runtime, sessionDir, settle, sortedByName } from "./fixtures.js";
 
@@ -52,40 +51,6 @@ async function connectClient(): Promise<Client> {
   return client;
 }
 
-/**
- * A client that speaks raw JSON-RPC, for what the SDK Client will not do:
- * announce an older protocol version, and send a call with no `arguments` key.
- */
-async function connectRaw(protocolVersion: string) {
-  const server = createMcpServer(runtime);
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const waiting = new Map<number, (message: any) => void>();
-  clientTransport.onmessage = (message: JSONRPCMessage) => {
-    const id = (message as { id?: number }).id;
-    if (id !== undefined && waiting.has(id)) waiting.get(id)!(message);
-  };
-  await server.connect(serverTransport);
-  await clientTransport.start();
-  let nextId = 1;
-  const request = (method: string, params?: Record<string, unknown>) =>
-    new Promise<any>((resolve) => {
-      const id = nextId++;
-      waiting.set(id, resolve);
-      void clientTransport.send({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) });
-    });
-  toClose.push(async () => {
-    await clientTransport.close();
-    await server.close();
-  });
-  const initialized = await request("initialize", {
-    protocolVersion,
-    capabilities: {},
-    clientInfo: { name: "contract-client", version: "1.0.0" },
-  });
-  await clientTransport.send({ jsonrpc: "2.0", method: "notifications/initialized" });
-  return { initialized, request };
-}
-
 beforeAll(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
@@ -102,7 +67,7 @@ afterAll(() => {
 
 describe("MCP surface", () => {
   it.each([["2025-11-25"], ["2025-06-18"]])("initialize for a %s client", async (protocolVersion) => {
-    const { initialized } = await connectRaw(protocolVersion);
+    const { initialized } = await connectRaw(createMcpServer(runtime), protocolVersion, toClose);
     expect(initialized.error).toBeUndefined();
     const { protocolVersion: negotiated, serverInfo, capabilities, instructions } = initialized.result;
     expect(serverInfo.version).toBe(runtime.version);
@@ -126,7 +91,7 @@ describe("MCP surface", () => {
 
   it("tools/call answers", async () => {
     const client = await connectClient();
-    const raw = await connectRaw("2025-11-25");
+    const raw = await connectRaw(createMcpServer(runtime), "2025-11-25", toClose);
 
     const info = answer((await client.callTool({ name: "get_server_info", arguments: {} })) as any);
     const body = info.content[0] as { text: Record<string, unknown> };

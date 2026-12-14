@@ -1,8 +1,7 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { D2LApiClient } from "../../src/api/client.js";
 import { ApiError } from "../../src/api/errors.js";
-import type { TokenManager } from "../../src/auth/token-manager.js";
-import type { TokenData } from "../../src/types/index.js";
+import { BASE_URL, EXPIRED_STUB, token, tokenManager, versions } from "./fixtures.js";
 
 /**
  * A dead D2L session does not answer 401. It answers HTTP 200 carrying an HTML
@@ -14,40 +13,8 @@ import type { TokenData } from "../../src/types/index.js";
  * a network error, which never triggers re-authentication.
  */
 
-const EXPIRED_STUB =
-  '<html><head><script>window.location.replace("/d2l/login?sessionExpired=1");</script></head></html>';
-
-const token = (accessToken: string): TokenData => ({
-  accessToken,
-  capturedAt: Date.now(),
-  expiresAt: Date.now() + 3_600_000,
-  source: "browser",
-});
-
-function makeTokenManager(initial: TokenData) {
-  let stored: TokenData | null = initial;
-  return {
-    async getToken() {
-      return stored;
-    },
-    async setToken(t: TokenData) {
-      stored = t;
-    },
-    async clearToken() {
-      stored = null;
-    },
-    isValid(t: TokenData) {
-      return t.expiresAt > Date.now();
-    },
-    async needsRefresh() {
-      return stored === null;
-    },
-    get current() {
-      return stored;
-    },
-  } as unknown as TokenManager & { current: TokenData | null };
-}
-
+const deadCookie = "cookie:d2lSessionVal=dead";
+const whoami = "/d2l/api/lp/1.62/users/whoami";
 const ok = (body: string) => ({
   ok: true,
   status: 200,
@@ -56,93 +23,63 @@ const ok = (body: string) => ({
   json: async () => JSON.parse(body),
 });
 
-/** A client whose versions are already discovered, so no extra fetch is needed. */
-async function makeClient(tokenManager: TokenManager, fetchMock: any) {
-  global.fetch = fetchMock;
-  const client = new D2LApiClient({
-    baseUrl: "https://purdue.brightspace.com",
-    tokenManager,
-  });
-  fetchMock.mockResolvedValueOnce(
-    ok(JSON.stringify([{ ProductCode: "lp", LatestVersion: "1.62" }, { ProductCode: "le", LatestVersion: "1.96" }]))
-  );
+async function makeClient(tm = tokenManager(token(deadCookie)), onAuthExpired?: () => Promise<boolean>) {
+  const fetchMock = vi.fn().mockResolvedValueOnce(ok(JSON.stringify(versions())));
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: tm, onAuthExpired });
   await client.initialize();
-  return client;
+  return { tm, client, fetchMock };
 }
 
 describe("the session-expired stub", () => {
-  let originalFetch: typeof global.fetch;
-
-  beforeEach(() => {
-    originalFetch = global.fetch;
-  });
-
   afterEach(() => {
-    global.fetch = originalFetch;
+    vi.unstubAllGlobals();
     vi.clearAllMocks();
   });
 
   it("is reported as an auth failure, not a network error", async () => {
-    const tm = makeTokenManager(token("cookie:d2lSessionVal=dead"));
-    const fetchMock = vi.fn();
-    const client = await makeClient(tm, fetchMock);
+    const { client, fetchMock } = await makeClient();
 
     // Every attempt answers with the stub, including the retry.
     fetchMock.mockResolvedValue(ok(EXPIRED_STUB));
 
-    await expect(client.get("/d2l/api/lp/1.62/users/whoami")).rejects.toMatchObject({
+    await expect(client.get(whoami)).rejects.toMatchObject({
       status: 401,
     });
-    await expect(client.get("/d2l/api/lp/1.62/users/whoami")).rejects.toBeInstanceOf(ApiError);
+    await expect(client.get(whoami)).rejects.toBeInstanceOf(ApiError);
   });
 
   it("forces token renewal without deleting shared session material", async () => {
-    const tm = makeTokenManager(token("cookie:d2lSessionVal=dead"));
-    const fetchMock = vi.fn();
-    const client = await makeClient(tm, fetchMock);
+    const { tm, client, fetchMock } = await makeClient();
     const getToken = vi.spyOn(tm, "getToken");
     fetchMock.mockResolvedValue(ok(EXPIRED_STUB));
 
-    await expect(client.get("/d2l/api/lp/1.62/users/whoami")).rejects.toThrow();
+    await expect(client.get(whoami)).rejects.toThrow();
     expect(getToken).toHaveBeenCalledWith("cookie:d2lSessionVal=dead");
     expect(tm.current?.accessToken).toBe("cookie:d2lSessionVal=dead");
   });
 
   it("triggers the auto-reauth callback when one is configured", async () => {
-    const tm = makeTokenManager(token("cookie:d2lSessionVal=dead"));
-    const fetchMock = vi.fn();
-    global.fetch = fetchMock;
-
+    const tm = tokenManager(token(deadCookie));
     const onAuthExpired = vi.fn(async () => {
       await tm.setToken(token("fresh-bearer-jwt"));
       return true;
     });
-
-    const client = new D2LApiClient({
-      baseUrl: "https://purdue.brightspace.com",
-      tokenManager: tm,
-      onAuthExpired,
-    });
-    fetchMock.mockResolvedValueOnce(
-      ok(JSON.stringify([{ ProductCode: "lp", LatestVersion: "1.62" }, { ProductCode: "le", LatestVersion: "1.96" }]))
-    );
-    await client.initialize();
+    const { client, fetchMock } = await makeClient(tm, onAuthExpired);
 
     // First call gets the stub; after re-auth the retry succeeds.
     fetchMock
       .mockResolvedValueOnce(ok(EXPIRED_STUB))
       .mockResolvedValueOnce(ok(JSON.stringify({ Identifier: "123" })));
 
-    const result = await client.get<{ Identifier: string }>("/d2l/api/lp/1.62/users/whoami");
+    const result = await client.get<{ Identifier: string }>(whoami);
 
     expect(onAuthExpired).toHaveBeenCalledOnce();
     expect(result).toEqual({ Identifier: "123" });
   });
 
   it("does not mistake a real payload that mentions the marker for a dead session", async () => {
-    const tm = makeTokenManager(token("bearer-jwt"));
-    const fetchMock = vi.fn();
-    const client = await makeClient(tm, fetchMock);
+    const { client, fetchMock } = await makeClient(tokenManager(token("bearer-jwt")));
 
     // An announcement quoting the login URL is still a valid JSON payload.
     const body = JSON.stringify([
@@ -155,9 +92,7 @@ describe("the session-expired stub", () => {
   });
 
   it("leaves ordinary JSON responses untouched", async () => {
-    const tm = makeTokenManager(token("bearer-jwt"));
-    const fetchMock = vi.fn();
-    const client = await makeClient(tm, fetchMock);
+    const { client, fetchMock } = await makeClient(tokenManager(token("bearer-jwt")));
 
     fetchMock.mockResolvedValueOnce(ok(JSON.stringify({ Items: [1, 2, 3] })));
     const result = await client.get<{ Items: number[] }>("/d2l/api/lp/1.62/enrollments/");

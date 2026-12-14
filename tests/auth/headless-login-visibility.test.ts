@@ -1,3 +1,4 @@
+import { browserConfig, fakeBrowser, mocks } from "./browser-fixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -6,15 +7,6 @@ import { BrowserAuth, BrowserAuthTransportError } from "../../src/auth/browser-a
 import { acquireProcessLock, AuthenticationInProgressError } from "../../src/auth/auth-lock.js";
 import { AuthCooldown, AuthenticationCooldownError } from "../../src/auth/auth-cooldown.js";
 import { MfaApprovalError, UnsupportedAuthenticationError } from "../../src/auth/sso-flow.js";
-import type { AppConfig } from "../../src/types/index.js";
-
-const mocks = vi.hoisted(() => ({
-  load: vi.fn(), save: vi.fn(), launch: vi.fn(),
-}));
-vi.mock("../../src/auth/browser-state-store.js", () => ({
-  BrowserStateStore: class { load = mocks.load; save = mocks.save; },
-}));
-vi.mock("playwright", () => ({ chromium: { launch: mocks.launch } }));
 
 let directory: string;
 let auth: BrowserAuth;
@@ -26,17 +18,10 @@ const token = { accessToken: "test-token", capturedAt: 1, expiresAt: 2, source: 
 beforeEach(async () => {
   vi.resetAllMocks();
   directory = await fs.mkdtemp(path.join(os.tmpdir(), "brightspace-headless-test-"));
-  const config = {
-    baseUrl: "https://school.example", sessionDir: directory, tokenTtl: 3600,
-    headless: false, username: "student", password: "dummy",
-    courseFilter: {},
-  } as AppConfig;
-  page = { on: vi.fn(), removeListener: vi.fn() };
-  context = { newPage: vi.fn(async () => page), close: vi.fn(async () => {}), storageState: vi.fn(async () => ({ cookies: [], origins: [] })) };
-  browser = { newContext: vi.fn(async () => context), close: vi.fn(async () => {}) };
+  ({ page, context, browser } = fakeBrowser());
   mocks.launch.mockResolvedValue(browser);
   mocks.load.mockResolvedValue({ cookies: [{ name: "session", expires: -1 }], origins: [] });
-  auth = new BrowserAuth(config);
+  auth = new BrowserAuth(browserConfig(directory, false));
   vi.spyOn(auth as any, "navigateAndLogin").mockResolvedValue(true);
   vi.spyOn(auth as any, "harvestSessionMaterial").mockResolvedValue({});
   vi.spyOn(auth as any, "tryExtractToken").mockResolvedValue(token);
