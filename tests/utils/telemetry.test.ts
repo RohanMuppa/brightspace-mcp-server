@@ -310,7 +310,9 @@ describe("usage reports", () => {
     const report = JSON.parse(String(init?.body));
     expect(Object.keys(report).sort()).toEqual(["os", "rows", "v", "version"]);
     expect(report.rows).toMatchObject([{ count: 2, outcome: "success", stage: "runtime" }]);
-    for (const config of [extended, basic, { ...extended, telemetryExtras: { ...extended.telemetryExtras, diagnostics: "true" as any } }]) {
+    // Without Stats: a Stats call starts an installation-file write this test would leave running.
+    const quiet = { ...basic, telemetryExtras: { school: false, arch: false, stats: false } };
+    for (const config of [quiet, basic, { ...quiet, telemetryExtras: { ...quiet.telemetryExtras, diagnostics: "true" as any } }]) {
       expect(createTelemetry(config, version, send)!("get_server_info", undefined).diagnostic).toBeUndefined();
     }
   });
