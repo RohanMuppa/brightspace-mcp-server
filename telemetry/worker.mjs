@@ -1,14 +1,6 @@
-const tools = new Set([
-  "download_course_files", "download_dropbox_submission_file", "download_file",
-  "export_due_dates_calendar", "get_announcement_files", "get_announcements",
-  "get_assignment_files", "get_assignment_rubric", "get_assignments", "get_available_groups",
-  "get_calendar_events", "get_classlist_emails", "get_course_content", "get_discussions",
-  "get_dropbox_feedback", "get_dropbox_folders", "get_dropbox_submissions",
-  "get_dropbox_user_submissions", "get_my_courses", "get_my_grades", "get_my_groups",
-  "get_roster", "get_rubrics_for_object", "get_server_info", "get_syllabus",
-  "get_upcoming_due_dates", "get_video_transcript", "get_whats_new",
-  "mark_course_files_saved", "search_course", "sign_in", "sign_out",
-]);
+import { validDiagnostic, workflows } from "../src/utils/diagnostic-schema.ts";
+
+const tools = new Set(Object.keys(workflows));
 const phases = new Set(["launch", "navigation", "silentSso", "credentials", "approvalWait", "token", "signIn"]);
 const reasons = new Set([
   "none", "unknown", "invalidInput", "destination", "notFound", "permission", "auth", "rateLimited",
@@ -95,17 +87,43 @@ async function readReport(request) {
   return JSON.parse(new TextDecoder().decode(bytes.subarray(0, length)));
 }
 
+function validDiagnostics(report) {
+  return report && Object.keys(report).length === 4 && report.v === 2 &&
+    typeof report.version === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(report.version) &&
+    ["macos", "windows", "linux", "other"].includes(report.os) &&
+    Array.isArray(report.rows) && report.rows.length > 0 && report.rows.length <= 40 &&
+    report.rows.every(validDiagnostic);
+}
+
+async function aggregate(DB, report) {
+  // Aggregate at ingestion. Neither the request boundary nor a link to reports survives.
+  await DB.batch([DB.prepare(`INSERT INTO diagnostics
+    (day, version, os, tool, operation, stage, outcome, event, reason, mode, size_range, size_source, size_limit, observations)
+    SELECT date('now'), ?, ?, value ->> '$.name', value ->> '$.operation', value ->> '$.stage',
+      value ->> '$.outcome', value ->> '$.event', value ->> '$.reason', value ->> '$.mode',
+      value ->> '$.size', value ->> '$.source', value ->> '$.limit', value ->> '$.count'
+    FROM json_each(?) WHERE true
+    ON CONFLICT DO UPDATE SET observations = observations + excluded.observations`)
+    .bind(report.version, report.os, JSON.stringify(report.rows))]);
+}
+
 export default {
   async fetch(request, { DB, INGEST }) {
-    if (request.method !== "POST" || new URL(request.url).pathname !== "/v1/counts") {
+    const path = new URL(request.url).pathname;
+    const diagnostic = path === "/v1/diagnostics";
+    if (request.method !== "POST" || (!diagnostic && path !== "/v1/counts")) {
       return new Response(null, { status: 404 });
     }
     if (request.headers.get("content-type")?.split(";")[0] !== "application/json") {
       return new Response(null, { status: 415 });
     }
     const report = await readReport(request).catch(() => null);
-    if (!valid(report)) return new Response(null, { status: 400 });
-    if (INGEST && !(await INGEST.limit({ key: "counts" })).success) return new Response(null, { status: 429 });
+    if (!(diagnostic ? validDiagnostics(report) : valid(report))) return new Response(null, { status: 400 });
+    if (INGEST && !(await INGEST.limit({ key: diagnostic ? "diagnostics" : "counts" })).success) return new Response(null, { status: 429 });
+    if (diagnostic) {
+      await aggregate(DB, report);
+      return new Response(null, { status: 204 });
+    }
     const { installation, batch, day, version, client, os, protocol, nodeMajor, rows } = report;
     const { school, arch, details, history, age } = report;
     const writes = [];
@@ -141,6 +159,7 @@ export default {
   async scheduled(event, { DB }) {
     const cutoff = new Date(event.scheduledTime - 29 * 86400000).toISOString().slice(0, 10);
     await DB.batch([
+      DB.prepare("DELETE FROM diagnostics WHERE day < ?").bind(cutoff),
       DB.prepare("DELETE FROM activity WHERE day < ?").bind(cutoff),
       DB.prepare("DELETE FROM reports WHERE day < ?").bind(cutoff),
       DB.prepare("DELETE FROM cohorts WHERE first_day < date(?, '-30 days')").bind(cutoff),

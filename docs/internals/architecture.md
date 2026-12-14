@@ -10,19 +10,21 @@ It is published on npm as `brightspace-mcp-server` and started by AI apps as `np
 
 ## Usage reporting
 
-The server sends one-minute batches to the Cloudflare Worker configured in `src/utils/telemetry-settings.ts`. The [privacy section](../sign-in.md#usage-reports) describes the fields and opt-out. The separate local dev log is never an input to the collector.
+The server sends one-minute usage batches to the Cloudflare Worker configured in `src/utils/telemetry-settings.ts`. The [privacy section](../sign-in.md#usage-reports) describes the fields and opt-out. The separate local dev log is never an input to the collector.
 
 For existing installations, `src/tools/usage-prompt.ts` records that the question was offered under the settings write lock before asking. It releases the lock while waiting and reads the latest settings before saving an answer. A client without form support does not consume the question. A cancelled or failed prompt leaves reporting off. A checked, accepted form starts counting in the running server only after the choice is saved.
 
 Older clients get a request on the tool stream with a 20-second timeout. Clients using 2026-07-28 receive `input_required` before tool execution. The runtime binds the retry to a single-use random ID and a digest of the tool and arguments for two minutes. Sign-in approval uses a separate question and state.
 
-The collector accepts only versioned JSON counters at `POST /v1/counts`. It rejects unexpected fields and values before D1. The original ten-field payload still works. A missing optional field stays SQL NULL and never becomes an opted-in "Other". The local preset lookup compares HTTPS origins. Keep the Worker school allowlist in sync with the presets. Tests exercise every preset.
+The collector accepts [anonymous diagnostics](diagnostics.md) separately from versioned JSON usage counters at `POST /v1/counts`. It rejects unexpected fields and values before D1. The original ten-field payload still works. A missing optional field stays SQL NULL and never becomes an opted-in "Other". The local preset lookup compares HTTPS origins. Keep the Worker school allowlist in sync with the presets. Tests exercise every preset.
 
-`reportingSettings` in `src/utils/config.ts` gates all three choices on basic reporting. Setup saves them after an explicit answer. App forms use only accepted boolean values. A shared runtime's settings key includes the choices. Changing the saved school drops them, and an environment override for a different school suppresses the school field.
+`reportingSettings` in `src/utils/config.ts` gates all four choices on basic reporting. Setup saves them after an explicit answer. App forms use only accepted boolean values. A shared runtime's settings key includes the choices. Changing the saved school drops them, and an environment override for a different school suppresses the school field.
 
 The Worker hashes the random installation UUID with SHA-256 and records one activity row per tool day. Only Stats batches carry `details` and store that digest in `reports.installation_hash`. The private dashboard joins on the full digest and UTC day and shows only a 12-character label. The migration leaves old reports unlinked. The daily job deletes reports and activity outside the latest 30 UTC days.
 
 #### Reading the private dashboard
+
+The [diagnostic coverage table](diagnostics.md#coverage) explains the operations and failure stages in the anonymous table. Its observations never enter installation history, retention or call totals.
 
 - Fresh setup requires a new random ID and new settings, including the one-use marker when `--prepare` created them. Stats sends the saved `telemetryInstallation` label or unknown. That label cannot prove freshness.
 - Setup starts count only runs that saved settings with Stats enabled. Completion means setup finished, including an explicit choice to sign in later. Failure, cancellation or loss of either report can lower coverage. Preparation and exits before consent are invisible.
@@ -34,14 +36,14 @@ The Worker hashes the random installation UUID with SHA-256 and records one acti
 
 #### Collector rollout
 
-For an existing database, apply the migration once **before** deploying the new Worker. Then release the client. Old Workers reject the extra fields. A fresh database uses `telemetry/schema.sql` instead of the upgrade migration. Do not apply both to a fresh database.
+For an existing database, apply pending migrations once **before** deploying the new Worker. Then release the client. A database already running migration 0001 needs only 0002, which adds the independent diagnostics table. An older Worker rejects the separate diagnostics route and can still receive ordinary reports. A fresh database uses `telemetry/schema.sql` instead of the upgrade migration. Do not apply both to a fresh database.
 
 ```sh
 npx wrangler d1 migrations apply DB --remote --config telemetry/production.jsonc
 npx wrangler deploy --config telemetry/production.jsonc
 ```
 
-Check that a basic batch and an opted-in synthetic batch both return 204 locally. Rehearse an upgrade with the previous schema and `d1 migrations apply DB --local --config telemetry/wrangler.jsonc`. Rolling back the Worker leaves nullable columns in place. Never backfill installation hashes.
+Check that basic, Stats and anonymous synthetic batches each return 204 locally. Rehearse an upgrade with the previous schema and `d1 migrations apply DB --local --config telemetry/wrangler.jsonc`. Rolling back the Worker leaves the table in place. Keep its daily expiry running or clear those aggregates before rollback. Never backfill installation hashes.
 
 For a local check with Node 22.13+ and Wrangler 4, run these commands from the repository root. Use synthetic reports only.
 

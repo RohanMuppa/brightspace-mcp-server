@@ -15,6 +15,7 @@
 // rubric attached to a folder, with no per-student outcome — matching the
 // shape get_dropbox_folders already surfaces rubric names from.
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetRubricsForObjectSchema } from "./schemas.js";
@@ -170,6 +171,7 @@ export function registerGetRubricsForObject(
         log("DEBUG", "get_rubrics_for_object tool called", { args });
 
         const { courseId, folderId } = GetRubricsForObjectSchema.parse(args);
+        diagnostic()?.begin("folderRubric", "folder");
 
         const apiPath = apiClient.le(courseId, "/dropbox/folders/");
 
@@ -190,6 +192,7 @@ export function registerGetRubricsForObject(
             );
           }
           if (error instanceof ApiError && error.status === 404) {
+            diagnostic()?.fallback("folder", "notFound");
             return toolResponse({
               courseId,
               folderId,
@@ -203,6 +206,7 @@ export function registerGetRubricsForObject(
 
         const folder = rawFolders.find((f) => f.Id === folderId);
         if (!folder) {
+          diagnostic()?.fallback("folder", "notFound");
           return toolResponse({
             courseId,
             folderId,
@@ -223,6 +227,7 @@ export function registerGetRubricsForObject(
           });
         }
 
+        diagnostic()?.step("criteria");
         const formattedRubrics = rubrics.map((r) => {
           const criteria = criteriaOf(r);
           return {
@@ -246,6 +251,7 @@ export function registerGetRubricsForObject(
           rubrics: formattedRubrics,
         };
         const unread = formattedRubrics.filter((r) => r.criteriaUnavailable);
+        if (unread.length) diagnostic()?.partial("criteria");
         if (unread.length > 0) {
           return toolResponseWithNotice(
             response,

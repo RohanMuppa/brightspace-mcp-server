@@ -7,6 +7,10 @@ import { execFileSync } from "node:child_process";
 import { SCHOOL_PRESETS } from "../../src/setup/presets.js";
 import worker from "../../telemetry/worker.mjs";
 import { createMcpServer } from "../../src/server.js";
+import { workflows, type Diagnostic } from "../../src/utils/diagnostic-schema.js";
+import { diagnosticBuffer, type DiagnosticReport } from "../../src/utils/diagnostics.js";
+import { toolFixtures } from "../setup/client-matrix/tool-fixtures.mjs";
+import { ApiError } from "../../src/api/errors.js";
 import { createTelemetry } from "../../src/utils/telemetry.js";
 import { getConfigStorePath } from "../../src/utils/config-store.js";
 import { fakeBrightspace, fileTopic, module_, pdf, tempRoot } from "../sync/harness.js";
@@ -32,6 +36,7 @@ function fixture(migrate = false) {
     db.prepare("INSERT INTO reports VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(crypto.randomUUID(), today,
       report.version, report.client, report.protocol, report.nodeMajor, report.os, JSON.stringify([tool]));
     db.exec(readFileSync("telemetry/migrations/0001_optional_reporting.sql", "utf8"));
+    db.exec(readFileSync("telemetry/migrations/0002_anonymous_diagnostics.sql", "utf8"));
   }
   db.exec(readFileSync("telemetry/schema.sql", "utf8"));
   const DB = {
@@ -41,7 +46,7 @@ function fixture(migrate = false) {
     }),
     batch: (writes: (() => void)[]) => writes.forEach(write => write()),
   };
-  const send = (body: unknown) => worker.fetch(new Request("https://example.test/v1/counts", {
+  const send = (body: unknown, route = "counts") => worker.fetch(new Request("https://example.test/v1/" + route, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   }), { DB });
   const dashboard = () => readFileSync("telemetry/dashboard.sql", "utf8").split(";")
@@ -336,4 +341,253 @@ describe("local telemetry collector", () => {
     expect(dashboard()[2].results).toEqual([]);
     db.close();
   });
+});
+
+const diagnosticChoices = { school: true, arch: true, stats: true, diagnostics: true };
+const diagnosticRow: Diagnostic = {
+  name: "download_file", operation: "submission", stage: "metadata", reason: "tooLarge", outcome: "error",
+  mode: "inline", size: "50to100MiB", source: "metadata", limit: "fetch50MiB", event: "call", count: 2,
+};
+const diagnosticReport = { v: 2, os: "windows", version: "8.2.0", rows: [diagnosticRow] };
+
+describe("anonymous diagnostics", () => {
+  it("upgrades the deployed database, aggregates on arrival and expires diagnostics independently", async () => {
+    const { db, send, DB, dashboard } = fixture(true);
+    expect((await send(diagnosticReport, "diagnostics")).status).toBe(204);
+    expect((await send(diagnosticReport, "diagnostics")).status).toBe(204);
+    const rows = db.prepare("SELECT * FROM diagnostics").all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual({ day: today, version: "8.2.0", os: "windows", tool: "download_file",
+      operation: "submission", stage: "metadata", reason: "tooLarge", outcome: "error", mode: "inline",
+      size_range: "50to100MiB", size_source: "metadata", size_limit: "fetch50MiB", event: "call", observations: 4 });
+    const snapshot = dashboard();
+    expect(snapshot.at(-2)!.results).toMatchObject([{ os: "windows", version: "8.2.0", reason: "tooLarge", observations: 4 }]);
+    expect(snapshot[2].results).toMatchObject([{ name: tool.name, observations: 3 }]);
+    expect(snapshot.at(-1)!.results).toEqual([]);
+    expect(db.prepare("SELECT * FROM activity").all()).toEqual([]);
+    const html = execFileSync(process.execPath, ["telemetry/dashboard.mjs"], { input: JSON.stringify(snapshot), encoding: "utf8" });
+    expect(html).toMatch(/Anonymous tool diagnostics.*windows.*8\.2\.0.*tooLarge.*50to100MiB/s);
+    await worker.scheduled({ scheduledTime: Date.now() + 30 * 86400000 }, { DB });
+    expect(db.prepare("SELECT * FROM diagnostics").all()).toEqual([]);
+    db.close();
+  });
+
+  it("rejects identity, free text, invalid field combinations and protocol mixing before writing", async () => {
+    const { db, send } = fixture();
+    for (const bad of [
+      report, { ...diagnosticReport, v: 1 }, { ...diagnosticReport, os: ["windows"] }, { ...diagnosticReport, version: "secret" },
+      ...["day", "client", "batch", "installation", "school", "arch", "location", "ip", "details", "history"].map(key =>
+        ({ ...diagnosticReport, [key]: crypto.randomUUID() })),
+      { ...diagnosticReport, rows: Array(41).fill(diagnosticRow) }, { ...diagnosticReport, rows: [] },
+      ...[null, ...[...Object.keys(diagnosticRow), "url", "path", "grade", "error"].map(key =>
+        ({ ...diagnosticRow, [key]: "private@example.test" })),
+        ...[{ count: 0 }, { count: 0.5 }, { count: 100001 }, { operation: "classlist" }, { stage: "gradebook" },
+          { source: "unknown" }, { outcome: "accepted" }, { mode: "disk" }, { event: "completion" },
+          { name: "constructor" }, { name: ["download_file"] }, { reason: "none" }, { limit: "image3.5MiB" }]
+          .map(change => ({ ...diagnosticRow, ...change }))].map(row => ({ ...diagnosticReport, rows: [diagnosticRow, row] })),
+    ]) expect((await send(bad, "diagnostics")).status, JSON.stringify(bad)).toBe(400);
+    expect((await send(diagnosticReport)).status).toBe(400);
+    expect(db.prepare("SELECT * FROM diagnostics").all()).toEqual([]);
+    db.close();
+  });
+
+  it("exercises every registered handler through MCP with Stats on, without leaking arguments or double counting", async () => {
+    const { db, dashboard, send } = fixture();
+    mkdirSync(dirname(getConfigStorePath()), { recursive: true });
+    const rejected = async () => { throw new ApiError(403, "/private/student42", "hunter2-secret"); };
+    const apiClient = { ...runtime.apiClient, get: rejected, getRaw: rejected, getPage: rejected, origin: "https://school.example" };
+    const anonymous: Diagnostic[] = [];
+    const statuses: number[] = [];
+    const telemetry = createTelemetry({ ...runtime.config, telemetry: true, telemetryExtras: diagnosticChoices }, "8.2.0", async body => {
+      if (body.v === 2) {
+        expect(Object.keys(body).sort()).toEqual(["os", "rows", "v", "version"]);
+        anonymous.push(...body.rows);
+      }
+      statuses.push((await send(body, body.v === 2 ? "diagnostics" : "counts")).status);
+    });
+    const server = createMcpServer({ ...runtime, config: { ...runtime.config, envAccessToken: "private" },
+      apiClient: apiClient as any, telemetry }, { era: "legacy" });
+    const client = new Client({ name: "Codex", version: "1" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const dir = await tempRoot();
+    try {
+      await Promise.all([server.connect(a), client.connect(b)]);
+      const { tools } = await client.listTools();
+      const names = tools.map(t => t.name).sort();
+      expect(names).toHaveLength(32);
+      expect(Object.keys(workflows).sort()).toEqual(names);
+      const args = { ...toolFixtures(dir), sign_in: {}, sign_out: {}, get_server_info: {} };
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      for (const name of names) await client.callTool({ name, arguments: args[name] });
+      await vi.advanceTimersByTimeAsync(106000);
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(statuses.sort()).toEqual([204, 204]));
+      expect(anonymous.map(row => row.name).sort()).toEqual(names);
+      expect(anonymous.every(row => row.count === 1 && row.operation !== "unknown")).toBe(true);
+      expect(JSON.stringify(anonymous)).not.toMatch(/school\.example|hunter2|student42|midterm|Codex|101|303|505|707|private|location/i);
+      const snapshot = dashboard();
+      expect(snapshot[3].results).toMatchObject([{ tool_calls: 32 }]);
+      expect(snapshot.at(-2)!.results).toHaveLength(32);
+      expect(snapshot.at(-1)!.results).toHaveLength(32);
+      expect(anonymous).toContainEqual(expect.objectContaining({ name: "get_my_grades", outcome: "error", reason: "permission" }));
+      expect(anonymous).toContainEqual(expect.objectContaining({ name: "search_course", outcome: "partial", stage: "modules", reason: "permission" }));
+    } finally {
+      vi.useRealTimers();
+      await client.close();
+      await server.close();
+      rmSync(dir, { recursive: true, force: true });
+      db.close();
+    }
+  });
+});
+
+it("distinguishes the four download thresholds and their evidence from validation and disk failures", async () => {
+  const { db, send, dashboard } = fixture();
+  const MiB = 1024 * 1024;
+  const dir = await tempRoot();
+  mkdirSync(dirname(getConfigStorePath()), { recursive: true });
+  const bytes = Buffer.alloc(MiB * 4);
+  bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+  let response: () => Response;
+  const apiClient = {
+    ...runtime.apiClient,
+    get: async () => [{ Attachments: [{ FileId: 87, FileName: "secret.jpg", Size: 72 * MiB }], Id: 88 }],
+    getRaw: async () => response(),
+  };
+  const batches: Diagnostic[] = [];
+  const status: number[] = [];
+  const telemetry = createTelemetry({ ...runtime.config, telemetry: true, telemetryExtras: diagnosticChoices }, "8.2.0", async body => {
+    if (body.v === 2) {
+      batches.push(...body.rows);
+      status.push((await send(body, "diagnostics")).status);
+    }
+  });
+  const server = createMcpServer({ ...runtime, apiClient: apiClient as any, telemetry }, { era: "legacy" });
+  const client = new Client({ name: "private", version: "1" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const topic = { courseId: 972, topicId: 951 };
+  const download = (args = topic) => client.callTool({ name: "download_file", arguments: args });
+  try {
+    await Promise.all([server.connect(a), client.connect(b)]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await download({ courseId: 972, folderId: 88, fileId: 87, source: "assignmentAttachment" } as any);
+    response = () => new Response(null, { headers: { "Content-Length": String(2049 * MiB) } });
+    await download({ ...topic, downloadPath: dir } as any);
+    response = () => new Response(new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < 13; i++) controller.enqueue(bytes);
+        controller.close();
+      },
+    }));
+    await download();
+    response = () => new Response(Buffer.alloc(11 * MiB), { headers: { "Content-Length": "18" } });
+    await download();
+    response = () => new Response(bytes, { headers: { "Content-Disposition": 'attachment; filename="secret.jpg"' } });
+    expect(JSON.stringify(await download())).toContain("binary_description_only");
+    response = () => new Response(Buffer.alloc(0));
+    await download();
+    response = () => new Response("short", { headers: { "Content-Length": "555" } });
+    await download({ ...topic, downloadPath: dir } as any);
+    response = () => { throw Object.assign(new Error("secret.jpg"), { code: "EPERM" }); };
+    await download({ ...topic, downloadPath: dir } as any);
+    response = () => new Response("private notes", { headers: { "Content-Disposition": 'attachment; filename="secret.txt"' } });
+    await download();
+    await vi.advanceTimersByTimeAsync(106000);
+    expect(status).toEqual([204]);
+    expect(batches).toMatchObject([
+      { reason: "tooLarge", source: "metadata", limit: "fetch50MiB", size: "50to100MiB", stage: "metadata" },
+      { reason: "tooLarge", source: "contentLength", limit: "disk2GiB", size: "over2GiB", mode: "disk", stage: "header" },
+      { reason: "tooLarge", source: "lowerBound", limit: "fetch50MiB", size: "50to100MiB", stage: "stream" },
+      { reason: "tooLarge", source: "actual", limit: "inline10MiB", size: "10to25MiB", stage: "inline" },
+      { outcome: "fallback", reason: "imageDescription", limit: "image3.5MiB", source: "actual", size: "3.5to10MiB" },
+      { reason: "empty", outcome: "error", stage: "validateFile", size: "zero" },
+      { reason: "incomplete", source: "lowerBound", stage: "stream" },
+      { reason: "diskPermission", source: "unknown", size: "unknown", mode: "disk" },
+      { reason: "none", outcome: "success", source: "actual", mode: "inline" },
+    ]);
+    expect(dashboard().at(-2)!.results).toHaveLength(9);
+    expect(JSON.stringify(batches)).not.toMatch(/secret|private|972|951|555|EPERM|\.jpg/);
+  } finally {
+    vi.useRealTimers();
+    await client.close();
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+    db.close();
+  }
+});
+
+it("names the real cause and leaves a normal read successful", async () => {
+  const dir = await tempRoot();
+  mkdirSync(dirname(getConfigStorePath()), { recursive: true });
+  let response: () => Response = () => new Response(new ReadableStream({
+    pull(controller) {
+      controller.error(Object.assign(new TypeError("terminated"), { cause: { code: "UND_ERR_SOCKET" } }));
+    },
+  }));
+  const apiClient = {
+    ...runtime.apiClient,
+    get: async (path: string) => {
+      if (path.includes("myFeedback")) throw new ApiError(404, path, "Not Found");
+      if (path.includes("/dropbox/folders/")) return { Id: 5, Assessment: { Rubrics: [{ RubricId: 1, Name: "r", CriteriaGroups: [] }] } };
+      if (path.endsWith("/overview")) return { Description: { Html: "<p>Full syllabus</p>" }, HasAttachment: false };
+      if (path.includes("/lti/link/")) return [];
+      return { Objects: [], Next: null, Modules: [] };
+    },
+    getRaw: async () => response(),
+  };
+  const rows: Diagnostic[] = [];
+  const telemetry = createTelemetry({ ...runtime.config, telemetry: true, telemetryExtras: diagnosticChoices }, "8.2.0", async body => {
+    if (body.v === 2) rows.push(...body.rows);
+  });
+  const server = createMcpServer({ ...runtime, apiClient: apiClient as any, telemetry }, { era: "legacy" });
+  const client = new Client({ name: "causes", version: "1" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+  try {
+    await Promise.all([server.connect(a), client.connect(b)]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await call("download_file", { courseId: 1, topicId: 2 });
+    response = () => new Response(new ReadableStream({
+      pull(controller) { controller.error(Object.assign(new Error("full"), { code: "ENOSPC" })); },
+    }), { headers: { "Content-Length": "555" } });
+    await call("download_file", { courseId: 1, topicId: 2, downloadPath: dir });
+    await call("get_assignment_rubric", { courseId: 1, assignmentId: 5 });
+    response = () => { throw new ApiError(404, "/attachment", "Not Found"); };
+    await call("get_syllabus", { courseId: 1 });
+    await vi.advanceTimersByTimeAsync(106000);
+    expect(rows.map(row => [row.name, row.outcome, row.reason])).toEqual([
+      ["download_file", "error", "transport"],
+      ["download_file", "error", "diskFull"],
+      ["get_assignment_rubric", "success", "none"],
+      ["get_syllabus", "success", "none"],
+    ]);
+  } finally {
+    vi.useRealTimers();
+    await client.close();
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("reports a part-read answer as partial and keeps the largest batch within the Worker's limit", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const bodies: DiagnosticReport[] = [];
+  const open = diagnosticBuffer("9999.9999.9999", "windows", async body => { bodies.push(body); });
+  const stages = ["destination", "metadata", "fetch", "header", "stream", "validateFile", "publish"] as const;
+  try {
+    open("get_announcements")!.finish("success", "cooldown");
+    for (let i = 0; i < 39; i++) {
+      const call = open("download_dropbox_submission_file")!;
+      call.begin("staffSubmission", stages[i % 7]);
+      call.file("disk", "disk2GiB");
+      call.measure([0, 2 ** 20, 2 ** 22, 2 ** 24, 2 ** 25, 2 ** 26][Math.floor(i / 7)], "contentLength");
+      call.finish("error", "undetectableType");
+    }
+    await vi.advanceTimersByTimeAsync(106000);
+    expect(bodies[0].rows).toHaveLength(40);
+    expect(bodies[0].rows[0]).toMatchObject({ outcome: "partial", reason: "cooldown", stage: "auth" });
+    expect(Buffer.byteLength(JSON.stringify(bodies[0]))).toBeLessThanOrEqual(16 * 1024);
+  } finally {
+    vi.useRealTimers();
+  }
 });

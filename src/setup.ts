@@ -529,13 +529,16 @@ async function interactive(args: SetupArgs): Promise<void> {
   if (reportingSettings(config, baseUrl, env).telemetry && config.telemetryExtras === undefined) {
     console.log("  Optional additions to usage reports are off by default.");
     for (const line of EXTRA_NOTICE) console.log("  " + line);
-    const answer = await ask(rl2, "  Type school, arch, stats or a space-separated combination [none]: ");
+    const answer = await ask(rl2, "  Type school, arch, stats, diagnostics or a space-separated combination [none]: ");
     const labels = answer.toLowerCase().split(/\s+/);
-    if (answer && !labels.every(label => ["school", "arch", "stats"].includes(label))) {
+    if (answer && !labels.every(label => ["school", "arch", "stats", "diagnostics"].includes(label))) {
       console.log("  Unrecognized choice. No extra details will be shared.");
       labels.length = 0;
     }
-    config.telemetryExtras = { school: labels.includes("school"), arch: labels.includes("arch"), stats: labels.includes("stats") };
+    config.telemetryExtras = {
+      school: labels.includes("school"), arch: labels.includes("arch"),
+      stats: labels.includes("stats"), diagnostics: labels.includes("diagnostics"),
+    };
   }
   const fresh = !current || (config.telemetrySetupPending === true && current.telemetryNotice === undefined);
   delete config.telemetrySetupPending;

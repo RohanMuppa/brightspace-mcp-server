@@ -4,6 +4,7 @@
  * Licensed under MIT. See LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetAssignmentFilesSchema } from "./schemas.js";
@@ -76,11 +77,13 @@ export function registerGetAssignmentFiles(
         log("DEBUG", "get_assignment_files tool called", { args });
         const { courseId, folderId, fileId, extractText, maxChars } =
           GetAssignmentFilesSchema.parse(args);
+        diagnostic()?.begin(fileId === undefined ? "list" : extractText ? "extract" : "metadata", "listing");
 
         const folders = await listFolders(apiClient, courseId, folderId);
         const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, courseId);
 
         if (folderId !== undefined && folders.length === 0) {
+          diagnostic()?.fail("notFound");
           return toolResponse({
             courseId,
             folderId,
@@ -91,6 +94,7 @@ export function registerGetAssignmentFiles(
         // Read one file.
         if (fileId !== undefined) {
           if (folderId === undefined) {
+            diagnostic()?.fail("invalidInput");
             return toolResponse({
               courseId,
               error: "folderId is required when fileId is given.",
@@ -99,6 +103,7 @@ export function registerGetAssignmentFiles(
           const folder = folders[0];
           const attachment = (folder.Attachments ?? []).find((a) => a.FileId === fileId);
           if (!attachment) {
+            diagnostic()?.fail("notFound");
             return toolResponse({
               courseId,
               folderId,

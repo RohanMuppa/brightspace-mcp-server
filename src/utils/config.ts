@@ -107,6 +107,7 @@ export function reportingSettings(store: ConfigStoreData | null, baseUrl: string
     school: choices.school === true && !!store.baseUrl && sameSchool(store.baseUrl, baseUrl),
     arch: choices.arch === true,
     stats: choices.stats === true,
+    diagnostics: choices.diagnostics === true,
   } : undefined;
   const label = store?.telemetryInstallation;
   const telemetryInstallation = telemetryExtras?.stats

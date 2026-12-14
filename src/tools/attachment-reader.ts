@@ -4,6 +4,7 @@
  * Licensed under MIT. See LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { D2LApiClient } from "../api/index.js";
 import { extractPdfText } from "../utils/pdf-extractor.js";
 import { officeDocumentText } from "../utils/zip-extract.js";
@@ -72,6 +73,7 @@ export async function readAttachment(
   maxChars: number
 ): Promise<Record<string, unknown>> {
   const base = describeAttachment(attachment);
+  diagnostic()?.step("metadata");
   if (!extract) return { ...base, text: null, note: "Text extraction was not requested." };
 
   // Extraction holds the whole file in memory, so it is capped: refused from
@@ -83,20 +85,30 @@ export async function readAttachment(
     truncated: false,
     note: `This file is over the ${MAX_FILE_SIZE / 1024 / 1024}MB text extraction limit. Use download_file with an absolute downloadPath to save it to disk instead.`,
   };
-  if (attachment.Size > MAX_FILE_SIZE) return tooLarge;
+  diagnostic()?.file("inline", "fetch50MiB");
+  diagnostic()?.measure(attachment.Size, "metadata");
+  if (attachment.Size > MAX_FILE_SIZE) {
+    diagnostic()?.fallback("metadata", "tooLarge");
+    return tooLarge;
+  }
+  diagnostic()?.step("fetch");
 
   const response = await apiClient.getRaw(sourcePath);
   let buffer: Buffer;
   try {
-    buffer = await readBodyCapped(response, MAX_FILE_SIZE);
+    buffer = await readBodyCapped(response, MAX_FILE_SIZE, diagnostic());
   } catch (error) {
-    if (error instanceof DownloadError && error.kind === "tooLarge") return tooLarge;
+    if (error instanceof DownloadError && error.kind === "tooLarge") {
+      diagnostic()?.fallback("stream", "tooLarge");
+      return tooLarge;
+    }
     throw error;
   }
 
   let text: string | null = null;
   let note: string | undefined;
 
+  diagnostic()?.step("extract");
   switch (base.kind) {
     case "pdf": {
       const extracted = await extractPdfText(buffer);
@@ -121,6 +133,8 @@ export async function readAttachment(
   }
 
   const truncated = text !== null && text.length > maxChars;
+  if (!text) diagnostic()?.fallback("extract", "noText");
+  if (truncated) diagnostic()?.partial("extract", "truncated");
   return {
     ...base,
     bytes: buffer.length,

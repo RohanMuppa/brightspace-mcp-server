@@ -5,7 +5,7 @@ const headings = ["Active installations", "Daily activity", "Tool calls and sign
   "Tool calls by school", "Tool calls by Node architecture", "Most used tools by school",
   "Background sign-in by school", "Background sign-in methods", "Server, installation and access methods",
   "Version adoption by daily tool call share", "Files saved to disk", "Sessions by duration",
-  "Interactive setup after settings save", "Exact-day retention over 60 days", "Tool history by installation"];
+  "Interactive setup after settings save", "Exact-day retention over 60 days", "Anonymous tool diagnostics", "Tool history by installation"];
 if (results.length !== headings.length || !results.every(query => query.success)) {
   throw new Error("Expected all aggregate results from dashboard.sql");
 }
@@ -46,4 +46,8 @@ Sessions group activity by runtime, app family and protocol until five minutes i
 <p>Only cohort totals cover 60 days. The denominator is installations first observed on that day.
 N/A means the return day has not ended or a reliable rate is unavailable. Missing reports can skew rates.</p>
 <p>Success rates count only completed successes and errors. Pending and unknown outcomes do not enter the denominator.</p>
+<p>Diagnostics counts observations from a separate opt-in. Each call has one outcome, including partial answers
+and fallbacks. Accepted syncs appear as pending in call totals. Completion rows show how background work ended.
+Do not add diagnostics to call totals. Size ranges are in MiB or GiB, with the upper endpoint included.
+A lower bound counts bytes received before the stream stopped.</p>
 ${results.map(table).join("")}</html>`);

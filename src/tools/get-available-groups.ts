@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { ApiError } from "../api/errors.js";
@@ -107,6 +108,7 @@ async function fetchCourseGroups(
         apiClient.lp(`/${course.id}/groupcategories/${category.GroupCategoryId}/groups/`), { ttl: DEFAULT_CACHE_TTLS.roster });
     } catch (error) {
       if (inaccessible(error)) {
+        diagnostic()?.caught("groups", error);
         unread.push(category.Name);
         unreadOut.push({ courseId: course.id, name: category.Name, status: (error as ApiError).status });
         continue;
@@ -175,8 +177,10 @@ export function registerGetAvailableGroups(
       try {
         log("DEBUG", "get_available_groups tool called", { args });
         const { courseId, includeOlder } = GetAvailableGroupsSchema.parse(args);
+        diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", "identity");
         const now = Date.now();
         const myId = await fetchCurrentUserId(apiClient);
+        diagnostic()?.step("enrollments");
         const { courses: enrolled, hidden } = await resolveCoursesWithHidden(apiClient, config, courseId);
         // Some schools give courses a start date but never an end date and never
         // close them, so every past course still counts as active and its old
@@ -188,6 +192,7 @@ export function registerGetAvailableGroups(
         });
         const olderSkipped = enrolled.length - courses.length;
 
+        diagnostic()?.step("categories");
         const unreadCategories: UnreadCategory[] = [];
         const results = await Promise.allSettled(
           courses.map((course) => fetchCourseGroups(apiClient, course, myId, now, unreadCategories)));
@@ -202,6 +207,7 @@ export function registerGetAvailableGroups(
             firstAuthError ??= result.reason;
           } else {
             if (courseId) throw result.reason;
+            diagnostic()?.caught("categories", result.reason);
             failedCourseIds.push(courses[i].id);
             log("DEBUG", "get_available_groups: skipping course after fetch failure", result.reason);
           }

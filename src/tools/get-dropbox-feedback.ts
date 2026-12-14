@@ -8,6 +8,7 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
 import { GetDropboxFeedbackSchema } from "./schemas.js";
@@ -63,6 +64,7 @@ export function registerGetDropboxFeedback(
         log("DEBUG", "get_dropbox_feedback tool called", { args });
 
         const parsed = GetDropboxFeedbackSchema.parse(args);
+        diagnostic()?.begin(parsed.entityType === "group" ? "group" : "individual", "identity");
         const { courseId, folderId } = parsed;
 
         // Omitted entity = the signed-in user's own feedback, which Brightspace
@@ -74,6 +76,7 @@ export function registerGetDropboxFeedback(
         const entityType = parsed.entityType ?? "user";
         const entityId = parsed.entityId ?? await fetchCurrentUserId(apiClient);
 
+        diagnostic()?.step("feedback");
         const feedbackPath = apiClient.le(
           courseId,
           `/dropbox/folders/${folderId}/feedback/${entityType}/${entityId}`
@@ -93,6 +96,7 @@ export function registerGetDropboxFeedback(
             );
           }
           if (error instanceof ApiError && error.status === 404) {
+            diagnostic()?.fallback("feedback", "notFound");
             return toolResponse({
               courseId,
               folderId,

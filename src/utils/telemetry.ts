@@ -1,3 +1,4 @@
+import { diagnosticBuffer, type CallDiagnostic, type DiagnosticReport } from "./diagnostics.js";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -66,8 +67,9 @@ interface Report {
 }
 
 type Transport = (report: Report) => Promise<void>;
-const post: Transport = async report => {
-  const response = await fetch(ENDPOINT, {
+const post = async (report: Report | DiagnosticReport) => {
+  const endpoint = report.v === 2 ? new URL("/v1/diagnostics", ENDPOINT) : ENDPOINT;
+  const response = await fetch(endpoint, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(report),
     redirect: "error", credentials: "omit", signal: AbortSignal.timeout(3000),
   });
@@ -133,6 +135,7 @@ export async function startSetupReport(config: Settings, version: string, fresh:
 
 export type LoginMethod = "sso" | "local" | "saved" | "unknown";
 export interface ToolUsage {
+  diagnostic?: CallDiagnostic;
   authFailure?: AuthFailureKind;
   finish(outcome: "success" | "error", elapsedMs: number, reason?: ErrorKind): void;
   auth(name: AuthPhase | "signIn", outcome: Outcome, elapsedMs: number, reason?: AuthFailureKind, method?: LoginMethod): void;
@@ -146,9 +149,10 @@ function sessionLength(ms: number) {
 }
 
 /** One buffer per runtime, shared by all of its short-lived MCP servers. */
-export function createTelemetry(config: Settings, version: string, send: Transport = post): Telemetry | undefined {
+export function createTelemetry(config: Settings, version: string, send: (report: Report | DiagnosticReport) => Promise<void> = post): Telemetry | undefined {
   const data = metadata(config, version);
   if (!data) return;
+  const diagnose = config.telemetryExtras?.diagnostics === true ? diagnosticBuffer(version, data.os, send) : undefined;
   const groups = new Map<string, Row[]>();
   const sessions = new Map<string, { start: number; active: number; timer?: NodeJS.Timeout }>();
   let id: ReturnType<typeof installationId> | undefined;
@@ -157,9 +161,12 @@ export function createTelemetry(config: Settings, version: string, send: Transpo
   const flush = async (client: Client, protocol: Protocol, day: string, rows: Row[]) => {
     const installation = (await (id ??= installationId()))?.id;
     if (!installation) return;
-    for (let i = 0; i < rows.length; i += 100) {
+    for (let i = 0; i < rows.length;) {
       // Round once per tool and batch, so many small files still count toward volume.
       const chunk = rows.slice(i, i + 100).map(row => row.kind === "file" ? { ...row, units: Math.round(row.units) } : row);
+      // Reserve 1 KiB for the bounded v1 envelope including optional Stats fields.
+      if (Buffer.byteLength(JSON.stringify(chunk)) > 15 * 1024) chunk.length = Math.ceil(chunk.length / 2);
+      i += chunk.length;
       const activity = data.details && chunk.some(row => row.kind === "tool")
         ? visit(await history, day) : undefined;
       await send({ ...data, ...activity, v: 1, day, installation, batch: randomUUID(), client, protocol, rows: chunk });
@@ -202,10 +209,13 @@ export function createTelemetry(config: Settings, version: string, send: Transpo
       else rows.push({ kind, name, outcome, reason, duration: bucket, count: 1 });
     }
     return {
+      diagnostic: diagnose?.(tool),
       finish(outcome, elapsedMs, reason) {
         const failure = this.authFailure;
         const pending = failure === "mfaPending" || failure === "automaticPending" || failure === "inProgress";
-        count("tool", tool, pending ? "pending" : outcome, elapsedMs, failure ?? reason);
+        const status = pending ? "pending" : outcome;
+        count("tool", tool, status, elapsedMs, failure ?? reason);
+        this.diagnostic?.finish(status, failure ?? reason);
         const session = sessions.get(sessionKey);
         if (!session) return;
         session.active--;

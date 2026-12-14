@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import type { AppConfig } from "../types/index.js";
 import type { TokenManager } from "../auth/token-manager.js";
@@ -93,8 +94,15 @@ export function registerSignIn(
       inputSchema: SignInSchema,
     },
     async ({ visible }) => {
-      if (config.envAccessToken || config.envSessionCookie) return text(ENV_CREDENTIAL);
-      if (!authRunner) return text(NO_RUNNER);
+      diagnostic()?.begin("session", "sessionRead");
+      if (config.envAccessToken || config.envSessionCookie) {
+        diagnostic()?.fallback("sessionRead", "environment");
+        return text(ENV_CREDENTIAL);
+      }
+      if (!authRunner) {
+        diagnostic()?.fallback("sessionRead", "noRunner");
+        return text(NO_RUNNER);
+      }
 
       // First, so signing in again when the saved session is fine never asks
       // the user for an approval they did not need to give.
@@ -115,9 +123,13 @@ export function registerSignIn(
       // A joined sign-in keeps the mode it started with, so asking would only
       // promise the user a window that never appears.
       const windowOpened = wantWindow && !authRunner.busy();
+      diagnostic()?.begin(windowOpened ? "visible" : wantWindow ? "join" : "headless", "launch");
       if (windowOpened) authRunner.requestVisibleBrowser();
       else if (wantWindow) log("INFO", "sign_in was asked for a window but a sign-in is already running");
-      if (!wantWindow && !canSignInHeadless) return text(NEEDS_PASSWORD_FOR_HEADLESS, true);
+      if (!wantWindow && !canSignInHeadless) {
+        diagnostic()?.fail("noCredentials");
+        return text(NEEDS_PASSWORD_FOR_HEADLESS, true);
+      }
 
       try {
         // A window shows the number itself, and the user is already typing in
@@ -130,9 +142,14 @@ export function registerSignIn(
         );
         // A different app can release the sign-in lock without saving a
         // session. Its exit alone cannot confirm that this app is signed in.
+        diagnostic()?.step("verify");
+        if (!finished) diagnostic()?.fail("noSession");
         if (!finished) return text(NO_SAVED_SESSION, true);
         const saved = await tokenManager.getToken().catch(() => null);
-        if (!saved || !tokenManager.isValid(saved)) return text(NO_SAVED_SESSION, true);
+        if (!saved || !tokenManager.isValid(saved)) {
+          diagnostic()?.fail("noSession");
+          return text(NO_SAVED_SESSION, true);
+        }
         return text(SUCCESS);
       } catch (error) {
         if (error instanceof AuthProcessError) {

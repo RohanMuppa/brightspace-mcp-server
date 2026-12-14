@@ -4,6 +4,8 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { currentUsage } from "../utils/dev-activity.js";
+import { resultErrorKind } from "../utils/error-kind.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import {
@@ -235,6 +237,8 @@ export class TaskStore {
       },
       markSensitive: () => { record.sensitive = true; },
     };
+    const usage = currentUsage();
+    usage?.diagnostic?.accept();
     record.settled = this.execute(record, work, run);
     this.notify();
     return this.wire(record, "task");
@@ -337,6 +341,15 @@ export class TaskStore {
   }
 
   private finish(record: TaskRecord, status: Exclude<TaskStatus, "working">, fields: { result?: CallToolResult; error?: TaskError; statusMessage?: string }): void {
+    const trace = currentUsage()?.diagnostic;
+    if (trace) {
+      if (status !== "completed") {
+        trace.step("task");
+        trace.fail(status === "cancelled" ? "cancelled" : record.abandoned ? "timeout" : "failed");
+      }
+      trace.finish(status === "completed" && !fields.result?.isError ? "success" : "error",
+        resultErrorKind(fields.result), "completion");
+    }
     record.status = status;
     record.finishedAt = this.now();
     record.lastUpdatedAt = record.finishedAt;

@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetAssignmentRubricSchema } from "./schemas.js";
@@ -359,6 +360,7 @@ export async function fetchAssignmentRubrics(
       { ttl: DEFAULT_CACHE_TTLS.assignments }
     );
   } catch (error) {
+    diagnostic()?.caught("folder", error);
     if (error instanceof ApiError && error.status === 403) {
       return {
         rubrics: [],
@@ -378,12 +380,14 @@ export async function fetchAssignmentRubrics(
 
   if (rubrics.length === 0) {
     try {
+      diagnostic()?.step("rubrics");
       const raw = await apiClient.get<{ Objects: RubricDto[] } | RubricDto[]>(
         apiClient.le(courseId, `/rubrics?objectType=Dropbox&objectId=${assignmentId}`),
         { ttl: DEFAULT_CACHE_TTLS.assignments }
       );
       rubrics = Array.isArray(raw) ? raw : raw?.Objects ?? [];
     } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) diagnostic()?.caught("rubrics", error);
       throwIfCredentialRejected(error);
       if (!(error instanceof ApiError && (error.status === 403 || error.status === 404))) {
         // Only a 403/404 means "nothing to show here". Anything else (5xx,
@@ -412,6 +416,7 @@ export async function fetchAssignmentRubrics(
   // "here's how it's graded" into an error.
   const assessmentsByRubricId = new Map<number, RubricAssessmentDto>();
   try {
+    diagnostic()?.step("assessment");
     const feedback = await apiClient.get<DropboxFeedbackDto>(
       apiClient.le(courseId, `/dropbox/folders/${assignmentId}/feedback/myFeedback/`),
       { ttl: DEFAULT_CACHE_TTLS.assignments }
@@ -422,6 +427,7 @@ export async function fetchAssignmentRubrics(
       }
     }
   } catch (error) {
+    if (!(error instanceof ApiError && error.status === 404)) diagnostic()?.caught("assessment", error);
     if (!(error instanceof ApiError && (error.status === 403 || error.status === 404))) {
       log("DEBUG", `Failed to fetch rubric assessment feedback for assignment ${assignmentId}`, error);
       throw error;
@@ -454,6 +460,7 @@ export function registerGetAssignmentRubric(
         log("DEBUG", "get_assignment_rubric tool called", { args });
 
         const { courseId, assignmentId } = GetAssignmentRubricSchema.parse(args);
+        diagnostic()?.begin("assignmentRubric", "folder");
 
         const result = await fetchAssignmentRubrics(apiClient, courseId, assignmentId);
 

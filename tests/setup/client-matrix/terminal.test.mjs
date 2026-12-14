@@ -146,10 +146,10 @@ for (const [name, settings, fresh] of [
 ]) {
   test("setup discloses linking and saves only the chosen fields for " + name, t => {
     const home = savedHome(t, settings);
-    const result = setup(t, [...savedPrompts, [extras, "school stats\r"]], { home });
+    const result = setup(t, [...savedPrompts, [extras, "school stats diagnostics\r"]], { home });
     assert.equal(result.status, 0, result.stdout);
     assert.match(result.stdout, /hashed installation ID.*30 days.*60 days.*Type school/s);
-    assert.deepEqual(result.config.telemetryExtras, { school: true, arch: false, stats: true });
+    assert.deepEqual(result.config.telemetryExtras, { school: true, arch: false, stats: true, diagnostics: true });
     assert.equal(result.config.telemetrySetupPending, undefined);
     assert.equal(existsSync(join(home, ".brightspace-mcp/telemetry-history.json")), fresh);
   });

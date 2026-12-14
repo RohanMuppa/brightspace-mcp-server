@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
 import { GetCalendarEventsSchema } from "./schemas.js";
@@ -37,6 +38,7 @@ export function registerGetCalendarEvents(
         log("DEBUG", "get_calendar_events tool called", { args });
 
         const { courseId, from, to, includeGenerated } = GetCalendarEventsSchema.parse(args);
+        diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", "validate");
 
         const windowStart = from ? new Date(from).getTime() : Date.now();
         const windowEnd = to ? new Date(to).getTime() : windowStart + DEFAULT_WINDOW_MS;
@@ -50,8 +52,10 @@ export function registerGetCalendarEvents(
           );
         }
 
+        diagnostic()?.step("enrollments");
         const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config, courseId);
 
+        diagnostic()?.step("events");
         const calendars = fetchCalendarEventsByCourse(apiClient, config.baseUrl, courses, windowStart, windowEnd);
         const results = await Promise.allSettled(courses.map((course) => calendars.get(course.id)!));
 
@@ -74,6 +78,7 @@ export function registerGetCalendarEvents(
             // Anything else (a 404, a 5xx, a dropped connection) still must
             // not make the course vanish: an exam missing from a list that
             // looks complete reads as "no exam" (#262).
+            diagnostic()?.caught("events", result.reason);
             failedCourseIds.push(courses[i].id);
             log("DEBUG", `get_calendar_events: calendar unavailable for course ${courses[i].id}`, result.reason);
             return [];

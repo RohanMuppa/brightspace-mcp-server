@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllObjects } from "../api/paginate.js";
@@ -113,6 +114,7 @@ export function registerGetRoster(
 
         // Parse and validate input
         const { courseId, includeStudents, searchTerm, limit } = GetRosterSchema.parse(args);
+        diagnostic()?.begin(includeStudents ? "classlist" : "staff", includeStudents ? "classlist" : "roles");
 
         try {
           const allUsers: ClasslistUser[] = [];
@@ -180,6 +182,7 @@ export function registerGetRoster(
             // here: it should surface as a tool error rather than silently
             // producing an empty staff list.
             if (allUsers.length === 0) {
+              diagnostic()?.step("roleFallback");
               const everyone = await fetchClasslistUsers(apiClient, courseId, {
                 searchTerm,
               });
@@ -223,6 +226,9 @@ export function registerGetRoster(
             `get_roster: Retrieved ${users.length} users for course ${courseId}` +
               (authFailure ? " (sign-in pending for one route)" : "")
           );
+          if (unavailable.length) diagnostic()?.partial("roles");
+          if (truncated) diagnostic()?.partial("pagination", "truncated");
+          if (roleFallbackUsed) diagnostic()?.fallback("roleFallback", "fallback");
           const notices: string[] = [];
           if (unavailable.length > 0) {
             notices.push(

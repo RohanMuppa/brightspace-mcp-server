@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetVideoTranscriptSchema } from "./schemas.js";
@@ -208,6 +209,7 @@ export function registerGetVideoTranscript(
       try {
         log("DEBUG", "get_video_transcript tool called", { args });
         const { courseId, topicId, videoUrl, offset, maxChars } = GetVideoTranscriptSchema.parse(args);
+        diagnostic()?.begin(videoUrl ? "direct" : "topic", "resolve");
 
         let resolvedUrl: string;
         if (videoUrl) {
@@ -215,6 +217,7 @@ export function registerGetVideoTranscript(
         } else if (courseId !== undefined && topicId !== undefined) {
           const resolved = await resolveVideoUrl(apiClient, courseId, topicId);
           if ("error" in resolved) {
+            diagnostic()?.fallback("resolve", "notFound");
             return toolResponse({ courseId, topicId, hasTranscript: false, message: resolved.error });
           }
           resolvedUrl = resolved.url;
@@ -228,10 +231,12 @@ export function registerGetVideoTranscript(
         // origin, is requested as the user; any other origin never sees the session.
         const brightspacePath = toBrightspacePath(resolvedUrl, apiClient.origin);
         if (brightspacePath !== null) {
+          diagnostic()?.step("launch");
           const launchedUrl = await followLtiLaunch(apiClient, brightspacePath);
           if (!launchedUrl) {
             // resolvedUrl (with any session params) was only for the
             // authenticated getPage above; public output gets the clean form.
+            diagnostic()?.fallback("launch", "unavailable");
             const publicUrl = stripD2lSessionParams(resolvedUrl);
             return toolResponse({
               courseId,
@@ -249,10 +254,12 @@ export function registerGetVideoTranscript(
         }
 
         const platform = detectVideoPlatform(resolvedUrl);
+        diagnostic()?.step(platform === "youtube" || platform === "kaltura" ? platform : "provider");
         const outcome = await fetchTranscript(platform, resolvedUrl, fetchImpl);
         const publicUrl = stripD2lSessionParams(resolvedUrl);
 
         if ("unsupported" in outcome) {
+          diagnostic()?.fallback("provider", "unsupported");
           return toolResponse({
             courseId,
             topicId,
@@ -263,6 +270,7 @@ export function registerGetVideoTranscript(
           });
         }
         if ("noTranscript" in outcome) {
+          diagnostic()?.fallback(platform === "youtube" ? "youtube" : "kaltura", "noCaptions");
           return toolResponse({
             courseId,
             topicId,
@@ -274,6 +282,7 @@ export function registerGetVideoTranscript(
           });
         }
         if ("failed" in outcome) {
+          diagnostic()?.fail(outcome.reason);
           // The message stays the first block, as it always was; the second
           // carries the same failure in a shape a caller can branch on.
           const failure = errorResponse(outcome.failed, transcriptErrorKind(outcome.reason));
@@ -295,6 +304,7 @@ export function registerGetVideoTranscript(
         const { result } = outcome;
         const fullText = cuesToText(result.cues);
         const { window, truncated, nextOffset, totalChars } = paginateText(fullText, offset, maxChars);
+        if (truncated) diagnostic()?.step("pagination");
 
         log(
           "INFO",

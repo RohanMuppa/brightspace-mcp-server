@@ -68,6 +68,8 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 
 ## One file: download_file
 
+[Diagnostic file evidence](diagnostics.md#file-evidence) distinguishes size refusals from typed validation and publication errors. Only single-file operations pass the observer to the body readers. Concurrent sync files and external syllabus lookup responses must never overwrite the observed attachment size.
+
 `download_file` is in `src/tools/download-file.ts`. It has two response modes. The mode follows `downloadPath`. Inline mode is the default.
 
 ### Disk mode (`downloadPath` given)

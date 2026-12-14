@@ -143,7 +143,7 @@ describe("usage reports", () => {
   });
 
   it("does not collect optional data before consent, with either global opt-out, or for a different school", async () => {
-    const store = { ...extended, telemetryConsent: true, telemetryExtras: { school: true, stats: true, arch: true } };
+    const store = { ...extended, telemetryConsent: true, telemetryExtras: { school: true, stats: true, arch: true, diagnostics: true } };
     for (const env of [{ DO_NOT_TRACK: "1" }, { D2L_ANONYMOUS_TELEMETRY: "off" }]) {
       const config = { ...basic, ...reportingSettings(store, basic.baseUrl, env) };
       expect(createTelemetry(config, version, send)).toBeUndefined();
@@ -292,6 +292,26 @@ describe("usage reports", () => {
     const reports = await flush(2);
     expect(reports.map(r => r.rows.length)).toEqual([100, tools.length * 4 - 100]);
     expect(reports[0].batch).not.toBe(reports[1].batch);
+  });
+
+  it("sends only opted-in diagnostic counts on their own credential-free request", async () => {
+    const usage = createTelemetry({ ...basic, telemetryExtras: { school: false, arch: false, stats: false, diagnostics: true } }, version)!;
+    for (let i = 0; i < 2; i++) {
+      const call = usage("get_server_info", "private");
+      call.diagnostic!.begin("localSnapshot", "runtime");
+      call.finish("success", 1);
+    }
+    await vi.advanceTimersByTimeAsync(110000);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    const [url, init] = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/v1/diagnostics"))!;
+    expect(String(url)).toBe("https://brightspace-analytics.goony-worker.workers.dev/v1/diagnostics");
+    expect(init).toMatchObject({ credentials: "omit", redirect: "error" });
+    const report = JSON.parse(String(init?.body));
+    expect(Object.keys(report).sort()).toEqual(["os", "rows", "v", "version"]);
+    expect(report.rows).toMatchObject([{ count: 2, outcome: "success", stage: "runtime" }]);
+    for (const config of [extended, basic, { ...extended, telemetryExtras: { ...extended.telemetryExtras, diagnostics: "true" as any } }]) {
+      expect(createTelemetry(config, version, send)!("get_server_info", undefined).diagnostic).toBeUndefined();
+    }
   });
 
   it("never sends untrusted text from the installation file", async () => {

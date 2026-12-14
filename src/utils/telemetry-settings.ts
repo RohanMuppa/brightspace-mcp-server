@@ -5,6 +5,7 @@ export interface ReportChoices {
   school: boolean;
   arch: boolean;
   stats: boolean;
+  diagnostics?: boolean;
 }
 
 export const EXTRA_NOTICE = [
@@ -14,6 +15,9 @@ export const EXTRA_NOTICE = [
   "It includes the original setup label (new, existing or unknown), setup progress,",
   "app family, install and server mode, sign-in method,",
   "files saved and approximate volume, session length ranges, first use and returns.",
+  "Diagnostics sends separate anonymous counts by tool, operation, stage, outcome, reason, OS family",
+  "and server version. File details include delivery mode, size range, measurement source and limit.",
+  "Diagnostics has no installation or batch ID, even with Stats.",
   "Cloudflare keeps reports for 30 days and daily cohort totals for 60 days.",
 ];
 

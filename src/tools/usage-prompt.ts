@@ -24,6 +24,7 @@ const form = {
       share: { type: "boolean" as const, title: "Share usage reports", default: false },
       school: { type: "boolean" as const, title: "Include school", default: false },
       arch: { type: "boolean" as const, title: "Include Node CPU architecture", default: false },
+      diagnostics: { type: "boolean" as const, title: "Include anonymous tool diagnostics", default: false },
       stats: { type: "boolean" as const, title: "Include additional usage stats", default: false },
     },
     required: ["share"],
@@ -53,6 +54,7 @@ async function record(baseUrl: string, answer?: Record<string, unknown>) {
           school: answer.school === true && !!saved.baseUrl && sameSchool(saved.baseUrl, baseUrl),
           arch: answer.arch === true,
           stats: answer.stats === true,
+          diagnostics: answer.diagnostics === true,
         };
       }
     }

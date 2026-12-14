@@ -8,6 +8,8 @@ The student-facing guides are [../sign-in.md](../sign-in.md) and [../troubleshoo
 
 For [usage counters](architecture.md#usage-reporting), a background sign-in is one recovery attempt, not one per waiting tool. A phase ending gives a duration, not proof of successful sign-in. Neither a pending tool call nor a finished approval wait proves that a student signed in.
 
+The [separate diagnostics opt-in](diagnostics.md) records sign-in and sign-out stages, including pending approval, failed verification and unconfirmed remote logout. No approval number or account label enters those counts.
+
 With Stats enabled, the automatic child reports only a fixed method marker. A live session without a credential prompt counts as saved. A credential prompt on the school origin suggests local login, and a different HTTPS origin suggests SSO. The page address never leaves the child. Approval-only, visible or unrecognized flows can stay unknown. The parent counts the method once at child exit. Token and cookie settings are separate access categories.
 
 Run `npm run build` and then `sh tests/setup/client-matrix/run.sh` on macOS with Python 3, Claude Code and Codex CLI installed. The opt-in runner blocks network access, isolates client homes and substitutes a fake credential store and synthetic approval screens. The browser, school and phone are simulated. The tests do not verify chat rendering or app restarts.

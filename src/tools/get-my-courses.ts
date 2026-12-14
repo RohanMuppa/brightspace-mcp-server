@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems } from "../api/paginate.js";
@@ -62,6 +63,7 @@ export function registerGetMyCourses(
         // still used config.courseFilter.activeOnly, so activeOnly:false fetched
         // inactive courses and then discarded them.
         const activeOnly = activeOnlyArg ?? config.courseFilter.activeOnly;
+        diagnostic()?.begin(activeOnly ? "active" : "all", "enrollments");
 
         // Build path - orgUnitTypeId=3 means "Course Offering" type
         const path = myEnrollmentsPath(apiClient, activeOnly);
@@ -83,6 +85,7 @@ export function registerGetMyCourses(
           endDate: item.Access.EndDate,
           lastAccessed: item.Access.LastAccessed,
         }));
+        diagnostic()?.step("filter");
         const courses = applyCourseFilter(enrolled, { ...config.courseFilter, activeOnly });
 
         log("INFO", `get_my_courses: Retrieved ${courses.length} courses`);
@@ -91,6 +94,7 @@ export function registerGetMyCourses(
         // other course settings, and the agent never sees those settings. A
         // course they hide must not read as one the student is not in (#484).
         const notice = settingsHiddenNotice(enrolled, courses, activeOnly, config);
+        if (notice) diagnostic()?.fallback("filter", "filtered");
         return notice ? toolResponseWithNotice(courses, notice) : toolResponse(courses);
       } catch (error) {
         return sanitizeError(error);

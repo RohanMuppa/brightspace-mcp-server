@@ -8,6 +8,7 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { flattenDropboxSubmissions } from "../utils/dropbox-submissions.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
@@ -92,6 +93,7 @@ export function registerGetDropboxSubmissions(
 
         const { courseId, folderId, activeOnly, ignoreFeedback, limit } =
           GetDropboxSubmissionsSchema.parse(args);
+        diagnostic()?.begin(ignoreFeedback ? "list" : "withFeedback", "submissions");
 
         const folderPath = apiClient.le(courseId, "/dropbox/folders/");
         const submissionsPath = apiClient.le(
@@ -123,6 +125,7 @@ export function registerGetDropboxSubmissions(
             );
           }
           if (error instanceof ApiError && error.status === 404) {
+            diagnostic()?.fallback("submissions", "notFound");
             return toolResponse({
               courseId,
               folderId,
@@ -160,6 +163,7 @@ export function registerGetDropboxSubmissions(
         const feedbackMap = new Map<string, D2LFeedback>();
         const feedbackUnread = new Set<string>();
         if (!ignoreFeedback) {
+          diagnostic()?.step("feedback");
           await mapWithConcurrency(kept, FEEDBACK_FETCH_CONCURRENCY, async (sub) => {
             const userId = sub.SubmittedBy.Identifier;
             try {
@@ -172,12 +176,15 @@ export function registerGetDropboxSubmissions(
             } catch (error) {
               throwIfCredentialRejected(error);
               if (!(error instanceof ApiError && error.status === 404)) {
+                diagnostic()?.caught("feedback", error);
                 feedbackUnread.add(userId);
               }
             }
           });
         }
 
+        if (!folder) diagnostic()?.partial("folder", "notFound");
+        if (truncated) diagnostic()?.partial("submissions", "truncated");
         const dueDate = folder?.DueDate ? new Date(folder.DueDate) : null;
         const maxScore = folder?.Assessment?.ScoreDenominator ?? null;
 

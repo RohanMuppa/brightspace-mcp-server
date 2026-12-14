@@ -95,6 +95,12 @@ SELECT first_day AS first_observed_tool_day, fresh AS after_fresh_setup, observe
        CASE WHEN mature AND returned <= observed THEN ROUND(100.0 * returned / NULLIF(observed, 0), 1) END AS retained_pct
 FROM retention ORDER BY first_day DESC, days;
 
+SELECT tool, os, version, event, outcome, reason, stage, operation, mode, size_range, size_source, size_limit,
+       SUM(observations) AS observations
+FROM diagnostics WHERE day >= date('now', '-29 days')
+GROUP BY tool, os, version, event, outcome, reason, stage, operation, mode, size_range, size_source, size_limit
+ORDER BY outcome = 'success', observations DESC, tool, os, version;
+
 WITH linked AS (
   SELECT a.installation AS digest, a.day, a.history, r.school, r.arch, r.os, r.client, r.version, json_extract(r.details, '$.telemetryInstallation') AS setup_label,
          json_extract(c.value, '$.name') AS tool,

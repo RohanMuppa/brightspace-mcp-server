@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems } from "../api/paginate.js";
@@ -210,6 +211,7 @@ export function registerGetAnnouncements(
 
         // Parse and validate input
         const { courseId, count, offset, modifiedSince } = GetAnnouncementsSchema.parse(args);
+        diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", courseId ? "news" : "enrollments");
         const cutoff = modifiedSince ? new Date(modifiedSince) : null;
 
         // Single course case
@@ -224,6 +226,7 @@ export function registerGetAnnouncements(
               : published;
             const announcements = matched.sort(newestFirst).slice(offset, offset + count);
             const pagination = pageInfo(offset, count, announcements.length, matched.length);
+            if (pagination.truncated) diagnostic()?.step("pagination");
 
             log(
               "INFO",
@@ -339,6 +342,7 @@ export function registerGetAnnouncements(
           }
         );
 
+        diagnostic()?.step("news");
         const results = await Promise.allSettled(announcementPromises);
         const settled = results
           .filter(
@@ -375,6 +379,7 @@ export function registerGetAnnouncements(
           return [];
         });
 
+        if (unreadCourses.length) diagnostic()?.partial("news", unreadCourses.some(c => c.status === 403) ? "permission" : "unreadable");
         const allMatched = cutoff
           ? allAnnouncements.filter((a) => matchesModifiedSince(a.lastModified, cutoff))
           : allAnnouncements;
@@ -384,6 +389,7 @@ export function registerGetAnnouncements(
           .sort(newestFirst)
           .slice(offset, offset + count);
         const pagination = pageInfo(offset, count, announcements.length, allMatched.length, unavailableCourseIds);
+        if (pagination.truncated) diagnostic()?.step("pagination");
 
         log(
           "INFO",

@@ -169,7 +169,7 @@ Your password is saved in your operating system's native credential store (macOS
 
 ### Usage reports
 
-**Basic reporting is on by default for new installations** after [interactive setup](reference/cli.md#setup) shows a notice and saves your settings. The three extra choices below are off by default for everyone.
+**Basic reporting is on by default for new installations** after [interactive setup](reference/cli.md#setup) shows a notice and saves your settings. The four extra choices below are off by default for everyone.
 
 If you already had settings before reporting was introduced, basic reporting stays off unless you agree. A supporting app asks once when you use a tool. Check **Share usage reports** and submit to agree. Declining, dismissing or leaving it unchecked keeps everything off. If no app has asked, interactive setup offers the same choice.
 
@@ -186,9 +186,12 @@ In the app, select any extra boxes you want along with **Share usage reports**. 
 | `school` | Your [school preset](../README.md#does-my-school-work) name if the Brightspace address matches exactly, or **Other**. This allows counts of tools and background sign-in outcomes by school. The address and campus stay on your computer. |
 | `arch` | The CPU architecture of the running Node.js program, such as `arm64` or `x64`. This can differ from your physical processor. |
 | `stats` | **A 30-day history linked by hashed installation ID**, including which tools ran each day, counts and outcomes. The maintainer can also see any school and architecture you chose to share, app family, installation and server mode, sign-in method category, original setup label (new, existing or unknown), setup progress, file counts and approximate volume, session length ranges, first use and return days. |
+| `diagnostics` | Separate counts by tool, operation, stage, outcome, reason, operating system family and server version. File operations can include delivery mode, size range, how the size was measured and which limit applied. The counts distinguish incomplete answers, fallbacks and background task results. |
+
+Diagnostics sends no installation or batch ID, even with Stats. The collector adds counts to daily totals and keeps them for 30 days. Unusual combinations may still stand out. [See what each tool reports](internals/diagnostics.md#coverage).
 
 Only Stats links reports to the installation. It cannot link earlier basic reports. This history is pseudonymous. Someone who knows your school and usage patterns might recognize you.
 
-With Stats, your computer remembers the first tool day after you opt in and whether you opted in during a fresh setup. Older installations have unknown prior history. A return on a later UTC day still counts after a long break. Daily cleanup keeps 30 UTC days of reports and activity. Only group totals without installation IDs last 60 days, so the maintainer can measure returns on days 1, 7 and 30. Reports can be lost when the server exits.
+With Stats, your computer remembers the first tool day after you opt in and whether you opted in during a fresh setup. Older installations have unknown prior history. A return on a later UTC day still counts after a long break. Daily cleanup keeps 30 UTC days of reports and activity. Only return cohorts without installation IDs last 60 days, so the maintainer can measure returns on days 1, 7 and 30. Reports can be lost when the server exits.
 
 Reports exclude location, account details, course content, file names, prompts, tool inputs and answers, exact timestamps, error messages, credentials and approval numbers. Cloudflare sees the connecting IP address. The collector neither saves it nor derives location from it. The [dev activity log](dev-mode.md) stays on your computer.

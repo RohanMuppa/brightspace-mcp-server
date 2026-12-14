@@ -151,7 +151,7 @@ These [settings](docs/reference/settings.md) are optional.
 | `D2L_HEADLESS=false` | Show the sign-in window |
 | `D2L_REMEMBER_MFA=true` | Reduce MFA prompts. Avoid on shared computers |
 | `D2L_DOWNLOAD_ROOTS` | Allow additional download folders |
-| [Usage reports](docs/sign-in.md#usage-reports) (`D2L_ANONYMOUS_TELEMETRY`) | On for new installs (random installation ID). `false` disables all reporting. School, architecture and linked tool history require opt-in. |
+| [Usage reports](docs/sign-in.md#usage-reports) (`D2L_ANONYMOUS_TELEMETRY`) | On for new installs (random installation ID). `false` disables all reporting. School, architecture, tool history and diagnostics need opt-in. |
 
 ## Something not working?
 

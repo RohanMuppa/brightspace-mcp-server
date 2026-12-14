@@ -12,6 +12,7 @@
 // download_file's disk mode) instead of writing the buffer directly as the
 // fork did.
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { flattenDropboxSubmissions, submissionFileUrl } from "../utils/dropbox-submissions.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
@@ -70,7 +71,9 @@ export function registerDownloadDropboxSubmissionFile(
 
         const { courseId, folderId, submissionId, fileId, downloadPath, customFilename } =
           DownloadDropboxSubmissionFileSchema.parse(args);
+        diagnostic()?.begin("staffSubmission", "destination");
 
+        diagnostic()?.file("disk", "disk2GiB");
         validateContentId(courseId);
         validateContentId(folderId);
         validateContentId(submissionId);
@@ -85,20 +88,24 @@ export function registerDownloadDropboxSubmissionFile(
         try {
           const stats = await fs.stat(downloadPath);
           if (!stats.isDirectory()) {
+            diagnostic()?.fail("notDirectory");
             return errorResponse(`downloadPath is not a directory: ${downloadPath}`, "destination");
           }
         } catch (error: any) {
           if (error?.code === "ENOENT") {
+            diagnostic()?.fail("missingDirectory");
             return errorResponse(`Download directory does not exist: ${downloadPath}. Create it, then retry, or choose an existing directory.`, "destination");
           }
           throw error;
         }
         const protectedReason = await sensitiveDestination(downloadPath);
         if (protectedReason) {
+          diagnostic()?.fail("forbiddenDestination");
           return errorResponse(sensitiveDestinationMessage(downloadPath, protectedReason), "destination");
         }
 
         // Fetch submission metadata to get the file list and validate fileId.
+        diagnostic()?.step("metadata");
         const submissionsPath = apiClient.le(
           courseId,
           `/dropbox/folders/${folderId}/submissions/`
@@ -139,7 +146,9 @@ export function registerDownloadDropboxSubmissionFile(
         }
 
         // Check the size Brightspace reported before downloading anything.
+        diagnostic()?.measure(targetFile.Size, "metadata");
         if (targetFile.Size > DISK_MAX_FILE_SIZE) {
+          diagnostic()?.fail("tooLarge");
           return tooLargeResponse(targetFile.Size);
         }
 
@@ -148,6 +157,7 @@ export function registerDownloadDropboxSubmissionFile(
 
         let response: Response;
         try {
+          diagnostic()?.step("fetch");
           response = await apiClient.getRaw(downloadApiPath);
         } catch (error) {
           if (error instanceof ApiError && error.status === 403) {
@@ -162,8 +172,10 @@ export function registerDownloadDropboxSubmissionFile(
         }
 
         // Check Content-Length before reading the body.
+        diagnostic()?.header(response);
         const contentLength = parseInt(response.headers.get("Content-Length") ?? "0", 10);
         if (contentLength > DISK_MAX_FILE_SIZE) {
+          diagnostic()?.fail("tooLarge");
           return tooLargeResponse(contentLength);
         }
 
@@ -184,6 +196,7 @@ export function registerDownloadDropboxSubmissionFile(
           filename: effectiveFilename,
           originalFilename,
           body: response.body,
+          diagnostic: diagnostic(),
           maxBytes: DISK_MAX_FILE_SIZE,
           expectedBytes: expectedLength(response),
         });
