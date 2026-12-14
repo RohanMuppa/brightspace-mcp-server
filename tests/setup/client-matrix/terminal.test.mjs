@@ -129,6 +129,17 @@ test("cancelling the reporting question leaves the existing configuration untouc
   assert.deepEqual(result.config, { baseUrl: "https://school.invalid", username: "student" });
 });
 
+test("a new installation keeps school and diagnostics on Enter and can type none", t => {
+  for (const [answer, extras] of [["\r", { school: true, arch: false, stats: false, diagnostics: true }],
+    ["none\r", { school: false, arch: false, stats: false, diagnostics: false }]]) {
+    const home = savedHome(t, { telemetryInstallation: "new" });
+    const result = setup(t, [...savedPrompts, [noExtras[0], answer]], { home });
+    assert.equal(result.status, 0, result.stdout);
+    assert.match(result.stdout, /share school and anonymous diagnostics unless you type none/);
+    assert.deepEqual(result.config.telemetryExtras, extras);
+  }
+});
+
 test("prepared new installations see the reporting default and can decline extras", t => {
   const home = savedHome(t, { telemetryInstallation: "new" });
   const result = setup(t, [...savedPrompts, noExtras], { home });

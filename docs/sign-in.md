@@ -169,7 +169,7 @@ Your password is saved in your operating system's native credential store (macOS
 
 ### Usage reports
 
-**Basic reporting is on by default for new installations** after [interactive setup](reference/cli.md#setup) shows a notice and saves your settings. The four extra choices below are off by default for everyone.
+**Basic reporting is on by default for new installations** after [interactive setup](reference/cli.md#setup) shows a notice and saves your settings. For a new installation, setup also turns on `school` and `diagnostics` unless you type `none`. The other extras are off by default. Installations set up before 8.2.0 share no extras until you choose them.
 
 If you already had settings before reporting was introduced, basic reporting stays off unless you agree. A supporting app asks once when you use a tool. Check **Share usage reports** and submit to agree. Declining, dismissing or leaving it unchecked keeps everything off. If no app has asked, interactive setup offers the same choice.
 
@@ -179,7 +179,7 @@ Basic reports count tool calls and background sign-in stages by UTC day, outcome
 
 #### Optional details
 
-In the app, select any extra boxes you want along with **Share usage reports**. In setup, enter the words you want separated by spaces, or press Enter for none. If you already use basic reports, setup offers the extras next time you run it. You can [change your choices](reference/settings.md#files-on-disk) later.
+In the app, select any extra boxes you want along with **Share usage reports**. In setup, enter the words you want separated by spaces, or `none`. Enter keeps the default shown in brackets. If you already use basic reports, setup offers the extras next time you run it. You can [change your choices](reference/settings.md#files-on-disk) later.
 
 | Choice | What the maintainer can see |
 |---|---|

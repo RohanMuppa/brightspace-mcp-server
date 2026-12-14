@@ -88,7 +88,7 @@ It uses what step 1 saved and asks only what needs them:
   - 1: a phone app, either an approval or a code typed in the terminal. Chromium stays hidden. This is the answer for anyone who approves sign-ins in an app such as Microsoft Authenticator or Duo.
   - 2: another way, such as a text message. This saves `headless: false`, and the sign-in page opens for them to finish. Automatic sign-ins later stay hidden either way;
 - how often to approve.
-- Let the person choose [usage reports and optional details](docs/sign-in.md#usage-reports). Enter declines each choice. Never opt in for them.
+- Let the person choose [usage reports and optional details](docs/sign-in.md#usage-reports). Enter keeps the default: school and diagnostics on a new installation, otherwise none. Never choose for them.
 
 Then it signs in and prints `Setup complete!`. If sign-in does not finish, it exits 1 and prints the same command to run again. Running it again is always safe.
 

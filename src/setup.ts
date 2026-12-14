@@ -527,11 +527,14 @@ async function interactive(args: SetupArgs): Promise<void> {
   const env = { ...process.env };
   dotenv.config({ quiet: true, processEnv: env });
   if (reportingSettings(config, baseUrl, env).telemetry && config.telemetryExtras === undefined) {
-    console.log("  Optional additions to usage reports are off by default.");
+    const preset = newInstall && config.telemetryConsent === undefined ? ["school", "diagnostics"] : [];
+    console.log(preset.length
+      ? "  New installations also share school and anonymous diagnostics unless you type none."
+      : "  Optional additions to usage reports are off by default.");
     for (const line of EXTRA_NOTICE) console.log("  " + line);
-    const answer = await ask(rl2, "  Type school, arch, stats, diagnostics or a space-separated combination [none]: ");
-    const labels = answer.toLowerCase().split(/\s+/);
-    if (answer && !labels.every(label => ["school", "arch", "stats", "diagnostics"].includes(label))) {
+    const answer = await ask(rl2, `  Type school, arch, stats, diagnostics, none or a space-separated combination [${preset.join(" ") || "none"}]: `);
+    const labels = answer ? answer.toLowerCase().split(/\s+/) : preset;
+    if (answer && !labels.every(label => ["none", "school", "arch", "stats", "diagnostics"].includes(label))) {
       console.log("  Unrecognized choice. No extra details will be shared.");
       labels.length = 0;
     }
