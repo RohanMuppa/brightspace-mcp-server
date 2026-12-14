@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { isSubmission, newestFirst, readMyFeedback, readMySubmissions, type DropboxSubmission } from "../utils/dropbox-submissions.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
@@ -706,6 +707,7 @@ async function fetchCourseInventory(
       // work as missing.
       // Adapted from JoshuaMontclair/brightspace-mcp-server (MIT).
       const mine = await readMySubmissions(apiClient, courseId, folder.Id, { ttl: DEFAULT_CACHE_TTLS.assignments });
+      if (!mine.known) diagnostic()?.partial("submissions");
       const { submissions, known: submissionsKnown } = mine;
 
       // When the API refuses the list, the student's own feedback page may
@@ -870,6 +872,7 @@ async function fetchCourseInventory(
   } else {
     // Don't throw: the quizzes and gradebook may still have answered. The
     // failure is reported through assignmentListCoverage below.
+    if (assignmentListCoverage(dropboxResult.reason).assignmentListUnavailable) diagnostic()?.caught("folders", dropboxResult.reason);
     log("INFO", `Failed to fetch dropbox folders for course ${courseId}`, dropboxResult.reason);
   }
 
@@ -879,6 +882,7 @@ async function fetchCourseInventory(
   if (quizResult.status === "fulfilled") {
     quizzes.push(...quizResult.value.map((quiz): FoundQuiz => ({ quiz, source: "quizList" })));
   } else {
+    if (quizResult.reason?.status !== 404) diagnostic()?.caught("quizzes", quizResult.reason);
     log("DEBUG", `Failed to fetch quizzes for course ${courseId}`, quizResult.reason);
   }
 
@@ -904,6 +908,7 @@ async function fetchCourseInventory(
     quizzes.push(...recovered.found);
     contentRecovery = { considered: recovered.considered, read: recovered.read };
   } else {
+    diagnostic()?.caught("quizzes", contentResult.reason);
     log("DEBUG", `Failed to fetch course content for quiz discovery in course ${courseId}`, contentResult.reason);
   }
 
@@ -1062,6 +1067,7 @@ async function fetchCourseInventory(
       ...gradebookHeadsUp(gradebookResult.value, assignments, courseId, baseUrl, skippedIds)
     );
   } else {
+    diagnostic()?.caught("quizzes", gradebookResult.reason);
     log("DEBUG", `Failed to fetch the gradebook for course ${courseId}`, gradebookResult.reason);
   }
 
@@ -1171,6 +1177,7 @@ export function registerGetAssignments(
 
         // Parse and validate input
         const { courseId } = GetAssignmentsSchema.parse(args);
+        diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", courseId ? "inventory" : "enrollments");
 
         // Single course case
         if (courseId) {
@@ -1262,6 +1269,7 @@ export function registerGetAssignments(
           }
         });
 
+        diagnostic()?.step("inventory");
         const results = await Promise.allSettled(assignmentPromises);
         const settled = results
           .filter((r): r is PromiseFulfilledResult<any> => r.status === "fulfilled")
@@ -1321,6 +1329,7 @@ export function registerGetAssignments(
             "sign-in finishes."
           );
         }
+        if (unreadCourses.length) diagnostic()?.partial("inventory");
         if (unreadCourses.length > 0) {
           response.unreadCourses = unreadCourses;
           notices.push(

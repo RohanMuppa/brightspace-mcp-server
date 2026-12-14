@@ -8,6 +8,7 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetDropboxFoldersSchema } from "./schemas.js";
@@ -70,6 +71,7 @@ export function registerGetDropboxFolders(
         log("DEBUG", "get_dropbox_folders tool called", { args });
 
         const { courseId } = GetDropboxFoldersSchema.parse(args);
+        diagnostic()?.begin("staffFolders", "folders");
 
         const apiPath = apiClient.le(courseId, "/dropbox/folders/");
 
@@ -90,6 +92,7 @@ export function registerGetDropboxFolders(
             );
           }
           if (error instanceof ApiError && error.status === 404) {
+            diagnostic()?.fallback("folders", "notFound");
             return toolResponse({
               courseId,
               folders: [],
@@ -99,6 +102,7 @@ export function registerGetDropboxFolders(
           throw error;
         }
 
+        diagnostic()?.step("format");
         const folders = rawFolders.map((f) => ({
           folderId: f.Id,
           name: f.Name,

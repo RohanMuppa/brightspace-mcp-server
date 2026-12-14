@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { localTimezone } from "../utils/timezone.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import type { AppConfig } from "../types/index.js";
@@ -41,7 +42,8 @@ async function defaultReadSignedInIdentity(sessionDir: string): Promise<SignedIn
       ...(token.uniqueName ? { uniqueName: token.uniqueName } : {}),
       ...(token.displayName ? { displayName: token.displayName } : {}),
     };
-  } catch {
+  } catch (error) {
+    diagnostic()?.caught("sessionRead", error);
     return null;
   }
 }
@@ -81,10 +83,12 @@ export function registerGetServerInfo(
       inputSchema: GetServerInfoSchema,
     },
     async () => {
+      diagnostic()?.begin("localSnapshot", "sessionRead");
       const [microsoftSession, signedInAs] = await Promise.all([
         readMicrosoftSession(config.sessionDir),
         readSignedInIdentity(),
       ]);
+      diagnostic()?.step("runtime");
       return toolResponse({
         version,
         node: process.version,

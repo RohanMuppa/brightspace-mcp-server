@@ -18,6 +18,8 @@ import {
   nameForType,
   MAX_FILE_SIZE,
 } from "./file-validator.js";
+import type { CallDiagnostic } from "./diagnostics.js";
+import { currentUsage } from "./dev-activity.js";
 import { DownloadError } from "./download-errors.js";
 import { log } from "./logger.js";
 import { sensitiveDestination } from "./sensitive-paths.js";
@@ -138,6 +140,7 @@ export async function secureDownload(options: {
 
   // Write file to disk
   await fs.writeFile(finalPath, data);
+  currentUsage()?.file?.(size);
   log("INFO", `Downloaded file to ${finalPath} (${size} bytes, ${mime})`);
 
   return {
@@ -177,6 +180,7 @@ export async function secureStreamDownload(options: {
   /** Brightspace's own name for the file, when `filename` is the caller's. */
   originalFilename?: string;
   body: ReadableStream<Uint8Array>;
+  diagnostic?: CallDiagnostic;
   maxBytes: number;
   /** Bytes the server said it would send; fewer arriving is a failed download. */
   expectedBytes?: number;
@@ -212,6 +216,8 @@ export async function secureStreamDownload(options: {
   // once its Response is garbage collected, and a cancelled body reads as a clean, empty end: a
   // collection during the checks below would save an empty file with no error (or "File is empty").
   // Locking the stream is what protects it.
+  const file = options.diagnostic;
+  file?.step("destination");
   const source = Readable.fromWeb(body as WebReadableStream<Uint8Array>);
   // A connection cut during those checks errors the stream before pipeline() is listening; the
   // pipeline below still receives that error from the stream, so this only stops it being unhandled.
@@ -238,11 +244,12 @@ export async function secureStreamDownload(options: {
     },
   });
 
-  const incomplete = () =>
-    new DownloadError("incomplete", `Download incomplete: ${size} of ${expectedBytes} bytes arrived`);
+  const incomplete = (cause?: unknown) =>
+    Object.assign(new DownloadError("incomplete", `Download incomplete: ${size} of ${expectedBytes} bytes arrived`), { cause });
 
   try {
     try {
+      file?.step("stream");
       await pipeline(
         source,
         limit,
@@ -250,17 +257,24 @@ export async function secureStreamDownload(options: {
         ...(signal ? [{ signal }] : [])
       );
     } catch (error) {
+      file?.measure(size, "lowerBound");
       // fetch reports a connection cut mid-body as a bare "terminated".
       if (expectedBytes !== undefined && size < expectedBytes && !(error instanceof DownloadError)) {
-        throw incomplete();
+        throw incomplete(error);
       }
       throw error;
     }
-    if (expectedBytes !== undefined && size < expectedBytes) throw incomplete();
+    if (expectedBytes !== undefined && size < expectedBytes) {
+      file?.measure(size, "lowerBound");
+      throw incomplete();
+    }
+    file?.measure(size, "actual");
+    file?.step("validateFile");
     const type = await validateFileTypeOfFile(partialPath, undefined, safeFilename, originalFilename);
     const { mime } = type;
     const finalName = nameForType(safeFilename, type);
     let finalPath: string;
+    file?.step("publish");
     const replaceTarget = path.join(targetDir, finalName);
     if (replaceExisting && finalName === safeFilename && (!replaceGuard || (await replaceGuard(replaceTarget)))) {
       finalPath = replaceTarget;
@@ -269,6 +283,7 @@ export async function secureStreamDownload(options: {
       finalPath = await publishExclusively(partialPath, targetDir, finalName);
     }
     log("INFO", `Downloaded file to ${finalPath} (${size} bytes, ${mime})`);
+    currentUsage()?.file?.(size);
     return { path: finalPath, size, mime };
   } finally {
     await fs.rm(partialPath, { force: true });
@@ -331,21 +346,30 @@ async function publishExclusively(
  *
  * @throws DownloadError("tooLarge") once the body passes maxBytes
  */
-export async function readBodyCapped(response: Response, maxBytes: number): Promise<Buffer> {
-  if (!response.body) return Buffer.alloc(0);
+export async function readBodyCapped(response: Response, maxBytes: number, file?: CallDiagnostic): Promise<Buffer> {
+  file?.step("stream");
+  if (!response.body) {
+    file?.measure(0, "actual");
+    return Buffer.alloc(0);
+  }
 
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch(error => {
+      if (size > 0) file?.measure(size, "lowerBound");
+      throw error;
+    });
     if (done) break;
     size += value.byteLength;
     if (size > maxBytes) {
+      file?.measure(size, "lowerBound");
       await reader.cancel().catch(() => {});
       throw new DownloadError("tooLarge", `File exceeds ${maxBytes} bytes`);
     }
     chunks.push(value);
   }
+  file?.measure(size, "actual");
   return Buffer.concat(chunks, size);
 }

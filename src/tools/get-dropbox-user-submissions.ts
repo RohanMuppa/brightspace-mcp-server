@@ -8,6 +8,7 @@
 // permission handling rewritten to this project's ApiError/sanitizeError
 // conventions and courseId naming.
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { flattenDropboxSubmissions } from "../utils/dropbox-submissions.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
@@ -60,6 +61,7 @@ export function registerGetDropboxUserSubmissions(
 
         const { courseId, folderId, userId, ignoreFeedback } =
           GetDropboxUserSubmissionsSchema.parse(args);
+        diagnostic()?.begin(ignoreFeedback ? "list" : "withFeedback", "submissions");
 
         const submissionsPath = apiClient.le(
           courseId,
@@ -80,6 +82,7 @@ export function registerGetDropboxUserSubmissions(
             );
           }
           if (error instanceof ApiError && error.status === 404) {
+            diagnostic()?.fallback("submissions", "notFound");
             return toolResponse({
               courseId,
               folderId,
@@ -107,6 +110,7 @@ export function registerGetDropboxUserSubmissions(
         let feedback: D2LFeedback | null = null;
         let feedbackUnread = false;
         if (!ignoreFeedback) {
+          diagnostic()?.step("feedback");
           try {
             const feedbackPath = apiClient.le(
               courseId,
@@ -116,6 +120,7 @@ export function registerGetDropboxUserSubmissions(
           } catch (error) {
             throwIfCredentialRejected(error);
             if (!(error instanceof ApiError && error.status === 404)) {
+              diagnostic()?.caught("feedback", error);
               feedbackUnread = true;
               log("INFO", "get_dropbox_user_submissions: Feedback could not be read", { courseId, folderId, userId });
             }

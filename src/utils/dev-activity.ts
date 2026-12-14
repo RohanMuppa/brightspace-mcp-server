@@ -1,3 +1,4 @@
+import { failureReason } from "./diagnostics.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, statSync } from "node:fs";
@@ -65,6 +66,9 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const calls = new AsyncLocalStorage<CallContext>();
 export function currentUsage(): ToolUsage | undefined {
   return calls.getStore()?.usage;
+}
+export function diagnostic() {
+  return currentUsage()?.diagnostic;
 }
 const runId = randomUUID();
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -167,6 +171,7 @@ export function trackToolActivity(
           }
           return result;
         } catch (error) {
+          usage?.diagnostic?.fail(failureReason(error));
           kind = errorKind(error);
           throw error;
         } finally {

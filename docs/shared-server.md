@@ -10,7 +10,7 @@ After 10 minutes with no question running, the shared server stops by itself, an
 
 ## Running the shared server yourself (optional)
 
-For [usage reporting](sign-in.md#usage-reports), the HTTP server's settings apply to every connected client. Set the opt-out on that server, not just in one chat.
+For [usage reporting](sign-in.md#usage-reports), the HTTP server's settings apply to every connected client. The [optional Stats choice](sign-in.md#optional-details) links every connected client’s tool history under the same installation. Set the opt-out on that server and restart it.
 
 You run **one** copy and point every chat at it by URL. It uses the same saved password, saved session and sign-in as before, and a question that needs a sign-in still signs in once for every chat.
 

@@ -6,6 +6,8 @@ The arguments that callers pass are in [the tool reference](../reference/tools.m
 
 ## Where a download may be saved
 
+With [optional Stats](architecture.md#usage-reporting), the two disk writers count each successful publication inside an MCP call, including files from a course download. The collector gets counts and approximate volume in 64 KiB units. Failed writes, skipped files, dry runs, inline reads, generated feedback and standalone sync commands do not count. File names and course identifiers never enter these counters.
+
 Every write to disk goes through `sensitiveDestination` in `src/utils/sensitive-paths.ts`. The policy is a refuse list. Any folder is allowed except the places listed under Refused.
 
 **Refused:**
@@ -65,6 +67,8 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 - The sync checks the destination before it takes the lock or creates any folder.
 
 ## One file: download_file
+
+[Diagnostic file evidence](diagnostics.md#file-evidence) distinguishes size refusals from typed validation and publication errors. Only single-file operations pass the observer to the body readers. Concurrent sync files and external syllabus lookup responses must never overwrite the observed attachment size.
 
 `download_file` is in `src/tools/download-file.ts`. It has two response modes. The mode follows `downloadPath`. Inline mode is the default.
 

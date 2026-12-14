@@ -124,7 +124,10 @@ async function main(): Promise<void> {
     // Microsoft refused a new prompt until an earlier one expires: the parent
     // says so instead of "still starting". A terminal run reads the log line.
     const onMfaHeld = automatic ? () => console.log(MFA_HELD_MARKER) : undefined;
-    await new BrowserAuth(config, { requestMfaCode: codePrompt, onMfaChallenge, onPhase, onAutomaticPending, onMfaHeld }).authenticate({
+    const onMethod = automatic && config.telemetryExtras?.stats
+      ? (method: "sso" | "local" | "saved") => console.log("AUTH_METHOD:" + method)
+      : undefined;
+    await new BrowserAuth(config, { requestMfaCode: codePrompt, onMfaChallenge, onPhase, onMethod, onAutomaticPending, onMfaHeld }).authenticate({
       automatic,
       onAuthenticated: async (token) => {
         await tokenManager.setToken(token);

@@ -11,6 +11,11 @@
  * `--sign-in`, the person's last step after prepare.
  */
 
+import { createRequire } from "node:module";
+import dotenv from "dotenv";
+import { reportingSettings } from "./utils/config.js";
+import { EXTRA_NOTICE } from "./utils/telemetry-settings.js";
+import { startSetupReport } from "./utils/telemetry.js";
 import * as readline from "node:readline";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
@@ -489,7 +494,8 @@ async function interactive(args: SetupArgs): Promise<void> {
   console.log("");
 
   // ── Step 5: Save config ──────────────────────────────────────────
-  const config = buildConfigToSave(readExistingConfig(), {
+  const current = readExistingConfig();
+  const config = buildConfigToSave(current, {
     baseUrl,
     username,
     // Undefined when the saved one is kept: the credential store is left alone.
@@ -518,7 +524,33 @@ async function interactive(args: SetupArgs): Promise<void> {
     // Version 8.1.3 interprets notice 1 as enabled even after a decline.
     config.telemetryNotice = 2;
   }
+  const env = { ...process.env };
+  dotenv.config({ quiet: true, processEnv: env });
+  if (reportingSettings(config, baseUrl, env).telemetry && config.telemetryExtras === undefined) {
+    const preset = newInstall && config.telemetryConsent === undefined ? ["school", "diagnostics"] : [];
+    console.log(preset.length
+      ? "  New installations also share school and anonymous diagnostics unless you type none."
+      : "  Optional additions to usage reports are off by default.");
+    for (const line of EXTRA_NOTICE) console.log("  " + line);
+    const answer = await ask(rl2, `  Type school, arch, stats, diagnostics, none or a space-separated combination [${preset.join(" ") || "none"}]: `);
+    const labels = answer ? answer.toLowerCase().split(/\s+/) : preset;
+    if (answer && !labels.every(label => ["none", "school", "arch", "stats", "diagnostics"].includes(label))) {
+      console.log("  Unrecognized choice. No extra details will be shared.");
+      labels.length = 0;
+    }
+    config.telemetryExtras = {
+      school: labels.includes("school"), arch: labels.includes("arch"),
+      stats: labels.includes("stats"), diagnostics: labels.includes("diagnostics"),
+    };
+  }
+  const fresh = !current || (config.telemetrySetupPending === true && current.telemetryNotice === undefined);
+  delete config.telemetrySetupPending;
   await saveSecureConfig(config);
+  const reports = reportingSettings(config, baseUrl, env);
+  const completion = reports.telemetryExtras?.stats
+    ? startSetupReport({ baseUrl, ...reports }, createRequire(import.meta.url)("../package.json").version, fresh)
+      .catch(() => undefined)
+    : undefined;
   console.log(green(keepPassword
     ? "  Kept the password already saved in your operating system credential store."
     : "  Password saved in your operating system credential store."));
@@ -579,6 +611,8 @@ async function interactive(args: SetupArgs): Promise<void> {
   }
 
   // ── Final summary ────────────────────────────────────────────────
+  const reportComplete = await completion;
+  await reportComplete?.().catch(() => {});
   console.log(bold("Setup complete!"));
   console.log("");
   console.log(`  Config saved to: ${dim(getConfigStorePath())}`);

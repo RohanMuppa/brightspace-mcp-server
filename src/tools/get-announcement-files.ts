@@ -4,6 +4,7 @@
  * Licensed under MIT. See LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetAnnouncementFilesSchema } from "./schemas.js";
@@ -51,8 +52,10 @@ export function registerGetAnnouncementFiles(
         log("DEBUG", "get_announcement_files tool called", { args });
         const { courseId, newsId, fileId, extractText, maxChars } =
           GetAnnouncementFilesSchema.parse(args);
+        diagnostic()?.begin(fileId === undefined ? "list" : extractText ? "extract" : "metadata", "listing");
 
         if (fileId !== undefined && newsId === undefined) {
+          diagnostic()?.fail("invalidInput");
           return toolResponse({
             courseId,
             error: "newsId is required when fileId is given.",
@@ -62,6 +65,7 @@ export function registerGetAnnouncementFiles(
         const items = await listNews(apiClient, courseId, newsId);
 
         if (newsId !== undefined && items.length === 0) {
+          diagnostic()?.fail("notFound");
           return toolResponse({
             courseId,
             newsId,
@@ -75,6 +79,7 @@ export function registerGetAnnouncementFiles(
           const attachments = item.Attachments ?? [];
           const attachment = attachments.find((a) => a.FileId === fileId);
           if (!attachment) {
+            diagnostic()?.fail("notFound");
             return toolResponse({
               courseId,
               newsId,

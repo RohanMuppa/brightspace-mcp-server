@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError } from "../api/index.js";
 import { SearchCourseSchema } from "./schemas.js";
@@ -224,6 +225,7 @@ export function registerSearchCourse(
         log("DEBUG", "search_course tool called", { args });
 
         const { courseId, query, limit } = SearchCourseSchema.parse(args);
+        diagnostic()?.begin("search", "modules");
 
         const entries: SearchEntry[] = [];
         const notes: string[] = [];
@@ -234,6 +236,7 @@ export function registerSearchCourse(
           const tree = await buildContentTree(apiClient, courseId, rootModules, new Map(), "all");
           entries.push(...flattenContentTree(tree));
           const { unreadable, truncated } = summarizeContentTree(tree);
+          if (unreadable || truncated) diagnostic()?.partial("modules", unreadable ? "unreadable" : "truncated");
           if (truncated) notes.push("content beyond the module depth limit");
           if (unreadable > 0) {
             notes.push(`content inside ${unreadable} module(s) whose contents couldn't be read`);
@@ -242,12 +245,14 @@ export function registerSearchCourse(
           // A pending or refused sign-in is not a source that failed: the
           // search never ran, and its answer carries what the user must do.
           if (isAuthUnavailable(error)) throw error;
+          diagnostic()?.caught("modules", error);
           log("DEBUG", `search_course: content fetch failed for course ${courseId}`, error);
           notes.push(`content: ${describeFailure(error)}`);
         }
 
         // Announcements
         try {
+          diagnostic()?.step("news");
           const newsItems = await fetchCourseNews(apiClient, courseId);
           for (const raw of newsItems.filter(isPublishedNewsItem)) {
             const announcement = mapNewsItem(raw);
@@ -262,12 +267,14 @@ export function registerSearchCourse(
           // A pending or refused sign-in is not a source that failed: the
           // search never ran, and its answer carries what the user must do.
           if (isAuthUnavailable(error)) throw error;
+          diagnostic()?.caught("news", error);
           log("DEBUG", `search_course: announcements fetch failed for course ${courseId}`, error);
           notes.push(`announcements: ${describeFailure(error)}`);
         }
 
         // Discussions: forums and their topics
         try {
+          diagnostic()?.step("forums");
           const forums = await fetchForums(apiClient, courseId);
           for (const forum of forums) {
             entries.push({
@@ -278,6 +285,7 @@ export function registerSearchCourse(
             });
 
             try {
+              diagnostic()?.step("topics");
               const topics = await fetchForumTopics(apiClient, courseId, forum.ForumId);
               for (const topic of topics) {
                 entries.push({
@@ -293,16 +301,19 @@ export function registerSearchCourse(
               // every other forum, but it still has to be named in `note` so
               // a search missing those topics never reads as complete.
               if (isAuthUnavailable(error)) throw error;
+              diagnostic()?.caught("topics", error);
               log("DEBUG", `search_course: topics fetch failed for forum ${forum.ForumId}`, error);
               notes.push(`discussions: topics in "${forum.Name}" ${describeFailure(error)}`);
             }
           }
         } catch (error) {
           if (isAuthUnavailable(error)) throw error;
+          diagnostic()?.caught("forums", error);
           log("DEBUG", `search_course: discussions fetch failed for course ${courseId}`, error);
           notes.push(`discussions: ${describeFailure(error)}`);
         }
 
+        diagnostic()?.step("results");
         const results = rankEntries(entries, query, limit);
 
         log(

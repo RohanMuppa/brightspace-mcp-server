@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
 import { ApiError } from "../api/errors.js";
@@ -73,11 +74,14 @@ export function registerGetMyGroups(
         log("DEBUG", "get_my_groups tool called", { args });
 
         const { courseId } = GetMyGroupsSchema.parse(args);
+        diagnostic()?.begin("membership", "categories");
 
         const { matches, categoriesUnavailable, categoriesStatus, unreadCategories } =
           await fetchMyGroupMemberships(apiClient, courseId);
         // An empty `groups` here means "not read", not "none": the field lets a
         // caller tell the two apart without parsing the note (#442).
+        if (categoriesUnavailable) diagnostic()?.partial("categories", categoriesStatus === 403 ? "permission" : "notFound");
+        if (unreadCategories.length) diagnostic()?.partial("groups");
         if (categoriesUnavailable) {
           return toolResponse({
             courseId,
@@ -125,6 +129,7 @@ export function registerGetMyGroups(
         let classlistById = new Map<number, ClasslistUser>();
         let namesUnavailable = false;
         try {
+          diagnostic()?.step("classlist");
           const classlist = await fetchClasslistUsers(apiClient, courseId);
           classlistById = new Map(classlist.map((u) => [Number(u.Identifier), u]));
         } catch (error) {
@@ -141,6 +146,7 @@ export function registerGetMyGroups(
         // carries no user ids, so the names stay a separate list.
         const pageNames = new Map<number, string[]>();
         if (namesUnavailable) {
+          diagnostic()?.step("groupPage");
           for (const { group } of matches) {
             try {
               const html = await apiClient.getPage(
@@ -177,6 +183,8 @@ export function registerGetMyGroups(
         // Null names are only meaningful with a reason attached: without one,
         // a caller can't tell "the classlist couldn't be read" from "these
         // members have no names", and may report the group as anonymous.
+        if (namesUnavailable && pageNames.size < matches.length) diagnostic()?.partial("groupPage");
+        else if (namesUnavailable) diagnostic()?.fallback("groupPage", "fallback");
         const namesNote = !namesUnavailable ? undefined
           : pageNames.size === matches.length
             ? "Couldn't read this course's classlist, so member names are null; memberNames lists each group's " +

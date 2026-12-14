@@ -169,16 +169,29 @@ Your password is saved in your operating system's native credential store (macOS
 
 ### Usage reports
 
-**New installations have reporting on by default.** [Interactive setup](reference/cli.md#setup) shows a notice without asking a question.
+**Basic reporting is on by default for new installations** after [interactive setup](reference/cli.md#setup) shows a notice and saves your settings. For a new installation, setup also turns on `school` and `diagnostics` unless you type `none`. The other extras are off by default. Installations set up before 8.2.0 share no extras until you choose them.
 
-If you already had Brightspace settings before upgrading, reporting stays off unless you agree. The first time you use a Brightspace tool in an app that supports forms, check **Share usage reports** and submit to agree. Leaving it unchecked, declining or dismissing the form keeps reporting off.
+If you already had settings before reporting was introduced, basic reporting stays off unless you agree. A supporting app asks once when you use a tool. Check **Share usage reports** and submit to agree. Declining, dismissing or leaving it unchecked keeps everything off. If no app has asked, interactive setup offers the same choice.
 
-The question appears once per installation. If your app cannot show forms, you can keep using Brightspace. The next interactive setup offers the same choice if no app has asked yet. Press Enter for no. You can [change your answer](reference/settings.md#files-on-disk) later.
+**To turn all reporting off**, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` in your AI app's Brightspace server environment and restart the app. For a shared HTTP server, set it there and restart that server. This stops future reporting. Existing reports expire on their normal schedule.
 
-To turn reporting off, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` in your AI app's Brightspace server environment and restart the app. If you run a shared HTTP server, set it there and restart that server. This stops future collection and leaves any existing reports on their normal retention schedule.
+Basic reports count tool calls and background sign-in stages by UTC day, outcome, error category and duration range. They include the app family when known, operating system family, server version, Node.js major version, MCP protocol generation and a random batch ID. A random [installation ID](reference/settings.md#files-on-disk) is shared across accounts on the same installation. Cloudflare stores its hash with each active day, separately from basic reports.
 
-The server counts calls to each tool and stages of background sign-in by UTC day, outcome, error category and duration range. Reports include the app family when known, operating system family, server version, Node.js major version, MCP protocol generation and a random batch ID. Counts wait in memory and can be lost on exit.
+#### Optional details
 
-A random [installation ID](reference/settings.md#files-on-disk) lets the service count active installations across days. It is shared by accounts on the same installation. The Cloudflare service stores a hash of the ID with each active day separately from the counts. Daily cleanup keeps the latest 30 UTC days. Cloudflare sees the connecting IP address. The collector does not save it in the database.
+In the app, select any extra boxes you want along with **Share usage reports**. In setup, enter the words you want separated by spaces, or `none`. Enter keeps the default shown in brackets. If you already use basic reports, setup offers the extras next time you run it. You can [change your choices](reference/settings.md#files-on-disk) later.
 
-Reports exclude your school, account details, course content, tool inputs and answers, exact timestamps, error messages, credentials and approval numbers. The [dev activity log](dev-mode.md) stays on your computer and is never uploaded.
+| Choice | What the maintainer can see |
+|---|---|
+| `school` | Your [school preset](../README.md#does-my-school-work) name if the Brightspace address matches exactly, or **Other**. This allows counts of tools and background sign-in outcomes by school. The address and campus stay on your computer. |
+| `arch` | The CPU architecture of the running Node.js program, such as `arm64` or `x64`. This can differ from your physical processor. |
+| `stats` | **A 30-day history linked by hashed installation ID**, including which tools ran each day, counts and outcomes. The maintainer can also see any school and architecture you chose to share, app family, installation and server mode, sign-in method category, original setup label (new, existing or unknown), setup progress, file counts and approximate volume, session length ranges, first use and return days. |
+| `diagnostics` | Separate counts by tool, operation, stage, outcome, reason, operating system family and server version. File operations can include delivery mode, size range, how the size was measured and which limit applied. The counts distinguish incomplete answers, fallbacks and background task results. |
+
+Diagnostics sends no installation or batch ID, even with Stats. The collector adds counts to daily totals and keeps them for 30 days. Unusual combinations may still stand out. [See what each tool reports](internals/diagnostics.md#coverage).
+
+Only Stats links reports to the installation. It cannot link earlier basic reports. This history is pseudonymous. Someone who knows your school and usage patterns might recognize you.
+
+With Stats, your computer remembers the first tool day after you opt in and whether you opted in during a fresh setup. Older installations have unknown prior history. A return on a later UTC day still counts after a long break. Daily cleanup keeps 30 UTC days of reports and activity. Only return cohorts without installation IDs last 60 days, so the maintainer can measure returns on days 1, 7 and 30. Reports can be lost when the server exits.
+
+Reports exclude location, account details, course content, file names, prompts, tool inputs and answers, exact timestamps, error messages, credentials and approval numbers. Cloudflare sees the connecting IP address. The collector neither saves it nor derives location from it. The [dev activity log](dev-mode.md) stays on your computer.

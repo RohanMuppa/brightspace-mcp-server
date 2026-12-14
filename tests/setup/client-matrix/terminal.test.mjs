@@ -14,6 +14,8 @@ const password = "Brightspace password?";
 const method = "Choose 1 or 2 [1]:";
 const frequency = "Choose 1, 2 or 3 [1]:";
 const consent = "Share usage reports? (yes/no) [no]:";
+const extras = "Type school, arch, stats";
+const noExtras = [extras, "\r"];
 const credentials = [[username, "student\r"], [password, "synthetic-only\r"]];
 const declineRegistration = ["configure Claude Desktop?", "no\r"];
 
@@ -84,7 +86,7 @@ function savedHome(t, settings) {
 
 const savedPrompts = [[password, "synthetic-only\r"], [method, "\r"], [frequency, "\r"]];
 for (const [name, settings, answers, expected] of [
-  ["old settings", {}, [[consent, "yes\r"]], true],
+  ["old settings", {}, [[consent, "yes\r"], noExtras], true],
   ["original notice", { telemetryNotice: 1 }, [[consent, "no\r"]], false],
   ["Enter after a typo", {}, [[consent, "maybe\r"], ["Please enter yes or no", "\r"]], false],
 ]) {
@@ -127,9 +129,20 @@ test("cancelling the reporting question leaves the existing configuration untouc
   assert.deepEqual(result.config, { baseUrl: "https://school.invalid", username: "student" });
 });
 
-test("prepared new installations see the reporting default without a question", t => {
+test("a new installation keeps school and diagnostics on Enter and can type none", t => {
+  for (const [answer, extras] of [["\r", { school: true, arch: false, stats: false, diagnostics: true }],
+    ["none\r", { school: false, arch: false, stats: false, diagnostics: false }]]) {
+    const home = savedHome(t, { telemetryInstallation: "new" });
+    const result = setup(t, [...savedPrompts, [noExtras[0], answer]], { home });
+    assert.equal(result.status, 0, result.stdout);
+    assert.match(result.stdout, /share school and anonymous diagnostics unless you type none/);
+    assert.deepEqual(result.config.telemetryExtras, extras);
+  }
+});
+
+test("prepared new installations see the reporting default and can decline extras", t => {
   const home = savedHome(t, { telemetryInstallation: "new" });
-  const result = setup(t, savedPrompts, { home });
+  const result = setup(t, [...savedPrompts, noExtras], { home });
   assert.equal(result.status, 0, result.stdout);
   assert.match(result.stdout, /Usage reports are on by default/);
   assert.doesNotMatch(result.stdout, /Share usage reports/);
@@ -137,6 +150,21 @@ test("prepared new installations see the reporting default without a question", 
   assert.equal(result.config.telemetryConsent, undefined);
   assert.equal(result.config.telemetryNotice, 2);
 });
+
+for (const [name, settings, fresh] of [
+  ["prepared here", { telemetryInstallation: "new", telemetrySetupPending: true }, true],
+  ["upgraded", { telemetryInstallation: "new", telemetryNotice: 2 }, false],
+]) {
+  test("setup discloses linking and saves only the chosen fields for " + name, t => {
+    const home = savedHome(t, settings);
+    const result = setup(t, [...savedPrompts, [extras, "school stats diagnostics\r"]], { home });
+    assert.equal(result.status, 0, result.stdout);
+    assert.match(result.stdout, /hashed installation ID.*30 days.*60 days.*Type school/s);
+    assert.deepEqual(result.config.telemetryExtras, { school: true, arch: false, stats: true, diagnostics: true });
+    assert.equal(result.config.telemetrySetupPending, undefined);
+    assert.equal(existsSync(join(home, ".brightspace-mcp/telemetry-history.json")), fresh);
+  });
+}
 
 test("the wizard accepts corrections and keeps the displayed defaults on Enter", t => {
   const home = temporaryHome(t);
@@ -146,7 +174,7 @@ test("the wizard accepts corrections and keeps the displayed defaults on Enter",
     [password, "\r"], [password, "synthetic-only\r"],
     [method, "3\r"], [method, "\r"],
     [frequency, "0\r"], [frequency, "\r"],
-    declineRegistration, ["Sign in now", "no\r"],
+    noExtras, declineRegistration, ["Sign in now", "no\r"],
   ], { flags: [], home });
   assert.equal(status, 0, stdout);
   assert.equal(stdout.match(/Please enter a valid address/g)?.length, 2);
@@ -176,7 +204,7 @@ test("the wizard accepts corrections and keeps the displayed defaults on Enter",
 test("Ctrl+C at the wizard's final question keeps saved choices and skips sign-in", t => {
   const { status, stdout, config } = setup(t, [
     [address, "school.invalid\r"], ...credentials, [method, "2\r"], [frequency, "2\r"],
-    declineRegistration, ["Sign in now", "\x03"],
+    noExtras, declineRegistration, ["Sign in now", "\x03"],
   ], { flags: [] });
   assert.equal(config.headless, false);
   assert.equal(config.rememberMfa, true);
@@ -190,7 +218,7 @@ test("an invalid setup key stays hidden and Enter returns to ordinary questions"
   const { status, stdout, config } = setup(t, [
     [address, "school.invalid\r"], ...credentials, [method, "\r"], [frequency, "3\r"],
     [key, "synthetic-invalid!\r"], [key, "\r"],
-    declineRegistration, ["Sign in now", "no\r"],
+    noExtras, declineRegistration, ["Sign in now", "no\r"],
   ], { flags: [] });
   assert.equal(status, 0, stdout);
   assert.match(stdout, /not a setup key.*No key entered.*saved as option 2.*Setup complete!/s);
@@ -203,7 +231,7 @@ for (const shell of [["/bin/zsh", "-f"], ["/bin/bash", "--noprofile", "--norc"]]
   test(shell[0] + " launches the public setup command on a PTY", t => {
     const home = temporaryHome(t);
     const choices = [[method, "\r"], [frequency, "\r"]];
-    const { status, stdout, config } = setup(t, [...credentials, ...choices], { shell, home });
+    const { status, stdout, config } = setup(t, [...credentials, ...choices, noExtras], { shell, home });
     assert.equal(status, 0, stdout);
     assert.match(stdout, /What username.*D2L_ANONYMOUS_TELEMETRY=false.*Config saved/s);
     assert.equal(config.telemetryInstallation, "new");
@@ -221,7 +249,7 @@ for (const shell of [["/bin/zsh", "-f"], ["/bin/bash", "--noprofile", "--norc"]]
 test("the full wizard reports a missed approval even after settings were saved", t => {
   const { status, stdout, config } = setup(t, [
     [address, "school.invalid\r"], ...credentials, [method, "\r"], [frequency, "\r"],
-    declineRegistration, ["Sign in now", "yes\r"],
+    noExtras, declineRegistration, ["Sign in now", "yes\r"],
   ], { flags: [], scenario: "timeout" });
   assert.equal(config.telemetryInstallation, "new");
   assert.equal(config.username, "student");

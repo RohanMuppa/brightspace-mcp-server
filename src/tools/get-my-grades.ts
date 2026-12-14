@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems, fetchAllObjects } from "../api/paginate.js";
@@ -153,6 +154,7 @@ export function registerGetMyGrades(
 
         // Parse and validate input
         const { courseId } = GetMyGradesSchema.parse(args);
+        diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", courseId ? "gradebook" : "enrollments");
 
         // Single course case
         if (courseId) {
@@ -201,6 +203,7 @@ export function registerGetMyGrades(
           }
 
           const quizzes = await quizzesPromise;
+          if (!quizzes) diagnostic()?.partial("quizzes");
           const course = courseGrades(gradeValues, quizzes, config.baseUrl, courseId);
           log("INFO", `get_my_grades: Retrieved ${course.grades.length} grade items for course ${courseId}`);
           return toolResponse({
@@ -312,6 +315,7 @@ export function registerGetMyGrades(
           }
         });
 
+        diagnostic()?.step("gradebook");
         const results = await Promise.allSettled(gradePromises);
         const settled = results
           .filter((r): r is PromiseFulfilledResult<any> => r.status === "fulfilled")
@@ -325,6 +329,9 @@ export function registerGetMyGrades(
           .filter((c) => c.failed)
           .map(({ failed: _failed, ...rest }) => rest);
         const courses = settled.filter((c) => !c.authPending && !c.restricted && !c.failed);
+        if (restrictedCourses.length) diagnostic()?.partial("gradebook", "permission");
+        if (failedCourses.length) diagnostic()?.partial("gradebook");
+        if (courses.some(course => course.quizzesUnavailable)) diagnostic()?.partial("quizzes");
 
         log(
           "INFO",

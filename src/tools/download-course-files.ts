@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
 import { DownloadCourseFilesSchema } from "./schemas.js";
@@ -45,11 +46,20 @@ export function registerDownloadCourseFiles(
   const runSync = async (options: SyncOptions, onAuthError?: () => void): Promise<CallToolResult> => {
     let result;
     try {
+      diagnostic()?.step("sync");
       result = await syncCourse(apiClient, options);
     } catch (error) {
       if (error instanceof SyncInputError) return errorResponse(error.message, "invalidInput");
       throw error;
     }
+    const trace = diagnostic();
+    if (result.authError) trace?.fail("auth");
+    else if (result.stopped) trace?.partial("sync", result.stopped);
+    else if (result.failed.length) trace?.partial("sync", "fileFailed");
+    else if (result.notAttempted) trace?.partial("sync", "fileCap");
+    else if (result.tocTruncated) trace?.partial("sync", "truncated");
+    else if (result.assignments?.listUnreadable || result.assignments?.unknown.length || result.assignments?.notRun) trace?.partial("assignments");
+    else if (result.announcements?.listUnreadable || result.announcements?.unknown.length || result.announcements?.notRun) trace?.partial("announcements");
     const response = withUpdateNotice([{ type: "text", text: summarizeSync(result) }]);
     if (result.authError) {
       response.isError = true;
@@ -76,6 +86,8 @@ export function registerDownloadCourseFiles(
       try {
         log("DEBUG", "download_course_files tool called", { args });
         const { courseId, downloadPath, existing, moduleId, dryRun, maxFiles, maxMinutes, maxTotalMB, everything, ...include } = DownloadCourseFilesSchema.parse(args);
+        const extended = everything || include.includeSubmissions || include.includeAssignmentFiles || include.includeAnnouncementFiles;
+        diagnostic()?.begin(dryRun ? "preview" : extended ? "extended" : "content", "destination");
         validateContentId(courseId);
 
         // Same rules as download_file's disk mode: an absolute path to a directory that exists.

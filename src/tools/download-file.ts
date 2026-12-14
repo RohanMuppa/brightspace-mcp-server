@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { flattenDropboxSubmissions, submissionFileUrl } from "../utils/dropbox-submissions.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import type { CallToolResult } from "@modelcontextprotocol/server";
@@ -62,6 +63,7 @@ function maxFileSize(downloadPath: string | undefined): number {
 
 /** The refusal for a file over its mode's cap, with a recovery option for that size. */
 function tooLargeResponse(bytes: number | null, downloadPath: string | undefined): CallToolResult {
+  diagnostic()?.fail("tooLarge");
   if (downloadPath !== undefined || (bytes !== null && bytes > DISK_MAX_FILE_SIZE)) {
     return errorResponse(
       "File too large to save to disk (maximum 2 GB). Open it in Brightspace in a browser instead.",
@@ -129,6 +131,7 @@ const INLINE_TEXT_MIMES = new Set(["text/plain", "text/csv", "text/html", "appli
 /** Truncate text to `max` characters, noting how much was cut and why. */
 function truncateForInline(text: string, max: number): { body: string; truncated: boolean } {
   if (text.length <= max) return { body: text, truncated: false };
+  diagnostic()?.partial("extract", "truncated");
   const remaining = text.length - max;
   return {
     body:
@@ -161,12 +164,16 @@ async function respondInline(
 ): Promise<CallToolResult> {
   const effectiveFilename = customFilename || originalFilename;
 
+  diagnostic()?.step("inline");
+
   // Enforces the same magic-byte allowlist as disk mode (secureStreamDownload calls
   // validateFileTypeOfFile internally); inline mode never writes to disk, so it has
   // to call this itself. Throws DownloadError on an unsupported or
   // undetectable type, handled by the caller's sanitizeError.
+  diagnostic()?.step("validateFile");
   const { mime } = await validateFileType(buffer, undefined, effectiveFilename, originalFilename);
 
+  diagnostic()?.step("extract");
   const metadata: Record<string, unknown> = {
     mode: "inline",
     filename: effectiveFilename,
@@ -180,6 +187,7 @@ async function respondInline(
   if (mime === "application/pdf") {
     const extracted = await extractPdfText(buffer);
     if (!extracted || !extracted.text) {
+      diagnostic()?.fallback("extract", "noText");
       metadata.representation = "pdf_text_extraction_failed";
       metadata.note =
         "No text layer found in this PDF (it may be a scan). Re-run with an absolute downloadPath to save the raw file to disk.";
@@ -196,7 +204,10 @@ async function respondInline(
       text: `--- Extracted PDF text (${extracted.totalPages} page${extracted.totalPages === 1 ? "" : "s"})${truncated ? ", truncated" : ""} ---\n${body}`,
     });
   } else if (INLINE_IMAGE_MIMES.has(mime)) {
+    diagnostic()?.step("image");
     if (buffer.length > INLINE_IMAGE_MAX_SIZE) {
+      diagnostic()?.file("inline", "image3.5MiB");
+      diagnostic()?.fallback("image", "imageDescription");
       // Base64-encoding a file this size would exceed the model API's image
       // limit and fail the whole response, so this falls back to the same
       // "can't display inline" path as an unsupported binary format rather
@@ -215,6 +226,7 @@ async function respondInline(
     // than duplicating it here.
     const text = officeDocumentText(buffer);
     if (!text) {
+      diagnostic()?.fallback("extract", "noText");
       metadata.representation = "office_text_extraction_failed";
       metadata.note =
         "No readable text found in this Office document. Re-run with an absolute downloadPath to save the raw file to disk.";
@@ -239,6 +251,7 @@ async function respondInline(
     // EmbeddedResource here would put us back in the PDF-rejection failure
     // mode described above, so this just points the caller at disk mode.
     metadata.representation = "binary_description_only";
+    diagnostic()?.fallback("extract", "binaryDescription");
     metadata.note = `This file type (${mime}) cannot be displayed inline. Re-run download_file with an absolute downloadPath to save it to disk instead.`;
     content.push({ type: "text", text: JSON.stringify(metadata) });
   }
@@ -261,6 +274,7 @@ async function finishDownload(
   topic?: { origin: string; courseId: number; topicId: number }
 ): Promise<CallToolResult> {
   // Check Content-Length BEFORE reading the body (prevent memory exhaustion)
+  diagnostic()?.header(response);
   const contentLength = parseInt(response.headers.get("Content-Length") ?? "0", 10);
   if (contentLength > maxFileSize(downloadPath)) {
     await response.body?.cancel().catch(() => {});
@@ -272,7 +286,7 @@ async function finishDownload(
     // capped and stops at the limit rather than buffering the whole body.
     let buffer: Buffer;
     try {
-      buffer = await readBodyCapped(response, INLINE_MAX_SIZE);
+      buffer = await readBodyCapped(response, INLINE_MAX_SIZE, diagnostic());
     } catch (error) {
       if (error instanceof DownloadError && error.kind === "tooLarge") {
         return tooLargeResponse(null, downloadPath);
@@ -297,6 +311,7 @@ async function finishDownload(
     filename: effectiveFilename,
     originalFilename,
     body: response.body,
+    diagnostic: diagnostic(),
     maxBytes: DISK_MAX_FILE_SIZE,
     expectedBytes: expectedLength(response),
     nameDecoded,
@@ -384,6 +399,9 @@ export function registerDownloadFile(
         // Parse and validate input
         const { courseId, topicId, coursePath, folderId, newsId, fileId, downloadPath, customFilename, source } =
           DownloadFileSchema.parse(args);
+        diagnostic()?.begin(coursePath !== undefined ? "linkedFile" : topicId !== undefined ? "topic"
+          : newsId !== undefined ? "announcement" : source === "assignmentAttachment" ? "assignment" : "submission", "validate");
+        diagnostic()?.file(downloadPath === undefined ? "inline" : "disk", downloadPath === undefined ? "inline10MiB" : "disk2GiB");
 
         if (coursePath !== undefined && (topicId !== undefined || folderId !== undefined || newsId !== undefined || fileId !== undefined || source !== undefined)) {
           return errorResponse("coursePath cannot be combined with topicId, folderId, newsId, fileId, or source.", "invalidInput");
@@ -399,6 +417,7 @@ export function registerDownloadFile(
         // downloadPath is optional: omitting it means "return the file
         // inline" (see respondInline), so there is nothing on the host
         // filesystem to validate in that case.
+        diagnostic()?.step("destination");
         if (downloadPath !== undefined) {
           // Validate download path is absolute
           if (!path.isAbsolute(downloadPath)) {
@@ -411,12 +430,14 @@ export function registerDownloadFile(
           try {
             const stats = await fs.stat(downloadPath);
             if (!stats.isDirectory()) {
+              diagnostic()?.fail("notDirectory");
               return errorResponse(
                 `Download path is not a directory: ${downloadPath}`, "destination"
               );
             }
           } catch (error: any) {
             if (error?.code === "ENOENT") {
+              diagnostic()?.fail("missingDirectory");
               return errorResponse(
                 `Download directory does not exist: ${downloadPath}. Create it, then retry, or choose an existing directory.`, "destination"
               );
@@ -425,10 +446,12 @@ export function registerDownloadFile(
           }
           const protectedReason = await sensitiveDestination(downloadPath);
           if (protectedReason) {
+            diagnostic()?.fail("forbiddenDestination");
             return errorResponse(sensitiveDestinationMessage(downloadPath, protectedReason), "destination");
           }
         }
 
+        diagnostic()?.step("metadata");
         // Determine download source
         if (coursePath !== undefined) {
           const filePath = parseCoursePath(coursePath, courseId, apiClient.origin);
@@ -496,6 +519,7 @@ async function downloadCourseFile(
 ): Promise<CallToolResult> {
   log("INFO", `Downloading course file: courseId=${courseId}, path=${filePath}`);
 
+  diagnostic()?.step("fetch");
   const response = await apiClient.getPageRaw(
     `${QUICKLINK_PATH}?ou=${courseId}&type=coursefile&fileId=${encodeURIComponent(filePath)}`,
     { authenticate: !cookieRejectedMessage }
@@ -512,6 +536,7 @@ async function downloadCourseFile(
   // or shown under the file's name.
   const contentType = (response.headers.get("Content-Type") ?? "").toLowerCase();
   if (contentType.startsWith("text/html") && !/\.html?$/i.test(filePath)) {
+    diagnostic()?.fail("unexpectedHtml");
     await response.body?.cancel();
     return errorResponse(
       `Brightspace answered with a web page instead of the course file "${filePath}". The file may have been moved or deleted, or this account may not be allowed to open it.`
@@ -539,7 +564,9 @@ async function downloadAssignmentAttachment(
   const attachments = folder.Attachments ?? [];
   const file = attachments.find((candidate: any) => candidate.FileId === fileId);
   if (!file) return errorResponse(`File ID ${fileId} not found on this assignment. Available files: ${attachments.map((candidate: any) => `${candidate.FileName} (ID: ${candidate.FileId})`).join(", ")}`, "notFound");
+  diagnostic()?.measure(file.Size, "metadata");
   if (file.Size > maxFileSize(downloadPath)) return tooLargeResponse(file.Size, downloadPath);
+  diagnostic()?.step("fetch");
   const response = await apiClient.getRaw(apiClient.le(courseId, `/dropbox/folders/${folderId}/attachments/${fileId}`));
   const filename = parseContentDispositionFilename(response.headers.get("Content-Disposition") ?? "") ?? file.FileName;
   return finishDownload(response, filename, downloadPath, customFilename, "Assignment attachment");
@@ -624,8 +651,12 @@ async function downloadContentFile(
     `Downloading content file: courseId=${courseId}, topicId=${topicId}`
   );
 
+  diagnostic()?.step("fetch");
   const opened = await openContentTopic(apiClient, courseId, topicId);
-  if ("unavailable" in opened) return toolResponse(opened.unavailable);
+  if ("unavailable" in opened) {
+    diagnostic()?.fallback("fetch", "unreleased");
+    return toolResponse(opened.unavailable);
+  }
   const { response } = opened;
 
   // Get filename from Content-Disposition header
@@ -718,6 +749,7 @@ async function downloadSubmissionFile(
   }
 
   // Check file size before downloading
+  diagnostic()?.measure(file.Size, "metadata");
   if (file.Size > maxFileSize(downloadPath)) {
     return tooLargeResponse(file.Size, downloadPath);
   }
@@ -729,6 +761,7 @@ async function downloadSubmissionFile(
   const downloadApiPath = submissionFileUrl(apiClient, courseId, folderId, submission.Id, fileId);
 
   // Fetch file
+  diagnostic()?.step("fetch");
   const response = await apiClient.getRaw(downloadApiPath);
 
   const originalFilename = file.FileName;
@@ -774,11 +807,13 @@ async function downloadNewsAttachment(
     );
   }
 
+  diagnostic()?.measure(file.Size, "metadata");
   if (file.Size > maxFileSize(downloadPath)) {
     return tooLargeResponse(file.Size, downloadPath);
   }
 
   // GET /d2l/api/le/(version)/(orgUnitId)/news/(newsItemId)/attachments/(fileId)
+  diagnostic()?.step("fetch");
   const response = await apiClient.getRaw(
     apiClient.le(courseId, `/news/${newsId}/attachments/${fileId}`)
   );

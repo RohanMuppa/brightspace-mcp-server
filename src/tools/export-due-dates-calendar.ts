@@ -4,6 +4,7 @@
  * Licensed under MIT - see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import * as fs from "node:fs/promises";
 import os from "node:os";
@@ -232,6 +233,7 @@ export function registerExportDueDatesCalendar(
       try {
         log("DEBUG", "export_due_dates_calendar tool called", { args: { ...args, downloadPath: args?.downloadPath ? "(set)" : undefined } });
         const { daysAhead, courseId, reminderMinutesBefore, downloadPath } = ExportDueDatesCalendarSchema.parse(args);
+        diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", "destination");
 
         // The folder is judged before anything is read from Brightspace.
         const folder = downloadPath ?? options.defaultFolder ?? DEFAULT_FOLDER();
@@ -259,6 +261,7 @@ export function registerExportDueDatesCalendar(
           uncheckedCourseIds.add(id);
           checkAuthError ??= error;
         });
+        diagnostic()?.step("submissionState");
         const states = await Promise.all(candidates.map((item) => isDone(item)));
         const signInCourseIds = [...new Set([...pendingCourseIds, ...uncheckedCourseIds])];
         const keep: Array<{ item: UpcomingItem & { type: ExportedType }; done: Exclude<DoneState, "done"> }> = [];
@@ -272,6 +275,7 @@ export function registerExportDueDatesCalendar(
         const complete = failedCourses.length === 0 && signInCourseIds.length === 0 && refusedCourseIds.length === 0 &&
           unreadableDates.length === 0 && !hidden;
         const statusUnknown = keep.filter(({ done }) => done === "unknown").map(({ item }) => describeItem(item));
+        if (statusUnknown.length) diagnostic()?.partial("submissionState");
         const discussionsNotChecked = keep.filter(({ done }) => done === "notChecked").length;
 
         const answer: Record<string, unknown> = {
@@ -375,6 +379,7 @@ export function registerExportDueDatesCalendar(
 
         // Checked again at the moment of writing; a folder is only created for the default location.
         // A file where the default folder should be is reported by the check below.
+        diagnostic()?.step("destination");
         if (downloadPath === undefined) await fs.mkdir(folder, { recursive: true }).catch((error) => { if (error?.code !== "EEXIST") throw error; });
         const stillRefused = await folderProblem(folder, true);
         if (stillRefused) return stillRefused;
@@ -384,6 +389,7 @@ export function registerExportDueDatesCalendar(
         const fileName = await exportName(folder, wanted);
         if (fileName === null) return errorResponse(`Every name for ${wanted} in ${folder} is taken by another file. Choose another folder.`, "destination");
         const target = path.join(folder, fileName);
+        diagnostic()?.step("publish");
         await writeFileAtomic(target, ics);
 
         Object.assign(answer, { exported: true, eventCount: calendarEvents.length, path: target, folder, fileName });

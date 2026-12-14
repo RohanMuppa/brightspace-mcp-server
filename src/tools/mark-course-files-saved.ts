@@ -4,6 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+import { diagnostic } from "../utils/dev-activity.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
@@ -60,6 +61,7 @@ export function registerMarkCourseFilesSaved(server: McpServer, apiClient: D2LAp
       try {
         log("DEBUG", "mark_course_files_saved tool called", { args: { ...args, topics: undefined } });
         const { courseId, topics, allUnsaved, unmarkTopicIds } = MarkCourseFilesSavedSchema.parse(args);
+        diagnostic()?.begin(unmarkTopicIds ? "unmark" : allUnsaved ? "markAll" : "mark", "validate");
         validateContentId(courseId);
         const named = [topics !== undefined, allUnsaved === true, unmarkTopicIds !== undefined].filter(Boolean).length;
         if (named !== 1) {
@@ -71,8 +73,10 @@ export function registerMarkCourseFilesSaved(server: McpServer, apiClient: D2LAp
         if (unmarkTopicIds !== undefined) {
           let outcome;
           try {
+            diagnostic()?.step("ledger");
             outcome = await unmarkTopics(apiClient.origin, courseId, [...new Set(unmarkTopicIds)], options);
           } catch (error) {
+            diagnostic()?.fail("unreadable");
             return failed(error);
           }
           return toolResponse({
@@ -87,6 +91,7 @@ export function registerMarkCourseFilesSaved(server: McpServer, apiClient: D2LAp
         // One reading of the table decides which topics are files, which are other topics, and whether it was read in full.
         let plan: Plan;
         let candidates: Array<{ topicId: number; path?: string }>;
+        diagnostic()?.step("inventory");
         if (allUnsaved === true) {
           const diff = await diffCourse(apiClient, courseId, undefined, []);
           plan = diff.plan;
@@ -127,6 +132,7 @@ export function registerMarkCourseFilesSaved(server: McpServer, apiClient: D2LAp
             items.push({ topicId: candidate.topicId });
             continue;
           }
+          diagnostic()?.step("verifyFiles");
           const checked = await checkPath(candidate.path, checks);
           if ("reason" in checked) refused.push({ topicId: candidate.topicId, reason: checked.reason });
           else items.push({ topicId: candidate.topicId, path: candidate.path, ...checked });
@@ -135,8 +141,12 @@ export function registerMarkCourseFilesSaved(server: McpServer, apiClient: D2LAp
         // Nothing to record: the refusals are the answer, and the ledger is not touched (a failed write must not hide them).
         let outcome;
         try {
+          if (refused.length) diagnostic()?.partial("verifyFiles", "invalidInput");
+          if (caveat.length) diagnostic()?.partial("inventory");
+          diagnostic()?.step("ledger");
           outcome = await markTopics(apiClient.origin, courseId, items, options);
         } catch (error) {
+          diagnostic()?.fail("unreadable");
           return failed(error);
         }
         const { marked, keptExisting } = outcome;

@@ -6,6 +6,15 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.2.0 (2026-12-14)
+
+- You can now choose [school, Node CPU architecture and additional Stats](docs/sign-in.md#optional-details) separately. Architecture and Stats are off by default. Stats links tool names, counts and outcomes to a hashed installation ID for 30 days. Turning reporting off stops all reporting, including diagnostics.
+- Separate anonymous diagnostics now cover all 32 tools. Download reports distinguish size limits, incomplete transfers and validation failures without sending filenames or installation IDs. **Changed behaviour:** a new installation shares its school and anonymous diagnostics by default after setup shows a notice. Type `none` in setup or set `D2L_ANONYMOUS_TELEMETRY=false` to keep them off. Installations set up before 8.2.0 stay off unless you choose them.
+
+<!-- 2026-12-14, feat/anonymous-tool-diagnostics c56f5e6. Applied D1 migration 0002 and deployed Worker 258ee73b. The npm client awaits merge. -->
+
+<!-- 2026-12-14, feat/opt-in-school-analytics, 3188e01. Applied D1 migration 0001 and deployed Worker 3fc567c0. The npm client awaits merge. -->
+
 ## 8.1.6 (2026-12-14)
 
 - `download_file` stops reading oversized inline files sooner and tells you when to use a browser instead of retrying on disk.
