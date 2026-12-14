@@ -96,7 +96,7 @@ SELECT first_day AS first_observed_tool_day, fresh AS after_fresh_setup, observe
 FROM retention ORDER BY first_day DESC, days;
 
 WITH linked AS (
-  SELECT a.installation AS digest, a.day, a.history, json_extract(r.details, '$.telemetryInstallation') AS setup_label,
+  SELECT a.installation AS digest, a.day, a.history, r.school, r.arch, r.os, r.client, r.version, json_extract(r.details, '$.telemetryInstallation') AS setup_label,
          json_extract(c.value, '$.name') AS tool,
          json_extract(c.value, '$.outcome') AS outcome, json_extract(c.value, '$.count') AS calls
   FROM reports r JOIN activity a ON r.day = a.day AND r.installation_hash = a.installation,
@@ -108,7 +108,7 @@ SELECT substr(hex(digest), 1, 12) AS installation_label,
        day, CASE MAX(history) WHEN 'firstFresh' THEN 'First tool after fresh setup'
          WHEN 'firstUnknown' THEN 'First observed, earlier history unknown'
          WHEN 'returning' THEN 'Returning' ELSE 'Unknown' END AS activity,
-       tool, SUM(calls) AS tool_calls,
+       school, arch, os, client, version, tool, SUM(calls) AS tool_calls,
        SUM(calls * (outcome = 'success')) AS successes, SUM(calls * (outcome = 'error')) AS errors,
        SUM(calls * (outcome = 'pending')) AS pending, SUM(calls * (outcome = 'unknown')) AS unknown
-FROM linked GROUP BY digest, day, tool ORDER BY installation_label, day DESC, tool;
+FROM linked GROUP BY digest, day, school, arch, os, client, version, tool ORDER BY installation_label, day DESC, tool;

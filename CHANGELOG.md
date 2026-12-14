@@ -10,7 +10,7 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 - You can now choose [school, Node CPU architecture and additional Stats](docs/sign-in.md#optional-details) separately. All three are off by default. Stats links tool names, counts and outcomes to a hashed installation ID for 30 days. Turning reporting off stops all three.
 
-<!-- 2026-12-14, feat/opt-in-school-analytics based on c52d813, not deployed. Apply the optional reporting D1 migration before the Worker and client. -->
+<!-- 2026-12-14, feat/opt-in-school-analytics, be4af86, not deployed. Apply the optional reporting D1 migration before the Worker and client. -->
 
 ## 8.1.5 (2026-12-14)
 

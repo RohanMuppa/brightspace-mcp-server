@@ -212,7 +212,7 @@ describe("local telemetry collector", () => {
   it("upgrades old rows without linking them, then joins only consenting tool calls by full digest and UTC day", async () => {
     const { db, DB, send, dashboard } = fixture(true);
     const first = { ...report, details, history: "firstUnknown", age: 0, client: "cursor" };
-    const second = { ...first, details: { ...details, telemetryInstallation: "existing" }, installation: crypto.randomUUID(), batch: crypto.randomUUID(),
+    const second = { ...first, school: "SUNY", arch: "x64", details: { ...details, telemetryInstallation: "existing" }, installation: crypto.randomUUID(), batch: crypto.randomUUID(),
       rows: [{ ...tool, outcome: "error", count: 1 }] };
     for (const body of [first, first, second, { ...first, batch: crypto.randomUUID() },
       { ...report, batch: crypto.randomUUID() }, { ...report, batch: crypto.randomUUID(), school: "SUNY", arch: "x64" }]) {
@@ -220,15 +220,15 @@ describe("local telemetry collector", () => {
     }
     const snapshot = dashboard();
     expect(snapshot[1].results[0]).toMatchObject({ active_installations: 2, first_observed_prior_history_unknown: 2 });
-    expect(snapshot[5].results).toEqual([{ school: "SUNY", tool_calls: 3 }]);
-    expect(snapshot[6].results).toEqual([{ node_architecture: "x64", tool_calls: 3 }]);
+    expect(snapshot[5].results).toEqual([{ school: "SUNY", tool_calls: 4 }]);
+    expect(snapshot[6].results).toEqual([{ node_architecture: "x64", tool_calls: 4 }]);
     expect(db.prepare("SELECT count(*) AS unlinked FROM reports WHERE installation_hash IS NULL").get()).toEqual({ unlinked: 3 });
     const linked = snapshot.at(-1)!.results;
     expect(linked).toHaveLength(2);
     expect(linked).toEqual(expect.arrayContaining([
-      expect.objectContaining({ day: today, original_setup: "new", activity: "First observed, earlier history unknown",
+      expect.objectContaining({ day: today, original_setup: "new", school: null, arch: null, client: "cursor", activity: "First observed, earlier history unknown",
         tool: tool.name, tool_calls: 6, successes: 6, errors: 0 }),
-      expect.objectContaining({ day: today, original_setup: "existing", tool: tool.name, tool_calls: 1, successes: 0, errors: 1 }),
+      expect.objectContaining({ day: today, original_setup: "existing", school: "SUNY", arch: "x64", tool: tool.name, tool_calls: 1, successes: 0, errors: 1 }),
     ]));
     expect(new Set(linked.map(row => row.installation_label)).size).toBe(2);
     const html = execFileSync(process.execPath, ["telemetry/dashboard.mjs"], { input: JSON.stringify(snapshot), encoding: "utf8" });
