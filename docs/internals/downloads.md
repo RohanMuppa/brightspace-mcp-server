@@ -6,6 +6,8 @@ The arguments that callers pass are in [the tool reference](../reference/tools.m
 
 ## Where a download may be saved
 
+With [optional Stats](architecture.md#usage-reporting), the two disk writers count each successful publication inside an MCP call, including files from a course download. The collector gets counts and approximate volume in 64 KiB units. Failed writes, skipped files, dry runs, inline reads, generated feedback and standalone sync commands do not count. File names and course identifiers never enter these counters.
+
 Every write to disk goes through `sensitiveDestination` in `src/utils/sensitive-paths.ts`. The policy is a refuse list. Any folder is allowed except the places listed under Refused.
 
 **Refused:**

@@ -104,6 +104,7 @@ describe("setup --prepare", () => {
     expect("password" in saves[0]).toBe(false);
     expect(saves[0]).not.toHaveProperty("telemetryNotice");
     expect(saves[0].telemetryInstallation).toBe("new");
+    expect(saves[0].telemetrySetupPending).toBe(true);
     expect(saves[0]).not.toHaveProperty("telemetryConsent");
     expect(code.writes).toEqual([false]);
     expect(result.restart).toEqual(["Claude Code"]);
@@ -118,6 +119,7 @@ describe("setup --prepare", () => {
     const h = harness({ existing: { baseUrl: PURDUE, headless: true } });
     await runPrepare(args("--purdue", "--username", "alice"), h.deps);
     expect(h.stored()?.telemetryInstallation).toBe("existing");
+    expect(h.stored()).not.toHaveProperty("telemetrySetupPending");
     expect(h.stored()).not.toHaveProperty("telemetryConsent");
   });
 

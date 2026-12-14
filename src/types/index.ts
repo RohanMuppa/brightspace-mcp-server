@@ -53,6 +53,9 @@ export interface SessionFile {
 export interface AppConfig {
   telemetry?: boolean;
   telemetryPrompt?: boolean;
+  telemetryInstallation?: "new" | "existing" | "unknown";
+  telemetryExtras?: import("../utils/telemetry-settings.js").ReportChoices;
+  serverMode?: "stdio" | "http";
   baseUrl: string;
   sessionDir: string;
   /** Configured local root containing separate per-school/account session directories. */

@@ -8,6 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
 import { createHash } from "node:crypto";
+import { sameSchool } from "../setup/config.js";
 import dotenv from "dotenv";
 import type { AppConfig } from "../types/index.js";
 import { configStoreExists, getConfigStorePath, loadConfigStore } from "./config-store.js";
@@ -92,6 +93,25 @@ export function resolveSessionLocation(): { sessionDir: string; sessionRoot: str
   dotenv.config({ quiet: true });
   const { sessionDir, sessionRoot, baseUrl } = resolveAccountLocation(readConfigStore());
   return { sessionDir, sessionRoot, baseUrl };
+}
+
+export function reportingSettings(store: ConfigStoreData | null, baseUrl: string, env = process.env) {
+  const allowed = env.DO_NOT_TRACK !== "1"
+    && envBoolean(env.D2L_ANONYMOUS_TELEMETRY, "D2L_ANONYMOUS_TELEMETRY") !== false;
+  const telemetry = allowed && (store?.telemetryConsent === true
+    || (store?.telemetryInstallation === "new" && store.telemetryNotice === 2 && store.telemetryConsent === undefined));
+  const telemetryPrompt = allowed && !!store && store.telemetryInstallation !== "new"
+    && store.telemetryNotice !== 2 && store.telemetryConsent === undefined;
+  const choices = store?.telemetryExtras;
+  const telemetryExtras = telemetry && choices ? {
+    school: choices.school === true && !!store.baseUrl && sameSchool(store.baseUrl, baseUrl),
+    arch: choices.arch === true,
+    stats: choices.stats === true,
+  } : undefined;
+  const label = store?.telemetryInstallation;
+  const telemetryInstallation = telemetryExtras?.stats
+    ? label === "new" || label === "existing" ? label : "unknown" : undefined;
+  return { telemetry, telemetryPrompt, telemetryExtras, telemetryInstallation } as const;
 }
 
 export interface LoadConfigOptions {
@@ -183,17 +203,10 @@ export async function loadConfig({ credentials = true }: LoadConfigOptions = {})
       : undefined;
   const legacyMigration = sessionDir !== sessionRoot ? await migrateLegacyState(sessionRoot) : undefined;
 
-  const reportingAllowed = process.env.DO_NOT_TRACK !== "1"
-    && envBoolean(process.env.D2L_ANONYMOUS_TELEMETRY, "D2L_ANONYMOUS_TELEMETRY") !== false;
-
   return {
     baseUrl,
-    // The relay includes this setting in the runtime key, so an opted-out chat
-    // cannot reuse a reporting runtime started by a different app.
-    telemetry: reportingAllowed && (store?.telemetryConsent === true
-      || (store?.telemetryInstallation === "new" && store.telemetryNotice === 2 && store.telemetryConsent === undefined)),
-    telemetryPrompt: reportingAllowed && !!store && store.telemetryInstallation !== "new"
-      && store.telemetryNotice !== 2 && store.telemetryConsent === undefined,
+    // The relay includes all choices in its runtime key.
+    ...reportingSettings(store, baseUrl),
     sessionDir,
     sessionRoot,
     legacyBrowserStateMigrated: legacyMigration?.browserState === "encrypted",

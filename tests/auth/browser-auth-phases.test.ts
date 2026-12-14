@@ -36,12 +36,13 @@ let directory: string;
 let phases: Array<[string, number]>;
 let page: any;
 
-function newAuth(): BrowserAuth {
+function newAuth(onMethod?: (method: string) => void): BrowserAuth {
   const config = {
     baseUrl: BASE_URL, sessionDir: directory, tokenTtl: 3600,
     headless: true, username: "student", password: "dummy", courseFilter: {},
   } as AppConfig;
   return new BrowserAuth(config, {
+    onMethod,
     onMfaChallenge: () => {},
     onPhase: (phase, elapsedMs) => phases.push([phase, elapsedMs]),
   });
@@ -74,12 +75,14 @@ afterEach(async () => {
 
 describe("BrowserAuth phase timings", () => {
   it("reports browser launch and token acquisition around a restored session", async () => {
-    const auth = newAuth();
+    const method = vi.fn();
+    const auth = newAuth(method);
     vi.spyOn(auth as any, "navigateAndLogin").mockResolvedValue(true);
     vi.spyOn(auth as any, "harvestSessionMaterial").mockResolvedValue({ cookieHeader: "d2lSessionVal=aaa", csrfToken: "xsrf-1" });
 
     await auth.authenticate();
 
+    expect(method.mock.calls).toEqual([["saved"]]);
     expect(phases).toEqual([["launch", 2000], ["token", 700]]);
   });
 
@@ -104,8 +107,10 @@ describe("BrowserAuth phase timings", () => {
     expect(phases).toEqual([["navigation", 3000], ["silentSso", 4000], ["credentials", 5000], ["approvalWait", 21000]]);
   });
 
-  it("reports a login with no MFA challenge as credentials only", async () => {
-    const auth = newAuth();
+  it.each([[BASE_URL, "local"], ["https://idp.example", "sso"]])("reports only the method for a credential prompt on %s", async (origin, label) => {
+    const method = vi.fn();
+    const auth = newAuth(method);
+    page.url = () => origin + "/login?private=student";
     page.goto = vi.fn(async () => null);
     vi.spyOn(auth as any, "awaitSilentSSO").mockResolvedValue(false);
     vi.spyOn(auth as any, "hasMfaChallenge").mockResolvedValue(false);
@@ -115,6 +120,7 @@ describe("BrowserAuth phase timings", () => {
 
     await (auth as any).navigateAndLogin(page);
 
+    expect(method.mock.calls).toEqual([[label]]);
     expect(phases.filter(([phase]) => phase === "credentials" || phase === "approvalWait")).toEqual([["credentials", 6000]]);
   });
 

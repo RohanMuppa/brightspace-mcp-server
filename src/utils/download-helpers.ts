@@ -18,6 +18,7 @@ import {
   nameForType,
   MAX_FILE_SIZE,
 } from "./file-validator.js";
+import { currentUsage } from "./dev-activity.js";
 import { DownloadError } from "./download-errors.js";
 import { log } from "./logger.js";
 import { sensitiveDestination } from "./sensitive-paths.js";
@@ -138,6 +139,7 @@ export async function secureDownload(options: {
 
   // Write file to disk
   await fs.writeFile(finalPath, data);
+  currentUsage()?.file?.(size);
   log("INFO", `Downloaded file to ${finalPath} (${size} bytes, ${mime})`);
 
   return {
@@ -269,6 +271,7 @@ export async function secureStreamDownload(options: {
       finalPath = await publishExclusively(partialPath, targetDir, finalName);
     }
     log("INFO", `Downloaded file to ${finalPath} (${size} bytes, ${mime})`);
+    currentUsage()?.file?.(size);
     return { path: finalPath, size, mime };
   } finally {
     await fs.rm(partialPath, { force: true });

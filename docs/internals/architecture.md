@@ -16,7 +16,32 @@ For existing installations, `src/tools/usage-prompt.ts` records that the questio
 
 Older clients get a request on the tool stream with a 20-second timeout. Clients using 2026-07-28 receive `input_required` before tool execution. The runtime binds the retry to a single-use random ID and a digest of the tool and arguments for two minutes. Sign-in approval uses a separate question and state.
 
-The collector accepts only versioned JSON counters at `POST /v1/counts`. It rejects unknown fields, including arbitrary tool names, and counts a retried batch once. A random installation ID is pseudonymous. Its SHA-256 digest and UTC day go into a separate activity table only for batches with a tool call. The report table stores no installation ID. The daily cleanup deletes both kinds of records outside the latest 30 UTC days.
+The collector accepts only versioned JSON counters at `POST /v1/counts`. It rejects unexpected fields and values before D1. The original ten-field payload still works. A missing optional field stays SQL NULL and never becomes an opted-in "Other". The local preset lookup compares HTTPS origins. Keep the Worker school allowlist in sync with the presets. Tests exercise every preset.
+
+`reportingSettings` in `src/utils/config.ts` gates all three choices on basic reporting. Setup saves them after an explicit answer. App forms use only accepted boolean values. A shared runtime's settings key includes the choices. Changing the saved school drops them, and an environment override for a different school suppresses the school field.
+
+The Worker hashes the random installation UUID with SHA-256 and records one activity row per tool day. Only Stats batches carry `details` and store that digest in `reports.installation_hash`. The private dashboard joins on the full digest and UTC day and shows only a 12-character label. The migration leaves old reports unlinked. The daily job deletes reports and activity outside the latest 30 UTC days.
+
+#### Reading the private dashboard
+
+- Fresh setup requires a new random ID and new settings, including the one-use marker when `--prepare` created them. Stats sends the saved `telemetryInstallation` label or unknown. That label cannot prove freshness.
+- Setup starts count only runs that saved settings with Stats enabled. Completion means setup finished, including an explicit choice to sign in later. Failure, cancellation or loss of either report can lower coverage. Preparation and exits before consent are invisible.
+- `src/utils/telemetry-history.ts` keeps the first opted-in tool day and optional fresh setup day locally, bound to the installation ID. It sends a first-use or returning category and only the milestones 0, 1, 7 and 30. An upgrade, inactivity or D1 cleanup cannot turn a returning installation into a fresh one. Missing prior evidence means unknown history. Deleting local state starts a new observation period.
+- Each cohort counts installations first observed using a tool with Stats on one UTC day. The denominator includes installations with unknown earlier history. D1 checks activity and batch keys before incrementing the cohort in the same transaction. Return counts measure activity on that exact day. Rates appear after the whole day passes. Late, missing or fabricated reports can distort rates. Only daily totals without IDs survive for 60 days.
+- School and Node architecture tables count tool calls. The school sign-in rate counts finished background attempts, excluding pending and unknown outcomes. The method is an inference from the sign-in screen. See [sign-in internals](sign-in.md#sign-in-and-sign-out-test-map).
+- App labels match exact known names. A stateless client may supply none. Install method uses a Docker marker, an npx cache path or a global npm prefix. Other cases stay unknown. HTTP means an explicit shared server. The internal HTTP relay counts as stdio. Daily version share measures calls, so heavy users have more weight.
+- A session spans the first tool start through the last finish in one runtime, app family and protocol, ending after five minutes idle. Overlapping chats can combine. A runtime that exits before the timer fires loses that observation. File counters cover [completed disk downloads](downloads.md#where-a-download-may-be-saved).
+
+#### Collector rollout
+
+For an existing database, apply the migration once **before** deploying the new Worker. Then release the client. Old Workers reject the extra fields. A fresh database uses `telemetry/schema.sql` instead of the upgrade migration. Do not apply both to a fresh database.
+
+```sh
+npx wrangler d1 migrations apply DB --remote --config telemetry/production.jsonc
+npx wrangler deploy --config telemetry/production.jsonc
+```
+
+Check that a basic batch and an opted-in synthetic batch both return 204 locally. Rehearse an upgrade with the previous schema and `d1 migrations apply DB --local --config telemetry/wrangler.jsonc`. Rolling back the Worker leaves nullable columns in place. Never backfill installation hashes.
 
 For a local check with Node 22.13+ and Wrangler 4, run these commands from the repository root. Use synthetic reports only.
 
@@ -32,7 +57,9 @@ After sending local test batches, generate a private snapshot in a second termin
 npx wrangler d1 execute DB --local --config telemetry/wrangler.jsonc --file telemetry/dashboard.sql --json | node telemetry/dashboard.mjs > telemetry/.wrangler/dashboard.html
 ```
 
-There is no dashboard route. The snapshot contains only aggregate results and does not expire automatically. The client and collector are not proof of a unique human: reports are self-reported, may be lost on exit and can be fabricated. Production uses `telemetry/production.jsonc`, with Worker logs and preview URLs disabled. The write limit is 600 valid requests per minute per Cloudflare location. To refresh the private snapshot with D1 read access, run the following from the repository root.
+There is no dashboard route. The private HTML snapshot includes pseudonymous installation histories. Restrict access, regenerate it after cleanup and delete stale copies. It does not expire automatically.
+
+The client and collector are not proof of a unique human: reports are self-reported, may be lost on exit and can be fabricated. Production uses `telemetry/production.jsonc`, with Worker logs and preview URLs disabled. The write limit is 600 valid requests per minute per Cloudflare location. To refresh the private snapshot with D1 read access, run the following from the repository root.
 
 ```sh
 mkdir -p telemetry/.wrangler

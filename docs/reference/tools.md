@@ -2,7 +2,7 @@
 
 For anyone who needs the exact behaviour of a tool: each tool the server registers, its arguments, the fields it returns, and its limits. A running agent never reads this file, only the tool descriptions and answers. Tool names and existing response fields are stable, and any change must be additive, as [STABILITY.md](../../STABILITY.md) sets out.
 
-An existing installation can ask once about [usage reports](../sign-in.md#usage-reports) on a tool call in apps that support forms. Discovering tools never asks.
+An existing installation can ask once about [usage reports](../sign-in.md#usage-reports) on a tool call in apps that support forms. The form offers [optional details](../sign-in.md#optional-details) in separate unchecked boxes. Discovering tools never asks.
 
 | Tool | Purpose |
 |------|---------|

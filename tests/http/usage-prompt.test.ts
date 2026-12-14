@@ -44,6 +44,10 @@ describe("usage question through the shared runtime", { timeout: 15000 }, () => 
     });
     if (reply) client.setRequestHandler("elicitation/create", async request => {
       expect(request.params.message).toContain("usage reports");
+      expect(request.params.message).toContain("hashed installation ID");
+      for (const field of ["school", "arch", "stats"]) {
+        expect(request.params.requestedSchema.properties[field]).toMatchObject({ type: "boolean", default: false });
+      }
       return reply() as never;
     });
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -64,11 +68,21 @@ describe("usage question through the shared runtime", { timeout: 15000 }, () => 
       await client.listTools();
       expect(reply).not.toHaveBeenCalled();
       expect(JSON.stringify(await info(client))).toContain(settings.baseUrl);
-      expect(loadConfigStore()).toEqual({ ...settings, telemetryNotice: 2, telemetryInstallation: "existing", telemetryConsent: true });
+      expect(loadConfigStore()).toEqual({ ...settings, telemetryNotice: 2, telemetryInstallation: "existing", telemetryConsent: true,
+        telemetryExtras: { school: false, arch: false, stats: false } });
       await info(client);
       expect(reply).toHaveBeenCalledTimes(1);
     });
   }
+
+  it.each([true, false])("requires an affirmative base answer as well as extra choices, share=%s", async share => {
+    await start();
+    const client = await chat(false, () => ({ action: "accept", content: { share, school: true, stats: true } }));
+    await info(client);
+    const config = loadConfigStore();
+    expect(config.telemetryConsent).toBe(share);
+    expect(config.telemetryExtras).toEqual(share ? { school: true, arch: false, stats: true } : undefined);
+  });
 
   it("serializes the question across simultaneous runtimes and preserves other settings", async () => {
     await Promise.all([start(), start("b")]);

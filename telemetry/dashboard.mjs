@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 
 const results = JSON.parse(readFileSync(0, "utf8"));
-const headings = ["Active installations", "Daily activity", "Tool calls and sign-in phases", "Client mix", "Daily outcomes"];
+const headings = ["Active installations", "Daily activity", "Tool calls and sign-in phases", "Client mix", "Daily outcomes",
+  "Tool calls by school", "Tool calls by Node architecture", "Most used tools by school",
+  "Background sign-in by school", "Background sign-in methods", "Server, installation and access methods",
+  "Version adoption by daily tool call share", "Files saved to disk", "Sessions by duration",
+  "Interactive setup after settings save", "Exact-day retention over 60 days", "Tool history by installation"];
 if (results.length !== headings.length || !results.every(query => query.success)) {
   throw new Error("Expected all aggregate results from dashboard.sql");
 }
@@ -33,6 +37,13 @@ div:first-of-type td{font-weight:700;font-size:1.6rem;color:#086956}
 </style><h1>Brightspace usage</h1>
 <p>Local snapshot · ${new Date().toISOString().slice(0, 10)} UTC · Last 30 days</p>
 <p>Active means an installation reported a tool call. Counts are not verified people.
-Returning means seen on an earlier day in this window. First seen does not prove a new install.</p>
+Returning means a later UTC day than the first opted-in tool use, even after a gap over 30 days.
+A fresh setup created settings here. Earlier use on another installation is unknown.</p>
+<p>Optional tables include only shared fields. School and Node architecture count calls.
+Stats links 30 days of tool outcomes by hashed installation ID. Labels show only the first 12 hex digits.
+Original setup is the saved new, existing or unknown label. It never dates an acquisition.
+Sessions group activity by runtime, app family and protocol until five minutes idle.</p>
+<p>Only cohort totals cover 60 days. The denominator is installations first observed on that day.
+N/A means the return day has not ended or a reliable rate is unavailable. Missing reports can skew rates.</p>
 <p>Success rates count only completed successes and errors. Pending and unknown outcomes do not enter the denominator.</p>
 ${results.map(table).join("")}</html>`);

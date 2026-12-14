@@ -75,5 +75,5 @@ export function createRuntime(config: AppConfig, version: string): ServerRuntime
     versionCache: fileVersionCache(config.sessionDir, config.baseUrl),
   });
 
-  return { config, version, tokenManager, apiClient, authRunner, telemetry: createTelemetry(config.telemetry, version) };
+  return { config, version, tokenManager, apiClient, authRunner, telemetry: createTelemetry(config, version) };
 }
