@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { oversizeBody, CHUNKS_AT_CAP } from "./oversize-body.js";
+import { oversizeBody } from "./oversize-body.js";
 
 vi.mock("../../src/utils/update-checker.js", () => ({ getUpdateNotice: vi.fn(() => null) }));
 
@@ -631,6 +631,7 @@ describe("download_file: announcement attachments", () => {
     const result = await call({ courseId: COURSE, newsId: 55, fileId: 77, downloadPath: targetDir });
 
     expect(textOf(result)).toContain("File too large");
+    expect(textOf(result)).toContain("browser");
     expect(rawRequested).toEqual([]);
   });
 
@@ -672,7 +673,7 @@ describe("download_file: announcement attachments", () => {
 /**
  * #150: disk mode refused a 150 MB lecture deck because every download was
  * buffered in memory under a 50 MB cap. Disk downloads now stream to the
- * file; only inline mode, which really does hold the bytes, keeps 50 MB.
+ * file without buffering the whole response.
  */
 describe("download_file: files over 50 MB", () => {
   it("saves a content file larger than 50 MB to disk at its full size", async () => {
@@ -709,6 +710,23 @@ describe("download_file: files over 50 MB", () => {
     expect(await walk(root)).toEqual([]);
   });
 
+  it("does not suggest disk for a file too large for both modes", async () => {
+    const { call } = setup({ contentLength: 2 ** 31 + 1 });
+    const result = await call({ courseId: COURSE, topicId: 7 });
+    expect(textOf(result)).toContain("browser");
+    expect(textOf(result)).not.toContain("downloadPath");
+  });
+
+  it("cancels a known oversized inline response before reading it", async () => {
+    const { stream, state } = oversizeBody();
+    const { call } = setup({ contentLength: 10 * 1024 * 1024 + 1, body: stream });
+    const result = await call({ courseId: COURSE, topicId: 7 });
+    expect(state.cancelled).toBe(true);
+    expect(state.pulled).toBeLessThanOrEqual(1);
+    expect(textOf(result)).toContain("10 MB");
+    expect(textOf(result)).toContain("downloadPath");
+  });
+
   it("still refuses a file over 50 MB inline, pointing at downloadPath", async () => {
     const { call } = setup({
       disposition: 'attachment; filename="Lecture 12.pdf"',
@@ -724,7 +742,7 @@ describe("download_file: files over 50 MB", () => {
   it.each([
     ["no Content-Length", undefined],
     ["Content-Length: 1", 1],
-  ])("stops reading an inline body past 50 MB with %s", async (_label, contentLength) => {
+  ])("stops reading an inline body past 10 MB with %s", async (_label, contentLength) => {
     const { stream, state } = oversizeBody();
     const { call } = setup({
       disposition: 'attachment; filename="Lecture 12.pdf"',
@@ -738,7 +756,7 @@ describe("download_file: files over 50 MB", () => {
     expect(textOf(result)).toContain("File too large");
     expect(textOf(result)).toContain("downloadPath");
     expect(state.cancelled).toBe(true);
-    expect(state.pulled).toBeLessThanOrEqual(CHUNKS_AT_CAP + 2);
+    expect(state.pulled).toBeLessThanOrEqual(10 + 2);
     expect(state.pulled).toBeLessThan(state.totalChunks);
   });
 });
