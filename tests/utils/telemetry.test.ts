@@ -318,8 +318,10 @@ describe("usage reports", () => {
     writeFileSync(file, "private-value");
     createTelemetry(basic, version, send)!("sign_in", undefined).finish("error", 10, "auth");
     await vi.advanceTimersByTimeAsync(60_000);
-    await vi.waitFor(() => expect(vi.mocked(readFile).mock.settledResults)
-      .toContainEqual({ type: "fulfilled", value: "private-value" }));
+    // Count only reads of this file: earlier tests can still be reading their own files.
+    const reads = () => vi.mocked(readFile).mock.calls.flatMap(([path], i) =>
+      String(path) === file ? [vi.mocked(readFile).mock.settledResults[i]] : []);
+    await vi.waitFor(() => expect(reads()).toContainEqual({ type: "fulfilled", value: "private-value" }), { timeout: 10_000 });
     expect(send).not.toHaveBeenCalled();
   });
 });
