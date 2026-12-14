@@ -346,7 +346,7 @@ describe("local telemetry collector", () => {
 const diagnosticChoices = { school: true, arch: true, stats: true, diagnostics: true };
 const diagnosticRow: Diagnostic = {
   name: "download_file", operation: "submission", stage: "metadata", reason: "tooLarge", outcome: "error",
-  mode: "inline", size: "50to100MiB", source: "metadata", limit: "fetch50MiB", event: "call", count: 2,
+  mode: "inline", size: "50to100MiB", source: "metadata", limit: "inline10MiB", event: "call", count: 2,
 };
 const diagnosticReport = { v: 2, os: "windows", version: "8.2.0", rows: [diagnosticRow] };
 
@@ -359,7 +359,7 @@ describe("anonymous diagnostics", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toEqual({ day: today, version: "8.2.0", os: "windows", tool: "download_file",
       operation: "submission", stage: "metadata", reason: "tooLarge", outcome: "error", mode: "inline",
-      size_range: "50to100MiB", size_source: "metadata", size_limit: "fetch50MiB", event: "call", observations: 4 });
+      size_range: "50to100MiB", size_source: "metadata", size_limit: "inline10MiB", event: "call", observations: 4 });
     const snapshot = dashboard();
     expect(snapshot.at(-2)!.results).toMatchObject([{ os: "windows", version: "8.2.0", reason: "tooLarge", observations: 4 }]);
     expect(snapshot[2].results).toMatchObject([{ name: tool.name, observations: 3 }]);
@@ -495,17 +495,16 @@ it("distinguishes the four download thresholds and their evidence from validatio
     await vi.advanceTimersByTimeAsync(106000);
     expect(status).toEqual([204]);
     expect(batches).toMatchObject([
-      { reason: "tooLarge", source: "metadata", limit: "fetch50MiB", size: "50to100MiB", stage: "metadata" },
+      { reason: "tooLarge", source: "metadata", limit: "inline10MiB", size: "50to100MiB", stage: "metadata" },
       { reason: "tooLarge", source: "contentLength", limit: "disk2GiB", size: "over2GiB", mode: "disk", stage: "header" },
-      { reason: "tooLarge", source: "lowerBound", limit: "fetch50MiB", size: "50to100MiB", stage: "stream" },
-      { reason: "tooLarge", source: "actual", limit: "inline10MiB", size: "10to25MiB", stage: "inline" },
+      { reason: "tooLarge", source: "lowerBound", limit: "inline10MiB", size: "10to25MiB", stage: "stream", count: 2 },
       { outcome: "fallback", reason: "imageDescription", limit: "image3.5MiB", source: "actual", size: "3.5to10MiB" },
       { reason: "empty", outcome: "error", stage: "validateFile", size: "zero" },
       { reason: "incomplete", source: "lowerBound", stage: "stream" },
       { reason: "diskPermission", source: "unknown", size: "unknown", mode: "disk" },
       { reason: "none", outcome: "success", source: "actual", mode: "inline" },
     ]);
-    expect(dashboard().at(-2)!.results).toHaveLength(9);
+    expect(dashboard().at(-2)!.results).toHaveLength(8);
     expect(JSON.stringify(batches)).not.toMatch(/secret|private|972|951|555|EPERM|\.jpg/);
   } finally {
     vi.useRealTimers();

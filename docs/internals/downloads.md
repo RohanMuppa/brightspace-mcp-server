@@ -99,8 +99,8 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 
 ### Inline mode (`downloadPath` omitted)
 
-- The body is read into memory, up to 50 MB (`MAX_FILE_SIZE`). Content-Length is checked first.
-- A file over 10 MB (`INLINE_MAX_SIZE`) is refused with error kind `rejectedFile`. The message says to give an absolute `downloadPath`.
+- Check the listed size and Content-Length before buffering. Cancel an oversized response and cap the read at 10 MB even when the header is missing or understated.
+- A file over 10 MB (`INLINE_MAX_SIZE`) is refused with error kind `rejectedFile`. The message suggests an absolute `downloadPath` unless the reported size also exceeds the disk limit.
   **Why:** base64 encoding adds about 33% overhead, so the cap keeps the response well under typical MCP response-size limits.
 - The file type is checked against the same allowlist as disk mode.
 - The response is a text block of JSON metadata, followed by content. The metadata has `mode: "inline"`, `filename`, `originalFilename`, `mimeType`, `size` and `representation`.
@@ -508,7 +508,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 | Link resolutions before a loop | 40 | `MAX_LINK_DEPTH` in `src/utils/sensitive-paths.ts` |
 | Filename numbering | 100 attempts | `resolveFilenameConflict` and `publishExclusively` in `src/utils/download-helpers.ts` |
 | Disk download | 2 GB | `DISK_MAX_FILE_SIZE` in `src/utils/file-validator.ts` |
-| In-memory download read | 50 MB | `MAX_FILE_SIZE` in `src/utils/file-validator.ts` |
+| In-memory download read for syllabus attachments | 50 MB | `MAX_FILE_SIZE` in `src/utils/file-validator.ts` |
 | Inline response | 10 MB | `INLINE_MAX_SIZE` in `src/tools/download-file.ts` |
 | Inline image | 3.5 MB | `INLINE_IMAGE_MAX_SIZE` in `src/tools/download-file.ts` |
 | Inline text | 400,000 characters | `INLINE_TEXT_MAX_CHARS` in `src/tools/download-file.ts` |

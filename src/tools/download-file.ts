@@ -22,7 +22,6 @@ import {
   validateContentId,
   validateFileType,
   nameForType,
-  MAX_FILE_SIZE,
   DISK_MAX_FILE_SIZE,
 } from "../utils/file-validator.js";
 import { secureStreamDownload, readBodyCapped, expectedLength } from "../utils/download-helpers.js";
@@ -59,27 +58,30 @@ async function waitAtMost(work: Promise<unknown>, ms: number): Promise<void> {
 
 /** The size cap for a download: inline mode buffers the file, disk mode streams it. */
 function maxFileSize(downloadPath: string | undefined): number {
-  return downloadPath === undefined ? MAX_FILE_SIZE : DISK_MAX_FILE_SIZE;
+  return downloadPath === undefined ? INLINE_MAX_SIZE : DISK_MAX_FILE_SIZE;
 }
 
-/** The refusal for a file over its mode's cap, pointing inline callers at disk mode. */
+/** The refusal for a file over its mode's cap, with a recovery option for that size. */
 function tooLargeResponse(bytes: number | null, downloadPath: string | undefined): CallToolResult {
   diagnostic()?.fail("tooLarge");
-  const hint =
-    downloadPath === undefined
-      ? " Provide an absolute downloadPath to save it to disk instead."
-      : "";
-  // null: the body was cut off at the cap, so its full size is unknown.
-  const size = bytes === null ? "over the limit" : `${Math.round(bytes / 1024 / 1024)}MB`;
+  if (downloadPath !== undefined || (bytes !== null && bytes > DISK_MAX_FILE_SIZE)) {
+    return errorResponse(
+      "File too large to save to disk (maximum 2 GB). Open it in Brightspace in a browser instead.",
+      "rejectedFile"
+    );
+  }
   return errorResponse(
-    `File too large (${size}). Maximum allowed: ${maxFileSize(downloadPath) / 1024 / 1024}MB.${hint}`, "rejectedFile"
+    "File too large for inline delivery (maximum 10 MB). Ask the user where to save it, then retry " +
+      "download_file with the same arguments and an absolute downloadPath to an existing folder on " +
+      "the server. Disk downloads support up to 2 GB.",
+    "rejectedFile"
   );
 }
 
 /**
  * Maximum bytes of a file we'll embed inline in a tool response. Base64
  * encoding (for images) adds ~33% overhead, so this stays well under typical
- * MCP response-size limits. A file over this cap still works — the caller
+ * MCP response-size limits. For larger files within the disk limit, the caller
  * just needs to pass an absolute `downloadPath` to save it to disk instead.
  */
 const INLINE_MAX_SIZE = 10 * 1024 * 1024; // 10 MB
@@ -163,13 +165,6 @@ async function respondInline(
   const effectiveFilename = customFilename || originalFilename;
 
   diagnostic()?.step("inline");
-  diagnostic()?.file("inline", "inline10MiB");
-  if (buffer.length > INLINE_MAX_SIZE) {
-    diagnostic()?.fail("tooLarge");
-    return errorResponse(
-      `File too large for inline delivery (${Math.round(buffer.length / 1024 / 1024)}MB, inline max ${INLINE_MAX_SIZE / 1024 / 1024}MB). Provide an absolute downloadPath to save it to disk instead.`, "rejectedFile"
-    );
-  }
 
   // Enforces the same magic-byte allowlist as disk mode (secureStreamDownload calls
   // validateFileTypeOfFile internally); inline mode never writes to disk, so it has
@@ -282,6 +277,7 @@ async function finishDownload(
   diagnostic()?.header(response);
   const contentLength = parseInt(response.headers.get("Content-Length") ?? "0", 10);
   if (contentLength > maxFileSize(downloadPath)) {
+    await response.body?.cancel().catch(() => {});
     return tooLargeResponse(contentLength, downloadPath);
   }
 
@@ -290,7 +286,7 @@ async function finishDownload(
     // capped and stops at the limit rather than buffering the whole body.
     let buffer: Buffer;
     try {
-      buffer = await readBodyCapped(response, MAX_FILE_SIZE, diagnostic());
+      buffer = await readBodyCapped(response, INLINE_MAX_SIZE, diagnostic());
     } catch (error) {
       if (error instanceof DownloadError && error.kind === "tooLarge") {
         return tooLargeResponse(null, downloadPath);
@@ -393,7 +389,7 @@ export function registerDownloadFile(
     {
       title: "Download File",
       description:
-        "Download a file from course content, files linked by path inside a module description (coursePath, from get_course_content's quickLink URLs with type=coursefile), instructor assignment attachments (source: assignmentAttachment with folderId + fileId), assignment submissions, or an announcement's attachments. Use this when the user wants a file from Brightspace course content, dropbox submissions, or an announcement (newsId + fileId, from get_announcements). Two response modes: (1) INLINE (default — omit downloadPath): the file comes back directly in the tool response — extracted text for PDFs and Office documents, an image block for jpeg/png/gif/webp, or a short description for anything else — so it can be read immediately without touching any filesystem. This is the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see a file the MCP server writes to its own host filesystem. (2) DISK (set downloadPath to an absolute path on the HOST filesystem the MCP server runs on): the file is saved there. The directory must already exist; it is not created for you. Ask the user where to save it before using disk mode — never guess a directory. After identifying the file, suggest a clean readable filename (e.g., 'Lecture 7 - Memory Management.pdf' instead of 'L07_CS251_2026SP_v2.pdf') and pass it as customFilename, or omit it to keep the original. If a content-topic download fails because the file isn't released yet, the response explains why when Brightspace's module/topic metadata supports it (not yet open, ended, locked, or hidden). A content topic saved with downloadPath is remembered by topic id (wherever you put it and whatever you name it), so get_whats_new can later tell what is not saved yet. " + FIND_NEW_FILES_GUIDANCE,
+        "Download a file from course content, files linked by path inside a module description (coursePath, from get_course_content's quickLink URLs with type=coursefile), instructor assignment attachments (source: assignmentAttachment with folderId + fileId), assignment submissions, or an announcement's attachments. Use this when the user wants a file from Brightspace course content, dropbox submissions, or an announcement (newsId + fileId, from get_announcements). Two response modes: (1) INLINE (up to 10 MB, default — omit downloadPath): the file comes back directly in the tool response — extracted text for PDFs and Office documents, an image block for jpeg/png/gif/webp, or a short description for anything else — so it can be read immediately without touching any filesystem. This is the right choice in clients like Claude Desktop, whose analysis/sandbox tools cannot see a file the MCP server writes to its own host filesystem. (2) DISK (up to 2 GB, set downloadPath to an absolute path on the HOST filesystem the MCP server runs on): the file is saved there. The directory must already exist; it is not created for you. Ask the user where to save it before using disk mode — never guess a directory. After identifying the file, suggest a clean readable filename (e.g., 'Lecture 7 - Memory Management.pdf' instead of 'L07_CS251_2026SP_v2.pdf') and pass it as customFilename, or omit it to keep the original. If a content-topic download fails because the file isn't released yet, the response explains why when Brightspace's module/topic metadata supports it (not yet open, ended, locked, or hidden). A content topic saved with downloadPath is remembered by topic id (wherever you put it and whatever you name it), so get_whats_new can later tell what is not saved yet. " + FIND_NEW_FILES_GUIDANCE,
       inputSchema: DownloadFileSchema,
     },
     async (args: any) => {
@@ -405,7 +401,7 @@ export function registerDownloadFile(
           DownloadFileSchema.parse(args);
         diagnostic()?.begin(coursePath !== undefined ? "linkedFile" : topicId !== undefined ? "topic"
           : newsId !== undefined ? "announcement" : source === "assignmentAttachment" ? "assignment" : "submission", "validate");
-        diagnostic()?.file(downloadPath === undefined ? "inline" : "disk", downloadPath === undefined ? "fetch50MiB" : "disk2GiB");
+        diagnostic()?.file(downloadPath === undefined ? "inline" : "disk", downloadPath === undefined ? "inline10MiB" : "disk2GiB");
 
         if (coursePath !== undefined && (topicId !== undefined || folderId !== undefined || newsId !== undefined || fileId !== undefined || source !== undefined)) {
           return errorResponse("coursePath cannot be combined with topicId, folderId, newsId, fileId, or source.", "invalidInput");

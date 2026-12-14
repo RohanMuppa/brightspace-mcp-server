@@ -15,6 +15,10 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 <!-- 2026-12-14, feat/opt-in-school-analytics, 3188e01. Applied D1 migration 0001 and deployed Worker 3fc567c0. The npm client awaits merge. -->
 
+## 8.1.6 (2026-12-14)
+
+- `download_file` stops reading oversized inline files sooner and tells you when to use a browser instead of retrying on disk.
+
 ## 8.1.5 (2026-12-14)
 
 - The npm page shows total download counts instead of a build status badge. The examples include a lecture review request.

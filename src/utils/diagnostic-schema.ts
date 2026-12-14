@@ -100,7 +100,7 @@ export function validDiagnostic(row: Diagnostic): boolean {
       if (row.mode === "disk") return row.limit === "disk2GiB";
       if (row.limit === "image3.5MiB") return row.outcome === "fallback" && row.reason === "imageDescription"
         && row.source === "actual" && row.size === "3.5to10MiB";
-      return row.limit === "fetch50MiB" || (row.limit === "inline10MiB" && row.source === "actual");
+      return row.limit === "inline10MiB";
     case "download_dropbox_submission_file": return row.mode === "disk" && row.limit === "disk2GiB";
     case "get_syllabus": return row.limit === "fetch50MiB";
     case "get_assignment_files": case "get_announcement_files":

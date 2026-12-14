@@ -55,7 +55,7 @@ For background sync the call outcome is accepted. Ordinary tool counters still c
 
 A metadata refusal uses the listed size. A header refusal uses Content-Length. A capped or interrupted stream gives a lower bound on bytes received. A completed body gives its actual byte range, even when a header understated the size. Unknown stays unknown. Ranges separate zero and use inclusive upper bounds of 1, 3.5, 10, 25, 50, 100, 500, 1024 and 2048 MiB, followed by over 2 GiB. Never interpret a lower bound as the full size.
 
-For `download_file`, inline fetching stops at 50 MiB and inline delivery at 10 MiB. An otherwise displayable image over 3.5 MiB but within 10 MiB yields a description fallback. Disk streaming has a 2 GiB cap. A syllabus attachment stays subject to its 50 MiB buffer cap even for disk output. Multi-file sync has no single file size.
+For `download_file`, inline mode checks the listed size, Content-Length and the read itself against 10 MiB. An otherwise displayable image over 3.5 MiB but within 10 MiB yields a description fallback. Disk streaming has a 2 GiB cap. A syllabus attachment stays subject to its 50 MiB buffer cap even for disk output. Multi-file sync has no single file size.
 
 ## Transport and storage
 
