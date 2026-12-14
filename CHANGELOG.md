@@ -19,6 +19,10 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 - All-day events stay on the calendar and upcoming list until midnight in the server's local time zone. They could disappear hours early or linger into the next day.
 - You can read the instructions and code in a Jupyter notebook (`.ipynb`) from course content, assignments or announcements. The server shows the cells in order without running code. It leaves out saved output and keeps the complete notebook when you save it to disk.
 
+## 8.1.5 (2026-12-14)
+
+- The npm page shows total download counts instead of a build status badge. The examples include a lecture review request.
+
 ## 8.1.4 (2026-12-13)
 
 - Existing users can choose whether to [share usage reports](docs/sign-in.md#usage-reports) on their first tool call in a supporting app or during setup. The question appears once. New installations show a notice and enable reporting by default.

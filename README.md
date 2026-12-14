@@ -1,7 +1,7 @@
 # Brightspace MCP Server
 
 [![npm version](https://img.shields.io/npm/v/brightspace-mcp-server.svg)](https://www.npmjs.com/package/brightspace-mcp-server)
-[![CI](https://img.shields.io/github/actions/workflow/status/RohanMuppa/brightspace-mcp-server/ci.yml?branch=main)](https://github.com/RohanMuppa/brightspace-mcp-server/actions/workflows/ci.yml)
+[![npm downloads](https://img.shields.io/npm/dt/brightspace-mcp-server.svg)](https://www.npmjs.com/package/brightspace-mcp-server)
 [![License: MIT](https://img.shields.io/github/license/RohanMuppa/brightspace-mcp-server.svg)](LICENSE)
 
 Ask your AI about your classes. It reads Brightspace for you. Never open Brightspace to hunt for a due date again.
@@ -14,7 +14,7 @@ It only reads Brightspace. It never submits, edits, or deletes anything there.
 - **Make study material.** "Make a one-page crib sheet for Exam 2 from the lecture videos and slides." Or: "Quiz me on Week 5."
 - **Find anything fast.** "Where does the syllabus say how late work is graded?"
 - **Download a whole course** to a folder on your computer. Run it again later and it only fetches what's new.
-- **Sign in once.** It stays signed in for you.
+- **Review a lecture.** "Summarize the lecture review from Professor Leisure."
 
 It works with Claude Desktop, Claude Code, Cursor, ChatGPT Desktop, Windsurf, and any app that supports [MCP](https://modelcontextprotocol.io) (a standard way for AI apps to use tools).
 
