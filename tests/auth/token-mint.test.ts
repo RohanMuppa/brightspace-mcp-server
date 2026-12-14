@@ -1,59 +1,20 @@
 import { describe, it, expect } from "vitest";
 import { mintAccessToken } from "../../src/auth/token-mint.js";
+import { BASE_URL, COOKIE_HEADER, stubFetch } from "./fetch-fixture.js";
 
-interface RecordedCall {
-  url: string;
-  init: RequestInit;
-}
-
-/**
- * Build a fetch stub that records what it was asked to send and answers with a
- * fixed status and body. Only the two members mintAccessToken reads are faked.
- */
-function stubFetch(
-  answer: { status: number; body: string } | { throws: Error }
-): { fetchImpl: typeof fetch; calls: RecordedCall[] } {
-  const calls: RecordedCall[] = [];
-  const fetchImpl = (async (url: string, init: RequestInit) => {
-    calls.push({ url: String(url), init });
-    if ("throws" in answer) throw answer.throws;
-    return {
-      status: answer.status,
-      text: async () => answer.body,
-    };
-  }) as unknown as typeof fetch;
-  return { fetchImpl, calls };
-}
-
-const BASE_URL = "https://purdue.brightspace.com";
-const COOKIE_HEADER = "d2lSessionVal=aaa; d2lSecureSessionVal=bbb";
 const CSRF_TOKEN = "xsrf-123";
 
-const mint = (fetchImpl: typeof fetch) =>
-  mintAccessToken({
-    baseUrl: BASE_URL,
-    cookieHeader: COOKIE_HEADER,
-    csrfToken: CSRF_TOKEN,
-    fetchImpl,
-  });
+const success = { status: 200, body: JSON.stringify({ access_token: "minted-jwt" }) };
+const mint = (fetchImpl: typeof fetch, baseUrl = BASE_URL) =>
+  mintAccessToken({ baseUrl, cookieHeader: COOKIE_HEADER, csrfToken: CSRF_TOKEN, fetchImpl });
 
 describe("mintAccessToken", () => {
   it("returns the access token on a 200 JSON answer", async () => {
-    const { fetchImpl } = stubFetch({
-      status: 200,
-      body: JSON.stringify({ access_token: "minted-jwt" }),
-    });
-
-    const result = await mint(fetchImpl);
-
-    expect(result).toEqual({ ok: true, accessToken: "minted-jwt" });
+    expect(await mint(stubFetch(success).fetchImpl)).toEqual({ ok: true, accessToken: "minted-jwt" });
   });
 
   it("sends the cookie, the CSRF header and the wildcard scope body", async () => {
-    const { fetchImpl, calls } = stubFetch({
-      status: 200,
-      body: JSON.stringify({ access_token: "minted-jwt" }),
-    });
+    const { fetchImpl, calls } = stubFetch(success);
 
     await mint(fetchImpl);
 
@@ -69,56 +30,19 @@ describe("mintAccessToken", () => {
     expect(headers["User-Agent"]).toContain("BrightspaceMCP");
   });
 
-  it("classifies the HTTP 200 expiry stub as sessionExpired", async () => {
-    // A dead session answers 200 with an HTML redirect stub, never a 401.
-    const { fetchImpl } = stubFetch({
-      status: 200,
-      body: '<html><script>location="/d2l/login?sessionExpired=1"</script></html>',
-    });
-
-    const result = await mint(fetchImpl);
-
-    expect(result).toEqual({ ok: false, reason: "sessionExpired" });
-  });
-
-  it("checks the expiry marker before the status code", async () => {
-    const { fetchImpl } = stubFetch({
-      status: 403,
-      body: "/d2l/login?sessionExpired=1",
-    });
-
-    const result = await mint(fetchImpl);
-
-    expect(result).toEqual({ ok: false, reason: "sessionExpired" });
-  });
-
-  it("reports a non-2xx status as a transport failure", async () => {
-    const { fetchImpl } = stubFetch({ status: 403, body: "Forbidden" });
-
-    const result = await mint(fetchImpl);
-
-    expect(result).toEqual({
-      ok: false,
-      reason: "transport",
-      detail: "HTTP 403",
-    });
-  });
-
-  it("treats a 401 as confirmed expiry", async () => {
-    const { fetchImpl } = stubFetch({ status: 401, body: "Unauthorized" });
-    expect(await mint(fetchImpl)).toEqual({ ok: false, reason: "sessionExpired" });
-  });
-
-  it("never treats an outage body as proof that the saved session expired", async () => {
-    const { fetchImpl } = stubFetch({ status: 503, body: "/d2l/login?sessionExpired=1" });
-    expect(await mint(fetchImpl)).toEqual({ ok: false, reason: "transport", detail: "HTTP 503" });
-  });
-
-  it("accepts a JSON payload that happens to mention the expiry marker", async () => {
-    const { fetchImpl } = stubFetch({ status: 200, body: JSON.stringify({
-      access_token: "jwt", description: "/d2l/login?sessionExpired=1",
-    }) });
-    expect(await mint(fetchImpl)).toEqual({ ok: true, accessToken: "jwt" });
+  // A dead session can answer 200 with an HTML redirect stub.
+  const marker = "/d2l/login?sessionExpired=1";
+  const expired = { ok: false, reason: "sessionExpired" };
+  it.each([
+    ["classifies the HTTP 200 expiry stub as sessionExpired", 200, '<html><script>location="/d2l/login?sessionExpired=1"</script></html>', expired],
+    ["checks the expiry marker before the status code", 403, marker, expired],
+    ["reports a non-2xx status as a transport failure", 403, "Forbidden", { ok: false, reason: "transport", detail: "HTTP 403" }],
+    ["treats a 401 as confirmed expiry", 401, "Unauthorized", expired],
+    ["never treats an outage body as proof that the saved session expired", 503, marker, { ok: false, reason: "transport", detail: "HTTP 503" }],
+    ["accepts a JSON payload that happens to mention the expiry marker", 200,
+      JSON.stringify({ access_token: "jwt", description: marker }), { ok: true, accessToken: "jwt" }],
+  ] as const)("%s", async (_, status, body, expected) => {
+    expect(await mint(stubFetch({ status, body }).fetchImpl)).toEqual(expected);
   });
 
   it("does not follow redirects with session credentials", async () => {
@@ -163,18 +87,9 @@ describe("mintAccessToken", () => {
   });
 
   it("strips a trailing slash from the base URL", async () => {
-    const { fetchImpl, calls } = stubFetch({
-      status: 200,
-      body: JSON.stringify({ access_token: "minted-jwt" }),
-    });
+    const { fetchImpl, calls } = stubFetch(success);
 
-    await mintAccessToken({
-      baseUrl: `${BASE_URL}/`,
-      cookieHeader: COOKIE_HEADER,
-      csrfToken: CSRF_TOKEN,
-      fetchImpl,
-    });
-
+    await mint(fetchImpl, BASE_URL + "/");
     expect(calls[0].url).toBe(`${BASE_URL}/d2l/lp/auth/oauth2/token`);
   });
 });

@@ -8,7 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { createRuntime, type ServerRuntime } from "../../src/server.js";
 import { runtimeDirectory, serveSharedRuntime, type SharedRuntime } from "../../src/shared-runtime.js";
 import { relaySharedRuntime } from "../../src/runtime-relay.js";
-import type { AppConfig } from "../../src/types/index.js";
+import { baseConfig as config } from "./school.js";
 import { fakeBrightspace, fileTopic, module_, pdf, type Fake } from "../sync/harness.js";
 
 /**
@@ -17,14 +17,6 @@ import { fakeBrightspace, fileTopic, module_, pdf, type Fake } from "../sync/har
  * it named. The relay now aborts that call's POST, and the runtime ends the
  * tool's own signal when its request goes away.
  */
-const config = (sessionDir: string): AppConfig => ({
-  baseUrl: "https://fake-brightspace.test",
-  sessionDir,
-  tokenTtl: 3600,
-  headless: true,
-  envAccessToken: "fake-upstream-token",
-  courseFilter: { activeOnly: true },
-});
 
 describe("cancelling a download_course_files call over the relay", { timeout: 30_000 }, () => {
   let sessionDir: string;

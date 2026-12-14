@@ -10,9 +10,9 @@
 import { effectiveDate, type NewsItem } from "../tools/get-announcements.js";
 import { log } from "../utils/logger.js";
 import type { NotRunReason, PhaseContext } from "./extras-types.js";
-import type { AnnouncementRecord } from "./manifest.js";
-import { NameSet, sanitizeComponent } from "./names.js";
-import { NO_FILE_LIST, describeRead, nameCaps, positiveId } from "./submissions-sync.js";
+import { isRecord, type AnnouncementRecord } from "./manifest.js";
+import { sanitizeComponent } from "./names.js";
+import { attachmentSaver, positiveId, readFileList, readPhase } from "./submissions-sync.js";
 
 export interface AnnouncementsOutcome {
   /** The top-level folder the announcement files were saved in. */
@@ -41,44 +41,14 @@ export const emptyAnnouncementsOutcome = (folder = "Announcements"): Announcemen
   folder, listed: 0, read: 0, unusable: 0, withFiles: 0, filesDownloaded: 0, unknown: [], notReached: 0, partlySaved: 0,
 });
 
-const NAME_CHARS = 150;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
 export async function syncAnnouncements(ctx: PhaseContext): Promise<AnnouncementsOutcome> {
   const root = ctx.roots.announcements;
   const out = emptyAnnouncementsOutcome(root);
   const { apiClient, courseId, manifest } = ctx;
 
-  const notRun = (): AnnouncementsOutcome => {
-    out.notRun = ctx.notRunReason() ?? "cancelled";
-    return out;
-  };
-  if (ctx.stopped()) return notRun();
-
-  let raw: unknown;
-  try {
-    // Read fresh (no cache) so a cancel reaches the request and a new post is seen.
-    raw = await apiClient.get<unknown>(apiClient.le(courseId, "/news/"), { signal: ctx.signal });
-  } catch (error) {
-    if (ctx.handleStop(error)) return notRun();
-    // A 404 is how Brightspace says the course has no announcements tool: known, not unreadable.
-    if ((error as { status?: unknown } | null)?.status !== 404) out.listUnreadable = describeRead(error);
-    return out;
-  }
-  const entries = Array.isArray(raw) ? raw : isRecord(raw) && Array.isArray(raw.Objects) ? raw.Objects : null;
-  if (entries === null) {
-    out.listUnreadable = "Brightspace answered in a shape the sync does not read";
-    return out;
-  }
-
-  const dirNames = new NameSet(NAME_CHARS);
-  for (const [, record] of manifest.announcementRecords(courseId)) {
-    const parts = record.dir.split("/");
-    if (parts.length === 2 && parts[0] === root) dirNames.add(parts[1], true);
-  }
-  const caps = nameCaps(ctx, root, 0);
+  const phase = await readPhase(ctx, "announcements", out);
+  if (!phase) return out;
+  const { entries, dirNames, caps } = phase;
 
   for (const rawItem of entries) {
     if (isRecord(rawItem) && rawItem.IsPublished === false) continue;
@@ -91,31 +61,18 @@ export async function syncAnnouncements(ctx: PhaseContext): Promise<Announcement
       continue;
     }
     const item = rawItem as unknown as NewsItem;
-    if (ctx.stopped()) {
+    if (ctx.notRunReason()) {
       out.notReached++;
       continue;
     }
     out.read++;
 
-    const attachments = rawItem.Attachments;
-    if (!Array.isArray(attachments)) {
-      out.unknown.push({ newsId, title, reason: NO_FILE_LIST });
+    const list = readFileList(rawItem.Attachments, "Brightspace listed an attachment in a shape the sync does not read");
+    if ("unreadable" in list) {
+      out.unknown.push({ newsId, title, reason: list.unreadable });
       continue;
     }
-    const files: Array<{ fileId: number; fileName: string }> = [];
-    let unreadable = false;
-    for (const file of attachments as unknown[]) {
-      const fileId = isRecord(file) ? positiveId(file.FileId) : null;
-      if (fileId === null) {
-        unreadable = true;
-        break;
-      }
-      files.push({ fileId, fileName: typeof (file as Record<string, unknown>).FileName === "string" ? ((file as Record<string, unknown>).FileName as string) : `File ${fileId}` });
-    }
-    if (unreadable) {
-      out.unknown.push({ newsId, title, reason: "Brightspace listed an attachment in a shape the sync does not read" });
-      continue;
-    }
+    const { files } = list;
     if (files.length === 0) continue;
     out.withFiles++;
 
@@ -131,26 +88,12 @@ export async function syncAnnouncements(ctx: PhaseContext): Promise<Announcement
         : manifest.announcement(courseId, newsId);
       if (!ctx.dryRun) {
         record.dir = dirRel;
-        ctx.touch();
+        manifest.touch();
       }
-      const names = new NameSet(NAME_CHARS);
-      for (const entry of Object.values(existingRecord?.files ?? {})) {
-        if (entry.path.startsWith(`${dirRel}/`) && !entry.path.slice(dirRel.length + 1).includes("/")) names.add(entry.path.slice(dirRel.length + 1));
-      }
+      const save = attachmentSaver(ctx, record, caps.file);
       let incomplete = false;
       for (const file of files) {
-        const key = String(file.fileId);
-        const sanitized = sanitizeComponent(file.fileName, `File ${file.fileId}`, caps.file);
-        const result = await ctx.saveFile({
-          segments: dirRel.split("/"),
-          name: record.files[key] ? sanitized : names.add(sanitized, false, caps.file),
-          prior: record.files[key],
-          open: async (signal) => ({ response: await apiClient.getRaw(apiClient.le(courseId, `/news/${newsId}/attachments/${file.fileId}`), { signal }) }),
-          onSaved: (entry) => {
-            record.files[key] = entry;
-            ctx.touch();
-          },
-        });
+        const result = await save(file, String(file.fileId), () => apiClient.le(courseId, `/news/${newsId}/attachments/${file.fileId}`));
         if (result.status === "saved") out.filesDownloaded++;
         if (result.status === "notAttempted") incomplete = true;
       }

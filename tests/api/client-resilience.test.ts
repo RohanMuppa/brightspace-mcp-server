@@ -1,69 +1,30 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { D2LApiClient } from "../../src/api/client.js";
-import { ApiError, RateLimitError } from "../../src/api/errors.js";
-import type { TokenManager } from "../../src/auth/token-manager.js";
-import type { TokenData } from "../../src/types/index.js";
+import { RateLimitError } from "../../src/api/errors.js";
+import { BASE_URL, EXPIRED_STUB, reply, token, tokenManager as makeManager, versions } from "./fixtures.js";
 
 /**
  * The client retries transient failures inside its own rate limiter, so a
  * retry storm can never bypass the throttle, and it never retries a 401.
  */
 
-const VERSIONS = JSON.stringify([
-  { ProductCode: "lp", LatestVersion: "1.62" },
-  { ProductCode: "le", LatestVersion: "1.96" },
-]);
-
-const EXPIRED_STUB =
-  '<html><head><script>window.location.replace("/d2l/login?sessionExpired=1");</script></head></html>';
-
-function tokenManager(): TokenManager & { cleared: number } {
-  let stored: TokenData | null = {
-    accessToken: "bearer-jwt",
-    capturedAt: Date.now(),
-    expiresAt: Date.now() + 3_600_000,
-    source: "browser",
-  };
-  const tm = {
-    cleared: 0,
-    async getToken() {
-      return stored;
-    },
-    async setToken(t: TokenData) {
-      stored = t;
-    },
-    async clearToken() {
-      stored = null;
-      tm.cleared++;
-    },
-    isValid(t: TokenData) {
-      return t.expiresAt > Date.now();
-    },
-    async needsRefresh() {
-      return stored === null;
-    },
-  };
-  return tm as unknown as TokenManager & { cleared: number };
-}
-
-const json = (body: unknown, init: { status?: number; headers?: Record<string, string> } = {}) => ({
-  ok: (init.status ?? 200) < 400,
-  status: init.status ?? 200,
-  headers: new Headers({ "content-type": "application/json", ...(init.headers ?? {}) }),
-  text: async () => JSON.stringify(body),
-  json: async () => body,
-});
+const tokenManager = () => makeManager(token("bearer-jwt"));
+const json = (body: unknown, status = 200, headers = {}) =>
+  reply(body, status, { "content-type": "application/json", ...headers });
+const whoami = "/d2l/api/lp/1.62/users/whoami";
+const file = "/d2l/api/le/1.96/1/content/topics/9/file";
 
 describe("D2LApiClient resilience", () => {
   let originalFetch: typeof global.fetch;
   let fetchMock: ReturnType<typeof vi.fn>;
-  let sleep: ReturnType<typeof vi.fn>;
+  const makeSleep = () => vi.fn(async (_ms: number) => {});
+  let sleep: ReturnType<typeof makeSleep>;
 
   beforeEach(() => {
     originalFetch = global.fetch;
     fetchMock = vi.fn();
     global.fetch = fetchMock as unknown as typeof fetch;
-    sleep = vi.fn(async () => {});
+    sleep = makeSleep();
   });
 
   afterEach(() => {
@@ -73,17 +34,11 @@ describe("D2LApiClient resilience", () => {
 
   async function client(tm = tokenManager(), retry: Record<string, unknown> = {}) {
     const c = new D2LApiClient({
-      baseUrl: "https://purdue.brightspace.com",
+      baseUrl: BASE_URL,
       tokenManager: tm,
       retry: { sleep, jitter: () => 0, ...retry },
     });
-    fetchMock.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      headers: new Headers(),
-      text: async () => VERSIONS,
-      json: async () => JSON.parse(VERSIONS),
-    });
+    fetchMock.mockResolvedValueOnce(reply(versions()));
     await c.initialize();
     return c;
   }
@@ -91,10 +46,10 @@ describe("D2LApiClient resilience", () => {
   it("retries a 429 after the Retry-After the server asked for, then succeeds", async () => {
     const c = await client();
     fetchMock
-      .mockResolvedValueOnce(json({}, { status: 429, headers: { "Retry-After": "1" } }))
+      .mockResolvedValueOnce(json({}, 429, { "Retry-After": "1" }))
       .mockResolvedValueOnce(json({ Identifier: "42" }));
 
-    const result = await c.get<{ Identifier: string }>("/d2l/api/lp/1.62/users/whoami");
+    const result = await c.get<{ Identifier: string }>(whoami);
 
     expect(result).toEqual({ Identifier: "42" });
     expect(sleep).toHaveBeenCalledWith(1000);
@@ -106,22 +61,22 @@ describe("D2LApiClient resilience", () => {
     const c = await client();
     const retryAt = new Date(Date.now() + 30_000).toUTCString();
     fetchMock
-      .mockResolvedValueOnce(json({}, { status: 429, headers: { "Retry-After": retryAt } }))
+      .mockResolvedValueOnce(json({}, 429, { "Retry-After": retryAt }))
       .mockResolvedValueOnce(json({ Identifier: "42" }));
 
-    await c.get("/d2l/api/lp/1.62/users/whoami");
+    await c.get(whoami);
 
     // toUTCString drops milliseconds, so the wait lands in (29s, 30s].
-    const waited = sleep.mock.calls[0][0] as number;
+    const waited = sleep.mock.calls[0][0];
     expect(waited).toBeGreaterThanOrEqual(29_000);
     expect(waited).toBeLessThanOrEqual(30_000);
   });
 
   it("surfaces a 429 at once when its Retry-After is too long to wait out", async () => {
     const c = await client();
-    fetchMock.mockResolvedValueOnce(json({}, { status: 429, headers: { "Retry-After": "3600" } }));
+    fetchMock.mockResolvedValueOnce(json({}, 429, { "Retry-After": "3600" }));
 
-    await expect(c.get("/d2l/api/lp/1.62/users/whoami")).rejects.toMatchObject({ retryAfter: 3600 });
+    await expect(c.get(whoami)).rejects.toMatchObject({ retryAfter: 3600 });
     expect(sleep).not.toHaveBeenCalled();
     // The version discovery call plus one attempt.
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -132,11 +87,11 @@ describe("D2LApiClient resilience", () => {
     const consume = vi.fn(async () => {});
     (c as unknown as { rateLimiter: { consume: unknown } }).rateLimiter.consume = consume;
     fetchMock
-      .mockResolvedValueOnce(json({}, { status: 503 }))
-      .mockResolvedValueOnce(json({}, { status: 503 }))
+      .mockResolvedValueOnce(json({}, 503))
+      .mockResolvedValueOnce(json({}, 503))
       .mockResolvedValueOnce(json({ ok: true }));
 
-    await c.get("/d2l/api/lp/1.62/users/whoami");
+    await c.get(whoami);
 
     expect(consume).toHaveBeenCalledTimes(3);
   });
@@ -144,37 +99,34 @@ describe("D2LApiClient resilience", () => {
   it("gives up after maxAttempts and throws the last error", async () => {
     const c = await client(tokenManager(), { maxAttempts: 2 });
     fetchMock
-      .mockResolvedValueOnce(json({}, { status: 503 }))
-      .mockResolvedValueOnce(json({}, { status: 502 }));
+      .mockResolvedValueOnce(json({}, 503))
+      .mockResolvedValueOnce(json({}, 502));
 
-    await expect(c.get("/d2l/api/lp/1.62/users/whoami")).rejects.toMatchObject({ status: 502 });
+    await expect(c.get(whoami)).rejects.toMatchObject({ status: 502 });
     expect(sleep).toHaveBeenCalledTimes(1);
   });
 
   it("still surfaces a 429 as RateLimitError when retries are exhausted", async () => {
     const c = await client(tokenManager(), { maxAttempts: 1 });
-    fetchMock.mockResolvedValueOnce(json({}, { status: 429, headers: { "Retry-After": "60" } }));
+    fetchMock.mockResolvedValueOnce(json({}, 429, { "Retry-After": "60" }));
 
-    await expect(c.get("/d2l/api/lp/1.62/users/whoami")).rejects.toBeInstanceOf(RateLimitError);
+    await expect(c.get(whoami)).rejects.toBeInstanceOf(RateLimitError);
     expect(sleep).not.toHaveBeenCalled();
   });
 
   it("never retries a 401", async () => {
-    const tm = tokenManager();
-    const c = await client(tm);
-    fetchMock.mockResolvedValue(json({}, { status: 401 }));
+    const c = await client();
+    fetchMock.mockResolvedValue(json({}, 401));
 
-    await expect(c.get("/d2l/api/lp/1.62/users/whoami")).rejects.toMatchObject({ status: 401 });
+    await expect(c.get(whoami)).rejects.toMatchObject({ status: 401 });
     expect(sleep).not.toHaveBeenCalled();
   });
 
   it("never retries a 404 on a download", async () => {
     const c = await client();
-    fetchMock.mockResolvedValueOnce(json({}, { status: 404 }));
+    fetchMock.mockResolvedValueOnce(json({}, 404));
 
-    await expect(c.getRaw("/d2l/api/le/1.96/1/content/topics/9/file")).rejects.toMatchObject({
-      status: 404,
-    });
+    await expect(c.getRaw(file)).rejects.toMatchObject({ status: 404 });
     expect(sleep).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -187,7 +139,7 @@ describe("D2LApiClient resilience", () => {
       const body = '<html><body><a href="/d2l/login?sessionExpired=1">Login help</a></body></html>';
       fetchMock.mockResolvedValueOnce(new Response(body, { headers: { "content-type": "text/html" } }));
 
-      const result = await c.getRaw("/d2l/api/le/1.96/1/content/topics/9/file");
+      const result = await c.getRaw(file);
 
       expect(await result.text()).toBe(body);
       expect(getToken).toHaveBeenCalledTimes(1);
@@ -206,7 +158,7 @@ describe("D2LApiClient resilience", () => {
       const c = await client(tm);
       fetchMock.mockResolvedValue(new Response(body, { headers: { "content-type": "text/html" } }));
 
-      await expect(c.getRaw("/d2l/api/le/1.96/1/content/topics/9/file")).rejects.toMatchObject({ status: 401 });
+      await expect(c.getRaw(file)).rejects.toMatchObject({ status: 401 });
       expect(getToken).toHaveBeenCalledWith("bearer-jwt");
     });
 
@@ -215,7 +167,7 @@ describe("D2LApiClient resilience", () => {
       const c = await client(tm);
       const body = '<script>window.location.replace("https://another.example/d2l/login?sessionExpired=1");</script>';
       fetchMock.mockResolvedValueOnce(new Response(body, { headers: { "content-type": "text/html" } }));
-      expect(await (await c.getRaw("/d2l/api/le/1.96/1/content/topics/9/file")).text()).toBe(body);
+      expect(await (await c.getRaw(file)).text()).toBe(body);
     });
 
     it("is treated as a 401 without deleting shared session material", async () => {
@@ -229,9 +181,7 @@ describe("D2LApiClient resilience", () => {
         text: async () => EXPIRED_STUB,
       });
 
-      await expect(c.getRaw("/d2l/api/le/1.96/1/content/topics/9/file")).rejects.toMatchObject({
-        status: 401,
-      });
+      await expect(c.getRaw(file)).rejects.toMatchObject({ status: 401 });
       expect(tm.cleared).toBe(0);
     });
 
@@ -248,7 +198,7 @@ describe("D2LApiClient resilience", () => {
       };
       fetchMock.mockResolvedValueOnce(response);
 
-      const result = await c.getRaw("/d2l/api/le/1.96/1/content/topics/9/file");
+      const result = await c.getRaw(file);
 
       expect(result).toBe(response);
       expect(text).not.toHaveBeenCalled();
@@ -272,22 +222,12 @@ describe("D2LApiClient resilience", () => {
   });
 
   describe("base URL validation", () => {
-    it("rejects http with the established message", () => {
-      expect(
-        () => new D2LApiClient({ baseUrl: "http://purdue.brightspace.com", tokenManager: tokenManager() })
-      ).toThrow("HTTPS is required");
-    });
-
-    it("rejects a base URL that does not parse", () => {
-      expect(
-        () => new D2LApiClient({ baseUrl: "purdue.brightspace.com", tokenManager: tokenManager() })
-      ).toThrow(/base URL/i);
-    });
-
-    it("rejects a non-http scheme", () => {
-      expect(
-        () => new D2LApiClient({ baseUrl: "ftp://purdue.brightspace.com", tokenManager: tokenManager() })
-      ).toThrow("HTTPS is required");
+    it.each([
+      ["rejects http with the established message", "http://purdue.brightspace.com", "HTTPS is required"],
+      ["rejects a base URL that does not parse", "purdue.brightspace.com", /base URL/i],
+      ["rejects a non-http scheme", "ftp://purdue.brightspace.com", "HTTPS is required"],
+    ] as const)("%s", (_, baseUrl, message) => {
+      expect(() => new D2LApiClient({ baseUrl, tokenManager: tokenManager() })).toThrow(message);
     });
   });
 });

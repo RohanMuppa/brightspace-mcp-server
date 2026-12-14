@@ -13,66 +13,40 @@ import type { CourseFilterConfig } from "../../src/types/index.js";
  * percent of every all-courses fan-out on requests that could only ever 403.
  */
 
-const config = (overrides: Partial<CourseFilterConfig> = {}): CourseFilterConfig => ({
-  activeOnly: true,
-  ...overrides,
-});
-
-const course = (id: number, isActive: boolean, canAccess?: boolean) => ({
-  id,
-  isActive,
-  ...(canAccess === undefined ? {} : { canAccess }),
-});
+const course = (id: number, isActive: boolean, canAccess?: boolean) =>
+  ({ id, isActive, ...(canAccess === undefined ? {} : { canAccess }) });
 
 describe("closed courses", () => {
-  it("drops a course the tenant says cannot be accessed", () => {
-    const courses = [
-      course(1, true, true), // Fall 2026, open
-      course(2, true, false), // Fall 2024, closed but still enrolled
-    ];
+  // Still enrolled in both terms, but only the first is open.
+  const terms = () => [course(1, true, true), course(2, true, false)];
+  const filter = (courses = terms(), options: Partial<CourseFilterConfig> = {}) =>
+    applyCourseFilter(courses, { activeOnly: true, ...options });
 
-    expect(applyCourseFilter(courses, config()).map((c) => c.id)).toEqual([1]);
+  it("drops a course the tenant says cannot be accessed", () => {
+    expect(filter().map((c) => c.id)).toEqual([1]);
   });
 
   it("keeps a course when canAccess is absent, since unknown is not denied", () => {
-    // Older tenants and other schools may not send the field. Dropping a
-    // course we know nothing about would silently hide real work.
-    const courses = [course(1, true), course(2, true)];
-
-    expect(applyCourseFilter(courses, config())).toHaveLength(2);
+    // Older tenants may not send the field.
+    expect(filter([course(1, true), course(2, true)])).toHaveLength(2);
   });
 
   it("still respects activeOnly false, which asks for everything", () => {
-    const courses = [course(1, true, true), course(2, false, false)];
-
-    expect(applyCourseFilter(courses, config({ activeOnly: false }))).toHaveLength(2);
+    expect(filter([course(1, true, true), course(2, false, false)], { activeOnly: false })).toHaveLength(2);
   });
 
   it("does not resurrect a closed course through the include list", () => {
-    // Consistent with how activeOnly has always treated includeCourseIds: the
-    // active check runs first. A student who really wants a past course passes
-    // courseId to the tool itself, which bypasses this filter entirely.
-    const courses = [course(1, true, true), course(2, true, false)];
-
-    const result = applyCourseFilter(courses, config({ includeCourseIds: [2] }));
-    expect(result).toEqual([]);
+    // The active check runs first. Passing courseId to the tool bypasses the filter entirely.
+    expect(filter(terms(), { includeCourseIds: [2] })).toEqual([]);
   });
 
   it("returns a closed course when the caller asks for everything by id", () => {
-    // activeOnly false is the config-level way to reach past semesters.
-    const courses = [course(1, true, true), course(2, true, false)];
-
-    const result = applyCourseFilter(
-      courses,
-      config({ activeOnly: false, includeCourseIds: [2] })
-    );
+    const result = filter(terms(), { activeOnly: false, includeCourseIds: [2] });
     expect(result.map((c) => c.id)).toEqual([2]);
   });
 
   it("still drops an inactive enrollment", () => {
-    const courses = [course(1, true, true), course(2, false, true)];
-
-    expect(applyCourseFilter(courses, config()).map((c) => c.id)).toEqual([1]);
+    expect(filter([course(1, true, true), course(2, false, true)]).map((c) => c.id)).toEqual([1]);
   });
 
   it("reproduces the measured Purdue split", () => {
@@ -82,6 +56,6 @@ describe("closed courses", () => {
     ];
 
     expect(courses).toHaveLength(44);
-    expect(applyCourseFilter(courses, config())).toHaveLength(13);
+    expect(filter(courses)).toHaveLength(13);
   });
 });

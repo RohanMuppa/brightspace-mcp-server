@@ -9,6 +9,7 @@ import { D2LApiClient } from "../../src/api/client.js";
 import { NetworkError } from "../../src/api/errors.js";
 import type { TokenManager } from "../../src/auth/token-manager.js";
 import type { TokenData } from "../../src/types/index.js";
+import { BASE_URL, VERSIONS_URL, jsonResponse, token, versionsResponse } from "./fixtures.js";
 
 /**
  * Nothing about starting the server should touch Brightspace. API versions are
@@ -17,40 +18,17 @@ import type { TokenData } from "../../src/types/index.js";
  * network call or an MFA prompt.
  */
 
-const BASE_URL = "https://purdue.brightspace.com";
-const VERSIONS_URL = `${BASE_URL}/d2l/api/versions/`;
-
-const token = (accessToken = "test-token-12345678"): TokenData => ({
-  accessToken,
-  capturedAt: Date.now(),
-  expiresAt: Date.now() + 3_600_000,
-  source: "browser",
-});
-
 /** A token manager whose answers a test can change between calls. */
 function tokenManagerReturning(...answers: Array<TokenData | null>): TokenManager {
-  const queue = [...answers];
   return {
     async getToken() {
-      return queue.length > 1 ? queue.shift()! : queue[0] ?? null;
+      return answers.length > 1 ? answers.shift()! : answers[0] ?? null;
     },
   } as unknown as TokenManager;
 }
 
-const versionsBody = [
-  { ProductCode: "lp", LatestVersion: "1.56" },
-  { ProductCode: "le", LatestVersion: "1.91" },
-];
-
-const versionsResponse = () => ({ ok: true, status: 200, json: async () => versionsBody });
-
-const jsonResponse = (body: unknown) => ({
-  ok: true,
-  status: 200,
-  headers: new Headers({ "content-type": "application/json" }),
-  json: async () => body,
-  text: async () => JSON.stringify(body),
-});
+const makeClient = (tokenManager = tokenManagerReturning(token()), onAuthExpired?: () => Promise<boolean>) =>
+  new D2LApiClient({ baseUrl: BASE_URL, tokenManager, onAuthExpired });
 
 const binaryResponse = () => ({
   ok: true,
@@ -84,13 +62,13 @@ describe("lazy initialization", () => {
   });
 
   it("reaches the network for nothing when the client is constructed", () => {
-    new D2LApiClient({ baseUrl: BASE_URL, tokenManager: tokenManagerReturning(token()) });
+    makeClient();
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it("discovers versions on the first request and substitutes them into the path", async () => {
     routeFetch();
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: tokenManagerReturning(token()) });
+    const client = makeClient();
 
     await client.get(client.lp("/users/whoami"));
 
@@ -103,7 +81,7 @@ describe("lazy initialization", () => {
       fetched.push(url);
       return url === VERSIONS_URL ? versionsResponse() : binaryResponse();
     });
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: tokenManagerReturning(token()) });
+    const client = makeClient();
 
     await client.getRaw(client.le(123456, "/content/topics/789/file"));
 
@@ -115,7 +93,7 @@ describe("lazy initialization", () => {
 
   it("discovers once for concurrent first requests", async () => {
     routeFetch();
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: tokenManagerReturning(token()) });
+    const client = makeClient();
 
     await Promise.all([
       client.get(client.lp("/users/whoami")),
@@ -129,7 +107,7 @@ describe("lazy initialization", () => {
 
   it("discovers once across later requests", async () => {
     routeFetch();
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: tokenManagerReturning(token()) });
+    const client = makeClient();
 
     await client.get(client.lp("/users/whoami"));
     await client.get(client.le(42, "/grades/"));
@@ -138,7 +116,7 @@ describe("lazy initialization", () => {
   });
 
   it("retries a failed discovery instead of replaying the rejection", async () => {
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: tokenManagerReturning(token()) });
+    const client = makeClient();
     mockFetch.mockRejectedValueOnce(new Error("getaddrinfo ENOTFOUND"));
 
     await expect(client.get(client.lp("/users/whoami"))).rejects.toThrow(NetworkError);
@@ -151,7 +129,7 @@ describe("lazy initialization", () => {
     routeFetch({ cached: true });
     const tokenManager = tokenManagerReturning(token());
     const getToken = vi.spyOn(tokenManager, "getToken");
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager });
+    const client = makeClient(tokenManager);
     const path = client.le(42, "/grades/");
 
     await client.get(path, { ttl: 60_000 });
@@ -166,7 +144,7 @@ describe("lazy initialization", () => {
 
   it("skips discovery for a path that carries no version placeholder", async () => {
     routeFetch();
-    const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: tokenManagerReturning(token()) });
+    const client = makeClient();
 
     // D2L hands back fully-resolved next-page URLs, which paginate.ts passes
     // straight through. Those must not provoke a discovery of their own.
@@ -210,7 +188,7 @@ describe("lazy initialization", () => {
     it("discovers versions without reading a token, and the first request reuses them", async () => {
       routeFetch();
       const getToken = vi.fn(async () => token());
-      const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: { getToken } as unknown as TokenManager });
+      const client = makeClient({ getToken } as unknown as TokenManager);
 
       client.warmUp();
       await client.get(client.lp("/users/whoami"));
@@ -223,7 +201,7 @@ describe("lazy initialization", () => {
       routeFetch();
       const onAuthExpired = vi.fn(async () => true);
       const getToken = vi.fn(async () => null);
-      const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: { getToken } as unknown as TokenManager, onAuthExpired });
+      const client = makeClient({ getToken } as unknown as TokenManager, onAuthExpired);
 
       client.warmUp();
       await vi.waitFor(() => expect(client.apiVersions).toEqual({ lp: "1.56", le: "1.91" }));
@@ -234,7 +212,7 @@ describe("lazy initialization", () => {
 
     it("swallows a failed discovery, and the next request discovers again and answers", async () => {
       mockFetch.mockRejectedValueOnce(new Error("offline"));
-      const client = new D2LApiClient({ baseUrl: BASE_URL, tokenManager: tokenManagerReturning(token()) });
+      const client = makeClient();
 
       expect(() => client.warmUp()).not.toThrow();
       await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));

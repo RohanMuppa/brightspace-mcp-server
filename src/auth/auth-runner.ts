@@ -148,11 +148,17 @@ export function approvalStep(numberMatch: string): string {
 }
 
 /** The mfaPending kind and message, with or without number-match digits. */
-function mfaPendingFailure(numberMatch: string | undefined): [AuthFailureKind, string] {
+function mfaPendingFailureTuple(numberMatch: string | undefined): [AuthFailureKind, string] {
   return numberMatch
     ? ["mfaPending", `${approvalStep(numberMatch)} within 5 minutes, then try again.`]
     : ["mfaPending", "An MFA approval was not completed in time. Try again."];
 }
+
+const mfaPendingFailure = (numberMatch: string | undefined, relayed = false): AuthProcessError =>
+  new AuthProcessError(...mfaPendingFailureTuple(numberMatch), numberMatch, false, relayed);
+
+const inProgressFailure = (relayed = false): AuthProcessError =>
+  new AuthProcessError("inProgress", STILL_SIGNING_IN, undefined, false, relayed);
 
 /**
  * The child is answering its own verification code from the saved
@@ -243,7 +249,7 @@ export interface AuthRunnerOptions {
 function withinCallBudget(work: Promise<boolean>, startedAt: number): Promise<boolean> {
   return new Promise<boolean>((resolve, reject) => {
     const budgetTimer = setTimeout(() => {
-      reject(new AuthProcessError("inProgress", STILL_SIGNING_IN));
+      reject(inProgressFailure());
     }, Math.max(0, CALL_BUDGET_MS - (Date.now() - startedAt)));
     budgetTimer.unref?.();
     work.then(
@@ -663,7 +669,7 @@ export class AuthRunner {
     if (!this.childDone || this.relayProbe || pending?.kind !== "mfaPending") return undefined;
     if (this.challengeToldKey !== relayKey(pending.kind, pending.numberMatch)) return undefined;
     if (isQueuedSibling(this.challengeTold ?? undefined, now)) return undefined;
-    return new AuthProcessError(...mfaPendingFailure(pending.numberMatch), pending.numberMatch);
+    return mfaPendingFailure(pending.numberMatch);
   }
 
   private holdUntil(): number {
@@ -720,13 +726,13 @@ export class AuthRunner {
     const told = this.challengeTold;
     if (!this.childDone || this.relayProbe || pending?.kind !== "mfaPending" || !told || !isQueuedSibling(told, arrivedAt)) return null;
     told.last = arrivedAt;
-    const answer = new AuthProcessError(...mfaPendingFailure(pending.numberMatch), pending.numberMatch);
     const key = relayKey(pending.kind, pending.numberMatch);
     // Even a queued answer carries the digits. Only shorten its instructions
     // if an earlier response already showed them for this exact challenge.
     if (key !== this.challengeToldKey) told.instructions = { shown: false };
-    if (told.instructions) instructions.set(answer, told.instructions);
     this.challengeToldKey = key;
+    const answer = mfaPendingFailure(pending.numberMatch);
+    if (told.instructions) instructions.set(answer, told.instructions);
     return answer;
   }
 
@@ -878,7 +884,7 @@ export class AuthRunner {
         // none yet, or a changed number (Entra's expired and the owner asked
         // for a new one), is what the user needs right now: answer at once.
         if (next.phase === "approval" && (latest.phase !== "approval" || next.numberMatch !== latest.numberMatch)) {
-          throw new AuthProcessError(...mfaPendingFailure(next.numberMatch), next.numberMatch, false, true);
+          throw mfaPendingFailure(next.numberMatch, true);
         }
         latest = next;
       }
@@ -895,9 +901,9 @@ export class AuthRunner {
         signal?.addEventListener("abort", done, { once: true });
       });
     }
-    if (latest.phase === "starting") throw new AuthProcessError("inProgress", STILL_SIGNING_IN, undefined, false, true);
+    if (latest.phase === "starting") throw inProgressFailure(true);
     if (latest.phase === "automatic") throw automaticPendingFailure(true);
-    throw new AuthProcessError(...mfaPendingFailure(latest.numberMatch), latest.numberMatch, false, true);
+    throw mfaPendingFailure(latest.numberMatch, true);
   }
 
   // A local child can still be exiting after it relayed another process's
@@ -909,7 +915,7 @@ export class AuthRunner {
     if (held) {
       if (!challenge) throw new AuthProcessError("inProgress", STILL_SIGNING_IN, undefined, false, true);
       if (challenge.kind === "automatic") throw automaticPendingFailure(true);
-      throw new AuthProcessError(...mfaPendingFailure(challenge.numberMatch), challenge.numberMatch, false, true);
+      throw new AuthProcessError(...mfaPendingFailureTuple(challenge.numberMatch), challenge.numberMatch, false, true);
     }
     // The probe itself cannot sign in. Let its cleanup finish before the
     // normal single-flight path tries again. The caller's original budget applies.
@@ -994,6 +1000,7 @@ export class AuthRunner {
    */
   private awaitBackgroundChild(childDone: Promise<boolean>, graceMs: number, toldKey: string | null, signal?: AbortSignal): Promise<boolean> {
     const challenge = this.pendingChallenge;
+    const latestApproval = () => mfaPendingFailure(this.pendingChallenge?.numberMatch ?? challenge?.numberMatch);
     let abortListener: (() => void) | undefined;
     const wait = new Promise<boolean>((resolve, reject) => {
       let settled = false;
@@ -1003,23 +1010,16 @@ export class AuthRunner {
         settled = true;
         clearTimeout(graceTimer);
         this.challengeWatchers.delete(watchNumber);
-        reject(new AuthProcessError(...mfaPendingFailure(pending.numberMatch), pending.numberMatch));
+        reject(mfaPendingFailure(pending.numberMatch));
       };
       const graceTimer = setTimeout(() => {
         if (settled) return;
         settled = true;
         this.challengeWatchers.delete(watchNumber);
         const pending = this.pendingChallenge ?? challenge;
-        if (pending?.kind === "automaticPending") {
-          reject(automaticPendingFailure());
-          return;
-        }
-        if (pending?.kind === "mfaHeld") {
-          reject(mfaHeldFailure());
-          return;
-        }
-        const numberMatch = this.pendingChallenge?.numberMatch ?? challenge?.numberMatch;
-        reject(new AuthProcessError(...mfaPendingFailure(numberMatch), numberMatch));
+        if (pending?.kind === "automaticPending") return reject(automaticPendingFailure());
+        if (pending?.kind === "mfaHeld") return reject(mfaHeldFailure());
+        reject(latestApproval());
       }, graceMs);
       graceTimer.unref?.();
       // The caller stopped waiting (see joinApproval): leave without a
@@ -1029,8 +1029,7 @@ export class AuthRunner {
         settled = true;
         clearTimeout(graceTimer);
         this.challengeWatchers.delete(watchNumber);
-        const numberMatch = this.pendingChallenge?.numberMatch ?? challenge?.numberMatch;
-        reject(new AuthProcessError(...mfaPendingFailure(numberMatch), numberMatch));
+        reject(latestApproval());
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       abortListener = onAbort;
@@ -1237,7 +1236,7 @@ export class AuthRunner {
         // A caller already polling is answered with a number it was not told
         // (issue #229); the rest keep waiting.
         for (const watch of [...this.challengeWatchers]) watch();
-        const answer = new AuthProcessError(...mfaPendingFailure(this.pendingChallenge?.numberMatch), this.pendingChallenge?.numberMatch, false, relayed);
+        const answer = mfaPendingFailure(this.pendingChallenge?.numberMatch, relayed);
         if (relayed) this.relayProbe = answer;
         if (!callerSettled) settleCaller(answer);
       };
@@ -1342,7 +1341,7 @@ export class AuthRunner {
           // Without one, the close handler answers "busy" as it always has.
           relayed = true;
           if (this.sessionDir) {
-            const answer = new AuthProcessError("inProgress", STILL_SIGNING_IN, undefined, false, true);
+            const answer = inProgressFailure(true);
             this.relayProbe = answer;
             settleCaller(answer);
           }
@@ -1390,7 +1389,7 @@ export class AuthRunner {
           };
           // Busy, but the owning sign-in's challenge came through: the caller
           // was told what to approve, so answer with that, not "busy".
-          if (code === 2 && challengeSeen) failures[2] = mfaPendingFailure(numberMatch);
+          if (code === 2 && challengeSeen) failures[2] = ["mfaPending", mfaPendingFailureTuple(numberMatch)[1]];
           // Busy because another process is signing in automatically: there is
           // nothing to approve, so say that rather than "busy".
           else if (code === 2 && automaticSeen) failures[2] = ["automaticPending", automaticPendingFailure().message];

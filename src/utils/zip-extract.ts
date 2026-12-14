@@ -5,12 +5,11 @@
  */
 
 import { inflateRawSync } from "node:zlib";
+import { decodeEntities } from "./html-attributes.js";
 
 /**
- * A dependency-free reader for the one thing we need out of a ZIP: a single
- * named entry. DOCX, XLSX, and PPTX are all ZIP archives, and on a live course
- * the assignment attachments were a DOCX and an XLSX, so reading them is what
- * makes an attachment useful rather than just listed.
+ * A dependency-free reader for named entries in a ZIP. DOCX, XLSX, and PPTX
+ * are all ZIP archives. A live course had DOCX and XLSX assignment attachments.
  *
  * The central directory is the index, and it is what this walks. Scanning the
  * file for local header magic is the obvious shortcut and it is wrong: those
@@ -170,48 +169,115 @@ function xmlToText(xml: string): string {
     .trim();
 }
 
+// One shared string can occur in many cells. Keep one character beyond the
+// largest inline response so callers can still detect truncation.
+const MAX_XLSX_CHARS = 400_001;
+
+/** These worksheet elements never nest inside another of the same kind. */
+function* xlsxElements(xml: string, tag: "si" | "row" | "c") {
+  const open = new RegExp(`<((?:\\w+:)?${tag})(?=[\\s/>])([^<>]*)>`, "g");
+  let match;
+  while ((match = open.exec(xml))) {
+    const [, name, attributes] = match;
+    if (attributes.endsWith("/")) {
+      yield { attributes, body: "" };
+      continue;
+    }
+    const close = `</${name}>`;
+    const end = xml.indexOf(close, open.lastIndex);
+    if (end < 0) return;
+    yield { attributes, body: xml.slice(open.lastIndex, end) };
+    open.lastIndex = end + close.length;
+  }
+}
+
+function xlsxString(xml: string): string {
+  let value = "";
+  for (const run of xml.matchAll(/<(?:\w+:)?t(?:\s[^<>]*)?>([^<]*)<\/(?:\w+:)?t>/g)) {
+    value += run[1];
+  }
+  return decodeXlsxText(value);
+}
+
+function decodeXlsxText(value: string): string {
+  return decodeEntities(value.replace(/&apos;/g, "'")).replace(/\s+/g, " ").trim();
+}
+
+function xlsxValue(xml: string, type: string, shared: string[]): string {
+  if (type === "inlineStr") return xlsxString(xml);
+  const value = /<(?:\w+:)?v>([^<]*)<\/(?:\w+:)?v>/.exec(xml)?.[1].trim() ?? "";
+  if (type === "s") return /^\d+$/.test(value) ? shared[Number(value)] ?? "" : "";
+  return decodeXlsxText(value);
+}
+
+function xlsxText(sheets: CentralEntry[], strings: string, read: (entry: CentralEntry) => string): string {
+  if (!sheets.length) return xmlToText(strings);
+  const shared = Array.from(xlsxElements(strings, "si"), (item) => xlsxString(item.body));
+
+  let text = "";
+  for (const sheet of sheets) {
+    let header = `${text ? "\n\n" : ""}Sheet ${partNumber(sheet)}`;
+    for (const row of xlsxElements(read(sheet), "row")) {
+      let separator = "\n";
+      for (const cell of xlsxElements(row.body, "c")) {
+        const type = /\st\s*=\s*["'](\w+)["']/.exec(cell.attributes)?.[1] ?? "";
+        const value = xlsxValue(cell.body, type, shared);
+        if (!value) continue;
+        const ref = /\sr\s*=\s*["']([A-Z]+\d+)["']/.exec(cell.attributes)?.[1];
+        const field = header + separator + (ref ? ref + "=" : "") + value;
+        text += field.slice(0, MAX_XLSX_CHARS - text.length);
+        if (text.length === MAX_XLSX_CHARS) return text;
+        header = "";
+        separator = "\t";
+      }
+    }
+  }
+  return text;
+}
+
 /**
  * Readable text from a DOCX, XLSX, or PPTX buffer, or null when the archive
  * is not an Office document or carries nothing readable.
  */
 export function officeDocumentText(buffer: Buffer): string | null {
-  const names = listZipEntries(buffer);
-  if (!names) return null;
+  const entries = readCentralDirectory(buffer);
+  if (!entries) return null;
 
   // One budget for the whole document, so a PPTX can't spread a zip bomb
   // across many slides that each fit on their own. An entry that fails to
   // read (oversize included) ends the walk: retrying the rest would re-inflate
   // up to the budget once per entry.
   let budget = MAX_INFLATED_BYTES;
-  const read = (name: string): string => {
+  const read = (entry: CentralEntry): string => {
     if (budget <= 0) return "";
-    const data = extractZipEntry(buffer, name, budget);
+    const data = readEntryData(buffer, entry, budget);
     if (!data) {
       budget = 0;
       return "";
     }
     budget -= data.length;
-    return xmlToText(data.toString("utf-8"));
+    return data.toString("utf-8");
   };
 
   let text = "";
 
-  if (names.includes("word/document.xml")) {
-    text = read("word/document.xml");
-  } else if (names.includes("xl/sharedStrings.xml")) {
-    text = read("xl/sharedStrings.xml");
-  } else if (names.some((n) => n.startsWith("ppt/slides/slide"))) {
-    const slides = names
-      .filter((n) => /^ppt\/slides\/slide\d+\.xml$/.test(n))
-      .sort((a, b) => slideNumber(a) - slideNumber(b));
-    text = slides.map(read).filter(Boolean).join("\n\n");
+  const document = entries.find((e) => e.name === "word/document.xml");
+  const strings = entries.find((e) => e.name === "xl/sharedStrings.xml");
+  const sheets = entries.filter((e) => /^xl\/worksheets\/sheet\d+\.xml$/.test(e.name));
+  if (document) {
+    text = xmlToText(read(document));
+  } else if (strings || sheets.length) {
+    sheets.sort((a, b) => partNumber(a) - partNumber(b));
+    text = xlsxText(sheets, strings ? read(strings) : "", read);
   } else {
-    return null;
+    const slides = entries.filter((e) => /^ppt\/slides\/slide\d+\.xml$/.test(e.name));
+    slides.sort((a, b) => partNumber(a) - partNumber(b));
+    text = slides.map((entry) => xmlToText(read(entry))).filter(Boolean).join("\n\n");
   }
 
   return text.length > 0 ? text : null;
 }
 
-function slideNumber(name: string): number {
-  return Number(/slide(\d+)\.xml$/.exec(name)?.[1] ?? 0);
+function partNumber(entry: CentralEntry): number {
+  return Number(/(\d+)\.xml$/.exec(entry.name)?.[1]);
 }

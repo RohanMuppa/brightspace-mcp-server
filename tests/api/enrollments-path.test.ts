@@ -32,21 +32,24 @@ const config = (activeOnly: boolean) =>
     courseFilter: { activeOnly, currentOnly: false },
   }) as AppConfig;
 
-/** The path and TTL of the first get() a tool makes against a course list with no courses. */
-async function firstRead(register: (server: any, client: any, config: AppConfig) => void, activeOnly: boolean) {
+type Register = (server: any, client: any, config: AppConfig) => void;
+
+async function runTool(register: Register, client: unknown, activeOnly: boolean) {
+  let handler!: (args: unknown) => Promise<unknown>;
+  register({ registerTool: (_n: string, _m: unknown, fn: typeof handler) => { handler = fn; } }, client, config(activeOnly));
+  await handler({});
+}
+
+function emptyCourses() {
   const reads: Array<{ path: string; ttl?: number }> = [];
   const client = {
     ...fakeClient,
-    le: (id: number, p: string) => `/d2l/api/le/1.0/${id}${p}`,
     get: vi.fn(async (path: string, options?: { ttl?: number }) => {
       reads.push({ path, ttl: options?.ttl });
       return { Items: [], PagingInfo: { HasMoreItems: false } };
     }),
   };
-  let handler!: (args: unknown) => Promise<unknown>;
-  register({ registerTool: (_n: string, _m: unknown, fn: typeof handler) => { handler = fn; } }, client, config(activeOnly));
-  await handler({});
-  return reads[0];
+  return { client, reads };
 }
 
 describe("the course list that warm-up reads ahead of the first call", () => {
@@ -67,20 +70,14 @@ describe("the course list that warm-up reads ahead of the first call", () => {
 
     it(`is exactly what get_my_courses, get_my_grades, get_announcements and get_assignments ask for first (activeOnly ${activeOnly})`, async () => {
       for (const register of [registerGetMyCourses, registerGetMyGrades, registerGetAnnouncements, registerGetAssignments]) {
-        expect(await firstRead(register as any, activeOnly), register.name).toEqual(expected);
+        const { client, reads } = emptyCourses();
+        await runTool(register as Register, client, activeOnly);
+        expect(reads[0], register.name).toEqual(expected);
       }
     });
 
     it(`is exactly what the due-date and calendar tools ask for first (activeOnly ${activeOnly})`, async () => {
-      const reads: Array<{ path: string; ttl?: number }> = [];
-      const client = {
-        ...fakeClient,
-        get: vi.fn(async (path: string, options?: { ttl?: number }) => {
-          reads.push({ path, ttl: options?.ttl });
-          return { Items: [], PagingInfo: { HasMoreItems: false } };
-        }),
-      };
-
+      const { client, reads } = emptyCourses();
       await resolveCoursesWithHidden(client as any, config(activeOnly));
 
       expect(reads[0]).toEqual(expected);
@@ -97,44 +94,31 @@ describe("the grade reads that warm-up makes once the course list is in", () => 
     PagingInfo: { HasMoreItems: false },
   };
 
-  it("are exactly the reads get_my_grades makes for each course, same path and TTL", async () => {
+  async function compareReads(register: Register) {
     const asked: Array<{ path: string; ttl?: number }> = [];
     const client = {
       ...fakeClient,
       get: vi.fn(async (path: string, options?: { ttl?: number }) => {
         if (path.includes("/enrollments/")) return page;
-        if (path.includes("/quizzes/")) return { Objects: [], Next: null };
+        if (register === registerGetMyGrades && path.includes("/quizzes/")) return { Objects: [], Next: null };
         asked.push({ path, ttl: options?.ttl });
         return [];
       }),
     };
-    let handler!: (args: unknown) => Promise<unknown>;
-    registerGetMyGrades({ registerTool: (_n: string, _m: unknown, fn: typeof handler) => { handler = fn; } } as any, client as any, config(false));
-    await handler({});
-
+    await runTool(register, client, false);
     const planned = enrollmentsToPrefetch(fakeClient, { activeOnly: false })[0].then!(page);
+    return { asked, planned };
+  }
 
+  it("are exactly the reads get_my_grades makes for each course, same path and TTL", async () => {
+    const { asked, planned } = await compareReads(registerGetMyGrades);
     const grades = planned.filter((read) => read.path.includes("/grades/"));
     expect(grades.map(({ path, ttl }) => ({ path, ttl }))).toEqual(asked);
     expect(grades).toHaveLength(3);
   });
 
   it("are followed by the announcement reads get_announcements makes for each course, same path and TTL", async () => {
-    const asked: Array<{ path: string; ttl?: number }> = [];
-    const client = {
-      ...fakeClient,
-      get: vi.fn(async (path: string, options?: { ttl?: number }) => {
-        if (path.includes("/enrollments/")) return page;
-        asked.push({ path, ttl: options?.ttl });
-        return [];
-      }),
-    };
-    let handler!: (args: unknown) => Promise<unknown>;
-    registerGetAnnouncements({ registerTool: (_n: string, _m: unknown, fn: typeof handler) => { handler = fn; } } as any, client as any, config(false));
-    await handler({});
-
-    const planned = enrollmentsToPrefetch(fakeClient, { activeOnly: false })[0].then!(page);
-
+    const { asked, planned } = await compareReads(registerGetAnnouncements);
     expect(planned.slice(3).map(({ path, ttl }) => ({ path, ttl }))).toEqual(asked);
     expect(planned.slice(0, 3).every((read) => read.path.includes("/grades/"))).toBe(true);
     expect(asked[0].path).toBe(courseNewsPath(fakeClient, 101));

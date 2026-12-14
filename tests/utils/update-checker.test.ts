@@ -1,3 +1,4 @@
+import { check, registry, seedNotice } from "./update-fixtures.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -24,7 +25,6 @@ vi.mock("node:child_process", () => ({
 import * as childProcess from "node:child_process";
 import {
   isNewerVersion,
-  initUpdateChecker,
   startUpdateChecks,
   getUpdateNotice,
   peekUpdateNotice,
@@ -34,22 +34,6 @@ import {
   ownNpxCacheDir,
   installKindOf,
 } from "../../src/utils/update-checker.js";
-
-const okJson = (body: unknown) => ({
-  ok: true,
-  status: 200,
-  json: async () => body,
-});
-
-/** Seed a pending notice for the global-install (non-npx) case. */
-async function seedNotice(installed = "1.0.0", latest = "2.0.0") {
-  await initUpdateChecker({
-    fetchImpl: vi.fn(async () => okJson({ version: latest })) as unknown as typeof fetch,
-    env: {},
-    installedVersion: installed,
-    installKind: "npm-install",
-  });
-}
 
 describe("isNewerVersion", () => {
   it("is true only when latest is strictly newer", () => {
@@ -82,26 +66,14 @@ describe("initUpdateChecker", () => {
 
   it("does nothing at all when D2L_NO_UPDATE_CHECK is set", async () => {
     const fetchImpl = vi.fn();
-    await initUpdateChecker({
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-      env: { D2L_NO_UPDATE_CHECK: "1" },
-      installedVersion: "1.0.0",
-    });
+    await check({ fetchImpl, env: { D2L_NO_UPDATE_CHECK: "1" } });
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(peekUpdateNotice()).toBeNull();
   });
 
   it("swallows a failed registry lookup silently", async () => {
-    const fetchImpl = vi.fn(async () => {
-      throw new Error("timeout");
-    });
-    await expect(
-      initUpdateChecker({
-        fetchImpl: fetchImpl as unknown as typeof fetch,
-        env: {},
-        installedVersion: "1.0.0",
-      })
-    ).resolves.toBeUndefined();
+    const fetchImpl = vi.fn().mockRejectedValue(new Error("timeout"));
+    await expect(check({ fetchImpl })).resolves.toBeUndefined();
     expect(peekUpdateNotice()).toBeNull();
   });
 
@@ -114,15 +86,8 @@ describe("initUpdateChecker", () => {
   });
 
   it("only tells the user about a newer version, never installs it", async () => {
-    const fetchImpl = vi.fn(async () => okJson({ version: "2.0.0" }));
     const clearCaches = vi.fn(async () => 0);
-    await initUpdateChecker({
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-      env: {},
-      installedVersion: "1.0.0",
-      installKind: "npm-install",
-      clearCaches,
-    });
+    await check({ fetchImpl: registry(), installKind: "npm-install", clearCaches });
 
     const notice = getUpdateNotice();
     expect(notice).toContain("v1.0.0");
@@ -136,13 +101,7 @@ describe("initUpdateChecker", () => {
 
   it("tells a source checkout to update its checkout, not to install the npm package", async () => {
     const clearCaches = vi.fn(async () => 0);
-    await initUpdateChecker({
-      fetchImpl: vi.fn(async () => okJson({ version: "2.0.0" })) as unknown as typeof fetch,
-      env: {},
-      installedVersion: "1.0.0",
-      installKind: "source-checkout",
-      clearCaches,
-    });
+    await check({ fetchImpl: registry(), installKind: "source-checkout", clearCaches });
 
     const notice = peekUpdateNotice();
     expect(notice).not.toMatch(/npm install -g/);
@@ -154,26 +113,14 @@ describe("initUpdateChecker", () => {
   });
 
   it("tells a source checkout how to opt out of upstream notices", async () => {
-    await initUpdateChecker({
-      fetchImpl: vi.fn(async () => okJson({ version: "2.0.0" })) as unknown as typeof fetch,
-      env: {},
-      installedVersion: "1.0.0",
-      installKind: "source-checkout",
-    });
+    await check({ fetchImpl: registry(), installKind: "source-checkout" });
 
     expect(peekUpdateNotice()).toContain("D2L_NO_UPDATE_CHECK");
   });
 
   it("clears only this package's stale npx caches and says so", async () => {
-    const fetchImpl = vi.fn(async () => okJson({ version: "2.0.0" }));
     const clearCaches = vi.fn(async () => 2);
-    await initUpdateChecker({
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-      env: {},
-      installedVersion: "1.0.0",
-      installKind: "npx-cache",
-      clearCaches,
-    });
+    await check({ fetchImpl: registry(), installKind: "npx-cache", clearCaches });
 
     const notice = getUpdateNotice();
     expect(clearCaches).toHaveBeenCalledOnce();
@@ -184,13 +131,9 @@ describe("initUpdateChecker", () => {
   });
 
   it("asks the registry with a bounded timeout", async () => {
-    const fetchImpl = vi.fn(async () => okJson({ version: "1.0.0" }));
-    await initUpdateChecker({
-      fetchImpl: fetchImpl as unknown as typeof fetch,
-      env: {},
-      installedVersion: "1.0.0",
-    });
-    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    const fetchImpl = registry("1.0.0");
+    await check({ fetchImpl });
+    const [url, init] = vi.mocked(fetchImpl).mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://registry.npmjs.org/brightspace-mcp-server/latest");
     expect(init.signal).toBeInstanceOf(AbortSignal);
   });
@@ -212,14 +155,7 @@ describe("notice for the transport the server runs on", () => {
   });
 
   async function noticeFor(installKind: "npx-cache" | "npm-install" | "source-checkout", transport?: "stdio" | "http") {
-    await initUpdateChecker({
-      fetchImpl: vi.fn(async () => okJson({ version: "2.0.0" })) as unknown as typeof fetch,
-      env: {},
-      installedVersion: "1.0.0",
-      installKind,
-      clearCaches: async () => 0,
-      ...(transport ? { transport } : {}),
-    });
+    await check({ fetchImpl: registry(), installKind, clearCaches: async () => 0, ...(transport ? { transport } : {}) });
     return peekUpdateNotice() ?? "";
   }
 
@@ -339,20 +275,13 @@ describe("ownNpxCacheDir", () => {
 });
 
 describe("installKindOf", () => {
-  it("recognizes an npx cache", () => {
-    expect(installKindOf("/Users/me/.npm/_npx/abc123/node_modules/brightspace-mcp-server")).toBe("npx-cache");
-  });
-
-  it("recognizes a global npm install", () => {
-    expect(installKindOf("/usr/local/lib/node_modules/brightspace-mcp-server")).toBe("npm-install");
-  });
-
-  it("recognizes a source checkout", () => {
-    expect(installKindOf("/Users/me/Documents/brightspace-mcp-server")).toBe("source-checkout");
-  });
-
-  it("recognizes a renamed fork checkout", () => {
-    expect(installKindOf("/home/me/src/my-brightspace-fork")).toBe("source-checkout");
+  it.each([
+    ["an npx cache", "/Users/me/.npm/_npx/abc123/node_modules/brightspace-mcp-server", "npx-cache"],
+    ["a global npm install", "/usr/local/lib/node_modules/brightspace-mcp-server", "npm-install"],
+    ["a source checkout", "/Users/me/Documents/brightspace-mcp-server", "source-checkout"],
+    ["a renamed fork checkout", "/home/me/src/my-brightspace-fork", "source-checkout"],
+  ])("recognizes %s", (_, root, kind) => {
+    expect(installKindOf(root)).toBe(kind);
   });
 });
 
@@ -412,7 +341,7 @@ describe("startUpdateChecks", () => {
     const setIntervalImpl = vi.fn(() => ({ unref }));
 
     startUpdateChecks({
-      fetchImpl: vi.fn(async () => okJson({ version: "1.0.0" })) as unknown as typeof fetch,
+      fetchImpl: registry("1.0.0"),
       env: { D2L_NO_UPDATE_CHECK: "1" },
       setIntervalImpl,
     });
@@ -436,11 +365,11 @@ describe("startUpdateChecks", () => {
   });
 
   it("checks once immediately, then on the interval", async () => {
-    const fetchImpl = vi.fn(async () => okJson({ version: "2.0.0" }));
+    const fetchImpl = registry();
     let tick: (() => void) | null = null;
 
     startUpdateChecks({
-      fetchImpl: fetchImpl as unknown as typeof fetch,
+      fetchImpl,
       env: {},
       installedVersion: "1.0.0",
       installKind: "npm-install",

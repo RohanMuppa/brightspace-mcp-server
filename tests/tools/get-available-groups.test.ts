@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toolHandler, parse } from "./tool-fixtures.js";
 import { registerGetAvailableGroups } from "../../src/tools/get-available-groups.js";
 import { ApiError } from "../../src/api/errors.js";
 import type { AppConfig } from "../../src/types/index.js";
@@ -29,27 +30,17 @@ const config = {
 } as AppConfig;
 
 const category = (id: number, overrides: Record<string, unknown> = {}) => ({
-  GroupCategoryId: id,
-  Name: `Category ${id}`,
-  Description: { Text: "", Html: "" },
-  EnrollmentStyle: 3,
-  MaxUsersPerGroup: 2,
-  DescriptionsVisibleToEnrolees: true,
-  SelfEnrollmentStartDate: null,
-  SelfEnrollmentExpiryDate: null,
-  ...overrides,
+  GroupCategoryId: id, Name: `Category ${id}`, Description: { Text: "", Html: "" },
+  EnrollmentStyle: 3, MaxUsersPerGroup: 2, DescriptionsVisibleToEnrolees: true,
+  SelfEnrollmentStartDate: null, SelfEnrollmentExpiryDate: null, ...overrides,
 });
 const group = (id: number, enrollments: number[], overrides: Record<string, unknown> = {}) => ({
-  GroupId: id,
-  Name: `Group ${id}`,
-  Description: { Text: "", Html: "" },
-  Enrollments: enrollments,
-  ...overrides,
+  GroupId: id, Name: `Group ${id}`, Description: { Text: "", Html: "" }, Enrollments: enrollments, ...overrides,
 });
 
-type Answer = unknown | Error;
+type Routes = Record<string, unknown>;
 
-function setup(routes: Record<string, Answer>, cfg: AppConfig = config) {
+async function available(routes: Routes, args: object = { courseId: COURSE.Id }, cfg: AppConfig = config) {
   const requested: string[] = [];
   const apiClient = {
     lp: (p: string) => `${LP}${p}`,
@@ -73,17 +64,9 @@ function setup(routes: Record<string, Answer>, cfg: AppConfig = config) {
       return answer;
     }),
   };
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-  registerGetAvailableGroups(server as any, apiClient as any, cfg);
-  return { call: (args: unknown) => handler!(args), requested };
+  const call = toolHandler(registerGetAvailableGroups, apiClient, cfg);
+  return { payload: parse(await call(args)), requested };
 }
-
-const parse = (result: any) => JSON.parse(result.content[0].text);
 
 describe("get_available_groups", () => {
   beforeEach(() => {
@@ -93,12 +76,10 @@ describe("get_available_groups", () => {
   afterEach(() => vi.useRealTimers());
 
   it("lists groups with room in an open self-enrollment category, with spots left", async () => {
-    const { call } = setup({
+    const { payload } = await available({
       [categoriesPath(COURSE.Id)]: [category(1, { Name: "Team Project", SelfEnrollmentExpiryDate: "2026-11-13T22:59:00.000Z" })],
       [groupsPath(COURSE.Id, 1)]: [group(10, []), group(11, [7]), group(12, [7, 8])],
     });
-
-    const payload = parse(await call({ courseId: COURSE.Id }));
 
     expect(payload.coursesChecked).toBe(1);
     expect(payload.courses).toEqual([{
@@ -119,19 +100,17 @@ describe("get_available_groups", () => {
   });
 
   it("names the group instead of listing others when the user already has one in the category", async () => {
-    const { call } = setup({
+    const { payload } = await available({
       [categoriesPath(COURSE.Id)]: [category(1, { Name: "Project Teams" })],
       [groupsPath(COURSE.Id, 1)]: [group(10, [MY_ID]), group(11, [])],
     });
-
-    const payload = parse(await call({ courseId: COURSE.Id }));
 
     expect(payload.courses[0].categories).toEqual([]);
     expect(payload.courses[0].alreadyInGroup).toEqual([{ categoryId: 1, name: "Project Teams", groupName: "Group 10" }]);
   });
 
   it("skips categories that aren't self-enrollment or whose sign-up window is closed or not yet open", async () => {
-    const { call, requested } = setup({
+    const { payload, requested } = await available({
       [categoriesPath(COURSE.Id)]: [
         category(1, { EnrollmentStyle: 1 }),
         category(2, { SelfEnrollmentExpiryDate: "2026-10-12T15:00:00.000Z" }),
@@ -139,20 +118,16 @@ describe("get_available_groups", () => {
       ],
     });
 
-    const payload = parse(await call({ courseId: COURSE.Id }));
-
     expect(payload.courses).toEqual([]);
     expect(payload.note).toMatch(/No group sign-ups are open/);
     expect(requested.some((p) => p.includes("/groups/"))).toBe(false);
   });
 
   it("treats a category without a size limit as always having room", async () => {
-    const { call } = setup({
+    const { payload } = await available({
       [categoriesPath(COURSE.Id)]: [category(1, { EnrollmentStyle: 4, MaxUsersPerGroup: null })],
       [groupsPath(COURSE.Id, 1)]: [group(10, [7, 8, 9])],
     });
-
-    const payload = parse(await call({ courseId: COURSE.Id }));
 
     expect(payload.courses[0].categories[0].groups).toEqual([{ groupId: 10, name: "Group 10", members: 3, spotsLeft: null }]);
     expect(payload.courses[0].categories[0].maxPerGroup).toBeNull();
@@ -160,7 +135,7 @@ describe("get_available_groups", () => {
 
   it("includes descriptions only when the category shows them to students", async () => {
     const described = { Text: "Thursday lab", Html: "<p>Thursday lab</p>" };
-    const { call } = setup({
+    const { payload } = await available({
       [categoriesPath(COURSE.Id)]: [
         category(1, { Description: { Text: "Pick a slot", Html: "" } }),
         category(2, { DescriptionsVisibleToEnrolees: false }),
@@ -168,8 +143,7 @@ describe("get_available_groups", () => {
       [groupsPath(COURSE.Id, 1)]: [group(10, [], { Description: described })],
       [groupsPath(COURSE.Id, 2)]: [group(20, [], { Description: described })],
     });
-
-    const [first, second] = parse(await call({ courseId: COURSE.Id })).courses[0].categories;
+    const [first, second] = payload.courses[0].categories;
 
     expect(first.description).toBe("Pick a slot");
     expect(first.groups[0].description).toBe("Thursday lab");
@@ -177,25 +151,21 @@ describe("get_available_groups", () => {
   });
 
   it("checks every enrolled course when no courseId is given and leaves out courses with nothing open", async () => {
-    const { call } = setup({
+    const { payload } = await available({
       [categoriesPath(COURSE.Id)]: [category(1)],
       [groupsPath(COURSE.Id, 1)]: [group(10, [])],
       [categoriesPath(OTHER.Id)]: new ApiError(404, categoriesPath(OTHER.Id), "Not Found"),
-    });
-
-    const payload = parse(await call({}));
+    }, {});
 
     expect(payload.coursesChecked).toBe(2);
     expect(payload.courses.map((c: any) => c.courseId)).toEqual([COURSE.Id]);
   });
 
   it("names an open category whose groups it couldn't read", async () => {
-    const { call } = setup({
+    const { payload } = await available({
       [categoriesPath(COURSE.Id)]: [category(1, { Name: "Lab slots" })],
       [groupsPath(COURSE.Id, 1)]: new ApiError(403, groupsPath(COURSE.Id, 1), "Forbidden"),
     });
-
-    const payload = parse(await call({ courseId: COURSE.Id }));
 
     expect(payload.courses[0].unreadCategories).toEqual(["Lab slots"]);
     expect(payload.note).toContain(`"Lab slots" in course ${COURSE.Id}: Brightspace refused access (403)`);
@@ -205,13 +175,11 @@ describe("get_available_groups", () => {
   });
 
   it("gives each unread category its own reason", async () => {
-    const { call } = setup({
+    const { payload } = await available({
       [categoriesPath(COURSE.Id)]: [category(1, { Name: "Lab slots" }), category(2, { Name: "Project teams" })],
       [groupsPath(COURSE.Id, 1)]: new ApiError(403, groupsPath(COURSE.Id, 1), "Forbidden"),
       [groupsPath(COURSE.Id, 2)]: new ApiError(404, groupsPath(COURSE.Id, 2), "Not Found"),
     });
-
-    const payload = parse(await call({ courseId: COURSE.Id }));
 
     expect(payload.courses[0].unreadCategories).toEqual(["Lab slots", "Project teams"]);
     expect(payload.note).toContain(`"Lab slots" in course ${COURSE.Id}: Brightspace refused access (403)`);
@@ -219,38 +187,32 @@ describe("get_available_groups", () => {
   });
 
   it("leaves the note out when every open category's groups were read", async () => {
-    const { call } = setup({
+    const { payload } = await available({
       [categoriesPath(COURSE.Id)]: [category(1)],
       [groupsPath(COURSE.Id, 1)]: [group(10, [])],
     });
-
-    const payload = parse(await call({ courseId: COURSE.Id }));
 
     expect(payload.courses[0]).not.toHaveProperty("unreadCategories");
     expect(payload.note).toBeUndefined();
   });
 
   it("keeps the other courses and names the one that failed", async () => {
-    const { call } = setup({
+    const { payload } = await available({
       [categoriesPath(COURSE.Id)]: [category(1)],
       [groupsPath(COURSE.Id, 1)]: [group(10, [])],
       [categoriesPath(OTHER.Id)]: new ApiError(500, categoriesPath(OTHER.Id), "Server Error"),
-    });
-
-    const payload = parse(await call({}));
+    }, {});
 
     expect(payload.courses.map((c: any) => c.courseId)).toEqual([COURSE.Id]);
     expect(payload.note).toMatch(new RegExp(`course\\(s\\) ${OTHER.Id}`));
   });
 
   it("skips courses that started over a year ago or have no start date, and says how many", async () => {
-    const { call, requested } = setup({
+    const { payload, requested } = await available({
       [categoriesPath(COURSE.Id)]: [category(1)],
       [groupsPath(COURSE.Id, 1)]: [group(10, [])],
       [categoriesPath(OTHER.Id)]: [],
-    });
-
-    const payload = parse(await call({}));
+    }, {});
 
     expect(payload.coursesChecked).toBe(2);
     expect(requested).not.toContain(categoriesPath(OLD.Id));
@@ -259,15 +221,13 @@ describe("get_available_groups", () => {
   });
 
   it("checks older and undated courses too with includeOlder", async () => {
-    const { call } = setup({
+    const { payload } = await available({
       [categoriesPath(COURSE.Id)]: [],
       [categoriesPath(OTHER.Id)]: [],
       [categoriesPath(OLD.Id)]: [category(1, { Name: "Old sign-up" })],
       [groupsPath(OLD.Id, 1)]: [group(10, [])],
       [categoriesPath(UNDATED.Id)]: [],
-    });
-
-    const payload = parse(await call({ includeOlder: true }));
+    }, { includeOlder: true });
 
     expect(payload.coursesChecked).toBe(4);
     expect(payload.courses.map((c: any) => c.courseId)).toEqual([OLD.Id]);
@@ -275,12 +235,10 @@ describe("get_available_groups", () => {
   });
 
   it("checks a named course whatever its start date", async () => {
-    const { call } = setup({
+    const { payload } = await available({
       [categoriesPath(OLD.Id)]: [category(1)],
       [groupsPath(OLD.Id, 1)]: [group(10, [])],
-    });
-
-    const payload = parse(await call({ courseId: OLD.Id }));
+    }, { courseId: OLD.Id });
 
     expect(payload.courses.map((c: any) => c.courseId)).toEqual([OLD.Id]);
   });
@@ -296,9 +254,7 @@ describe("get_available_groups", () => {
     const noCategories = { [categoriesPath(COURSE.Id)]: [], [categoriesPath(OTHER.Id)]: [] };
 
     it("names a course D2L_EXCLUDE_COURSES removed, and never reads its groups", async () => {
-      const { call, requested } = setup(noCategories, withFilter({ excludeCourseIds: [OTHER.Id] }));
-
-      const payload = parse(await call({}));
+      const { payload, requested } = await available(noCategories, {}, withFilter({ excludeCourseIds: [OTHER.Id] }));
 
       expect(payload.hiddenCourseIds).toEqual([OTHER.Id]);
       expect(payload.coursesChecked).toBe(1);
@@ -309,9 +265,7 @@ describe("get_available_groups", () => {
     });
 
     it("names courses left out of D2L_INCLUDE_COURSES", async () => {
-      const { call } = setup(noCategories, withFilter({ includeCourseIds: [COURSE.Id] }));
-
-      const payload = parse(await call({}));
+      const { payload } = await available(noCategories, {}, withFilter({ includeCourseIds: [COURSE.Id] }));
 
       expect(payload.hiddenCourseIds).toEqual(expect.arrayContaining([OTHER.Id, OLD.Id, UNDATED.Id]));
       expect(payload.hiddenCourseIds).not.toContain(COURSE.Id);
@@ -319,18 +273,14 @@ describe("get_available_groups", () => {
     });
 
     it("leaves hiddenCourseIds out when the settings hid nothing", async () => {
-      const { call } = setup(noCategories, withFilter({ excludeCourseIds: [999] }));
-
-      const payload = parse(await call({}));
+      const { payload } = await available(noCategories, {}, withFilter({ excludeCourseIds: [999] }));
 
       expect(payload).not.toHaveProperty("hiddenCourseIds");
       expect(payload.note).not.toContain("course settings");
     });
 
     it("leaves hiddenCourseIds out for a courseId, which bypasses the settings", async () => {
-      const { call, requested } = setup(noCategories, withFilter({ excludeCourseIds: [OTHER.Id] }));
-
-      const payload = parse(await call({ courseId: OTHER.Id }));
+      const { payload, requested } = await available(noCategories, { courseId: OTHER.Id }, withFilter({ excludeCourseIds: [OTHER.Id] }));
 
       expect(payload).not.toHaveProperty("hiddenCourseIds");
       expect(payload.coursesChecked).toBe(1);

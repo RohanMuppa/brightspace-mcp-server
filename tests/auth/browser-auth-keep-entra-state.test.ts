@@ -81,15 +81,11 @@ describe("browser state on a failed sign-in", () => {
     });
   });
 
-  it("leaves the saved state byte-identical when Entra refreshed nothing", async () => {
-    current = { cookies: [entraCookie("ESTSAUTHPERSISTENT", 1_000)], origins: [] };
-    const before = await fs.readFile(stateFile());
-    await auth.authenticate().catch(() => {});
-    expect((await fs.readFile(stateFile())).equals(before)).toBe(true);
-  });
-
-  it("leaves the saved state byte-identical when the browser jar has no Entra cookies", async () => {
-    current = { cookies: [], origins: [] };
+  it.each([
+    ["leaves the saved state byte-identical when Entra refreshed nothing", [entraCookie("ESTSAUTHPERSISTENT", 1_000)]],
+    ["leaves the saved state byte-identical when the browser jar has no Entra cookies", []],
+  ] as const)("%s", async (_, cookies) => {
+    current = { cookies: [...cookies], origins: [] };
     const before = await fs.readFile(stateFile());
     await auth.authenticate().catch(() => {});
     expect((await fs.readFile(stateFile())).equals(before)).toBe(true);

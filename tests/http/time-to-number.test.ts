@@ -14,7 +14,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { createRuntime } from "../../src/server.js";
 import { startHttpServer, type RunningHttpServer } from "../../src/http-server.js";
 import { CLIENT_ELICITATION_HEADER } from "../../src/shared-runtime.js";
-import type { AppConfig } from "../../src/types/index.js";
+import { school, stubVersions } from "./school.js";
 
 /**
  * How long after the sign-in reaches its approval number each tool answer
@@ -42,7 +42,6 @@ describe("time from the approval number existing to the number in a tool answer"
   let running: RunningHttpServer | undefined;
   const clients: Client[] = [];
   const children: EventEmitter[] = [];
-  const realFetch = globalThis.fetch;
   let sessionDir: string;
   /** Lets every ignored approval prompt go once the test is over. */
   let dismiss: Array<() => void> = [];
@@ -59,13 +58,7 @@ describe("time from the approval number existing to the number in a tool answer"
     }) as never);
     vi.mocked(execFileSync).mockReturnValue("" as never);
     vi.spyOn(process, "kill").mockReturnValue(true);
-    vi.stubGlobal("fetch", (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const target = String(input instanceof Request ? input.url : input);
-      if (!target.startsWith("https://fake-brightspace.test")) return realFetch(input, init);
-      return new Response(JSON.stringify([{ ProductCode: "lp", LatestVersion: "1.56" }, { ProductCode: "le", LatestVersion: "1.91" }]), {
-        status: 200, headers: { "content-type": "application/json" },
-      });
-    }) as typeof fetch);
+    stubVersions();
   });
 
   afterEach(async () => {
@@ -80,13 +73,7 @@ describe("time from the approval number existing to the number in a tool answer"
   });
 
   async function listen() {
-    const config: AppConfig = {
-      baseUrl: "https://fake-brightspace.test",
-      sessionDir,
-      tokenTtl: 3600,
-      headless: true,
-      courseFilter: { activeOnly: true },
-    };
+    const config = school(sessionDir);
     running = await startHttpServer({ runtime: createRuntime(config, "test"), token: TOKEN, port: 0 });
     return running.url;
   }

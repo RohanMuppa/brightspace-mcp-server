@@ -6,7 +6,8 @@
 
 import { diagnostic } from "../utils/dev-activity.js";
 import path from "node:path";
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
 import { GetWhatsNewSchema } from "./schemas.js";
 import { errorResponse, sanitizeError, toolResponse, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";
@@ -134,9 +135,7 @@ function tocNote(moduleId: number | undefined): string {
  * Register get_whats_new tool
  */
 export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient): void {
-  server.registerTool(
-    "get_whats_new",
-    {
+  readTools(server).registerTool("get_whats_new", {
       title: "Get What's New",
       annotations: { readOnlyHint: true },
       description:

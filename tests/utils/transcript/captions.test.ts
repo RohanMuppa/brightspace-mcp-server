@@ -88,23 +88,12 @@ describe("cuesToText", () => {
 describe("paginateText", () => {
   const text = "0123456789";
 
-  it("returns the whole text untruncated when it fits", () => {
-    const page = paginateText(text, 0, 100);
-    expect(page).toEqual({ window: text, truncated: false, nextOffset: null, totalChars: 10 });
-  });
-
-  it("truncates and reports the next offset when it doesn't fit", () => {
-    const page = paginateText(text, 0, 4);
-    expect(page).toEqual({ window: "0123", truncated: true, nextOffset: 4, totalChars: 10 });
-  });
-
-  it("resumes from a given offset", () => {
-    const page = paginateText(text, 4, 4);
-    expect(page).toEqual({ window: "4567", truncated: true, nextOffset: 8, totalChars: 10 });
-  });
-
-  it("reaches the end with no next offset", () => {
-    const page = paginateText(text, 8, 4);
-    expect(page).toEqual({ window: "89", truncated: false, nextOffset: null, totalChars: 10 });
+  it.each([
+    ["returns the whole text untruncated when it fits", 0, 100, text, false, null],
+    ["truncates and reports the next offset when it doesn't fit", 0, 4, "0123", true, 4],
+    ["resumes from a given offset", 4, 4, "4567", true, 8],
+    ["reaches the end with no next offset", 8, 4, "89", false, null],
+  ])("%s", (_, offset, limit, window, truncated, nextOffset) => {
+    expect(paginateText(text, offset, limit)).toEqual({ window, truncated, nextOffset, totalChars: 10 });
   });
 });

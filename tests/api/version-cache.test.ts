@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { D2LApiClient } from "../../src/api/client.js";
 import { fileVersionCache, versionCacheFileName, VERSION_CACHE_TTL_MS } from "../../src/api/version-cache.js";
+import { BASE_URL, VERSIONS_URL, token, versions, reply } from "./fixtures.js";
 import type { TokenManager } from "../../src/auth/token-manager.js";
 
 // The test setup replaces the file cache with an in-memory one; this file tests the real one.
@@ -22,9 +23,7 @@ vi.unmock("../../src/api/version-cache.js");
  * and Brightspace is asked as before.
  */
 
-const BASE_URL = "https://purdue.brightspace.com";
 const OTHER_URL = "https://other.brightspace.com";
-const VERSIONS_URL = `${BASE_URL}/d2l/api/versions/`;
 const NOW = Date.UTC(2026, 11, 8, 12, 0, 0);
 
 describe("the saved API versions", () => {
@@ -124,19 +123,12 @@ describe("a client with saved API versions", () => {
   let otherAnswer: ((url: string) => unknown) | undefined;
   const now = () => Date.now();
 
-  const tokenManager = {
-    async getToken() {
-      return { accessToken: "jwt", capturedAt: Date.now(), expiresAt: Date.now() + 3_600_000, source: "browser" };
-    },
-  } as unknown as TokenManager;
+  const tokenManager = { getToken: async () => token("jwt") } as unknown as TokenManager;
+  const json = (body: unknown, status = 200) => reply(body, status, { "content-type": "application/json" });
 
-  const json = (body: unknown, status = 200) => ({
-    ok: status < 400,
-    status,
-    headers: new Headers({ "content-type": "application/json" }),
-    json: async () => body,
-    text: async () => JSON.stringify(body),
-  });
+  const savedFile = () => join(dir, versionCacheFileName(BASE_URL));
+  const saveOldVersions = (ageMs = 1_000) =>
+    writeFileSync(savedFile(), JSON.stringify({ origin: BASE_URL, lp: "1.64", le: "1.100", savedAt: Date.now() - ageMs }));
 
   // The client saves in the background; the folder must outlive that write, or the delete fails with ENOTEMPTY.
   let clients: D2LApiClient[];
@@ -156,7 +148,7 @@ describe("a client with saved API versions", () => {
     clients = [];
     fetched = [];
     otherAnswer = undefined;
-    versionsAnswer = () => json([{ ProductCode: "lp", LatestVersion: "1.70" }, { ProductCode: "le", LatestVersion: "1.110" }]);
+    versionsAnswer = () => json(versions("1.70", "1.110"));
     originalFetch = global.fetch;
     global.fetch = vi.fn(async (url: string) => {
       fetched.push(url);
@@ -173,11 +165,11 @@ describe("a client with saved API versions", () => {
     await expect(client().ensureVersions()).resolves.toEqual({ lp: "1.70", le: "1.110" });
 
     expect(fetched).toEqual([VERSIONS_URL]);
-    await vi.waitFor(() => expect(JSON.parse(readFileSync(join(dir, versionCacheFileName(BASE_URL)), "utf-8"))).toMatchObject({ lp: "1.70", le: "1.110", origin: BASE_URL }));
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(savedFile(), "utf-8"))).toMatchObject({ lp: "1.70", le: "1.110", origin: BASE_URL }));
   });
 
   it("does not ask again on the next start, and builds paths from the saved versions", async () => {
-    writeFileSync(join(dir, versionCacheFileName(BASE_URL)), JSON.stringify({ origin: BASE_URL, lp: "1.64", le: "1.100", savedAt: Date.now() - 1_000 }));
+    saveOldVersions();
     const second = client();
 
     await second.get(second.lp("/users/whoami"));
@@ -186,16 +178,16 @@ describe("a client with saved API versions", () => {
   });
 
   it("asks Brightspace again when the saved answer is more than a day old, and replaces it", async () => {
-    writeFileSync(join(dir, versionCacheFileName(BASE_URL)), JSON.stringify({ origin: BASE_URL, lp: "1.64", le: "1.100", savedAt: Date.now() - VERSION_CACHE_TTL_MS - 1_000 }));
+    saveOldVersions(VERSION_CACHE_TTL_MS + 1_000);
 
     await expect(client().ensureVersions()).resolves.toEqual({ lp: "1.70", le: "1.110" });
 
     expect(fetched).toEqual([VERSIONS_URL]);
-    await vi.waitFor(() => expect(JSON.parse(readFileSync(join(dir, versionCacheFileName(BASE_URL)), "utf-8"))).toMatchObject({ lp: "1.70", le: "1.110" }));
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(savedFile(), "utf-8"))).toMatchObject({ lp: "1.70", le: "1.110" }));
   });
 
   it("asks Brightspace when the saved answer is garbage", async () => {
-    writeFileSync(join(dir, versionCacheFileName(BASE_URL)), "\u0000\u0000 not json");
+    writeFileSync(savedFile(), "\u0000\u0000 not json");
 
     await expect(client().ensureVersions()).resolves.toEqual({ lp: "1.70", le: "1.110" });
 
@@ -207,11 +199,11 @@ describe("a client with saved API versions", () => {
 
     await expect(client().ensureVersions()).rejects.toThrow(/status 503/);
 
-    expect(() => readFileSync(join(dir, versionCacheFileName(BASE_URL)))).toThrow();
+    expect(() => readFileSync(savedFile())).toThrow();
   });
 
   it("uses no saved answer when the client is given no cache", async () => {
-    writeFileSync(join(dir, versionCacheFileName(BASE_URL)), JSON.stringify({ origin: BASE_URL, lp: "1.64", le: "1.100", savedAt: Date.now() }));
+    saveOldVersions(0);
     const plain = new D2LApiClient({ baseUrl: BASE_URL, tokenManager, retry: { maxAttempts: 1 } });
 
     await expect(plain.ensureVersions()).resolves.toEqual({ lp: "1.70", le: "1.110" });
@@ -261,8 +253,6 @@ describe("a client with saved API versions", () => {
   });
 
   describe("when Brightspace refuses a request built from the saved versions", () => {
-    const saveOldVersions = () => writeFileSync(join(dir, versionCacheFileName(BASE_URL)), JSON.stringify({ origin: BASE_URL, lp: "1.64", le: "1.100", savedAt: Date.now() - 1_000 }));
-    const savedFile = () => join(dir, versionCacheFileName(BASE_URL));
     const refuse = (status: number, body: string) => {
       otherAnswer = (url: string) => (url.includes("/lp/1.64/") ? { ...json({ message: body }, status), text: async () => body } : undefined);
     };
@@ -294,7 +284,7 @@ describe("a client with saved API versions", () => {
     });
 
     it("leaves the saved file alone for a 404 on versions this process discovered itself", async () => {
-      versionsAnswer = () => json([{ ProductCode: "lp", LatestVersion: "1.64" }, { ProductCode: "le", LatestVersion: "1.100" }]);
+      versionsAnswer = () => json(versions("1.64", "1.100"));
       refuse(404, "Not Found");
       const fresh = client();
 

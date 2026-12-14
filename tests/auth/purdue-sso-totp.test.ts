@@ -1,3 +1,5 @@
+import { BASE_URL, HOME, challenge, makeMfaPage as makePage, type PollState } from "./mfa-page-fixture.js";
+import { captureWarnings } from "./log-fixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PurdueSSOFlow } from "../../src/auth/purdue-sso.js";
 import { AutomaticCodeAuthenticationError, MfaApprovalError, UnsupportedAuthenticationError } from "../../src/auth/sso-flow.js";
@@ -16,126 +18,10 @@ import { generateTotp } from "../../src/auth/totp.js";
  * covers the unchanged behavior in full.
  */
 
-const BASE_URL = "https://purdue.brightspace.com";
 const URI = "otpauth://totp/Test?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
-const SIGN_SELECTOR = "#idRichContext_DisplaySign";
-const APPROVAL_SIGN_SELECTOR = "#idRemoteNGC_DisplaySign";
-const PASSWORD_SWITCH = "#idA_PWD_SwitchToPassword";
-const ACCOUNT_SELECTORS = ["#displayName", "#signInName", "#userDisplayName"];
+const makeMfaPage = (states: PollState[]) => makePage(states, "enrollment");
 
-interface PollState {
-  number?: string;
-  code?: boolean;
-  /** Entra's "You didn't enter the expected verification code" under the field. */
-  codeError?: boolean;
-  /** Entra's exact "Use a verification code" control. */
-  codeMethod?: boolean;
-  /** Entra's vaguer "Sign in another way" link, which only opens the method list. */
-  otherMethod?: boolean;
-  /** The account Microsoft says is signing in, shown in #displayName. */
-  account?: string;
-  challenge?: boolean;
-  kmsi?: boolean;
-  /** Microsoft's passwordless phone-approval view and its number. */
-  approval?: string;
-  /** A visible password field (and the submit button beneath it). */
-  password?: boolean;
-  url?: string;
-  cookie?: boolean;
-  d2l?: boolean;
-}
-
-function captureWarnings() {
-  const lines: string[] = [];
-  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
-    const first = typeof args[0] === "string" ? args[0] : "";
-    if (first.includes("[WARN]")) lines.push(first);
-  });
-  return lines;
-}
-
-/** A sequence of page states driven by the same two-second poll as production. */
-function makeMfaPage(states: PollState[]) {
-  let poll = 0;
-  const yes = vi.fn(async () => {});
-  const press = vi.fn(async () => {});
-  const continueClick = vi.fn(async () => {});
-  const methodClick = vi.fn(async () => {});
-  /** Every code submitted, with the clock reading when it was typed. */
-  const fills: { value: string; at: number }[] = [];
-  const fill = vi.fn(async (value: string) => { fills.push({ value, at: Date.now() }); });
-  /** Every waitForTimeout duration, so the fresh-code pacing is observable. */
-  const waits: number[] = [];
-  const current = () => states[Math.min(poll, states.length - 1)] ?? {};
-  const locatorTarget = (selector: string) => ({
-    // Only #displayName is modelled, so the other two layouts stand in for the
-    // absent-control case the production guard exists for.
-    count: async () => (selector === "#displayName" && current().account ? 1 : 0),
-    isVisible: async () => {
-      if (selector === SIGN_SELECTOR) return current().number !== undefined;
-      if (selector === "#idTxtBx_SAOTCC_OTC" || selector === 'input[name="otc"]') return Boolean(current().code);
-      if (selector === "#idSubmit_SAOTCC_Continue") return Boolean(current().code);
-      if (selector === "#idSpan_SAOTCC_Error_OTC") return Boolean(current().codeError);
-      if (selector === "#idDiv_SAOTCAS_Title" || selector === "#idDiv_SAOTCC_Title") {
-        return Boolean(current().challenge || current().code);
-      }
-      if (selector === "input[type=password]" || selector === "input[name=passwd]") return Boolean(current().password);
-      if (selector === "#idSIButton9") return Boolean(current().kmsi || current().password);
-      if (selector === "#KmsiCheckboxField") return Boolean(current().kmsi);
-      if (selector === APPROVAL_SIGN_SELECTOR || selector === PASSWORD_SWITCH) return current().approval !== undefined;
-      return false;
-    },
-    textContent: async () => {
-      // Production must never await an account label it has not counted first:
-      // textContent() auto-waits a missing element out for 30 s per MFA poll.
-      if (ACCOUNT_SELECTORS.includes(selector) && !(selector === "#displayName" && current().account)) {
-        throw new Error("Optional account labels must not be awaited when absent");
-      }
-      return selector === SIGN_SELECTOR ? current().number ?? null
-        : selector === APPROVAL_SIGN_SELECTOR ? current().approval ?? null
-          : selector === "#displayName" ? current().account ?? null : null;
-    },
-    click: yes,
-    fill,
-    press,
-  });
-  const page = {
-    url: vi.fn(() => current().url ?? "https://login.microsoftonline.com/common/SAS/BeginAuth"),
-    locator: vi.fn((selector: string) => ({ first: () => locatorTarget(selector) })),
-    getByText: vi.fn((pattern: RegExp) => {
-      const source = String(pattern);
-      const visible = /stay signed in/i.test(source) ? () => Boolean(current().kmsi)
-        : /use a verification code/i.test(source) ? () => Boolean(current().codeMethod)
-          : /sign in another way/i.test(source) ? () => Boolean(current().otherMethod)
-            : /do you trust/i.test(source) ? () => false
-              : () => false;
-      const isMethod = /verification code|sign in another way/i.test(source);
-      return { first: () => ({
-        isVisible: async () => visible(),
-        textContent: async () => null,
-        click: isMethod ? methodClick : continueClick,
-      }) };
-    }),
-    getByRole: vi.fn(() => ({ first: () => ({ isVisible: async () => false, click: continueClick }) })),
-    context: vi.fn(() => ({
-      cookies: vi.fn(async () => (current().cookie ? [{ name: "d2lSessionVal", value: "live" }] : [])),
-    })),
-    evaluate: vi.fn(async () => Boolean(current().d2l)),
-    waitForTimeout: vi.fn(async (milliseconds: number) => {
-      waits.push(milliseconds);
-      poll += 1;
-      vi.advanceTimersByTime(milliseconds);
-    }),
-  };
-  return { page, fills, waits, methodClick, poll: () => poll };
-}
-
-interface FlowOptions {
-  totpUri?: string;
-  onMfaChallenge?: (number: string | null) => void;
-  onAutomaticPending?: () => void;
-  requestMfaCode?: () => Promise<string>;
-}
+type FlowOptions = ConstructorParameters<typeof PurdueSSOFlow>[0];
 
 function flowFor(options: FlowOptions = {}) {
   return new PurdueSSOFlow({ baseUrl: BASE_URL, username: "alice", ...options });
@@ -143,24 +29,20 @@ function flowFor(options: FlowOptions = {}) {
 
 const handleMFA = (flow: PurdueSSOFlow, page: unknown): Promise<void> => (flow as any).handleMFA(page);
 
-describe("automatic verification-code sign-in from a saved enrollment", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    // A whole minute, so the code on screen has its full period left and the
-    // first submission is never delayed by the fresh-code guard.
-    vi.setSystemTime(new Date("2026-09-08T12:00:00Z"));
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  });
+beforeEach(() => {
+  vi.useFakeTimers();
+  // A whole minute, so the code on screen has its full period left and the
+  // first submission is never delayed by the fresh-code guard.
+  vi.setSystemTime(new Date("2026-09-08T12:00:00Z"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
+describe("automatic verification-code sign-in from a saved enrollment", () => {
   it("selects Microsoft's code method and answers it with a locally generated code", async () => {
-    const { page, fills, methodClick } = makeMfaPage([
-      { codeMethod: true },
-      { code: true, account: "alice@purdue.edu" },
-      { url: `${BASE_URL}/d2l/home`, cookie: true, d2l: true },
-    ]);
+    const { page, fills, methodClick } = makeMfaPage([{ codeMethod: true }, { code: true, account: "alice@purdue.edu" }, HOME]);
     await handleMFA(flowFor({ totpUri: URI }), page);
     expect(methodClick).toHaveBeenCalledOnce();
     expect(fills).toHaveLength(1);
@@ -168,12 +50,7 @@ describe("automatic verification-code sign-in from a saved enrollment", () => {
   });
 
   it("opens the alternate-method list before choosing the verification code", async () => {
-    const { page, fills, methodClick } = makeMfaPage([
-      { otherMethod: true },
-      { codeMethod: true },
-      { code: true },
-      { url: `${BASE_URL}/d2l/home`, cookie: true, d2l: true },
-    ]);
+    const { page, fills, methodClick } = makeMfaPage([{ otherMethod: true }, { codeMethod: true }, { code: true }, HOME]);
     await handleMFA(flowFor({ totpUri: URI }), page);
     expect(methodClick).toHaveBeenCalledTimes(2);
     expect(fills).toHaveLength(1);
@@ -193,13 +70,13 @@ describe("automatic verification-code sign-in from a saved enrollment", () => {
   it("never tells the user to approve a phone prompt while it is typing the code itself", async () => {
     const onMfaChallenge = vi.fn();
     const { page, fills } = makeMfaPage([
-      { number: "42", challenge: true },
-      { number: "42", challenge: true },
+      challenge("42"),
+      challenge("42"),
       { otherMethod: true, number: "42", challenge: true },
       { codeMethod: true },
       { code: true, number: "42" },
-      { number: "42", challenge: true },
-      { url: `${BASE_URL}/d2l/home`, cookie: true, d2l: true },
+      challenge("42"),
+      HOME,
     ]);
     await handleMFA(flowFor({ totpUri: URI, onMfaChallenge }), page);
     expect(fills).toHaveLength(1);
@@ -210,9 +87,9 @@ describe("automatic verification-code sign-in from a saved enrollment", () => {
     const onMfaChallenge = vi.fn();
     const onAutomaticPending = vi.fn();
     const { page, fills } = makeMfaPage([
-      ...Array.from({ length: 12 }, () => ({ number: "42", challenge: true })),
+      ...Array.from({ length: 12 }, () => challenge("42")),
       { otherMethod: true }, { codeMethod: true }, { code: true },
-      { url: `${BASE_URL}/d2l/home`, cookie: true, d2l: true },
+      HOME,
     ]);
     await handleMFA(flowFor({ totpUri: URI, onMfaChallenge, onAutomaticPending }), page);
     expect(fills).toHaveLength(1);
@@ -222,23 +99,14 @@ describe("automatic verification-code sign-in from a saved enrollment", () => {
   });
 
   it("answers a code form that is already on screen instead of switching methods", async () => {
-    const { page, fills, methodClick } = makeMfaPage([
-      { code: true, otherMethod: true },
-      { code: true, otherMethod: true },
-      { url: `${BASE_URL}/d2l/home`, cookie: true, d2l: true },
-    ]);
+    const { page, fills, methodClick } = makeMfaPage([{ code: true, otherMethod: true }, { code: true, otherMethod: true }, HOME]);
     await handleMFA(flowFor({ totpUri: URI }), page);
     expect(fills).toHaveLength(1);
     expect(methodClick).not.toHaveBeenCalled();
   });
 
   it("waits out the rest of the period before retrying a rejected code", async () => {
-    const { page, fills, waits } = makeMfaPage([
-      { code: true },
-      { code: true, codeError: true },
-      { code: true },
-      { url: `${BASE_URL}/d2l/home`, cookie: true, d2l: true },
-    ]);
+    const { page, fills, waits } = makeMfaPage([{ code: true }, { code: true, codeError: true }, { code: true }, HOME]);
     await handleMFA(flowFor({ totpUri: URI }), page);
     expect(fills).toHaveLength(2);
     // The second code is the NEXT period's, not the rejected one resubmitted.
@@ -267,22 +135,13 @@ describe("automatic verification-code sign-in from a saved enrollment", () => {
 });
 
 describe("automatic code sign-in giving way to the approval path", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-09-08T12:00:00Z"));
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  });
-
   it("falls back to announcing the approval when Entra offers no code method", async () => {
     // A tenant can show a challenge with no way to type a code at all. The
     // alternative to this fallback is polling a page nothing will ever click
     // for the full five minutes and then blaming automatic code entry.
     const lines = captureWarnings();
     const onMfaChallenge = vi.fn();
-    const { page, fills, methodClick } = makeMfaPage([{ number: "42", challenge: true }]);
+    const { page, fills, methodClick } = makeMfaPage([challenge("42")]);
     await expect(handleMFA(flowFor({ totpUri: URI, onMfaChallenge }), page))
       .rejects.toBeInstanceOf(MfaApprovalError);
     expect(methodClick).not.toHaveBeenCalled();
@@ -298,7 +157,7 @@ describe("automatic code sign-in giving way to the approval path", () => {
     const onMfaChallenge = vi.fn();
     const onAutomaticPending = vi.fn();
     const { page, fills, methodClick } = makeMfaPage([{ approval: "71", codeMethod: true }]);
-    await expect(handleMFA(flowFor({ totpUri: URI, passwordless: true, onMfaChallenge, onAutomaticPending } as FlowOptions), page))
+    await expect(handleMFA(flowFor({ totpUri: URI, passwordless: true, onMfaChallenge, onAutomaticPending }), page))
       .rejects.toBeInstanceOf(MfaApprovalError);
     expect(onMfaChallenge).toHaveBeenCalledWith("71");
     expect(methodClick).not.toHaveBeenCalled();
@@ -316,9 +175,9 @@ describe("automatic code sign-in giving way to the approval path", () => {
       { otherMethod: true, number: "65" },
       { codeMethod: true },
       { code: true },
-      { url: `${BASE_URL}/d2l/home`, cookie: true, d2l: true },
+      HOME,
     ]);
-    await handleMFA(flowFor({ totpUri: URI, password: "pw", onMfaChallenge } as FlowOptions), page);
+    await handleMFA(flowFor({ totpUri: URI, password: "pw", onMfaChallenge }), page);
     expect(fills[0].value).toBe("pw");
     expect(fills).toHaveLength(2);
     expect(fills[1].value).toBe(generateTotp(URI, fills[1].at));
@@ -328,7 +187,7 @@ describe("automatic code sign-in giving way to the approval path", () => {
   it("leaves the approval view to the phone when no enrollment is saved, password or not", async () => {
     const onMfaChallenge = vi.fn();
     const { page, fills } = makeMfaPage([{ approval: "71", password: true }]);
-    await expect(handleMFA(flowFor({ password: "pw", onMfaChallenge } as FlowOptions), page))
+    await expect(handleMFA(flowFor({ password: "pw", onMfaChallenge }), page))
       .rejects.toBeInstanceOf(MfaApprovalError);
     expect(fills).toHaveLength(0);
     expect(onMfaChallenge).toHaveBeenCalledWith("71");
@@ -348,15 +207,6 @@ describe("automatic code sign-in giving way to the approval path", () => {
 });
 
 describe("no saved enrollment", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-09-08T12:00:00Z"));
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
-  });
-
   it("never touches a method control and announces the challenge as before", async () => {
     const onMfaChallenge = vi.fn();
     const onAutomaticPending = vi.fn();
@@ -371,10 +221,7 @@ describe("no saved enrollment", () => {
 
   it("still routes a bare code form to the terminal prompt", async () => {
     const requestMfaCode = vi.fn(async () => "123456");
-    const { page, fills } = makeMfaPage([
-      { code: true },
-      { url: `${BASE_URL}/d2l/home`, cookie: true, d2l: true },
-    ]);
+    const { page, fills } = makeMfaPage([{ code: true }, HOME]);
     await handleMFA(flowFor({ requestMfaCode }), page);
     expect(requestMfaCode).toHaveBeenCalledOnce();
     expect(fills.map((entry) => entry.value)).toEqual(["123456"]);

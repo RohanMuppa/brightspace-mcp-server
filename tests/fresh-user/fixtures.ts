@@ -1,3 +1,4 @@
+import { afterEach } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -7,7 +8,7 @@ import {
   setStoredTotpUri,
 } from "../../src/auth/credential-store.js";
 import { accountSessionDirectory } from "../../src/utils/config.js";
-import { codexStdioEntry, treeState, type Harness } from "./harness.js";
+import { createHarness, codexStdioEntry, treeState, type Harness } from "./harness.js";
 
 export const BASE_URL = "https://purdue.brightspace.com";
 export const USERNAME = "jdoe@example.edu";
@@ -19,24 +20,20 @@ export const DESKTOP_ENTRY = { command: "npx", args: ["-y", "brightspace-mcp-ser
 export const CLAUDE_USER_ENTRY = { type: "stdio", command: "npx", args: ["-y", "brightspace-mcp-server@latest"], env: { D2L_USERNAME: "${D2L_USERNAME}" } };
 export const CLAUDE_LOCAL_ENTRY = { type: "stdio", command: "node", args: ["/opt/dev/brightspace/build/index.js"], env: {} };
 
-export interface Seeded {
-  desktopFile: string;
-  cursorFile: string;
-  configFile: string;
-  savedTopics: string;
-  sessionRoot: string;
-  accountDir: string;
-  projectDir: string;
-  secretProjectDir: string;
-  sessionKey: string;
-  desktopBytes: Buffer;
-  configBytes: Buffer;
-  codexBefore: Record<string, unknown>;
-  claudeBefore: Record<string, any>;
+let harness: Harness | undefined;
+afterEach(() => {
+  if (harness) fs.rmSync(harness.root, { recursive: true, force: true });
+  harness = undefined;
+});
+
+export function setup(options?: { withClis?: boolean }) {
+  harness = createHarness(options);
+  return harness;
 }
 
-/** A maintainer's real setup, made up: every app registered, signed in, password, authenticator key and session key saved. */
-export async function seedRealSetup(h: Harness): Promise<Seeded> {
+/** A made-up maintainer setup with all apps registered and all three credentials saved. */
+export async function seeded(options?: { withClis?: boolean }) {
+  const h = setup(options);
   const desktopFile = path.join(h.home, ".config", "Claude", "claude_desktop_config.json");
   fs.mkdirSync(path.dirname(desktopFile), { recursive: true });
   fs.writeFileSync(desktopFile, JSON.stringify({ mcpServers: { brightspace: DESKTOP_ENTRY, other: { command: "other-server" } }, theme: "dark" }, null, 2), { mode: 0o640 });
@@ -77,15 +74,8 @@ export async function seedRealSetup(h: Harness): Promise<Seeded> {
   await setStoredTotpUri(BASE_URL, USERNAME, TOTP, h.backend);
 
   return {
-    desktopFile,
-    cursorFile,
-    configFile,
-    savedTopics,
-    sessionRoot,
-    accountDir,
-    projectDir,
-    secretProjectDir,
-    sessionKey,
+    h, desktopFile, cursorFile, configFile, savedTopics, sessionRoot, accountDir,
+    projectDir, secretProjectDir, sessionKey,
     desktopBytes: fs.readFileSync(desktopFile),
     configBytes: fs.readFileSync(configFile),
     codexBefore: h.codexRegistry(),

@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
-import os from "node:os";
+import { tempRoot } from "./harness.js";
 import path from "node:path";
 import { LOCK_NAME, MANIFEST_NAME, SyncManifest, unchangedSinceSync } from "../../src/sync/manifest.js";
 import { STALE_LOCK_MS, acquireSyncLock } from "../../src/sync/lock.js";
@@ -8,10 +8,7 @@ import { SyncInputError } from "../../src/sync/errors.js";
 
 let dir: string;
 beforeEach(async () => {
-  dir = await fs.mkdtemp(path.join(os.tmpdir(), "manifest-lock-"));
-});
-afterEach(async () => {
-  await fs.rm(dir, { recursive: true, force: true });
+  dir = await tempRoot("manifest-lock-");
 });
 
 describe("SyncManifest", () => {
@@ -80,34 +77,25 @@ describe("acquireSyncLock", () => {
     await (await acquireSyncLock(dir))();
   });
 
-  it("takes over a lock whose process is dead", async () => {
-    await fs.writeFile(path.join(dir, LOCK_NAME), JSON.stringify({ pid: 2 ** 31 - 2, startedAt: Date.now() }));
+  const lock = (pid: number, offset = 0) => JSON.stringify({ pid, startedAt: Date.now() + offset });
+  it.each<[string, () => string]>([
+    ["takes over a lock whose process is dead", () => lock(2 ** 31 - 2)],
+    ["takes over a lock older than an hour even if the pid is alive", () => lock(process.pid, -STALE_LOCK_MS - 1000)],
+    ["treats a lock that claims to start in the future as stale, even for a live pid", () => lock(process.pid, 10 * 24 * 3600_000)],
+    ["takes over an unreadable lock file", () => "garbage"],
+  ])("%s", async (_, contents) => {
+    await fs.writeFile(path.join(dir, LOCK_NAME), contents());
     const release = await acquireSyncLock(dir);
     await release();
   });
 
-  it("takes over a lock older than an hour even if the pid is alive", async () => {
-    await fs.writeFile(path.join(dir, LOCK_NAME), JSON.stringify({ pid: process.pid, startedAt: Date.now() - STALE_LOCK_MS - 1000 }));
-    await (await acquireSyncLock(dir))();
-  });
-
-  it("treats a lock that claims to start in the future as stale, even for a live pid", async () => {
-    await fs.writeFile(path.join(dir, LOCK_NAME), JSON.stringify({ pid: process.pid, startedAt: Date.now() + 10 * 24 * 3600_000 }));
-    await (await acquireSyncLock(dir))();
-  });
-
-  it("takes over an unreadable lock file", async () => {
-    await fs.writeFile(path.join(dir, LOCK_NAME), "garbage");
-    await (await acquireSyncLock(dir))();
-  });
-
   it("does not take over a fresh lock held by a live process", async () => {
-    await fs.writeFile(path.join(dir, LOCK_NAME), JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
+    await fs.writeFile(path.join(dir, LOCK_NAME), lock(process.pid));
     await expect(acquireSyncLock(dir)).rejects.toThrow(/already running/);
   });
 
   it("leaves nothing behind after taking over a stale lock", async () => {
-    await fs.writeFile(path.join(dir, LOCK_NAME), JSON.stringify({ pid: 2 ** 31 - 2, startedAt: Date.now() }));
+    await fs.writeFile(path.join(dir, LOCK_NAME), lock(2 ** 31 - 2));
     const release = await acquireSyncLock(dir);
     expect((await fs.readdir(dir)).sort()).toEqual([LOCK_NAME]);
     await release();
@@ -115,7 +103,7 @@ describe("acquireSyncLock", () => {
   });
 
   it("lets exactly one of several processes take over a stale lock", async () => {
-    await fs.writeFile(path.join(dir, LOCK_NAME), JSON.stringify({ pid: 2 ** 31 - 2, startedAt: Date.now() }));
+    await fs.writeFile(path.join(dir, LOCK_NAME), lock(2 ** 31 - 2));
     const outcomes = await Promise.allSettled(Array.from({ length: 8 }, () => acquireSyncLock(dir)));
     expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
     for (const o of outcomes) if (o.status === "rejected") expect(o.reason).toBeInstanceOf(SyncInputError);
@@ -141,7 +129,7 @@ describe("acquireSyncLock", () => {
     const live = JSON.stringify({ pid: process.pid, startedAt: Date.now(), token: "live" });
     await fs.writeFile(file, live);
     // The first read (the judgement) sees a stale lock; the file itself is live by the re-read.
-    const staleView = JSON.stringify({ pid: 2 ** 31 - 2, startedAt: Date.now() });
+    const staleView = lock(2 ** 31 - 2);
     const real = fs.readFile;
     let first = true;
     const spy = vi.spyOn(fs, "readFile").mockImplementation((async (target: any, ...rest: any[]) => {
@@ -161,7 +149,7 @@ describe("acquireSyncLock", () => {
   });
 
   it("takes over a takeover guard left by a process that died inside it", async () => {
-    await fs.writeFile(path.join(dir, LOCK_NAME), JSON.stringify({ pid: 2 ** 31 - 2, startedAt: Date.now() }));
+    await fs.writeFile(path.join(dir, LOCK_NAME), lock(2 ** 31 - 2));
     const guard = path.join(dir, `${LOCK_NAME}.takeover`);
     await fs.writeFile(guard, "dead");
     const old = new Date(Date.now() - 120_000);

@@ -3,12 +3,15 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { vi } from "vitest";
+import { beforeEach, expect, onTestFinished, vi } from "vitest";
 import { ApiError, RateLimitError } from "../../src/api/errors.js";
 
 /** A small valid PDF whose bytes differ per `tag`, so file sizes can differ. */
 export const pdf = (tag = "", pad = 64): Buffer =>
   Buffer.concat([Buffer.from(`%PDF-1.4\n${tag}\n`), Buffer.alloc(pad)]);
+
+export const ok = (tag = "x", pad = 64): Step => ({ body: pdf(tag, pad) });
+export const url = (name: string) => `/content/enforced/42-Course/${encodeURIComponent(name)}`;
 
 export const fileTopic = (id: number, url: string | null, extra: Record<string, unknown> = {}) => ({
   TopicId: id,
@@ -56,6 +59,9 @@ export async function fakeBrightspace(toc: unknown, topics: Record<number, Step 
   });
   const shortBodies = new Map<string, Buffer>();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const close = () => new Promise<void>((resolve) => server.close(() => resolve()));
+  // A test can start more than one fake, including when a previous run failed.
+  onTestFinished(() => server.listening ? close() : undefined);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   const client = {
@@ -102,12 +108,27 @@ export async function fakeBrightspace(toc: unknown, topics: Record<number, Step 
     client,
     requests,
     tocReads: () => tocReads,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close,
   };
 }
 
-export async function tempRoot(): Promise<string> {
-  return fs.mkdtemp(path.join(os.tmpdir(), "course-sync-"));
+export async function tempRoot(prefix = "course-sync-"): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  onTestFinished(() => fs.rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** A private parent makes any write escaping the destination visible. */
+export function useDestination() {
+  const disk = { parent: "", root: "" };
+  beforeEach(async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    disk.parent = await tempRoot();
+    disk.root = path.join(disk.parent, "dest");
+    await fs.mkdir(disk.root);
+    return () => { vi.restoreAllMocks(); };
+  });
+  return disk;
 }
 
 /** Every file under `dir`, relative, with forward slashes, sorted. */
@@ -127,3 +148,18 @@ export async function listTree(dir: string): Promise<string[]> {
   await walk(dir, "");
   return out.sort();
 }
+
+export function expectContains(actual: string | string[], ...values: string[]) {
+  for (const value of values) expect(actual).toContain(value);
+}
+
+export function registerTool(fake: Fake, register: (server: never, client: never, options?: never) => void, options?: unknown) {
+  let config: any;
+  let handler: any;
+  register({ registerTool: (_name: string, c: unknown, f: any) => { config = c; handler = f; } } as never, fake.client as never, options as never);
+  return { config, call: handler };
+}
+
+export const weekOne = () => ({ Modules: [module_(1, "Week 1", [
+  fileTopic(10, "/content/enforced/42-C/A.pdf"), fileTopic(11, "/content/enforced/42-C/B.pdf"),
+])] });

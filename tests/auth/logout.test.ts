@@ -276,49 +276,30 @@ describe("runLogout", () => {
     expect(await exists(path.join(dir, "session.json"))).toBe(false);
   });
 
-  it("leaves a sign-in it cannot cancel running, and says how to finish it instead of 'cancel it'", async () => {
+  it.each([
+    ["leaves a sign-in it cannot cancel running, and says how to finish it instead of 'cancel it'",
+      { stopBackground: async (): Promise<boolean> => false }, /nothing was deleted/i, /another terminal/i, /or cancel it/i],
+    ["says to run it again when a new sign-in takes the lock between stopping one and clearing",
+      { stopBackground: async (): Promise<boolean> => true }, /a new sign-in started before the session could be cleared/i, /run this command again/i, undefined],
+    ["refuses with a clear message and exit code 2 while a sign-in is in progress",
+      {}, /in progress/i, /nothing was deleted/i, undefined],
+  ] as const)("%s", async (_, options, reason, guidance, forbidden) => {
     await fs.writeFile(path.join(dir, "session.json"), "x");
     const release = await acquireProcessLock(authLockPath(dir));
     try {
-      expect(await runLogout({ sessionDir: dir, print, stopBackground: async () => false })).toBe(2);
+      expect(await runLogout({ sessionDir: dir, print, ...options })).toBe(2);
     } finally {
       await release();
     }
-    expect(output()).toMatch(/nothing was deleted/i);
-    expect(output()).toMatch(/another terminal/i);
-    expect(output()).not.toMatch(/or cancel it/i);
-    expect(await exists(path.join(dir, "session.json"))).toBe(true);
-  });
-
-  it("says to run it again when a new sign-in takes the lock between stopping one and clearing", async () => {
-    await fs.writeFile(path.join(dir, "session.json"), "x");
-    const release = await acquireProcessLock(authLockPath(dir));
-    try {
-      expect(await runLogout({ sessionDir: dir, print, stopBackground: async () => true })).toBe(2);
-    } finally {
-      await release();
-    }
-    expect(output()).toMatch(/a new sign-in started before the session could be cleared/i);
-    expect(output()).toMatch(/run this command again/i);
+    expect(output()).toMatch(reason);
+    expect(output()).toMatch(guidance);
+    if (forbidden) expect(output()).not.toMatch(forbidden);
     expect(await exists(path.join(dir, "session.json"))).toBe(true);
   });
 
   it("exits 1 when stopping the background sign-in fails unexpectedly, deleting nothing", async () => {
     await fs.writeFile(path.join(dir, "session.json"), "x");
     expect(await runLogout({ sessionDir: dir, print, stopBackground: async () => { throw new Error("ps exploded"); } })).toBe(1);
-    expect(await exists(path.join(dir, "session.json"))).toBe(true);
-  });
-
-  it("refuses with a clear message and exit code 2 while a sign-in is in progress", async () => {
-    await fs.writeFile(path.join(dir, "session.json"), "x");
-    const release = await acquireProcessLock(authLockPath(dir));
-    try {
-      expect(await runLogout({ sessionDir: dir, print })).toBe(2);
-    } finally {
-      await release();
-    }
-    expect(output()).toMatch(/in progress/i);
-    expect(output()).toMatch(/nothing was deleted/i);
     expect(await exists(path.join(dir, "session.json"))).toBe(true);
   });
 
@@ -335,7 +316,7 @@ describe("runLogout", () => {
 
   it("reports a session write that holds its lock as in progress, not as a file that won't delete", async () => {
     await fs.writeFile(path.join(dir, "session.json"), "x");
-    const remove = vi.spyOn(SessionStore.prototype, "remove").mockRejectedValue(new AuthenticationInProgressError("session write in progress"));
+    const remove = vi.spyOn(SessionStore.prototype, "remove").mockRejectedValue(new AuthenticationInProgressError());
     try {
       expect(await runLogout({ sessionDir: dir, print })).toBe(2);
     } finally {

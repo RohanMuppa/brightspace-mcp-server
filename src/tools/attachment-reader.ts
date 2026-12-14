@@ -6,6 +6,7 @@
 
 import { diagnostic } from "../utils/dev-activity.js";
 import { D2LApiClient } from "../api/index.js";
+import { notebookText } from "../utils/notebook-text.js";
 import { extractPdfText } from "../utils/pdf-extractor.js";
 import { officeDocumentText } from "../utils/zip-extract.js";
 import { readBodyCapped } from "../utils/download-helpers.js";
@@ -25,7 +26,7 @@ export interface D2LFileAttachment {
   Size: number;
 }
 
-type FileKind = "pdf" | "docx" | "xlsx" | "pptx" | "image" | "text" | "other";
+type FileKind = "pdf" | "docx" | "xlsx" | "pptx" | "ipynb" | "image" | "text" | "other";
 
 const KIND_BY_EXTENSION: Record<string, FileKind> = {
   pdf: "pdf",
@@ -35,6 +36,7 @@ const KIND_BY_EXTENSION: Record<string, FileKind> = {
   xls: "other",
   pptx: "pptx",
   ppt: "other",
+  ipynb: "ipynb",
   png: "image",
   jpg: "image",
   jpeg: "image",
@@ -121,6 +123,11 @@ export async function readAttachment(
     case "pptx": {
       text = officeDocumentText(buffer);
       if (!text) note = "No readable text found in this Office document.";
+      break;
+    }
+    case "ipynb": {
+      text = notebookText(buffer);
+      if (!text) note = "Could not read any source cells in this Jupyter notebook.";
       break;
     }
     case "text": {

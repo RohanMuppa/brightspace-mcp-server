@@ -115,7 +115,12 @@ describe("Credential store", () => {
     expect(probe).not.toHaveBeenCalled();
   });
 
-  it.runIf(process.env.BRIGHTSPACE_TEST_NATIVE_KEYRING === "1")("round-trips and removes a temporary native credential entry", async () => {
+  it.runIf(process.env.BRIGHTSPACE_TEST_NATIVE_KEYRING === "1")("round-trips and removes a temporary native credential entry", async ({ onTestFinished }) => {
+    // macOS finds the default Keychain through HOME. The isolated ledger home has none.
+    if (process.platform === "darwin") {
+      vi.stubEnv("HOME", os.userInfo().homedir);
+      onTestFinished(() => { vi.unstubAllEnvs(); });
+    }
     const service = `brightspace-mcp-server-test-${randomUUID()}`;
     const account = "dummy-test-account";
     try {

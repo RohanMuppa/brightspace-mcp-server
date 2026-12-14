@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { toolHandler, parse } from "./tool-fixtures.js";
 import { registerGetMyGroups, memberNamesFromPage } from "../../src/tools/get-my-groups.js";
 import { ApiError } from "../../src/api/errors.js";
 
@@ -24,87 +25,62 @@ const memberPage = (names: string[]) =>
   names.map((name) => `<tr><td>${name}</td></tr>`).join("") +
   `</table></body></html>`;
 
-const classlistUser = (id: number | string, name: string) => ({
-  Identifier: id,
-  DisplayName: name,
-  Email: `${name}@example.edu`,
-  FirstName: name,
-  LastName: null,
-  RoleId: null,
-  ClasslistRoleDisplayName: "Student",
-  IsOnline: false,
-  LastAccessed: null,
+const classlistUser = (Identifier: number | string, name: string) => ({
+  Identifier, DisplayName: name, Email: `${name}@example.edu`, FirstName: name, LastName: null,
+  RoleId: null, ClasslistRoleDisplayName: "Student", IsOnline: false, LastAccessed: null,
 });
 
+const project = () => ({ GroupCategoryId: 1, Name: "Project Groups" });
+const labs = () => ({ GroupCategoryId: 2, Name: "Lab Sections" });
+const groupA = (...Enrollments: number[]) => ({ GroupId: 10, Name: "Group A", Enrollments });
+const forbidden = () => new ApiError(403, CLASSLIST_PATH, "Forbidden");
+
 interface Routes {
-  categories?: unknown;
-  categoriesError?: Error;
-  groups?: Record<number, unknown>;
-  groupsError?: Record<number, Error>;
-  classlist?: unknown;
-  classlistError?: Error;
+  categories?: unknown[] | Error;
+  groups?: Record<number, unknown[] | Error>;
+  classlist?: object;
   /** Member page HTML by group id; null models a session with no stored cookie. */
   pages?: Record<number, string | null>;
 }
 
-function setup(routes: Routes) {
+async function membership(routes: Routes, args: object = { courseId: COURSE_ID }) {
   const requested: string[] = [];
+  const answers = new Map<string, unknown>([
+    [WHOAMI_PATH, { Identifier: MY_ID, DisplayName: "Me" }],
+    [CATEGORIES_PATH, routes.categories ?? []],
+    [CLASSLIST_PATH, routes.classlist ?? { Objects: [], Next: null }],
+  ]);
+  for (const [id, groups] of Object.entries(routes.groups ?? {})) answers.set(groupsPath(Number(id)), groups);
+  const pages = new Map(Object.entries(routes.pages ?? {}).map(([id, html]) => [memberPagePath(Number(id)), html]));
   const apiClient = {
     lp: (p: string) => `${LP_PREFIX}${p}`,
     le: (orgUnitId: number, p: string) => `${LE_PREFIX}/${orgUnitId}${p}`,
     get: vi.fn(async (path: string) => {
       requested.push(path);
-
-      if (path === WHOAMI_PATH) return { Identifier: MY_ID, DisplayName: "Me" };
-
-      if (path === CATEGORIES_PATH) {
-        if (routes.categoriesError) throw routes.categoriesError;
-        return routes.categories ?? [];
-      }
-
-      if (path === CLASSLIST_PATH) {
-        if (routes.classlistError) throw routes.classlistError;
-        return routes.classlist ?? { Objects: [], Next: null };
-      }
-
-      for (const [categoryId, groups] of Object.entries(routes.groups ?? {})) {
-        if (path === groupsPath(Number(categoryId))) return groups;
-      }
-      for (const [categoryId, error] of Object.entries(routes.groupsError ?? {})) {
-        if (path === groupsPath(Number(categoryId))) throw error;
-      }
-
-      throw new Error(`Unexpected path requested: ${path}`);
+      if (!answers.has(path)) throw new Error(`Unexpected path requested: ${path}`);
+      const answer = answers.get(path);
+      if (answer instanceof Error) throw answer;
+      return answer;
     }),
     getPage: vi.fn(async (path: string) => {
       requested.push(path);
-      for (const [groupId, html] of Object.entries(routes.pages ?? {})) {
-        if (path === memberPagePath(Number(groupId))) return html;
-      }
-      throw new Error(`Unexpected page requested: ${path}`);
+      if (!pages.has(path)) throw new Error(`Unexpected page requested: ${path}`);
+      return pages.get(path);
     }),
   };
-
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerGetMyGroups(server as any, apiClient as any);
-  return { call: (args: unknown) => handler!(args), requested };
+  const result = await toolHandler(registerGetMyGroups, apiClient)(args);
+  return { result, requested };
 }
 
-const parse = (result: any) => JSON.parse(result.content[0].text);
+async function groups(routes: Routes) {
+  const { result, requested } = await membership(routes);
+  return { payload: parse(result), requested };
+}
 
 describe("get_my_groups happy path", () => {
   it("returns only the groups the current user belongs to, across categories", async () => {
-    const { call } = setup({
-      categories: [
-        { GroupCategoryId: 1, Name: "Project Groups" },
-        { GroupCategoryId: 2, Name: "Lab Sections" },
-      ],
+    const { payload } = await groups({
+      categories: [project(), labs()],
       groups: {
         1: [
           { GroupId: 10, Name: "Group A", Code: "GA", Enrollments: [MY_ID, 7] },
@@ -117,8 +93,6 @@ describe("get_my_groups happy path", () => {
         Next: null,
       },
     });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
 
     expect(payload.courseId).toBe(COURSE_ID);
     expect(payload.note).toBeUndefined();
@@ -144,17 +118,15 @@ describe("get_my_groups happy path", () => {
   });
 
   it("resolves member names when D2L returns Identifier as a string", async () => {
-    const { call } = setup({
-      categories: [{ GroupCategoryId: 1, Name: "Project Groups" }],
-      groups: { 1: [{ GroupId: 10, Name: "Group A", Enrollments: [MY_ID, 7] }] },
+    const { payload } = await groups({
+      categories: [project()],
+      groups: { 1: [groupA(MY_ID, 7)] },
       classlist: {
         // Real tenants send Identifier as a numeric-looking string, not a number.
         Objects: [classlistUser(String(MY_ID), "Ada Lovelace"), classlistUser(String(7), "Grace Hopper")],
         Next: null,
       },
     });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
 
     expect(payload.groups[0].members).toEqual([
       { userId: MY_ID, name: "Ada Lovelace" },
@@ -165,13 +137,11 @@ describe("get_my_groups happy path", () => {
 
 describe("get_my_groups classlist access", () => {
   it("returns member ids with null names when the classlist is forbidden", async () => {
-    const { call } = setup({
-      categories: [{ GroupCategoryId: 1, Name: "Project Groups" }],
-      groups: { 1: [{ GroupId: 10, Name: "Group A", Enrollments: [MY_ID, 7] }] },
-      classlistError: new ApiError(403, CLASSLIST_PATH, "Forbidden"),
+    const { payload } = await groups({
+      categories: [project()],
+      groups: { 1: [groupA(MY_ID, 7)] },
+      classlist: forbidden(),
     });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
 
     expect(payload.groups).toHaveLength(1);
     expect(payload.groups[0].members).toEqual([
@@ -182,14 +152,12 @@ describe("get_my_groups classlist access", () => {
   });
 
   it("lists member names from each group's member page when the classlist is forbidden", async () => {
-    const { call, requested } = setup({
-      categories: [{ GroupCategoryId: 1, Name: "Project Groups" }],
-      groups: { 1: [{ GroupId: 10, Name: "Group A", Enrollments: [MY_ID, 7] }] },
-      classlistError: new ApiError(403, CLASSLIST_PATH, "Forbidden"),
+    const { payload, requested } = await groups({
+      categories: [project()],
+      groups: { 1: [groupA(MY_ID, 7)] },
+      classlist: forbidden(),
       pages: { 10: memberPage(["Grace Hopper", "Ada Lovelace"]) },
     });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
 
     expect(requested).toContain(memberPagePath(10));
     expect(payload.groups[0].members).toEqual([
@@ -201,30 +169,26 @@ describe("get_my_groups classlist access", () => {
   });
 
   it("leaves memberNames out when the member page can't be read", async () => {
-    const { call } = setup({
-      categories: [{ GroupCategoryId: 1, Name: "Project Groups" }],
+    const { payload } = await groups({
+      categories: [project()],
       groups: { 1: [
-        { GroupId: 10, Name: "Group A", Enrollments: [MY_ID, 7] },
+        groupA(MY_ID, 7),
         { GroupId: 11, Name: "Group B", Enrollments: [MY_ID] },
       ] },
-      classlistError: new ApiError(403, CLASSLIST_PATH, "Forbidden"),
+      classlist: forbidden(),
       pages: { 10: null, 11: "<html><body>Not the member list</body></html>" },
     });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
 
     expect(payload.groups.map((g: any) => g.memberNames)).toEqual([undefined, undefined]);
     expect(payload.note).toMatch(/only user ids are listed\.$/);
   });
 
   it("never reads member pages when the classlist names everyone", async () => {
-    const { call, requested } = setup({
-      categories: [{ GroupCategoryId: 1, Name: "Project Groups" }],
-      groups: { 1: [{ GroupId: 10, Name: "Group A", Enrollments: [MY_ID] }] },
+    const { payload, requested } = await groups({
+      categories: [project()],
+      groups: { 1: [groupA(MY_ID)] },
       classlist: { Objects: [classlistUser(MY_ID, "Ada Lovelace")], Next: null },
     });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
 
     expect(payload.groups[0].members).toEqual([{ userId: MY_ID, name: "Ada Lovelace" }]);
     expect(payload.groups[0].memberNames).toBeUndefined();
@@ -232,17 +196,11 @@ describe("get_my_groups classlist access", () => {
   });
 
   it("notes both an unread category and an unreadable classlist", async () => {
-    const { call } = setup({
-      categories: [
-        { GroupCategoryId: 1, Name: "Project Groups" },
-        { GroupCategoryId: 2, Name: "Lab Sections" },
-      ],
-      groups: { 1: [{ GroupId: 10, Name: "Group A", Enrollments: [MY_ID, 7] }] },
-      groupsError: { 2: new ApiError(403, groupsPath(2), "Forbidden") },
-      classlistError: new ApiError(403, CLASSLIST_PATH, "Forbidden"),
+    const { payload } = await groups({
+      categories: [project(), labs()],
+      groups: { 1: [groupA(MY_ID, 7)], 2: new ApiError(403, groupsPath(2), "Forbidden") },
+      classlist: forbidden(),
     });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
 
     expect(payload.groups).toHaveLength(1);
     expect(payload.note).toContain('"Lab Sections"');
@@ -252,11 +210,7 @@ describe("get_my_groups classlist access", () => {
 
 describe("get_my_groups missing group data", () => {
   it("returns an empty list with a note when group categories 404", async () => {
-    const { call, requested } = setup({
-      categoriesError: new ApiError(404, CATEGORIES_PATH, "Not Found"),
-    });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
+    const { payload, requested } = await groups({ categories: new ApiError(404, CATEGORIES_PATH, "Not Found") });
 
     expect(payload.courseId).toBe(COURSE_ID);
     expect(payload.groups).toEqual([]);
@@ -268,11 +222,7 @@ describe("get_my_groups missing group data", () => {
   });
 
   it("marks membership unknown, not absent, when group categories are forbidden", async () => {
-    const { call } = setup({
-      categoriesError: new ApiError(403, CATEGORIES_PATH, "Forbidden"),
-    });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
+    const { payload } = await groups({ categories: new ApiError(403, CATEGORIES_PATH, "Forbidden") });
 
     expect(payload.groups).toEqual([]);
     expect(payload.groupsUnavailable).toEqual({ status: 403 });
@@ -284,12 +234,10 @@ describe("get_my_groups missing group data", () => {
 
 describe("get_my_groups user in no group", () => {
   it("notes the user isn't a member of any group, distinct from no groups being visible, and never fetches the classlist", async () => {
-    const { call, requested } = setup({
-      categories: [{ GroupCategoryId: 1, Name: "Project Groups" }],
-      groups: { 1: [{ GroupId: 10, Name: "Group A", Enrollments: [7, 8] }] },
+    const { payload, requested } = await groups({
+      categories: [project()],
+      groups: { 1: [groupA(7, 8)] },
     });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
 
     expect(payload.courseId).toBe(COURSE_ID);
     expect(payload.groups).toEqual([]);
@@ -305,16 +253,10 @@ describe("get_my_groups user in no group", () => {
 
 describe("get_my_groups unreadable group category", () => {
   it("names a category it couldn't read instead of saying the user is in no group", async () => {
-    const { call, requested } = setup({
-      categories: [
-        { GroupCategoryId: 1, Name: "Project Groups" },
-        { GroupCategoryId: 2, Name: "Lab Sections" },
-      ],
-      groups: { 1: [{ GroupId: 10, Name: "Group A", Enrollments: [7, 8] }] },
-      groupsError: { 2: new ApiError(403, groupsPath(2), "Forbidden") },
+    const { payload, requested } = await groups({
+      categories: [project(), labs()],
+      groups: { 1: [groupA(7, 8)], 2: new ApiError(403, groupsPath(2), "Forbidden") },
     });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
 
     expect(payload.groups).toEqual([]);
     expect(payload.unreadCategories).toEqual(["Lab Sections"]);
@@ -324,17 +266,11 @@ describe("get_my_groups unreadable group category", () => {
   });
 
   it("returns the groups it found and notes the category it couldn't read", async () => {
-    const { call } = setup({
-      categories: [
-        { GroupCategoryId: 1, Name: "Project Groups" },
-        { GroupCategoryId: 2, Name: "Lab Sections" },
-      ],
-      groups: { 1: [{ GroupId: 10, Name: "Group A", Enrollments: [MY_ID] }] },
-      groupsError: { 2: new ApiError(404, groupsPath(2), "Not Found") },
+    const { payload } = await groups({
+      categories: [project(), labs()],
+      groups: { 1: [groupA(MY_ID)], 2: new ApiError(404, groupsPath(2), "Not Found") },
       classlist: { Objects: [classlistUser(MY_ID, "Ada Lovelace")], Next: null },
     });
-
-    const payload = parse(await call({ courseId: COURSE_ID }));
 
     expect(payload.groups.map((g: any) => g.groupId)).toEqual([10]);
     expect(payload.unreadCategories).toEqual(["Lab Sections"]);
@@ -343,12 +279,10 @@ describe("get_my_groups unreadable group category", () => {
   });
 
   it("still fails on a groups error other than 403 or 404", async () => {
-    const { call } = setup({
-      categories: [{ GroupCategoryId: 1, Name: "Project Groups" }],
-      groupsError: { 1: new ApiError(500, groupsPath(1), "Server Error") },
+    const { result } = await membership({
+      categories: [project()],
+      groups: { 1: new ApiError(500, groupsPath(1), "Server Error") },
     });
-
-    const result = await call({ courseId: COURSE_ID });
 
     expect(result.isError).toBe(true);
   });
@@ -356,9 +290,7 @@ describe("get_my_groups unreadable group category", () => {
 
 describe("get_my_groups schema validation", () => {
   it("rejects a missing courseId", async () => {
-    const { call, requested } = setup({});
-
-    const result = await call({});
+    const { result, requested } = await membership({}, {});
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toMatch(/courseId/);

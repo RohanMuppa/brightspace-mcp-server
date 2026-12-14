@@ -1,23 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { AGENT_ENV_VARS } from "../../src/fresh-user/guards.js";
-import { createHarness, type Harness } from "./harness.js";
-import { seedRealSetup, world } from "./fixtures.js";
+import type { Harness } from "./harness.js";
+import { seeded, world } from "./fixtures.js";
 
 const PREFIX = "Brightspace MCP: ";
-let harness: Harness | undefined;
-
-async function seeded(): Promise<Harness> {
-  harness = createHarness();
-  await seedRealSetup(harness);
-  return harness;
-}
-
-afterEach(() => {
-  if (harness) fs.rmSync(harness.root, { recursive: true, force: true });
-  harness = undefined;
-});
 
 async function expectRefused(h: Harness, argv: string[], message: string | RegExp) {
   const before = world(h);
@@ -30,7 +18,7 @@ async function expectRefused(h: Harness, argv: string[], message: string | RegEx
 
 describe.skipIf(process.platform === "win32")("fresh-user guards", { timeout: 30_000 }, () => {
   it.each([["true"], ["1"], ["yes"]])("refuses reset and restore when CI=%s", async (value) => {
-    const h = await seeded();
+    const { h } = await seeded();
     h.env.CI = value;
     await expectRefused(h, ["--yes-i-am-human"], /does not run in CI \(CI is set\)/);
     delete h.env.CI;
@@ -43,7 +31,7 @@ describe.skipIf(process.platform === "win32")("fresh-user guards", { timeout: 30
   });
 
   it.each([["false"], ["0"], [""]])("does not treat CI=%j as CI", async (value) => {
-    const h = await seeded();
+    const { h } = await seeded();
     h.env.CI = value;
     h.answers.push("no");
     expect(await h.run()).toBe(2);
@@ -52,7 +40,7 @@ describe.skipIf(process.platform === "win32")("fresh-user guards", { timeout: 30
   });
 
   it.each(AGENT_ENV_VARS.map(({ name }) => [name]))("refuses from an agent's shell when %s is set", async (name) => {
-    const h = await seeded();
+    const { h } = await seeded();
     h.env[name] = "1";
     await expectRefused(h, ["--yes-i-am-human"], new RegExp(`\\(${name} is set\\).*plain terminal window`));
   });
@@ -60,7 +48,7 @@ describe.skipIf(process.platform === "win32")("fresh-user guards", { timeout: 30
   it.each([["AGENT", "0"], ["AGENT", "false"], ["AGENT", ""], ["AI_AGENT", ""], ["CURSOR_TRACE_ID", "abc"], ["TERM_PROGRAM", "vscode"]])(
     "does not count %s=%j as an agent",
     async (name, value) => {
-      const h = await seeded();
+      const { h } = await seeded();
       h.env[name] = value;
       h.answers.push("nope");
       expect(await h.run()).toBe(2);
@@ -69,13 +57,13 @@ describe.skipIf(process.platform === "win32")("fresh-user guards", { timeout: 30
   );
 
   it.each([[{ stdin: false, stdout: true }], [{ stdin: true, stdout: false }]])("refuses without a terminal (%j)", async (isTTY) => {
-    const h = await seeded();
+    const { h } = await seeded();
     h.deps.isTTY = isTTY;
     await expectRefused(h, [], /needs a person at a terminal/);
   });
 
   it("--yes-i-am-human skips only the typed word: a terminal is still required", async () => {
-    const h = await seeded();
+    const { h } = await seeded();
     h.deps.isTTY = { stdin: false, stdout: false };
     await expectRefused(h, ["--yes-i-am-human"], /needs a person at a terminal/);
     h.deps.isTTY = { stdin: true, stdout: true };
@@ -84,7 +72,7 @@ describe.skipIf(process.platform === "win32")("fresh-user guards", { timeout: 30
   });
 
   it("changes nothing unless the exact word is typed", async () => {
-    const h = await seeded();
+    const { h } = await seeded();
     const before = world(h);
     for (const answer of ["Reset", "yes", "", "reset please"]) {
       h.answers.push(answer);
@@ -95,7 +83,7 @@ describe.skipIf(process.platform === "win32")("fresh-user guards", { timeout: 30
   });
 
   it("asks for the word restore before restoring", async () => {
-    const h = await seeded();
+    const { h } = await seeded();
     h.answers.push("reset");
     await h.run();
     const before = world(h);
@@ -106,7 +94,7 @@ describe.skipIf(process.platform === "win32")("fresh-user guards", { timeout: 30
   });
 
   it("runs --help, --status and --dry-run in CI, from an agent, without a terminal", async () => {
-    const h = await seeded();
+    const { h } = await seeded();
     h.env.CI = "true";
     h.env.CLAUDECODE = "1";
     h.deps.isTTY = { stdin: false, stdout: false };
@@ -125,7 +113,7 @@ describe.skipIf(process.platform === "win32")("fresh-user guards", { timeout: 30
   });
 
   it("prints the restore plan on --restore --dry-run", async () => {
-    const h = await seeded();
+    const { h } = await seeded();
     h.answers.push("reset");
     await h.run();
     const before = world(h);
@@ -138,7 +126,7 @@ describe.skipIf(process.platform === "win32")("fresh-user guards", { timeout: 30
   });
 
   it.each([[["--frobnicate"]], [["--status", "--dry-run"]], [["--restore", "--sign-in-only"]]])("fails %j with the usage text", async (argv) => {
-    const h = await seeded();
+    const { h } = await seeded();
     expect(await h.run(...argv)).toBe(2);
     expect(h.out.every((o) => o.stream === "err")).toBe(true);
     expect(h.text()).toContain("Usage: brightspace-mcp-server fresh-user");

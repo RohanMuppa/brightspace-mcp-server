@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
-import { fetchCourseAssignments } from "../../src/tools/get-assignments.js";
+import { describe, it, expect } from "vitest";
+import { BASE, forbidden } from "./course-tool-fixtures.js";
+import { readCourse } from "./assignment-fixtures.js";
 
 /**
  * Gradebook heads-up rows.
@@ -19,43 +20,24 @@ import { fetchCourseAssignments } from "../../src/tools/get-assignments.js";
  *      exactly the case this exists for.
  */
 
-const BASE = "https://brightspace.example.edu";
 const COURSE_ID = 101;
 
-const FOLDER = { Id: 55, Name: "HW 1", DueDate: null, IsHidden: false, GroupTypeId: null };
-const QUIZ = { QuizId: 66, Name: "Quiz 1", IsActive: true };
-
-/**
- * @param columns the gradebook payload, a bare array in D2L's own shape
- */
-function makeApiClient(columns: unknown) {
-  return {
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      if (path.endsWith("/dropbox/folders/")) return [FOLDER];
-      if (path.endsWith("/quizzes/")) return { Objects: [QUIZ] };
-      if (path.endsWith("/grades/")) {
-        if (columns instanceof Error) throw columns;
-        return columns;
-      }
-      throw Object.assign(new Error("Not Found"), { status: 404 });
-    }),
-  };
+async function gradebook(columns: unknown, baseUrl?: string) {
+  const { assignments } = await readCourse({
+    "/dropbox/folders/": [{ Id: 55, Name: "HW 1", DueDate: null, IsHidden: false, GroupTypeId: null }],
+    "/quizzes/": { Objects: [{ QuizId: 66, Name: "Quiz 1", IsActive: true }] },
+    "/grades/": columns,
+  }, baseUrl);
+  return { items: assignments, headsUp: assignments.filter(i => i.type === "gradeOnly") };
 }
-
-const headsUp = (items: any[]) => items.filter((i) => i.type === "gradeOnly");
 
 describe("gradebook heads-up rows", () => {
   it("surfaces a student-scored column that matches no fetched item", async () => {
-    const items = await fetchCourseAssignments(
-      makeApiClient([
-        { Id: 900, Name: "Midterm Exam", GradeObjectTypeId: 1, AssociatedTool: null },
-      ]) as any,
-      COURSE_ID,
-      BASE
-    );
+    const { headsUp } = await gradebook([
+      { Id: 900, Name: "Midterm Exam", GradeObjectTypeId: 1, AssociatedTool: null },
+    ], BASE);
 
-    expect(headsUp(items)).toEqual([
+    expect(headsUp).toEqual([
       {
         type: "gradeOnly",
         id: 900,
@@ -68,99 +50,59 @@ describe("gradebook heads-up rows", () => {
   });
 
   it("drops a column already covered by a fetched quiz or assignment", async () => {
-    const items = await fetchCourseAssignments(
-      makeApiClient([
-        { Id: 901, Name: "Quiz 1", GradeObjectTypeId: 1, AssociatedTool: { ToolItemId: 66 } },
-        { Id: 902, Name: "HW 1", GradeObjectTypeId: 1, AssociatedTool: { ToolItemId: 55 } },
-      ]) as any,
-      COURSE_ID,
-      BASE
-    );
+    const { headsUp } = await gradebook([
+      { Id: 901, Name: "Quiz 1", GradeObjectTypeId: 1, AssociatedTool: { ToolItemId: 66 } },
+      { Id: 902, Name: "HW 1", GradeObjectTypeId: 1, AssociatedTool: { ToolItemId: 55 } },
+    ], BASE);
 
-    expect(headsUp(items)).toEqual([]);
+    expect(headsUp).toEqual([]);
   });
 
   it("keeps a linked column whose tool item was never fetched", async () => {
     // The whole point: a released midterm's column IS linked, to a quiz the
     // student's own quizzes/ call cannot see.
-    const items = await fetchCourseAssignments(
-      makeApiClient([
-        { Id: 903, Name: "Proctored Final", GradeObjectTypeId: 1, AssociatedTool: { ToolItemId: 7777 } },
-      ]) as any,
-      COURSE_ID,
-      BASE
-    );
+    const { headsUp } = await gradebook([
+      { Id: 903, Name: "Proctored Final", GradeObjectTypeId: 1, AssociatedTool: { ToolItemId: 7777 } },
+    ], BASE);
 
-    expect(headsUp(items).map((i) => i.name)).toEqual(["Proctored Final"]);
+    expect(headsUp.map((i) => i.name)).toEqual(["Proctored Final"]);
   });
 
   it("keeps every student-scored type and no bookkeeping type", async () => {
-    const items = await fetchCourseAssignments(
-      makeApiClient([
-        { Id: 1, Name: "numeric", GradeObjectTypeId: 1 },
-        { Id: 2, Name: "passfail", GradeObjectTypeId: 2 },
-        { Id: 3, Name: "selectbox", GradeObjectTypeId: 3 },
-        { Id: 4, Name: "text", GradeObjectTypeId: 4 },
-        { Id: 5, Name: "category", GradeObjectTypeId: 5 },
-        { Id: 6, Name: "calculated", GradeObjectTypeId: 6 },
-        { Id: 7, Name: "formula", GradeObjectTypeId: 7 },
-        { Id: 8, Name: "final", GradeObjectTypeId: 8 },
-      ]) as any,
-      COURSE_ID,
-      BASE
-    );
-
-    expect(headsUp(items).map((i) => i.name)).toEqual([
-      "numeric",
-      "passfail",
-      "selectbox",
-      "text",
-    ]);
+    const names = ["numeric", "passfail", "selectbox", "text", "category", "calculated", "formula", "final"];
+    const columns = names.map((Name, index) => ({ Id: index + 1, Name, GradeObjectTypeId: index + 1 }));
+    const { headsUp } = await gradebook(columns, BASE);
+    expect(headsUp.map(i => i.name)).toEqual(["numeric", "passfail", "selectbox", "text"]);
   });
 
   it("skips a nameless or id-less column without losing its siblings", async () => {
-    const items = await fetchCourseAssignments(
-      makeApiClient([
-        { Name: "no id", GradeObjectTypeId: 1 },
-        { Id: 905, GradeObjectTypeId: 1 },
-        { Id: 906, Name: "Attendance", GradeObjectTypeId: 2 },
-      ]) as any,
-      COURSE_ID,
-      BASE
-    );
+    const { headsUp } = await gradebook([
+      { Name: "no id", GradeObjectTypeId: 1 },
+      { Id: 905, GradeObjectTypeId: 1 },
+      { Id: 906, Name: "Attendance", GradeObjectTypeId: 2 },
+    ], BASE);
 
-    expect(headsUp(items).map((i) => i.name)).toEqual(["Attendance"]);
+    expect(headsUp.map((i) => i.name)).toEqual(["Attendance"]);
   });
 
   it("carries a null url when no baseUrl was supplied", async () => {
-    const items = await fetchCourseAssignments(
-      makeApiClient([{ Id: 907, Name: "Participation", GradeObjectTypeId: 1 }]) as any,
-      COURSE_ID
-    );
+    const { headsUp } = await gradebook([{ Id: 907, Name: "Participation", GradeObjectTypeId: 1 }]);
 
-    expect(headsUp(items)[0].url).toBeNull();
+    expect(headsUp[0].url).toBeNull();
   });
 
   it("a failing gradebook costs only its own rows", async () => {
-    const items = await fetchCourseAssignments(
-      makeApiClient(Object.assign(new Error("Forbidden"), { status: 403 })) as any,
-      COURSE_ID,
-      BASE
-    );
+    const { headsUp, items } = await gradebook(forbidden(), BASE);
 
-    expect(headsUp(items)).toEqual([]);
+    expect(headsUp).toEqual([]);
     // The assignments and quizzes that did answer are untouched.
     expect(items.map((i) => i.type)).toEqual(["assignment", "quiz"]);
   });
 
   it("tolerates a gradebook that is not an array", async () => {
-    const items = await fetchCourseAssignments(
-      makeApiClient({ Objects: "not a list" }) as any,
-      COURSE_ID,
-      BASE
-    );
+    const { headsUp, items } = await gradebook({ Objects: "not a list" }, BASE);
 
-    expect(headsUp(items)).toEqual([]);
+    expect(headsUp).toEqual([]);
     expect(items).toHaveLength(2);
   });
 });

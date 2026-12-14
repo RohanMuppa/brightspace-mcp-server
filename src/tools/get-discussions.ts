@@ -5,10 +5,11 @@
  */
 
 import { diagnostic } from "../utils/dev-activity.js";
-import { McpServer } from "@modelcontextprotocol/server";
+import { readTools } from "./read-tools.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetDiscussionsSchema } from "./schemas.js";
-import { toolResponse, sanitizeError, errorResponse, isAuthUnavailable } from "./tool-helpers.js";
+import { toolResponse, errorResponse, isAuthUnavailable } from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
 import { log } from "../utils/logger.js";
 import { discussionUrl } from "../utils/deep-links.js";
@@ -112,54 +113,37 @@ export async function fetchForumTopics(
   });
 }
 
-/**
- * Register get_discussions tool
- */
-export function registerGetDiscussions(
-  server: McpServer,
-  apiClient: D2LApiClient,
-  baseUrl?: string
-): void {
-  server.registerTool(
-    "get_discussions",
-    {
-      title: "Get Discussions",
-      annotations: { readOnlyHint: true },
-      description:
-        "Fetch discussion board content for a course including forums, topics, and posts. Use this when the user asks about discussion boards, forum posts, class discussions, or wants to see what's been posted. Provide just courseId to list all forums and their topics. Add forumId to get topics and posts for a specific forum. Add both forumId and topicId to get all posts in a specific discussion topic.",
-      inputSchema: GetDiscussionsSchema,
-    },
-    async (args: any) => {
-      try {
-        log("DEBUG", "get_discussions tool called", { args });
+export function registerGetDiscussions(server: McpServer, apiClient: D2LApiClient, baseUrl?: string): void {
+  readTools(server).registerTool("get_discussions", {
+    title: "Get Discussions",
+    annotations: { readOnlyHint: true },
+    inputSchema: GetDiscussionsSchema,
+    description:
+      "Fetch discussion board content for a course including forums, topics, and posts. Use this when the user asks about discussion boards, forum posts, class discussions, or wants to see what's been posted. Provide just courseId to list all forums and their topics. Add forumId to get topics and posts for a specific forum. Add both forumId and topicId to get all posts in a specific discussion topic.",
+  },
+  async ({ courseId, forumId, topicId }) => {
+    diagnostic()?.begin(topicId !== undefined ? "topic" : forumId !== undefined ? "forum" : "overview", "forums");
 
-        const { courseId, forumId, topicId } = GetDiscussionsSchema.parse(args);
-        diagnostic()?.begin(topicId !== undefined ? "topic" : forumId !== undefined ? "forum" : "overview", "forums");
-
-        // topicId requires forumId
-        if (topicId !== undefined && forumId === undefined) {
-          return errorResponse(
-            "topicId requires forumId. Provide both forumId and topicId to get posts for a specific topic.", "invalidInput"
-          );
-        }
-
-        // Specific topic — get posts
-        if (forumId !== undefined && topicId !== undefined) {
-          return await getTopicPosts(apiClient, courseId, forumId, topicId, baseUrl);
-        }
-
-        // Specific forum — get its topics + posts
-        if (forumId !== undefined) {
-          return await getForumDetail(apiClient, courseId, forumId);
-        }
-
-        // All forums overview
-        return await getForumsOverview(apiClient, courseId);
-      } catch (error) {
-        return sanitizeError(error);
-      }
+    // topicId requires forumId
+    if (topicId !== undefined && forumId === undefined) {
+      return errorResponse(
+        "topicId requires forumId. Provide both forumId and topicId to get posts for a specific topic.", "invalidInput"
+      );
     }
-  );
+
+    // Specific topic — get posts
+    if (forumId !== undefined && topicId !== undefined) {
+      return await getTopicPosts(apiClient, courseId, forumId, topicId, baseUrl);
+    }
+
+    // Specific forum — get its topics + posts
+    if (forumId !== undefined) {
+      return await getForumDetail(apiClient, courseId, forumId);
+    }
+
+    // All forums overview
+    return await getForumsOverview(apiClient, courseId);
+  });
 }
 
 /** Why one forum's topics or one topic's posts are missing from a multi-item view. */

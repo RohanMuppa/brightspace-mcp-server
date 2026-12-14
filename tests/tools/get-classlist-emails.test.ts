@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
+import { courseTool, parse } from "./tool-fixtures.js";
 import { registerGetClasslistEmails } from "../../src/tools/get-classlist-emails.js";
 
 /**
@@ -15,26 +16,7 @@ const user = (name: string) => ({
   ClasslistRoleDisplayName: "Student",
 });
 
-function setup(respond: (path: string) => unknown) {
-  const requested: string[] = [];
-  const apiClient = {
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      requested.push(path);
-      return respond(path);
-    }),
-  };
-
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerGetClasslistEmails(server as any, apiClient as any);
-  return { call: (args: unknown) => handler!(args), requested };
-}
+const setup = (respond: (path: string) => unknown) => courseTool(registerGetClasslistEmails, respond);
 
 describe("get_classlist_emails pagination", () => {
   it("returns everyone across both pages", async () => {
@@ -45,7 +27,7 @@ describe("get_classlist_emails pagination", () => {
     );
 
     const result = await call({ courseId: COURSE_ID });
-    const emails = JSON.parse(result.content[0].text);
+    const emails = parse(result);
 
     expect(emails.map((e: { name: string }) => e.name)).toEqual(["ada", "grace"]);
     expect(requested).toHaveLength(2);
@@ -62,7 +44,7 @@ describe("get_classlist_emails hidden emails", () => {
     }));
 
     const result = await call({ courseId: COURSE_ID });
-    const emails = JSON.parse(result.content[0].text);
+    const emails = parse(result);
 
     expect(emails.map((e: { name: string }) => e.name)).toEqual(["ada"]);
     expect(result.content[1].text).toBe(
@@ -75,7 +57,7 @@ describe("get_classlist_emails hidden emails", () => {
 
     const result = await call({ courseId: COURSE_ID });
 
-    expect(JSON.parse(result.content[0].text)).toEqual([]);
+    expect(parse(result)).toEqual([]);
     expect(result.content[1].text).toBe(
       "1 of 1 person in this course has no email visible to you (Brightspace hides it), so they are not listed."
     );

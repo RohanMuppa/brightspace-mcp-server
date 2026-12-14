@@ -24,12 +24,12 @@ const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
 
 const projectRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-function run(cmd: string, opts?: { silent?: boolean }): string {
+function run(cmd: string): string {
   try {
     return execSync(cmd, {
       cwd: projectRoot,
       encoding: "utf-8",
-      stdio: opts?.silent ? ["pipe", "pipe", "pipe"] : ["pipe", "pipe", "inherit"],
+      stdio: "pipe",
     }).trim();
   } catch (err: unknown) {
     // tsc reports compile errors on stdout and npm adds its summary on
@@ -61,7 +61,7 @@ export function failureDetail(err: unknown): string[] {
 }
 
 /** Print a failed step with its cause and how to recover, then exit. */
-function fail(summary: string, err: unknown, recovery: string[]): void {
+function fail(summary: string, recovery: string[], err?: unknown): never {
   console.error(red(`  Error: ${summary}`));
   const detail = failureDetail(err);
   if (detail.length > 0) {
@@ -95,13 +95,6 @@ export function samePath(a: string, b: string): boolean {
     return process.platform === "win32" ? full.toLowerCase() : full;
   };
   return canonical(a) === canonical(b);
-}
-
-/** Stop before anything is modified, saying why and what to do. */
-function refuse(reason: string, remedy: string): never {
-  console.error(red(`  Error: ${reason}`));
-  console.error(`  ${remedy}`);
-  process.exit(1);
 }
 
 export type ReleaseChoice =
@@ -180,12 +173,11 @@ export function main(): void {
   // Check if we're in a git repo
   let toplevel: string;
   try {
-    toplevel = run("git rev-parse --show-toplevel", { silent: true });
+    toplevel = run("git rev-parse --show-toplevel");
   } catch {
     console.error(red("Error: Not a git repository. Cannot update."));
     console.error("Make sure you cloned this project with git.");
     process.exit(1);
-    return;
   }
 
   // Git answers for the nearest enclosing repository, which for an installed
@@ -198,7 +190,6 @@ export function main(): void {
     console.error(`  It lives in ${projectRoot}, inside the repository at ${toplevel}.`);
     console.error("  Update an installed copy with npm instead; this command is for a git clone.");
     process.exit(1);
-    return;
   }
 
   // Show current version
@@ -208,15 +199,15 @@ export function main(): void {
 
   // The update fast-forwards the checked-out branch to origin/main, so it only
   // runs where that cannot touch local work: a clean working tree on main.
-  const status = run("git status --porcelain", { silent: true });
+  const status = run("git status --porcelain");
   if (status) {
-    refuse("You have uncommitted changes.", "Commit or stash them, then run the update again.");
+    fail("You have uncommitted changes.", ["Commit or stash them, then run the update again."]);
   }
-  const branch = run("git branch --show-current", { silent: true });
+  const branch = run("git branch --show-current");
   if (branch !== "main") {
-    refuse(
+    fail(
       branch ? `You are on branch '${branch}', not main.` : "HEAD is detached, not on main.",
-      "Run 'git switch main', then run the update again.",
+      ["Run 'git switch main', then run the update again."],
     );
   }
 
@@ -225,51 +216,47 @@ export function main(): void {
   console.log(dim("  Checking the latest release on npm..."));
   let registry: unknown;
   try {
-    registry = JSON.parse(run("npm view brightspace-mcp-server@latest version gitHead engines --json", { silent: true }));
+    registry = JSON.parse(run("npm view brightspace-mcp-server@latest version gitHead engines --json"));
   } catch {
-    fail("Could not read the latest release from npm.", undefined, ["Check your network connection and try again."]);
-    return;
+    fail("Could not read the latest release from npm.", ["Check your network connection and try again."]);
   }
   const release = chooseRelease(registry, process.version);
   if (!release.ok) {
-    fail("No release this checkout can safely update to.", undefined, [release.reason]);
-    return;
+    fail("No release this checkout can safely update to.", [release.reason]);
   }
   const { version: targetVersion, commit } = release;
 
   // Fetch, then confirm the published commit really is that release on main.
   console.log(dim(`  Fetching release ${targetVersion}...`));
   try {
-    run("git fetch origin main", { silent: true });
+    run("git fetch origin main");
   } catch (err) {
-    fail("Failed to fetch from remote.", err, ["Check your network connection and try again."]);
-    return;
+    fail("Failed to fetch from remote.", ["Check your network connection and try again."], err);
   }
   try {
-    run(`git merge-base --is-ancestor ${commit} origin/main`, { silent: true });
-    const released = JSON.parse(run(`git show ${commit}:package.json`, { silent: true })) as { version?: unknown };
+    run(`git merge-base --is-ancestor ${commit} origin/main`);
+    const released = JSON.parse(run(`git show ${commit}:package.json`)) as { version?: unknown };
     if (released.version !== targetVersion) throw new Error("version mismatch");
   } catch {
-    fail(`Could not verify release ${targetVersion} (commit ${commit.slice(0, 7)}) on origin/main.`, undefined, ["Nothing was changed."]);
-    return;
+    fail(`Could not verify release ${targetVersion} (commit ${commit.slice(0, 7)}) on origin/main.`, ["Nothing was changed."]);
   }
 
   // Local commits on main that origin/main lacks would need a merge or rebase.
-  const aheadCount = run("git rev-list --count origin/main..HEAD", { silent: true });
+  const aheadCount = run("git rev-list --count origin/main..HEAD");
   if (aheadCount !== "0") {
-    refuse(
+    fail(
       `Your main has ${aheadCount} commit${aheadCount === "1" ? "" : "s"} that origin/main does not.`,
-      "Move them to another branch or reconcile main with origin/main yourself, then run the update again.",
+      ["Move them to another branch or reconcile main with origin/main yourself, then run the update again."],
     );
   }
 
   // A marker in the git directory records that the code was updated but the
   // install or build has not yet succeeded. Without it a retry would see no
   // new commits and report "Already up to date" over a broken build.
-  const marker = resolve(projectRoot, run("git rev-parse --git-path brightspace-update-incomplete", { silent: true }));
+  const marker = resolve(projectRoot, run("git rev-parse --git-path brightspace-update-incomplete"));
   const unfinished = existsSync(marker);
 
-  const behindCount = run(`git rev-list --count HEAD..${commit}`, { silent: true });
+  const behindCount = run(`git rev-list --count HEAD..${commit}`);
   if (behindCount === "0" && !unfinished) {
     console.log("");
     console.log(green("  Already up to date!"));
@@ -284,7 +271,7 @@ export function main(): void {
     console.log("");
     console.log(bold(`  ${behindCount} new commit${behindCount === "1" ? "" : "s"} in ${targetVersion}:`));
     console.log("");
-    const log = run(`git log HEAD..${commit} --oneline`, { silent: true });
+    const log = run(`git log HEAD..${commit} --oneline`);
     for (const line of log.split("\n")) {
       console.log(`    ${dim("•")} ${line}`);
     }
@@ -297,35 +284,28 @@ export function main(): void {
     // whatever git's pull settings say, and no pull fallback if it fails.
     console.log(dim(`  Updating to ${targetVersion}...`));
     try {
-      run(`git merge --ff-only ${commit}`, { silent: true });
+      run(`git merge --ff-only ${commit}`);
     } catch (err) {
       // HEAD did not move, so this run left nothing unfinished.
       if (!unfinished) rmSync(marker, { force: true });
-      fail(`Could not fast-forward to ${targetVersion}.`, err, ["Nothing was changed. Check 'git status' and try again."]);
-      return;
+      fail(`Could not fast-forward to ${targetVersion}.`, ["Nothing was changed. Check 'git status' and try again."], err);
     }
   }
 
-  // Install dependencies
-  console.log(dim("  Installing dependencies..."));
-  try {
-    run("npm install", { silent: true });
-  } catch (err) {
-    fail("Failed to install dependencies.", err, [
-      "If a file is locked (EBUSY/EPERM), close every MCP client using this server first.",
-      ...RETRY_HINT,
-    ]);
-    return;
+  function finishStep(command: string, progress: string, failure: string, recovery = RETRY_HINT): void {
+    console.log(dim(`  ${progress}`));
+    try {
+      run(command);
+    } catch (err) {
+      fail(failure, recovery, err);
+    }
   }
 
-  // Build
-  console.log(dim("  Building..."));
-  try {
-    run("npm run build", { silent: true });
-  } catch (err) {
-    fail("Build failed.", err, RETRY_HINT);
-    return;
-  }
+  finishStep("npm install", "Installing dependencies...", "Failed to install dependencies.", [
+    "If a file is locked (EBUSY/EPERM), close every MCP client using this server first.",
+    ...RETRY_HINT,
+  ]);
+  finishStep("npm run build", "Building...", "Build failed.");
 
   rmSync(marker, { force: true });
 

@@ -92,16 +92,16 @@ Your AI picks the right tool. You never call them yourself. Every argument is in
 | `get_calendar_events` | Shows calendar events |
 | `get_assignments` | Shows assignments and your submissions |
 | `get_assignment_rubric` | Shows how an assignment is graded |
-| `get_assignment_files` | Gets files attached to an assignment |
+| `get_assignment_files` | Reads assignment attachments |
 | `get_rubrics_for_object` | Gets the rubrics on any graded item |
 | `get_announcements` | Reads announcements |
-| `get_announcement_files` | Gets files attached to an announcement |
+| `get_announcement_files` | Reads announcement attachments |
 | `get_discussions` | Reads discussion posts |
 | `get_course_content` | Shows the modules and files in a course |
 | `search_course` | Searches inside a course |
 | `get_syllabus` | Reads the syllabus |
 | `get_video_transcript` | Reads what was said in a lecture video |
-| `download_file` | Saves one file |
+| `download_file` | Reads or saves files, including Jupyter notebooks |
 | `download_course_files` | Saves many files from a course |
 | `get_whats_new` | Shows what your instructor released that you have not saved yet |
 | `mark_course_files_saved` | Marks files you already have |

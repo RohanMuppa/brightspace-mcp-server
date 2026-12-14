@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { mapNewsItem, registerGetAnnouncements, type NewsItem } from "../../src/tools/get-announcements.js";
+import { body, captureTool, le } from "./course-tool-fixtures.js";
 import type { AppConfig } from "../../src/types/index.js";
 
 /**
@@ -43,20 +44,22 @@ const OPPORTUNITIES_HTML = [
 const OPPORTUNITIES_TEXT =
   "Time to run! Seven opportunities: Rice Business Plan Competition - applications open Nov 9, details on the program page Burton D. Morgan Competition Round 1: Oct 30 Round 2: Dec 4 Elevator pitch night Room 101 6pm Event Close date Rice Jan 15 Questions? Email me.";
 
+const opportunities = () => item({ Text: OPPORTUNITIES_TEXT, Html: OPPORTUNITIES_HTML });
+
 describe("mapNewsItem body", () => {
   it("keeps link targets that D2L's plain Text drops", () => {
-    const { body } = mapNewsItem(item({ Text: OPPORTUNITIES_TEXT, Html: OPPORTUNITIES_HTML }));
+    const { body } = mapNewsItem(opportunities());
     expect(body).toContain("(https://alliance.rice.edu/rbpc)");
     expect(body).toContain("[program page]");
   });
 
   it("does not echo a D2L session token from an in-body link", () => {
-    const { body } = mapNewsItem(item({ Text: OPPORTUNITIES_TEXT, Html: OPPORTUNITIES_HTML }));
+    const { body } = mapNewsItem(opportunities());
     expect(body).not.toContain("SECRET123");
   });
 
   it("keeps every list item, nested items, line breaks, tables and content after a rule", () => {
-    const { body } = mapNewsItem(item({ Text: OPPORTUNITIES_TEXT, Html: OPPORTUNITIES_HTML }));
+    const { body } = mapNewsItem(opportunities());
     for (const fragment of [
       "Rice Business Plan Competition",
       "Burton D. Morgan Competition",
@@ -104,17 +107,12 @@ describe("get_announcements handler body", () => {
   it("returns the Html-derived body, with links, for a course", async () => {
     const apiClient = {
       lp: (p: string) => p,
-      le: (id: number, p: string) => `/d2l/api/le/1.0/${id}${p}`,
-      get: vi.fn(async () => [item({ Text: OPPORTUNITIES_TEXT, Html: OPPORTUNITIES_HTML })]),
+      le,
+      get: vi.fn(async () => [opportunities()]),
     };
-    let handler: (args: unknown) => Promise<any>;
-    registerGetAnnouncements(
-      { registerTool: (_n: string, _m: unknown, fn: any) => { handler = fn; } } as any,
-      apiClient as any,
-      { courseFilter: { activeOnly: true } } as AppConfig
-    );
-    const result = await handler!({ courseId: 101 });
-    const [announcement] = JSON.parse(result.content[0].text);
+    const config = { courseFilter: { activeOnly: true } } as AppConfig;
+    const { call } = captureTool(server => registerGetAnnouncements(server, apiClient as any, config));
+    const [announcement] = body(await call({ courseId: 101 }));
     expect(announcement.body).toContain("https://alliance.rice.edu/rbpc");
     expect(announcement.body).toContain("Questions? Email me.");
   });

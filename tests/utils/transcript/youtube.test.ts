@@ -60,12 +60,11 @@ const playerWith = (tracks: unknown[], extra: Record<string, unknown> = {}) => (
   captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks, ...extra } },
 });
 
+const english = (exp?: string) => playerWith([{ baseUrl: signed("en", exp), languageCode: "en" }]);
+
 describe("YouTube transcripts", () => {
   it("asks the InnerTube player endpoint, not the retired timedtext list", async () => {
-    const { fetchImpl, calls } = stub({
-      player: playerWith([{ baseUrl: signed("en"), languageCode: "en" }]),
-      caption: VTT,
-    });
+    const { fetchImpl, calls } = stub({ player: english(), caption: VTT });
     await getYouTubeTranscript("vid", fetchImpl);
 
     expect(calls[0].url).toContain(PLAYER);
@@ -82,10 +81,7 @@ describe("YouTube transcripts", () => {
    * does not exist when it does.
    */
   it("treats an empty caption body as a failure, never as 'no captions exist'", async () => {
-    const { fetchImpl } = stub({
-      player: playerWith([{ baseUrl: signed("en"), languageCode: "en" }]),
-      caption: "   ",
-    });
+    const { fetchImpl } = stub({ player: english(), caption: "   " });
     await expect(getYouTubeTranscript("vid", fetchImpl)).rejects.toThrow(TranscriptFetchError);
     await expect(getYouTubeTranscript("vid", fetchImpl)).rejects.not.toThrow(NoTranscriptError);
   });
@@ -103,10 +99,7 @@ describe("YouTube transcripts", () => {
   });
 
   it("refuses a browser-issued URL that needs a proof-of-origin token", async () => {
-    const { fetchImpl } = stub({
-      player: playerWith([{ baseUrl: signed("en", "xpe"), languageCode: "en" }]),
-      caption: VTT,
-    });
+    const { fetchImpl } = stub({ player: english("xpe"), caption: VTT });
     await expect(getYouTubeTranscript("vid", fetchImpl)).rejects.toThrow(/proof-of-origin/i);
   });
 
@@ -121,7 +114,7 @@ describe("YouTube transcripts", () => {
     const { fetchImpl } = stub({
       perClient: [
         { playabilityStatus: { status: "UNPLAYABLE", reason: "The page needs to be reloaded." } },
-        playerWith([{ baseUrl: signed("en"), languageCode: "en" }]),
+        english(),
       ],
       caption: VTT,
     });
@@ -132,10 +125,7 @@ describe("YouTube transcripts", () => {
   it("parses the timedtext XML a caption URL serves when it ignores fmt", async () => {
     const xml = '<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body>'
       + '<p t="1360" d="1680">We&#39;re no strangers</p><p t="3040" d="1000">to love</p></body></timedtext>';
-    const { fetchImpl } = stub({
-      player: playerWith([{ baseUrl: signed("en"), languageCode: "en" }]),
-      caption: xml,
-    });
+    const { fetchImpl } = stub({ player: english(), caption: xml });
     const result = await getYouTubeTranscript("vid", fetchImpl);
 
     expect(result.format).toBe("timedtext");
@@ -191,23 +181,14 @@ describe("YouTube refusals name their reason (#283)", () => {
       (error: TranscriptFetchError) => error.reason,
     );
 
-  it("calls a LOGIN_REQUIRED bot check sign_in_required", async () => {
-    const blocked = { playabilityStatus: { status: "LOGIN_REQUIRED", reason: "Sign in to confirm you're not a bot" } };
-    expect(await reasonOf(stub({ perClient: [blocked, blocked] }).fetchImpl)).toBe("sign_in_required");
-  });
-
-  it("calls a proof-of-origin caption URL access_blocked", async () => {
-    const { fetchImpl } = stub({ player: playerWith([{ baseUrl: signed("en", "xpe"), languageCode: "en" }]) });
-    expect(await reasonOf(fetchImpl)).toBe("access_blocked");
-  });
-
-  it("calls an empty caption body access_blocked", async () => {
-    const { fetchImpl } = stub({ player: playerWith([{ baseUrl: signed("en"), languageCode: "en" }]), caption: "" });
-    expect(await reasonOf(fetchImpl)).toBe("access_blocked");
-  });
-
-  it("calls an unplayable video unavailable", async () => {
-    const gone = { playabilityStatus: { status: "UNPLAYABLE", reason: "Video unavailable" } };
-    expect(await reasonOf(stub({ perClient: [gone, gone] }).fetchImpl)).toBe("unavailable");
+  const blocked = { playabilityStatus: { status: "LOGIN_REQUIRED", reason: "Sign in to confirm you're not a bot" } };
+  const gone = { playabilityStatus: { status: "UNPLAYABLE", reason: "Video unavailable" } };
+  it.each([
+    ["a LOGIN_REQUIRED bot check", "sign_in_required", { perClient: [blocked, blocked] }],
+    ["a proof-of-origin caption URL", "access_blocked", { player: english("xpe") }],
+    ["an empty caption body", "access_blocked", { player: english(), caption: "" }],
+    ["an unplayable video", "unavailable", { perClient: [gone, gone] }],
+  ])("calls %s %s", async (_, reason, options) => {
+    expect(await reasonOf(stub(options).fetchImpl)).toBe(reason);
   });
 });

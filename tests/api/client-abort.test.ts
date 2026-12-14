@@ -1,42 +1,22 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { D2LApiClient } from "../../src/api/client.js";
-import type { TokenManager } from "../../src/auth/token-manager.js";
+import { streamClient } from "./stream-client.js";
 
 /**
  * A caller that gives up (a cancelled tool call, a deadline) must be able to
  * interrupt a request that is hung, not just stop starting new ones.
  */
 const originalFetch = global.fetch;
-const tokenManager = {
-  async getToken() {
-    return { accessToken: "t", capturedAt: Date.now(), expiresAt: Date.now() + 3_600_000, source: "browser" };
-  },
-  async setToken() {},
-  async clearToken() {},
-  isValid() {
-    return true;
-  },
-  async needsRefresh() {
-    return false;
-  },
-} as unknown as TokenManager;
 
 let hangingCalls = 0;
 async function client(retry = { maxAttempts: 3, initialMs: 10, maxMs: 10 }) {
   hangingCalls = 0;
-  global.fetch = (async (url: string, init: RequestInit) => {
-    if (String(url).includes("/d2l/api/versions/")) {
-      return new Response(JSON.stringify([{ ProductCode: "lp", LatestVersion: "1.62" }, { ProductCode: "le", LatestVersion: "1.96" }]), { status: 200, headers: { "content-type": "application/json" } });
-    }
+  return streamClient(60_000, retry, (signal) => {
     hangingCalls++;
     // Never answers, but ends the moment the request's signal aborts, like fetch.
     return new Promise<Response>((_resolve, reject) => {
-      init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+      signal.addEventListener("abort", () => reject(signal.reason));
     });
-  }) as typeof fetch;
-  const c = new D2LApiClient({ baseUrl: "https://purdue.brightspace.com", tokenManager, timeoutMs: 60_000, retry });
-  await c.initialize();
-  return c;
+  });
 }
 
 afterEach(() => {

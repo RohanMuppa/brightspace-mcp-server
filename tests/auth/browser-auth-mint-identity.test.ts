@@ -1,9 +1,9 @@
+import { browserConfig, fakeBrowser, mocks } from "./browser-fixture.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { BrowserAuth } from "../../src/auth/browser-auth.js";
-import type { AppConfig } from "../../src/types/index.js";
 
 /**
  * The cookie-mint path (used when the login harvested a cookie header and a
@@ -13,35 +13,17 @@ import type { AppConfig } from "../../src/types/index.js";
  * never fail a login that already has a working token.
  */
 
-const mocks = vi.hoisted(() => ({
-  load: vi.fn(), save: vi.fn(), launch: vi.fn(), mint: vi.fn(),
-}));
-vi.mock("../../src/auth/browser-state-store.js", () => ({
-  BrowserStateStore: class { load = mocks.load; save = mocks.save; },
-}));
-vi.mock("playwright", () => ({ chromium: { launch: mocks.launch } }));
 vi.mock("../../src/auth/token-mint.js", () => ({ mintAccessToken: mocks.mint }));
 
 let directory: string;
 let auth: BrowserAuth;
-let browser: any;
-let context: any;
-let page: any;
 
 beforeEach(async () => {
   vi.resetAllMocks();
   directory = await fs.mkdtemp(path.join(os.tmpdir(), "brightspace-mint-identity-test-"));
-  const config = {
-    baseUrl: "https://school.example", sessionDir: directory, tokenTtl: 3600,
-    headless: true, username: "student", password: "dummy",
-    courseFilter: {},
-  } as AppConfig;
-  page = { on: vi.fn(), removeListener: vi.fn() };
-  context = { newPage: vi.fn(async () => page), close: vi.fn(async () => {}), storageState: vi.fn(async () => ({ cookies: [], origins: [] })) };
-  browser = { newContext: vi.fn(async () => context), close: vi.fn(async () => {}) };
-  mocks.launch.mockResolvedValue(browser);
+  mocks.launch.mockResolvedValue(fakeBrowser().browser);
   mocks.load.mockResolvedValue(undefined);
-  auth = new BrowserAuth(config);
+  auth = new BrowserAuth(browserConfig(directory));
   vi.spyOn(auth as any, "navigateAndLogin").mockResolvedValue(true);
   vi.spyOn(auth as any, "harvestSessionMaterial").mockResolvedValue({ cookieHeader: "d2lSessionVal=aaa", csrfToken: "xsrf-1" });
 });

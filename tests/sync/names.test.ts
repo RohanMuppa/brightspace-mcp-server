@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NameSet, fileNameFromTopic, sanitizeComponent } from "../../src/sync/names.js";
+import { NameSet, fileNameFromTopic, foldKey, sanitizeComponent } from "../../src/sync/names.js";
 
 describe("sanitizeComponent", () => {
   it.each([
@@ -27,10 +27,7 @@ describe("sanitizeComponent", () => {
   });
 
   it("never returns a dot name, an empty name or a separator", () => {
-    expect(sanitizeComponent("..", "fallback")).toBe("fallback");
-    expect(sanitizeComponent(".", "fallback")).toBe("fallback");
-    expect(sanitizeComponent("", "fallback")).toBe("fallback");
-    expect(sanitizeComponent("   ", "fallback")).toBe("fallback");
+    for (const raw of ["..", ".", "", "   "]) expect(sanitizeComponent(raw, "fallback")).toBe("fallback");
     expect(sanitizeComponent("../../x", "fallback")).toBe("_.._.._x");
     expect(sanitizeComponent("/etc/passwd", "fallback")).not.toContain("/");
     expect(sanitizeComponent("C:\\Windows\\x", "fallback")).not.toMatch(/[\\:]/);
@@ -50,15 +47,12 @@ describe("sanitizeComponent", () => {
     expect(sanitizeComponent("notes.v2.pdf", "x")).toBe("notes.v2.pdf");
   });
 
-  it("honours a smaller cap and keeps the extension", () => {
-    const out = sanitizeComponent(`${"a".repeat(80)}.pdf`, "x", 20);
-    expect(out.length).toBeLessThanOrEqual(20);
-    expect(out.endsWith(".pdf")).toBe(true);
-  });
-
-  it("caps a long name at 150 characters and keeps the extension", () => {
-    const out = sanitizeComponent(`${"a".repeat(400)}.pdf`, "x");
-    expect(out.length).toBeLessThanOrEqual(150);
+  it.each([
+    ["honours a smaller cap and keeps the extension", 80, 20, 20],
+    ["caps a long name at 150 characters and keeps the extension", 400, undefined, 150],
+  ] as const)("%s", (_, size, cap, limit) => {
+    const out = sanitizeComponent(`${"a".repeat(size)}.pdf`, "x", cap);
+    expect(out.length).toBeLessThanOrEqual(limit);
     expect(out.endsWith(".pdf")).toBe(true);
   });
 
@@ -84,22 +78,19 @@ describe("sanitizeComponent", () => {
 });
 
 describe("fileNameFromTopic", () => {
-  it("uses the basename of the topic Url, ignoring the query", () => {
-    expect(fileNameFromTopic("/content/enforced/1-x/Lecture 1.pdf?ou=1", "Title", "x")).toBe("Lecture 1.pdf");
+  it.each([
+    ["uses the basename of the topic Url, ignoring the query", "Lecture 1.pdf?ou=1", "Title", "Lecture 1.pdf"],
+    ["decodes a percent-encoded name", "Lecture%201%20%28draft%29.pdf", "T", "Lecture 1 (draft).pdf"],
+    ["leaves a literal percent sign alone when the name is not percent-encoded", "100% Final.pdf", "T", "100% Final.pdf"],
+    ["does not let a Url name a dot-file", ".zshrc", "T", "_.zshrc"],
+  ])("%s", (_, name, title, expected) => {
+    expect(fileNameFromTopic(`/content/enforced/1-x/${name}`, title, "x")).toBe(expected);
   });
 
   it("keeps a '#' in the upload's name, with its extension (#522)", () => {
     expect(fileNameFromTopic("/content/enforced/1-x/Workshop #1_and_info_session.pdf", "T", "x")).toBe("Workshop #1_and_info_session.pdf");
     expect(fileNameFromTopic("/content/enforced/1-x/#Example_2.pdf?ou=1", "T", "x")).toBe("#Example_2.pdf");
     expect(fileNameFromTopic("/content/enforced/1-x/%236_Lab_DONE.pdf", "T", "x")).toBe("#6_Lab_DONE.pdf");
-  });
-
-  it("decodes a percent-encoded name", () => {
-    expect(fileNameFromTopic("/content/enforced/1-x/Lecture%201%20%28draft%29.pdf", "T", "x")).toBe("Lecture 1 (draft).pdf");
-  });
-
-  it("leaves a literal percent sign alone when the name is not percent-encoded", () => {
-    expect(fileNameFromTopic("/content/enforced/1-x/100% Final.pdf", "T", "x")).toBe("100% Final.pdf");
   });
 
   it("does not leave a second layer of percent-encoding for the downloader to decode", () => {
@@ -111,10 +102,6 @@ describe("fileNameFromTopic", () => {
     expect(fileNameFromTopic("/content/enforced/1-x/", "Syllabus", "x")).toBe("Syllabus");
     expect(fileNameFromTopic("", "Syllabus", "x")).toBe("Syllabus");
     expect(fileNameFromTopic("/d2l/x/viewContent/9/View.pdf", "", "File 9")).toBe("View.pdf");
-  });
-
-  it("does not let a Url name a dot-file", () => {
-    expect(fileNameFromTopic("/content/enforced/1-x/.zshrc", "T", "x")).toBe("_.zshrc");
   });
 
   it("keeps a traversal-looking Url name inside one path component", () => {
@@ -153,8 +140,6 @@ describe("NameSet", () => {
     expect(second.endsWith(" (2).pdf")).toBe(true);
   });
 });
-
-import { foldKey } from "../../src/sync/names.js";
 
 describe("foldKey: what a case-insensitive, normalising filesystem treats as equal", () => {
   it.each([
@@ -216,9 +201,9 @@ describe("sanitizeComponent: hostile characters", () => {
     },
   );
 
-  it.each([["a﷐b", "a_b"], ["a﷯b", "a_b"], ["a￿b", "a_b"], ["a￾b", "a_b"], ["a\u{1fffe}b", "a_b"], ["a\u{10ffff}b", "a_b"], ["ab", "a_b"], ["a\u{f0000}b", "a_b"], ["a͸b", "a_b"]])(
+  it.each(["a﷐b", "a﷯b", "a￿b", "a￾b", "a\u{1fffe}b", "a\u{10ffff}b", "ab", "a\u{f0000}b", "a͸b"])(
     "replaces the noncharacter, private-use or unassigned code point in %j",
-    (raw, expected) => expect(sanitizeComponent(raw, "x")).toBe(expected),
+    (raw) => expect(sanitizeComponent(raw, "x")).toBe("a_b"),
   );
 
   it("keeps ordinary non-Latin text and emoji", () => {

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { toolHandler, lp, parse } from "./tool-fixtures.js";
 import { registerGetMyCourses } from "../../src/tools/get-my-courses.js";
 import type { AppConfig } from "../../src/types/index.js";
 
@@ -32,7 +33,7 @@ function makeConfig(activeOnly: boolean, currentOnly = false): AppConfig {
 function setup(config: AppConfig, courses: Dated[] = COURSES) {
   const requested: string[] = [];
   const apiClient = {
-    lp: (p: string) => `/d2l/api/lp/1.0${p}`,
+    lp,
     get: vi.fn(async (path: string) => {
       requested.push(path);
       const activeOnlyQuery = path.includes("isActive=true");
@@ -52,19 +53,11 @@ function setup(config: AppConfig, courses: Dated[] = COURSES) {
     }),
   };
 
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool: (_name: string, _meta: unknown, fn: (args: unknown) => Promise<any>) => {
-      handler = fn;
-    },
-  };
-
-  registerGetMyCourses(server as any, apiClient as any, config);
-  return { call: (args: unknown) => handler!(args), requested };
+  return { call: toolHandler(registerGetMyCourses, apiClient, config), requested };
 }
 
 const idsOf = (result: any): number[] =>
-  JSON.parse(result.content[0].text).map((c: { id: number }) => c.id);
+  parse(result).map((c: { id: number }) => c.id);
 
 describe("get_my_courses activeOnly resolution", () => {
   let config: AppConfig;
@@ -91,20 +84,12 @@ describe("get_my_courses activeOnly resolution", () => {
     expect(idsOf(result)).toEqual([15853]);
   });
 
-  it("falls back to the configured policy when the argument is omitted", async () => {
-    const { call } = setup(makeConfig(false));
-
-    const result = await call({});
-
-    expect(idsOf(result)).toEqual([15853, 319544]);
-  });
-
-  it("honours a configured activeOnly:true when the argument is omitted", async () => {
-    const { call } = setup(makeConfig(true));
-
-    const result = await call({});
-
-    expect(idsOf(result)).toEqual([15853]);
+  it.each([
+    ["falls back to the configured policy when the argument is omitted", false, [15853, 319544]],
+    ["honours a configured activeOnly:true when the argument is omitted", true, [15853]],
+  ] as const)("%s", async (_name, activeOnly, expected) => {
+    const { call } = setup(makeConfig(activeOnly));
+    expect(idsOf(await call({}))).toEqual(expected);
   });
 });
 
@@ -116,32 +101,24 @@ describe("get_my_courses pagination", () => {
   it("returns courses from every page of enrollments", async () => {
     const requested: string[] = [];
     const page = (id: number, bookmark?: string) => ({
-      Items: [
-        {
-          OrgUnit: { Id: id, Name: `Course ${id}`, Code: `c${id}` },
-          Access: { ClasslistRoleName: "Student", IsActive: true, LastAccessed: null },
-        },
-      ],
+      Items: [{
+        OrgUnit: { Id: id, Name: `Course ${id}`, Code: `c${id}` },
+        Access: { ClasslistRoleName: "Student", IsActive: true, LastAccessed: null },
+      }],
       PagingInfo: { HasMoreItems: bookmark !== undefined, Bookmark: bookmark ?? "" },
     });
 
     const apiClient = {
-      lp: (p: string) => `/d2l/api/lp/1.0${p}`,
+      lp,
       get: vi.fn(async (path: string) => {
         requested.push(path);
         return path.includes("bookmark=b1") ? page(2) : page(1, "b1");
       }),
     };
 
-    let handler: (args: unknown) => Promise<any>;
-    const server = {
-      registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => {
-        handler = fn;
-      },
-    };
-    registerGetMyCourses(server as any, apiClient as any, makeConfig(true));
+    const handler = toolHandler(registerGetMyCourses, apiClient, makeConfig(true));
 
-    const result = await handler!({});
+    const result = await handler({});
 
     expect(idsOf(result)).toEqual([1, 2]);
     expect(requested).toHaveLength(2);
@@ -154,28 +131,17 @@ describe("get_my_courses pagination", () => {
  * whose enrollment window has already ended must disappear from the result
  * only when currentOnly is explicitly turned on -- never by default.
  */
-describe("get_my_courses currentOnly filter", () => {
-  // Computed relative to the real clock (the tool calls applyCourseFilter with
-  // its default `now`) so this stays correct regardless of when it runs.
-  const DAY_MS = 24 * 60 * 60 * 1000;
+// The tool filters against the real clock. Keep the semesters relative to it.
+function dated(id: number, name: string, code: string, start: number, end: number): Dated {
   const now = Date.now();
-  const DATED_COURSES: Dated[] = [
-    {
-      id: 1,
-      name: "Current Semester",
-      code: "current",
-      isActive: true,
-      startDate: new Date(now - 30 * DAY_MS).toISOString(),
-      endDate: new Date(now + 60 * DAY_MS).toISOString(),
-    },
-    {
-      id: 2,
-      name: "Past Semester",
-      code: "past",
-      isActive: true,
-      startDate: new Date(now - 2 * 365 * DAY_MS).toISOString(),
-      endDate: new Date(now - 365 * DAY_MS).toISOString(),
-    },
+  const date = (days: number) => new Date(now + days * 86_400_000).toISOString();
+  return { id, name, code, isActive: true, startDate: date(start), endDate: date(end) };
+}
+
+describe("get_my_courses currentOnly filter", () => {
+  const DATED_COURSES = [
+    dated(1, "Current Semester", "current", -30, 60),
+    dated(2, "Past Semester", "past", -2 * 365, -365),
   ];
 
   it("keeps the dated-out course when currentOnly is off (the default)", async () => {
@@ -200,19 +166,9 @@ describe("get_my_courses currentOnly filter", () => {
  * must not read as one the student is not enrolled in (#484).
  */
 describe("get_my_courses notice for courses hidden by settings", () => {
-  const DAY_MS = 24 * 60 * 60 * 1000;
-  const now = Date.now();
   const DATED: Dated[] = [
-    {
-      id: 1, name: "Current", code: "cur", isActive: true,
-      startDate: new Date(now - 30 * DAY_MS).toISOString(),
-      endDate: new Date(now + 60 * DAY_MS).toISOString(),
-    },
-    {
-      id: 2, name: "Past", code: "past", isActive: true,
-      startDate: new Date(now - 400 * DAY_MS).toISOString(),
-      endDate: new Date(now - 300 * DAY_MS).toISOString(),
-    },
+    dated(1, "Current", "cur", -30, 60),
+    dated(2, "Past", "past", -400, -300),
     { id: 3, name: "Inactive", code: "off", isActive: false },
   ];
 

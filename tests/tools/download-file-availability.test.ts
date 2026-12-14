@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toolHandler } from "./tool-fixtures.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -35,8 +36,7 @@ function harness(options: { status?: number; metadata?: unknown; metadataError?:
       throw new Error('Unexpected metadata route');
     }),
   };
-  let handler: any;
-  registerDownloadFile({ registerTool: (_n: string, _m: unknown, f: any) => { handler = f; } } as never, client as never);
+  const handler = toolHandler(registerDownloadFile, client);
   return {
     client,
     call: async () => {

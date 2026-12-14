@@ -20,18 +20,11 @@
  */
 
 import { readFileSync } from "node:fs";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
-import {
-  configStoreExists,
-  loadConfigStore,
-  type ConfigStoreData,
-} from "./utils/config-store.js";
+import { configStoreExists, loadConfigStore, type ConfigStoreData } from "./utils/config-store.js";
 import { envBoolean, readEnvSecret, parseSessionCookieEnv } from "./utils/config.js";
 import { getStoredPassword, getStoredTotpUri } from "./auth/credential-store.js";
 import { describeShortcuts } from "./utils/two-factor-shortcuts.js";
 import { discoverVersions } from "./api/version-discovery.js";
-import type { TokenData } from "./types/index.js";
 import { D2LApiClient } from "./api/client.js";
 import {
   fetchLatestVersion,
@@ -56,12 +49,9 @@ import { nodeVersionSupported, readOnlyTokenManager, readSavedSessionToken, sess
 // Tests import this from doctor.ts.
 export { readOnlySessionStore } from "./utils/saved-session.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
 function readInstalledVersion(): string {
   try {
-    const pkg = JSON.parse(readFileSync(path.resolve(__dirname, "..", "package.json"), "utf-8"));
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8"));
     return pkg.version ?? "0.0.0";
   } catch {
     return "0.0.0";
@@ -107,13 +97,13 @@ export interface DoctorDeps {
    * a browser, and never a write. envAccessToken/envSessionCookie bypass disk
    * entirely, same as the real server.
    */
-  getSessionToken: (baseUrl: string, sessionDir: string, envAccessToken?: string, envSessionCookie?: string) => Promise<TokenData | null>;
+  getSessionToken: typeof readSavedSessionToken;
   /**
    * One real course-list call, the same request get_my_courses makes — but
    * only the first page, since a diagnostic doesn't need every one. `hasMore`
    * says whether Brightspace reported additional pages.
    */
-  countCourses: (baseUrl: string, sessionDir: string, envAccessToken?: string, envSessionCookie?: string) => Promise<{ count: number; hasMore: boolean }>;
+  countCourses: (...args: Parameters<typeof readSavedSessionToken>) => Promise<{ count: number; hasMore: boolean }>;
   fetchLatestVersion: () => Promise<string | null>;
   /** Launches headless Chromium once to see whether it is installed. Never opens a window. */
   chromiumStatus: () => Promise<ChromiumStatus>;
@@ -129,7 +119,7 @@ function defaultDoctorDeps(): DoctorDeps {
     configStoreExists,
     loadConfigStore,
     getStoredPassword,
-    getStoredTotpUri: (baseUrl, username) => getStoredTotpUri(baseUrl, username),
+    getStoredTotpUri,
     discoverVersions,
     getSessionToken: readSavedSessionToken,
     countCourses: async (baseUrl, sessionDir, envAccessToken, envSessionCookie) => {
@@ -142,7 +132,7 @@ function defaultDoctorDeps(): DoctorDeps {
       return { count: response?.Items?.length ?? 0, hasMore: Boolean(response?.PagingInfo?.HasMoreItems) };
     },
     fetchLatestVersion,
-    chromiumStatus: () => chromiumStatus(),
+    chromiumStatus,
     installKind: installKindOf(),
     installedVersion: readInstalledVersion(),
   };
@@ -178,11 +168,14 @@ interface ConfigCheckOk {
   envAccessToken?: string;
   envSessionCookie?: string;
 }
-interface ConfigCheckFail {
-  ok: false;
-  result: CheckResult;
+
+function readStore(deps: DoctorDeps): ConfigStoreData | null {
+  try {
+    return deps.configStoreExists() ? deps.loadConfigStore() : null;
+  } catch {
+    return null;
+  }
 }
-type ConfigCheck = ConfigCheckOk | ConfigCheckFail;
 
 /**
  * Checks the resolved configuration — config.json AND the same env overrides
@@ -192,13 +185,8 @@ type ConfigCheck = ConfigCheckOk | ConfigCheckFail;
  * "Neither config.json nor the environment says anything" is the single most
  * common first-run state for everyone else.
  */
-function checkConfig(deps: DoctorDeps): ConfigCheck {
-  let store: ConfigStoreData | null = null;
-  try {
-    if (deps.configStoreExists()) store = deps.loadConfigStore();
-  } catch {
-    store = null;
-  }
+function checkConfig(deps: DoctorDeps): ConfigCheckOk | { ok: false; result: CheckResult } {
+  const store = readStore(deps);
 
   let envAccessToken: string | undefined;
   let envSessionCookie: string | undefined;
@@ -244,13 +232,8 @@ function checkConfig(deps: DoctorDeps): ConfigCheck {
   };
 }
 
-async function checkCredential(
-  deps: DoctorDeps,
-  baseUrl: string,
-  username: string | undefined,
-  envAccessToken: string | undefined,
-  envSessionCookie: string | undefined
-): Promise<CheckResult> {
+async function checkCredential(deps: DoctorDeps, config: ConfigCheckOk): Promise<CheckResult> {
+  const { baseUrl, username, envAccessToken, envSessionCookie } = config;
   // Never print the value — only which variable is supplying it.
   if (envAccessToken) return pass("credential", "Signed in via the D2L_ACCESS_TOKEN environment variable (no password needed)");
   if (envSessionCookie) return pass("credential", "Signed in via the D2L_SESSION_COOKIE environment variable (no password needed)");
@@ -278,17 +261,8 @@ async function checkCredential(
  * the output, and a credential store that cannot be read says "not checked"
  * rather than guessing.
  */
-async function describeTwoFactorShortcuts(
-  deps: DoctorDeps,
-  baseUrl: string,
-  username: string | undefined
-): Promise<string> {
-  let store: ConfigStoreData | null = null;
-  try {
-    if (deps.configStoreExists()) store = deps.loadConfigStore();
-  } catch {
-    store = null;
-  }
+async function describeTwoFactorShortcuts(deps: DoctorDeps, { baseUrl, username }: ConfigCheckOk): Promise<string> {
+  const store = readStore(deps);
   const rememberMfa = envBoolean(deps.env.D2L_REMEMBER_MFA, "D2L_REMEMBER_MFA") ?? store?.rememberMfa === true;
 
   let keySaved: boolean | "unknown";
@@ -336,23 +310,8 @@ async function checkNetwork(deps: DoctorDeps, baseUrl: string): Promise<CheckRes
   }
 }
 
-interface SessionCheckOk {
-  ok: true;
-  result: CheckResult;
-}
-interface SessionCheckFail {
-  ok: false;
-  result: CheckResult;
-}
-
-async function checkSession(
-  deps: DoctorDeps,
-  baseUrl: string,
-  sessionDir: string,
-  envAccessToken: string | undefined,
-  envSessionCookie: string | undefined,
-  passwordSaved: boolean
-): Promise<SessionCheckOk | SessionCheckFail> {
+async function checkSession(deps: DoctorDeps, config: ConfigCheckOk, passwordSaved: boolean): Promise<CheckResult> {
+  const { baseUrl, sessionDir, envAccessToken, envSessionCookie } = config;
   // Without a saved password (an install `setup --prepare` got ready), asking
   // the AI app can't sign in on its own: the person has to run sign-in.
   const failMessage = passwordSaved
@@ -363,12 +322,13 @@ async function checkSession(
     // A pasted credential is used as given, so nothing was issued here: the
     // course check below is what shows whether Brightspace accepts it.
     const pasted = envAccessToken ? "D2L_ACCESS_TOKEN" : envSessionCookie ? "D2L_SESSION_COOKIE" : undefined;
-    if (token && pasted) return { ok: true, result: pass("session", `Using the credential in ${pasted}; the course check below shows whether Brightspace accepts it`) };
-    if (token) return { ok: true, result: pass("session", "Saved sign-in works — a token was issued without opening a browser") };
-    return { ok: false, result: problem("session", failMessage) };
+    if (token) return pass("session", pasted
+      ? `Using the credential in ${pasted}; the course check below shows whether Brightspace accepts it`
+      : "Saved sign-in works — a token was issued without opening a browser");
   } catch {
-    return { ok: false, result: problem("session", failMessage) };
+    // A failed read and an absent token have the same recovery step.
   }
+  return problem("session", failMessage);
 }
 
 /**
@@ -383,23 +343,16 @@ function sanitizeErrorDetail(message: string): string {
   return singleLine.length > LIMIT ? `${singleLine.slice(0, LIMIT).trimEnd()}…` : singleLine;
 }
 
-async function checkCourses(
-  deps: DoctorDeps,
-  baseUrl: string,
-  sessionDir: string,
-  envAccessToken: string | undefined,
-  envSessionCookie: string | undefined
-): Promise<CheckResult> {
+async function checkCourses(deps: DoctorDeps, config: ConfigCheckOk): Promise<CheckResult> {
+  const { baseUrl, sessionDir, envAccessToken, envSessionCookie } = config;
   try {
     const { count, hasMore } = await deps.countCourses(baseUrl, sessionDir, envAccessToken, envSessionCookie);
     const label = hasMore ? `at least ${count}` : `${count}`;
     return pass("courses", `Found ${label} course${count === 1 ? "" : "s"} on Brightspace`);
   } catch (error) {
-    const rejected = error instanceof ApiError && error.status === 401
-      ? envCredentialRejectedMessage(envAccessToken, envSessionCookie)
-      : undefined;
-    if (rejected) return problem("courses", `Brightspace refused the course list. ${rejected}`);
     if (error instanceof ApiError && error.status === 401) {
+      const rejected = envCredentialRejectedMessage(envAccessToken, envSessionCookie);
+      if (rejected) return problem("courses", `Brightspace refused the course list. ${rejected}`);
       return problem("courses", `Brightspace refused the saved sign-in when loading your courses — sign in again: ${AUTH_COMMAND}`);
     }
     const detail = error instanceof Error ? sanitizeErrorDetail(error.message) : "an unknown error";
@@ -415,6 +368,7 @@ async function checkVersion(deps: DoctorDeps): Promise<CheckResult> {
     latest = null;
   }
 
+  const from = safeVersionLabel(deps.installedVersion);
   const sourceNote = deps.installKind === "source-checkout" ? " (source checkout)" : "";
 
   // Offline, or the registry hiccuped: never treat "couldn't check" as a
@@ -422,15 +376,14 @@ async function checkVersion(deps: DoctorDeps): Promise<CheckResult> {
   if (latest === null) {
     return pass(
       "version",
-      `Running v${safeVersionLabel(deps.installedVersion)}${sourceNote} — could not check for a newer version (you may be offline)`
+      `Running v${from}${sourceNote} — could not check for a newer version (you may be offline)`
     );
   }
 
   if (!isNewerVersion(latest, deps.installedVersion)) {
-    return pass("version", `Running the latest version (v${safeVersionLabel(deps.installedVersion)})${sourceNote}`);
+    return pass("version", `Running the latest version (v${from})${sourceNote}`);
   }
 
-  const from = safeVersionLabel(deps.installedVersion);
   const to = safeVersionLabel(latest);
   const nextStep =
     deps.installKind === "source-checkout"
@@ -444,56 +397,40 @@ async function checkVersion(deps: DoctorDeps): Promise<CheckResult> {
 // ── Orchestration ────────────────────────────────────────────────────
 
 /** Human-readable name for each check, used to prefix its "Skipped" line. */
-const CHECK_NAMES: Record<CheckId, string> = {
-  node: "Node.js version",
-  browser: "Chromium",
-  config: "Setup",
+const CHECK_NAMES = {
   credential: "Credential store",
   network: "Brightspace reachability",
   session: "Saved sign-in",
   courses: "Course list",
-  version: "Version",
 };
 
 const SKIPPED_SETUP = `finish setup first, then run doctor again: ${SETUP_COMMAND}`;
 const SKIPPED_SESSION = "fix the saved sign-in step above first, then run doctor again.";
 
-function skip(id: CheckId, reason: string): CheckResult {
+function skip(id: keyof typeof CHECK_NAMES, reason: string): CheckResult {
   return problem(id, `${CHECK_NAMES[id]}: Skipped — ${reason}`);
 }
 
 export async function runDoctorChecks(overrides: Partial<DoctorDeps> = {}): Promise<DoctorResult> {
   const deps: DoctorDeps = { ...defaultDoctorDeps(), ...overrides };
-  const checks: CheckResult[] = [];
+  const checks = [checkNode(deps), await checkBrowser(deps)];
   const notes: string[] = [];
-
-  checks.push(checkNode(deps));
-  checks.push(await checkBrowser(deps));
-
   const config = checkConfig(deps);
   checks.push(config.result);
 
   if (!config.ok) {
-    checks.push(skip("credential", SKIPPED_SETUP));
-    checks.push(skip("network", SKIPPED_SETUP));
-    checks.push(skip("session", SKIPPED_SETUP));
-    checks.push(skip("courses", SKIPPED_SETUP));
+    for (const id of ["credential", "network", "session", "courses"] as const) {
+      checks.push(skip(id, SKIPPED_SETUP));
+    }
   } else {
-    const credential = await checkCredential(deps, config.baseUrl, config.username, config.envAccessToken, config.envSessionCookie);
+    const credential = await checkCredential(deps, config);
     checks.push(credential);
-    notes.push(await describeTwoFactorShortcuts(deps, config.baseUrl, config.username));
+    notes.push(await describeTwoFactorShortcuts(deps, config));
     checks.push(await checkNetwork(deps, config.baseUrl));
 
-    const session = await checkSession(deps, config.baseUrl, config.sessionDir, config.envAccessToken, config.envSessionCookie, credential.ok);
-    checks.push(session.result);
-
-    if (session.ok) {
-      checks.push(await checkCourses(deps, config.baseUrl, config.sessionDir, config.envAccessToken, config.envSessionCookie));
-    } else {
-      checks.push(skip("courses", SKIPPED_SESSION));
-    }
+    const session = await checkSession(deps, config, credential.ok);
+    checks.push(session, session.ok ? await checkCourses(deps, config) : skip("courses", SKIPPED_SESSION));
   }
-
   checks.push(await checkVersion(deps));
 
   return { checks, allOk: checks.every((c) => c.ok), notes };

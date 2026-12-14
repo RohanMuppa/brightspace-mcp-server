@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { toolHandler } from "./tool-fixtures.js";
 import { DownloadDropboxSubmissionFileSchema, DownloadFileSchema, GetSyllabusSchema } from "../../src/tools/schemas.js";
 
 /**
@@ -22,8 +23,7 @@ describe("download_file refuses protected destinations", () => {
     const { registerDownloadFile } = await import("../../src/tools/download-file.js");
     const { vi } = await import("vitest");
     const client = { le: (_i: number, p: string) => p, getRaw: vi.fn(), get: vi.fn() };
-    let handler: any;
-    registerDownloadFile({ registerTool: (_n: string, _m: unknown, f: unknown) => { handler = f; } } as never, client as never);
+    const handler = toolHandler(registerDownloadFile, client);
     for (const dir of [os.homedir(), "/etc", "/"]) {
       if (dir === "/etc" && process.platform === "win32") continue;
       const response = await handler({ courseId: 1, topicId: 2, downloadPath: dir });

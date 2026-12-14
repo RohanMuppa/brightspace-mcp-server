@@ -1,6 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { D2LApiClient } from "../../src/api/client.js";
-import type { TokenManager } from "../../src/auth/token-manager.js";
+import { streamClient } from "./stream-client.js";
 
 /**
  * The request timeout guards against a server that stops answering, not
@@ -10,20 +9,6 @@ import type { TokenManager } from "../../src/auth/token-manager.js";
 
 const TIMEOUT_MS = 100;
 const originalFetch = global.fetch;
-
-const tokenManager = {
-  async getToken() {
-    return { accessToken: "t", capturedAt: Date.now(), expiresAt: Date.now() + 3_600_000, source: "browser" };
-  },
-  async setToken() {},
-  async clearToken() {},
-  isValid() {
-    return true;
-  },
-  async needsRefresh() {
-    return false;
-  },
-} as unknown as TokenManager;
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -49,25 +34,10 @@ function slowBody(signal: AbortSignal, chunks: number, gapMs: number, stallAfter
   });
 }
 
-async function clientServing(body: (signal: AbortSignal) => ReadableStream<Uint8Array>) {
-  global.fetch = (async (url: string, init: RequestInit) => {
-    if (String(url).includes("/d2l/api/versions/")) {
-      return new Response(
-        JSON.stringify([{ ProductCode: "lp", LatestVersion: "1.62" }, { ProductCode: "le", LatestVersion: "1.96" }]),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    return new Response(body(init.signal!), { status: 200, headers: { "content-type": "application/pdf" } });
-  }) as typeof fetch;
-  const client = new D2LApiClient({
-    baseUrl: "https://purdue.brightspace.com",
-    tokenManager,
-    timeoutMs: TIMEOUT_MS,
-    retry: { maxAttempts: 1 },
-  });
-  await client.initialize();
-  return client;
-}
+const clientServing = (body: (signal: AbortSignal) => ReadableStream<Uint8Array>) =>
+  streamClient(TIMEOUT_MS, { maxAttempts: 1 }, signal =>
+    new Response(body(signal), { status: 200, headers: { "content-type": "application/pdf" } }),
+  );
 
 describe("getRaw body timeout", () => {
   afterEach(() => {
