@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.1.5 (2026-12-14)
+
+- The npm page shows total download counts instead of a build status badge. The examples include a lecture review request.
+
 ## 8.1.4 (2026-12-13)
 
 - Existing users can choose whether to [share usage reports](docs/sign-in.md#usage-reports) on their first tool call in a supporting app or during setup. The question appears once. New installations show a notice and enable reporting by default.
