@@ -108,10 +108,11 @@ function triggeredRows(changed, rows) {
 
 /**
  * Pure rule check. Input: title, body, author, commits [{sha, subject, message}],
+ * merges (merge commits, same shape, checked only for attribution),
  * changed [paths], baseVersion, headVersion, rows (from parseReadTable).
  * Output: failures and warnings, each { rule, message }.
  */
-export function evaluate({ title, body, author, commits, changed, baseVersion, headVersion, versionNewer, rows }) {
+export function evaluate({ title, body, author, commits, merges = [], changed, baseVersion, headVersion, versionNewer, rows }) {
   const failures = [];
   const warnings = [];
 
@@ -123,7 +124,11 @@ export function evaluate({ title, body, author, commits, changed, baseVersion, h
     if (problem) failures.push({ rule: "rule:conventional-commits", message: `Commit ${commit.sha.slice(0, 7)}: ${problem}` });
   }
 
-  const texts = [["PR title", title], ["PR description", body], ...commits.map((c) => [`Commit ${c.sha.slice(0, 7)}`, c.message])];
+  // Merge commits skip the subject rule, but a squash merge still copies their trailers into main.
+  // **Why:** #548 reached main with a Co-authored-by line from a merge commit (2026-12-14).
+  const texts = [["PR title", title], ["PR description", body],
+    ...commits.map((c) => [`Commit ${c.sha.slice(0, 7)}`, c.message]),
+    ...merges.map((c) => [`Merge commit ${c.sha.slice(0, 7)}`, c.message])];
   for (const [where, text] of texts) {
     const found = findAttribution(text);
     if (found) failures.push({ rule: "rule:no-ai-attribution", message: `${where} has AI attribution ("${found}"). Remove it. Reword the commit with git commit --amend or an interactive rebase.` });
@@ -180,15 +185,16 @@ function readPullRequest(baseRef) {
   const changed = git(["diff", "--name-only", "--no-renames", "-z", `${mergeBase}..HEAD`]).split("\0").filter(Boolean);
   if (changed.length === 0) throw new Error(`HEAD has no file changes against ${baseRef}, so there is nothing to check.`);
   // -z ends each commit with a NUL, which git never allows inside a message, so no message can hide the records after it.
-  const log = git(["log", "--no-merges", "-z", "--format=%H%n%s%n%B", `${mergeBase}..HEAD`]);
-  const commits = log.split("\0").filter((record) => record.trim() !== "").map((record) => {
+  const read = (filter) => git(["log", filter, "-z", "--format=%H%n%s%n%B", `${mergeBase}..HEAD`])
+    .split("\0").filter((record) => record.trim() !== "").map((record) => {
     const first = record.indexOf("\n");
     const second = record.indexOf("\n", first + 1);
     if (first < 0 || second < 0) throw new Error(`could not read a commit from git log: ${JSON.stringify(record.slice(0, 80))}`);
     return { sha: record.slice(0, first), subject: record.slice(first + 1, second), message: record.slice(second + 1) };
   });
+  const commits = read("--no-merges");
   if (commits.length === 0) throw new Error(`HEAD has no commits of its own on top of ${baseRef}, so there is nothing to check.`);
-  return { changed, commits, baseVersion: versionAt(baseRef), headVersion: versionAt("HEAD") };
+  return { changed, commits, merges: read("--merges"), baseVersion: versionAt(baseRef), headVersion: versionAt("HEAD") };
 }
 
 function versionNewer(a, b) {
