@@ -11,7 +11,7 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 - You can now choose [school, Node CPU architecture and additional Stats](docs/sign-in.md#optional-details) separately. All three are off by default. Stats links tool names, counts and outcomes to a hashed installation ID for 30 days. Turning reporting off stops all reporting, including diagnostics.
 - You can opt in to separate anonymous diagnostics for all 32 tools. Download reports distinguish size limits, incomplete transfers and validation failures without sending filenames or installation IDs. Diagnostics is off by default, even with Stats.
 
-<!-- 2026-12-14, feat/anonymous-tool-diagnostics from e731a7c. Not deployed. Apply D1 migration 0002 before updating the Worker. -->
+<!-- 2026-12-14, feat/anonymous-tool-diagnostics c56f5e6. Applied D1 migration 0002 and deployed Worker 258ee73b. The npm client awaits merge. -->
 
 <!-- 2026-12-14, feat/opt-in-school-analytics, 3188e01. Applied D1 migration 0001 and deployed Worker 3fc567c0. The npm client awaits merge. -->
 
