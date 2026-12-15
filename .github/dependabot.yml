@@ -9,6 +9,12 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 2
+    # @types/node describes the oldest Node the server supports (engines.node, 22), so a new
+    # major would type-check APIs that Node 22 lacks. Minor and patch bumps still come through.
+    # Drop this once engines.node moves up, and bump @types/node to match by hand.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
         patterns:
