@@ -3,15 +3,16 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { readRuntimeAddress } from "../../src/shared-runtime.js";
-import { writeFileAtomic } from "../../src/utils/atomic-write.js";
+import { publishRuntimeAddress, readRuntimeAddress } from "../../src/shared-runtime.js";
 
 /**
  * A new runtime replaces the dead one's state.json while every chat that is
  * waiting for it reads that file every few milliseconds. Windows cannot
  * replace a file while any handle to it is open, so the replace has to win a
- * gap between reads. Nothing here is faked: on Windows this is the race that
- * failed the 8.1.6 publish (2026-12-14); elsewhere it passes either way.
+ * gap between reads, and it lost five retries in a row. Nothing here is faked:
+ * on Windows this is the race that failed the 8.1.6 publish (2026-12-14, and
+ * on Windows CI Node 24 for this test before the fix); elsewhere it passes
+ * either way.
  */
 describe("replacing state.json while chats poll it", () => {
   const ROUNDS = 25;
@@ -35,7 +36,7 @@ describe("replacing state.json while chats poll it", () => {
       });
       const fresh = { pid: process.pid, url: `http://127.0.0.1:${5000 + round}/mcp`, token: String(round).repeat(64).slice(0, 64) };
       try {
-        await writeFileAtomic(file, JSON.stringify(fresh), { mode: 0o600 });
+        await publishRuntimeAddress(file, fresh);
       } finally {
         polling = false;
         await Promise.all(chats);

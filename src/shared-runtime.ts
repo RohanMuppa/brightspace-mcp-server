@@ -167,22 +167,37 @@ export async function serveSharedRuntime(
     const { startHttpServer } = await import("./http-server.js");
     server = await startHttpServer({ runtime, token, port: 0, onActiveChange });
     const address: RuntimeAddress = { pid: process.pid, url: server.url, token };
-    // Written to a temp file and renamed over, so a reader never sees half a
-    // file. On Windows the rename can fail while a relay has the file open;
-    // writeFileAtomic retries that briefly, and a publish that still fails
-    // throws here so the start fails with the reason instead of leaving
-    // relays waiting for an address that will never appear.
-    try {
-      await writeFileAtomic(stateFile, JSON.stringify(address), { mode: 0o600, renameImpl, sleep });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(`Could not publish the shared runtime's address to ${stateFile}: ${reason}`, { cause: error });
-    }
+    await publishRuntimeAddress(stateFile, address, { renameImpl, sleep });
     onActiveChange(0);
     return { address, stopped, stop };
   } catch (error) {
     await stop();
     throw error;
+  }
+}
+
+/**
+ * Put `address` in `stateFile`, which the caller may write because it holds
+ * the owner lock: whatever is there belongs to a runtime that is gone.
+ *
+ * The file is staged in a temp file and renamed into place, so a reader never
+ * sees half of it. The old file is removed first because every chat waiting
+ * for this runtime reads it every few milliseconds, and Windows cannot
+ * replace a file that is open: the replace lost to the readers, five retries
+ * in a row (failed the 8.1.6 publish, 2026-12-14). A publish that still fails
+ * throws, so the start fails with the reason instead of leaving relays
+ * waiting for an address that will never appear.
+ */
+export async function publishRuntimeAddress(
+  stateFile: string,
+  address: RuntimeAddress,
+  { renameImpl, sleep }: Pick<AtomicWriteOptions, "renameImpl" | "sleep"> = {},
+): Promise<void> {
+  try {
+    await writeFileAtomic(stateFile, JSON.stringify(address), { mode: 0o600, discardExisting: true, renameImpl, sleep });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not publish the shared runtime's address to ${stateFile}: ${reason}`, { cause: error });
   }
 }
 
