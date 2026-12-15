@@ -95,7 +95,7 @@ Purdue allows this and documents it in its own knowledge base (KB 2219). Other s
 
 ## If it gets stuck
 
-A missed MFA approval pauses automatic sign-in for 5 minutes. This retries immediately, takes over a stuck sign-in, or asks for a code:
+A missed MFA approval pauses automatic sign-in for 5 minutes. To get a new prompt right away, have your phone ready and ask your AI app to sign in to Brightspace. The terminal command below also retries immediately, takes over a stuck sign-in, or asks for a code:
 
 ```bash
 npx -y brightspace-mcp-server@latest auth

@@ -67,6 +67,8 @@ async function main(): Promise<void> {
   }
 
   const automatic = process.argv.includes("--automatic");
+  // Set beside --automatic when the student asked, through sign_in.
+  const userRequested = process.argv.includes("--requested");
 
   // If this copy is stale, hand off to the current release instead of running
   // our own out-of-date sign-in code. No prompt, no user action.
@@ -118,6 +120,7 @@ async function main(): Promise<void> {
     } : {};
     await new BrowserAuth(config, { requestMfaCode: codePrompt, onMfaChallenge, ...progress }).authenticate({
       automatic,
+      userRequested,
       onAuthenticated: async (token) => {
         await tokenManager.setToken(token);
         await retireLegacyProfile(config.sessionDir);

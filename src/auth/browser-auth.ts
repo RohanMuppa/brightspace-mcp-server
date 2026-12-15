@@ -96,6 +96,8 @@ interface WhoamiIdentity {
 
 export interface AuthenticateOptions {
   automatic?: boolean;
+  /** The student asked for this automatic sign-in, so the missed-prompt pause does not apply. */
+  userRequested?: boolean;
   /** Persist the token before releasing the shared authentication lock. */
   onAuthenticated?: (token: TokenData) => Promise<void>;
 }
@@ -205,7 +207,9 @@ export class BrowserAuth {
       // Even a cookie-only SAML redirect can issue an MFA push. Suppress all
       // automatic browser attempts during cooldown; HTTP token refresh runs
       // independently before this entrypoint and remains available.
-      if (options.automatic) await this.cooldown.assertAllowed();
+      // The pause protects a phone nobody is watching. A student who asked to
+      // sign in is watching it.
+      if (options.automatic && !options.userRequested) await this.cooldown.assertAllowed();
       const token = await this.attemptAuthentication();
       await options.onAuthenticated?.(token);
       await this.cooldown.clear();

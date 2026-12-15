@@ -64,7 +64,7 @@ The `config.toml` fallback edits only a plain `[mcp_servers.brightspace]` table.
 
 | Form | What it does |
 |------|--------------|
-| `auth` | Sign in now, in the terminal. Takes over a stuck background sign-in, and is not subject to the cooldown after a missed prompt |
+| `auth` | Sign in now, in the terminal. Takes over a stuck background sign-in, and is not subject to the cooldown after a missed prompt (neither is the [`sign_in` tool](tools.md#sign_in)) |
 | `auth --logout` | Delete this computer's saved session so the next call does a full sign-in. Keeps the password, `config.json` and credential-store entries. On a terminal it first asks "Sign out of Brightspace on this computer only, or everywhere?" Without a terminal it asks nothing and signs out on this computer only |
 | `auth --logout --this-computer` | The same local sign-out, without the question |
 | `auth --logout --everywhere` | The local sign-out, then end the saved session on the school's Brightspace server, and print the Microsoft link for other devices. Keeps the password and authenticator key. Exits 1 if it could not confirm the server side, after still signing out locally |

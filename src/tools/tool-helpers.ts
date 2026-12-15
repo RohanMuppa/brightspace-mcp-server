@@ -163,10 +163,12 @@ const AUTH_FAILURE_GUIDANCE: Record<AuthFailureKind, string> = {
     `or run \`${AUTH_COMMAND}\` in a terminal (from your home folder) to take over that background attempt.`,
   cooldown:
     "Automatic sign-in is paused because an MFA prompt went unanswered; the pause ends 5 minutes " +
-    "after that prompt was missed. Until then " +
+    "after that prompt was missed. Until then other tool " +
     "calls send no prompt and return this message; after that, the next call starts a new sign-in " +
     "and sends a new prompt. " +
-    `To sign in now, run \`${AUTH_COMMAND}\` in a terminal (from your home folder); it shows the number to enter.`,
+    "To sign in now, call sign_in: it sends a new prompt despite the pause. Call it for that " +
+    "only when the user asks to sign in or says they are ready to approve, never as an automatic retry. " +
+    `If sign_in cannot finish, run \`${AUTH_COMMAND}\` in a terminal (from your home folder); it shows the number to enter.`,
   unsupported:
     "This login needs something your AI client cannot supply, usually a code from an "
     + "authenticator app. " +

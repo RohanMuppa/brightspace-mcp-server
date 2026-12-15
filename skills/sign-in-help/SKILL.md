@@ -35,7 +35,7 @@ You can also call `sign_in` yourself to start or finish a sign-in without asking
 | `inProgress` | The sign-in is still starting, before any prompt. | Call again right away. |
 | `cancelled` | The sign-in was stopped (for example by `sign_out`), so its number no longer works. | Call again to start a new sign-in. A new number can take up to 5 minutes. |
 | `timeout` | A prompt went unanswered and the sign-in stopped. | Do not open a window. The next call starts a new sign-in, or says automatic sign-in is paused. |
-| `cooldown` | Automatic sign-in is paused for 5 minutes after a missed prompt. | Tell the student to run the `auth` command in a terminal from their home folder to sign in now, or wait. |
+| `cooldown` | Automatic sign-in is paused for 5 minutes after a missed prompt. | When the student asks to sign in or says they are ready to approve, call `sign_in`: it sends a new prompt despite the pause. Never call it as an automatic retry. If it cannot finish, tell them to run the `auth` command in a terminal from their home folder, or wait. |
 | `busy` | Another process is already signing in. | Let it finish, then try again. |
 | `stuck` | The school's sign-in page never settled. | Call `sign_in` again; no window is needed. |
 | `transport` | Brightspace could not be reached. The saved session was kept. | Call `sign_in` once more. If it fails again, ask the student to check their connection and try in a few minutes. |

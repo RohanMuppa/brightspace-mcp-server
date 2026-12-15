@@ -21,10 +21,11 @@ vi.mock("../../src/utils/update-checker.js", async (importOriginal) => ({
 }));
 vi.mock("../../src/auth/index.js", async () => {
   const { BrowserAuth } = await import("../../src/auth/browser-auth.js");
-  vi.spyOn(BrowserAuth.prototype as any, "attemptAuthentication").mockImplementation(async () => {
+  // Replaced on the prototype: the real lock, pause check and save callback run.
+  (BrowserAuth.prototype as any).attemptAuthentication = async () => {
     state.attempts += 1;
     return { accessToken: "synthetic" };
-  });
+  };
   return { BrowserAuth, TokenManager: class { async setToken() {} } };
 });
 

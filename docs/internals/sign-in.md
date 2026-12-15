@@ -8,6 +8,10 @@ The student-facing guides are [../sign-in.md](../sign-in.md) and [../troubleshoo
 
 For [usage counters](architecture.md#usage-reporting), a background sign-in is one recovery attempt, not one per waiting tool. A phase ending gives a duration, not proof of successful sign-in. Neither a pending tool call nor a finished approval wait proves that a student signed in.
 
+- A sign-in that ends only because an approval or another sign-in is still pending (`mfaPending`, `automaticPending`, `inProgress`) counts as `pending`, not `error`.
+- That includes a child that only relayed another process's number.
+  - **Why:** those short relay children were counted as failed sign-ins (opt-in usage reports, 2026-12-14).
+
 The [separate diagnostics opt-in](diagnostics.md) records sign-in and sign-out stages, including pending approval, failed verification and unconfirmed remote logout. No approval number or account label enters those counts.
 
 With Stats enabled, the automatic child reports only a fixed method marker. A live session without a credential prompt counts as saved. A credential prompt on the school origin suggests local login, and a different HTTPS origin suggests SSO. The page address never leaves the child. Approval-only, visible or unrecognized flows can stay unknown. The parent counts the method once at child exit. Token and cookie settings are separate access categories.
@@ -48,6 +52,7 @@ An exact match ignores order and rejects extra tools. Inspect mismatches for alt
 - Every answer to a call that meets a pending approval carries the number, and the first one returns as soon as the number exists. The answer leads with the number. No prompt and no wait holds it back.
 - Before any sign-in has started, firing several tools at once is safe. Concurrent calls on a cold session share one sign-in and produce a single MFA prompt.
 - Once an answer has shown an MFA number, call one Brightspace tool at a time until sign-in finishes. See [How long a call waits](#how-long-a-call-waits) for why.
+- A `cooldown` answer is not a dead end. When the user asks to sign in, call `sign_in`, which sends a new prompt despite the pause.
 - Only some failures need the terminal command (`auth`). The tool texts in `src/tools/tool-helpers.ts` name it for `cooldown`, `unsupported`, `busy`, `timeout` and `failed`.
 - These rules reach a running agent only through the tool answers in `src/tools/tool-helpers.ts`. A running agent never reads this file. If you change a rule here, change the matching answer text too.
 
@@ -258,10 +263,15 @@ This is the only full explanation in this file. Other sections point here.
 
 - A missed MFA approval pauses automatic browser authentication for five minutes. The pause length is `MFA_COOLDOWN_MS` in `src/auth/auth-cooldown.ts`.
 - The pause is saved in `auth-status.json` in the session folder.
-- During the pause, calls send no prompt at all. They get the `cooldown` answer.
+- During the pause, data tools send no prompt at all. They get the `cooldown` answer, which names `sign_in` as the way to sign in now.
 - When the pause ends, the next call starts a new sign-in and sends a new prompt.
 - HTTP token renewal is still allowed during the pause. Only automatic browser authentication is paused.
-- The explicit `auth` command bypasses the pause. The check runs only for automatic attempts (`options.automatic` in `src/auth/browser-auth.ts`).
+- The explicit `auth` command bypasses the pause, and so does the `sign_in` tool. The check runs only for automatic attempts nobody asked for (`options.automatic` without `options.userRequested` in `src/auth/browser-auth.ts`).
+  - `sign_in` calls `AuthRunner.run()` with `userRequested`. A child it starts gets `--requested` beside `--automatic`. It is still a background child in every other way: same markers, same lock mode, and `sign_out` can still cancel it.
+  - A prompt still pending is joined, not replaced. The running child or the lock is found before any pause is checked, and the pause is only recorded once a prompt has failed or expired. If Microsoft still holds an interrupted prompt, see [Microsoft's held prompt](#microsofts-held-prompt).
+  - If `sign_in` joined a background child that the pause then refused (exit 3), the runner starts the requested child in the same call. A missed approval (exit 7) is answered as it is: a prompt already went out.
+  - A successful sign-in ends the pause. A missed one starts it again.
+  - **Why:** the pause exists so unattended calls do not spam a phone, and a student who asks to sign in is watching it. `sign_in` was refused like a background call and told the student to open a terminal. In the opt-in usage reports one installation was answered `cooldown` 3 times by `sign_in` and 5 times by background sign-ins (2026-12-14).
 - A failed automatic code sign-in records the same cooldown (`recordMfaFailure` in `src/auth/browser-auth.ts`).
 - Exit codes 3 and 7 both mean cooldown. See [Failure kinds and exit codes](#failure-kinds-and-exit-codes).
 - Ctrl-C during `auth` records the cooldown too ([issue #428](https://github.com/RohanMuppa/brightspace-mcp-server/issues/428), what a student sees is in [the known issue](../troubleshooting.md#stopping-auth-with-ctrl-c-known-issue)).
@@ -446,7 +456,7 @@ npx -y brightspace-mcp-server@latest auth
 - It reads the saved session first, with `TokenManager.getToken` and `isValid`.
   - If the session is valid, it returns without starting anything.
   - So calling it speculatively costs the user no MFA approval.
-  - Otherwise it calls `AuthRunner.run()`.
+  - Otherwise it calls `AuthRunner.run()` with `userRequested`, which skips the [missed-prompt pause](#cooldown-after-a-missed-prompt).
 - Window rule when `visible` is left out:
   - A window opens exactly when the school's sign-in flow reports no credentials.
   - The test is `createSSOFlow(config).hasCredentials()`. It is true for a username plus a saved password, or for Purdue's passwordless mode.
