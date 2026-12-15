@@ -30,6 +30,15 @@ These refusals were added in 5.2.0. Earlier versions accepted these destinations
 - Under WSL, `/mnt/<letter>/` followed by any of the Windows folders above, and any `AppData` folder below the drive, except `AppData\Local\Temp`.
   **Why:** the destination is chosen through an AI client, and the names inside it come from a course. A destination that is the home folder, a hidden folder, an application-data folder or a system folder would let a course plant files where they do real harm.
 
+**Network paths:**
+
+- A network path, `\\host\share` or `//host/share` (any path that starts with two slashes, the `isNetworkOrDevicePath` test), is refused unless it is inside a `D2L_DOWNLOAD_ROOTS` entry.
+- It is judged as written, before anything opens it, and then again where it really leads: a link on the share that leads out of the listed root is refused too.
+- `download_file`, `get_syllabus`, `download_dropbox_submission_file` and `export_due_dates_calendar` run this check in `folderProblem` (`src/tools/download-folder.ts`), and `download_course_files` runs it itself, each before its existence check, so a refused network path is never statted.
+- A mapped drive letter (`Z:\`) is allowed: the string cannot tell it from a local drive, and the person mapped it.
+- The sync's own writes skip the as-written test (`belowCheckedDestination`): they go below the real path of a destination already judged as typed, and a mapped drive's real path is its `\\host\share` form.
+  **Why:** the destination is a tool argument the AI client picks, and course text can steer it. Opening a `\\host\share` path, even to stat it, makes Windows sign in to that host with the account's NTLM response, and the course files would then be written there.
+
 **Allowed:**
 
 Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/folders`, `/srv`, `/data`, `/workspace` and `/workspaces`, `/opt`, `/mnt`, `/media`, `/run/media`, `/Volumes`, cloud-sync folders and external drives.
@@ -75,7 +84,7 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 
 ### Disk mode (`downloadPath` given)
 
-- The tool checks first. The path must be absolute, must exist and must be a directory. It is not created. Then the destination rules above run.
+- The tool checks first. The path must be absolute, must exist and must be a directory. It is not created. Then the destination rules above run. A network path is judged before the existence check (see [Network paths](#where-a-download-may-be-saved)).
 - Listed sizes are checked before any fetch for submission, attachment and announcement files. A size over the cap is refused with `tooLarge`.
 - A Content-Length over 2 GB is refused before the body is read.
 - The body streams into a hidden temporary file, `.download-<uuid>.part`, in the target folder. It is type-checked there. Then it is published under its final name.
@@ -434,7 +443,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 - A call that would record nothing does not lock or write. `unmarkTopics` reads the ledger first, and returns without the lock when none of the topics is recorded, so a damaged ledger is never moved aside by a no-op.
 - The lock wait is an option passed in (`LedgerWriteOptions.lockWaitMs`), not module state. Tests pass it through `registerMarkCourseFilesSaved`.
 - **Network and device paths.** `isNetworkOrDevicePath` (`src/utils/sensitive-paths.ts`) is a string test for a leading `\\` or `//`, so it covers UNC and `\\?\`/`\\.\` paths on every platform.
-  - It is applied to a mark's `path`, to the `syncFolder` argument, and to ledger entries and remembered sync folders when the ledger is loaded (the entry is dropped).
+  - It is applied to a mark's `path`, to the `syncFolder` argument, and to ledger entries and remembered sync folders when the ledger is loaded (the entry is dropped). Download destinations have their own network rule, in [Where a download may be saved](#where-a-download-may-be-saved).
   - **Why:** the ledger paths are statted on every `get_whats_new` call, and statting a UNC path on Windows makes the machine authenticate to that host.
   - A mapped drive letter is allowed: the string cannot tell it from a local drive, and the person mapped it.
 

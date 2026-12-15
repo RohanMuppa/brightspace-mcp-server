@@ -163,6 +163,20 @@ describe("what is refused", () => {
     expect(await check(path.join(work, "a", "x"))).toMatch(/symbolic-link loop/);
   });
 
+  it("refuses a network path as written, on every platform", async () => {
+    for (const dir of ["\\\\attacker.example\\drop\\notes", "//attacker.example/drop/notes", "\\/attacker.example/drop", "\\\\attacker.example\\drop"]) {
+      expect(await check(dir), dir).toMatch(/network path/);
+    }
+  });
+
+  it.runIf(posix)("does not repeat the network rule for a real path below a destination already checked as typed", async () => {
+    // The sync writes below the real path of its destination, and a mapped drive's real path is \\host\share.
+    // `//<work>` is a network path by its first two characters, and opens as <work> on macOS and Linux.
+    expect(await sensitiveDestination(`/${work}/x`, { home, allowRoots: [], belowCheckedDestination: true })).toBeNull();
+    // The other rules still apply.
+    expect(await sensitiveDestination(`/${work}/.ssh`, { home, allowRoots: [], belowCheckedDestination: true })).toMatch(/hidden/);
+  });
+
   it("does not treat a sibling that merely shares the home prefix as the home folder", async () => {
     const sibling = `${home}-other`;
     await fs.mkdir(sibling);
@@ -221,6 +235,21 @@ describe("D2L_DOWNLOAD_ROOTS", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     withRoots("//?/data");
     expect(await check("//?/data/x")).toMatch(/device/);
+  });
+
+  // `//<work>` is a network path by its first two characters; on macOS and Linux it opens as <work>, so a listed root can be tested here.
+  it.runIf(posix)("is the only way to allow a network path, judged as written and where it leads", async () => {
+    await fs.mkdir(path.join(work, "share"));
+    await fs.mkdir(path.join(work, "elsewhere"));
+    await fs.symlink(path.join(work, "elsewhere"), path.join(work, "share", "out"));
+    expect(await check(`/${path.join(work, "share", "x")}`)).toMatch(/network path/);
+    withRoots(path.join(work, "share"));
+    expect(await check(`/${path.join(work, "share", "x")}`)).toBeNull();
+    // Outside the listed root, as written or once a link on the share is followed.
+    expect(await check(`/${path.join(work, "elsewhere", "x")}`)).toMatch(/network path/);
+    expect(await check(`/${path.join(work, "share", "out", "x")}`)).toMatch(/network path/);
+    // The same folder written as a local path is judged by the usual rules.
+    expect(await check(path.join(work, "share", "out", "x"))).toBeNull();
   });
 
   it("is not in force when the variable is unset or empty", async () => {

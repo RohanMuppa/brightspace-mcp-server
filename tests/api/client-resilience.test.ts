@@ -219,6 +219,24 @@ describe("D2LApiClient resilience", () => {
       expect(result.status).toBe(200);
       expect(await result.text()).toContain("Syllabus");
     });
+
+    // Backtracking regexes took several seconds or more on each of these,
+    // blocking the event loop. A linear scan takes milliseconds.
+    it.each([
+      ["a long attribute name in a <meta> tag", "<meta " + "a".repeat(200_000) + ">"],
+      ["many <meta tags with no >", "<meta".repeat(40_000)],
+      ["many <script tags with no >", "<script ".repeat(25_000)],
+      ["trailing whitespace in a refresh URL", '<meta http-equiv="refresh" content="0;url=x' + " ".repeat(200_000) + 'y">'],
+    ])("checks a large HTML file with %s in linear time", async (_shape, body) => {
+      const c = await client();
+      fetchMock.mockResolvedValueOnce(new Response(body, { headers: { "content-type": "text/html" } }));
+
+      const started = performance.now();
+      const result = await c.getRaw("/d2l/api/le/1.96/1/content/topics/9/file");
+
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(await result.text()).toBe(body);
+    });
   });
 
   describe("base URL validation", () => {

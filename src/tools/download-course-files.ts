@@ -13,6 +13,7 @@ import { log } from "../utils/logger.js";
 import { validateContentId } from "../utils/file-validator.js";
 import { SyncInputError, syncCourse, type SyncOptions, type SyncProgress } from "../sync/course-sync.js";
 import { outsideRequest } from "./mfa-relay.js";
+import { isNetworkOrDevicePath, sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
 import { requestAcceptsTasks, type TaskStore } from "./tasks.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { summarizeSync, CONTENT_ONLY_SCOPE } from "../sync/summary.js";
@@ -96,6 +97,10 @@ export function registerDownloadCourseFiles(
             "Download path must be an absolute path (e.g., /Users/username/Downloads on Mac or C:\\Users\\username\\Downloads on Windows)", "invalidInput"
           );
         }
+        // A network path is judged before it is opened: statting \\host\share makes Windows sign in to that host.
+        // invalidInput, as syncCourse answers any refused destination.
+        const networkReason = isNetworkOrDevicePath(downloadPath) ? await sensitiveDestination(downloadPath) : null;
+        if (networkReason) return errorResponse(sensitiveDestinationMessage(downloadPath, networkReason), "invalidInput");
         try {
           if (!(await fs.stat(downloadPath)).isDirectory()) {
             return errorResponse(`Download path is not a directory: ${downloadPath}`, "destination");
