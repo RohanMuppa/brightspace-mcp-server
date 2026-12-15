@@ -17,7 +17,7 @@ import {
 import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from "@modelcontextprotocol/node";
 import { createMcpServer, type ServerRuntime } from "./server.js";
 import { ApprovalRounds } from "./tools/approval-rounds.js";
-import { CLIENT_ELICITATION_HEADER } from "./shared-runtime.js";
+import { CLIENT_ELICITATION_HEADER, describeCall, secondsSince } from "./shared-runtime.js";
 import { parseElicitationHeader } from "./tools/mfa-prompt.js";
 import { ServerRequestRouter } from "./utils/server-request-router.js";
 import { readEnvSecret } from "./utils/config.js";
@@ -250,6 +250,13 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
       }
       return sendError(res, 400, "Parse error: the body is not valid JSON");
     }
+
+    // A call whose connection closes before its answer went out was cancelled
+    // by its client, or the client went away; its tool's own signal ends with it.
+    const startedAt = Date.now();
+    res.once("close", () => {
+      if (!res.writableFinished) log("INFO", `Request (${describeCall(body)}) ended before it was answered after ${secondsSince(startedAt)}s: the client cancelled it or went away`);
+    });
 
     // The client's answer to a question the server asked mid-call (the
     // sign-in approval prompt) arrives as a POST of its own, to a runtime that
