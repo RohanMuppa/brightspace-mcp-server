@@ -14,6 +14,10 @@
  * The rule is judged on the native real path, so a symbolic link into a
  * refused place is refused. The person who runs the server can allow more
  * with D2L_DOWNLOAD_ROOTS (see downloadRootsFromEnv); a tool argument cannot.
+ *
+ * A network path (\\host\share) is the exception: it is judged as written,
+ * before anything opens it, because resolving one makes Windows sign in to
+ * that host. Only a D2L_DOWNLOAD_ROOTS entry can allow one.
  */
 
 import { lstat, readlink, realpath } from "node:fs";
@@ -27,6 +31,11 @@ export interface DestinationPolicy {
   home?: string;
   /** Extra allowed roots, with the same standing as D2L_DOWNLOAD_ROOTS. For tests. */
   allowRoots?: string[];
+  /**
+   * `dir` is below the real path of a destination that already passed this check as it was typed (the course sync
+   * writes there). The network rule is not applied to it again: a mapped drive's real path is its \\host\share form.
+   */
+  belowCheckedDestination?: boolean;
 }
 
 let configured: DestinationPolicy = {};
@@ -111,6 +120,7 @@ export function isNetworkOrDevicePath(value: string): boolean {
 }
 
 const REFUSED_DEVICE = "it is a Windows device path (\\\\?\\ or \\\\.\\)";
+const REFUSED_NETWORK = "it is a network path (starting with \\\\ or //), and opening one would make this computer sign in to the host it names (a mapped drive letter such as Z:\\ is allowed)";
 const REFUSED_ROOT = "it is the root of a drive";
 const REFUSED_HOME = "it is your home directory itself";
 
@@ -179,12 +189,27 @@ async function refusedByRules(real: string, home: string): Promise<string | null
  * folders, /root, and on Windows or under WSL Windows, Program Files,
  * ProgramData and AppData). A destination inside a root listed in
  * D2L_DOWNLOAD_ROOTS is allowed even where those rules would refuse it,
- * but never a device path, a drive root or the home folder itself.
+ * but never a device path, a drive root or the home folder itself. A network
+ * path is refused unless it is inside such a root, both as written (checked
+ * before anything opens it) and where it really leads.
  */
 export async function sensitiveDestination(dir: string, options: DestinationPolicy = {}): Promise<string | null> {
   if (DEVICE_PREFIX.test(dir)) return REFUSED_DEVICE;
   const policy = { ...configured, ...options };
+  const network = isNetworkOrDevicePath(dir) && policy.belowCheckedDestination !== true;
   try {
+    if (network) {
+      // Judged as written: resolving it would already make Windows sign in to the host it names.
+      const written = path.resolve(dir);
+      let listed = false;
+      for (const root of [...(policy.allowRoots ?? []), ...(await downloadRootsFromEnv(undefined, policy.home))]) {
+        if (below(written, await resolveReal(root))) {
+          listed = true;
+          break;
+        }
+      }
+      if (!listed) return REFUSED_NETWORK;
+    }
     const real = await resolveReal(dir);
     if (DEVICE_PREFIX.test(real)) return REFUSED_DEVICE;
     if (isDriveRoot(real)) return REFUSED_ROOT;
@@ -195,6 +220,8 @@ export async function sensitiveDestination(dir: string, options: DestinationPoli
     for (const root of operatorRoots) {
       if (below(real, await resolveReal(root))) return null;
     }
+    // A network path listed as written but leading outside every listed root (a link on the share) is not allowed.
+    if (network) return REFUSED_NETWORK;
     return await refusedByRules(real, realHome);
   } catch (error) {
     if (error instanceof LinkLoopError) return "it involves a symbolic-link loop";

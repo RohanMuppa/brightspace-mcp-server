@@ -28,8 +28,8 @@ import { sensitiveDestination } from "./sensitive-paths.js";
  * Every write to disk starts here, so the protected-destination rule is
  * enforced once for all tools (see sensitiveDestination).
  */
-async function assertAllowedDestination(targetDir: string): Promise<void> {
-  if (await sensitiveDestination(targetDir)) {
+async function assertAllowedDestination(targetDir: string, belowCheckedDestination = false): Promise<void> {
+  if (await sensitiveDestination(targetDir, { belowCheckedDestination })) {
     throw new DownloadError("forbiddenDestination", "Destination folder is not allowed");
   }
 }
@@ -209,8 +209,13 @@ export async function secureStreamDownload(options: {
   verbatimName?: boolean;
   /** `filename` is already decoded (a Content-Disposition filename*= name), so it is sanitized but not decoded again. */
   nameDecoded?: boolean;
+  /**
+   * `targetDir` is below the real path of a destination the caller already passed through sensitiveDestination as
+   * typed (the course sync). A mapped drive's real path is \\host\share, so the network rule is not applied again.
+   */
+  belowCheckedDestination?: boolean;
 }): Promise<{ path: string; size: number; mime: string }> {
-  const { targetDir, filename, originalFilename, body, maxBytes, expectedBytes, replaceExisting, replaceGuard, signal, verbatimName, nameDecoded } = options;
+  const { targetDir, filename, originalFilename, body, maxBytes, expectedBytes, replaceExisting, replaceGuard, signal, verbatimName, nameDecoded, belowCheckedDestination } = options;
 
   // Take hold of the body before the first wait. fetch cancels a body nobody has started reading
   // once its Response is garbage collected, and a cancelled body reads as a clean, empty end: a
@@ -224,7 +229,7 @@ export async function secureStreamDownload(options: {
   source.on("error", () => {});
   let safeFilename: string;
   try {
-    await assertAllowedDestination(targetDir);
+    await assertAllowedDestination(targetDir, belowCheckedDestination === true);
     safeFilename = verbatimName ? verbatimComponent(targetDir, filename) : path.basename(validateDownloadPath(targetDir, filename, !nameDecoded));
   } catch (error) {
     source.destroy();

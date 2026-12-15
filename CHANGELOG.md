@@ -12,6 +12,11 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 <!-- 2026-12-15, feat/analytics-dashboard. Applied D1 migration 0003 (views only) and deployed the dashboard Worker brightspace-dashboard, which serves the usage dashboard to a valid Cloudflare Access token only. The Access application and its ACCESS_AUD still need an API token with Access write permission. -->
 
+## 8.3.1 (2026-12-14)
+
+- fix: **Changed behaviour** `download_file`, `get_syllabus`, `download_dropbox_submission_file`, `download_course_files` and `export_due_dates_calendar` refuse a network folder such as `\\server\share` unless it is listed in `D2L_DOWNLOAD_ROOTS`. Before, the server opened that folder to check it, and on Windows that alone sends your Windows sign-in to the computer named in the path. A mapped drive letter such as `Z:\` still works.
+- fix: a crafted page or caption file can no longer make the server spend minutes checking whether your session expired or reading a video's captions.
+
 ## 8.3.0 (2026-12-14)
 
 - Excel attachments and course files now show cell addresses, numbers and inline text. A spreadsheet could previously show only its labels.

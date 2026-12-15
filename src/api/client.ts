@@ -48,18 +48,42 @@ function isExpiredSessionRedirect(body: string, baseUrl: string): boolean {
       return false;
     }
   };
-  for (const script of body.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)) {
+  // Every text/html course file passes through here, whatever its size and
+  // whoever wrote it, so the scan must stay linear in the body's length. The
+  // regexes this replaced (<script\b[^>]*>, <meta\b[^>]*>, ([\w-]+)\s*=,
+  // (.*?)\s*$) backtrack quadratically on unclosed tags, long names and
+  // trailing whitespace, and a regex blocks the event loop until it finishes.
+  // Tags are found with indexOf instead; the matches are the same.
+  const scriptOpen = /<script\b/gi;
+  const scriptClose = /<\/script\s*>/gi;
+  for (let open = scriptOpen.exec(body); open; open = scriptOpen.exec(body)) {
+    const tagEnd = body.indexOf(">", scriptOpen.lastIndex);
+    // No ">" or closing tag after this <script means none after a later one.
+    if (tagEnd === -1) break;
+    scriptClose.lastIndex = tagEnd + 1;
+    const close = scriptClose.exec(body);
+    if (!close) break;
+    scriptOpen.lastIndex = scriptClose.lastIndex;
     const redirect = /(?:(?:window|document)\s*\.\s*)?location\s*(?:\.\s*(?:replace|assign)\s*\(\s*|(?:\.\s*href\s*)?=\s*)(["'])(.*?)\1/g;
-    for (const match of script[1].matchAll(redirect)) {
+    for (const match of body.slice(tagEnd + 1, close.index).matchAll(redirect)) {
       if (expiredTarget(match[2])) return true;
     }
   }
-  for (const meta of body.matchAll(/<meta\b[^>]*>/gi)) {
+  const metaOpen = /<meta\b/gi;
+  for (let open = metaOpen.exec(body); open; open = metaOpen.exec(body)) {
+    const tagEnd = body.indexOf(">", metaOpen.lastIndex);
+    if (tagEnd === -1) break;
+    metaOpen.lastIndex = tagEnd + 1;
+    // (?<![\w-]) starts a name only where a run of name characters starts,
+    // the only place a match could start anyway.
     const attributes = new Map(
-      [...meta[0].matchAll(/([\w-]+)\s*=\s*(["'])(.*?)\2/g)].map(match => [match[1].toLowerCase(), match[3]]),
+      [...body.slice(open.index, tagEnd + 1).matchAll(/(?<![\w-])([\w-]+)\s*=\s*(["'])(.*?)\2/g)]
+        .map(match => [match[1].toLowerCase(), match[3]]),
     );
     if (attributes.get("http-equiv")?.toLowerCase() !== "refresh") continue;
-    const target = attributes.get("content")?.match(/^\s*\d+(?:\.\d+)?\s*;\s*url\s*=\s*(.*?)\s*$/i)?.[1];
+    // (.*\S)? takes the URL up to its last non-space character, as the lazy
+    // (.*?)\s*$ did, without retrying the trailing whitespace at every step.
+    const target = attributes.get("content")?.match(/^\s*\d+(?:\.\d+)?\s*;\s*url\s*=\s*(.*\S)?\s*$/i)?.[1];
     if (target && expiredTarget(target)) return true;
   }
   return false;

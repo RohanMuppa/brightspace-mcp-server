@@ -6,7 +6,10 @@ import { secureDownload, secureStreamDownload } from "../../src/utils/download-h
 import { DownloadError } from "../../src/utils/download-errors.js";
 import { registerDownloadDropboxSubmissionFile } from "../../src/tools/download-dropbox-submission-file.js";
 import { registerGetSyllabus } from "../../src/tools/get-syllabus.js";
+import { registerDownloadFile } from "../../src/tools/download-file.js";
+import { registerDownloadCourseFiles } from "../../src/tools/download-course-files.js";
 import { sanitizeError } from "../../src/tools/tool-helpers.js";
+import { resultErrorKind } from "../../src/utils/error-kind.js";
 
 /**
  * Every tool that writes to disk goes through these helpers, so the protected
@@ -63,4 +66,43 @@ describe("tools that write to disk refuse a protected downloadPath before any re
       expect(client.get).not.toHaveBeenCalled();
     });
   }
+});
+
+/**
+ * A network path in a tool argument is refused before anything opens it: statting \\host\share makes Windows sign in
+ * to that host, sending the account's NTLM response there. `//host/share` is absolute on every platform, and on
+ * macOS and Linux it would be statted as /host/share and answered "does not exist" if the check came after the stat.
+ */
+describe("tools refuse a network downloadPath before opening it", () => {
+  const share = "//attacker.example/drop/notes";
+  const client = () => ({ le: (_i: number, p: string) => p, get: vi.fn(), getRaw: vi.fn() });
+  const handlerOf = (register: (server: never, client: never) => void, c: unknown) => {
+    let handler: any;
+    register({ registerTool: (_a: string, _b: unknown, f: unknown) => { handler = f; } } as never, c as never);
+    return handler;
+  };
+
+  it.each([
+    ["download_file", registerDownloadFile, { courseId: 1, topicId: 2 }, "destination"],
+    ["get_syllabus", registerGetSyllabus, { courseId: 1 }, "destination"],
+    ["download_dropbox_submission_file", registerDownloadDropboxSubmissionFile, { courseId: 1, folderId: 2, submissionId: 3, fileId: 4 }, "destination"],
+    ["download_course_files", registerDownloadCourseFiles, { courseId: 1 }, "invalidInput"],
+  ] as const)("%s", async (_name, register, args, kind) => {
+    const c = client();
+    const response = await handlerOf(register as never, c)({ ...args, downloadPath: share });
+    expect(response.isError).toBe(true);
+    expect(response.content[0].text).toMatch(/Cannot save into .*network path/);
+    expect(response.content[0].text).not.toMatch(/does not exist/);
+    expect(resultErrorKind(response)).toBe(kind);
+    expect(c.get).not.toHaveBeenCalled();
+    expect(c.getRaw).not.toHaveBeenCalled();
+  });
+
+  it("the shared writers refuse one too", async () => {
+    const error = await secureStreamDownload({ targetDir: share, filename: "a.pdf", body: stream(), maxBytes: 1e6 }).catch((e) => e);
+    expect(error).toBeInstanceOf(DownloadError);
+    expect((error as DownloadError).kind).toBe("forbiddenDestination");
+    const again = await secureDownload({ targetDir: share, filename: "a.pdf", data: pdf }).catch((e) => e);
+    expect((again as DownloadError).kind).toBe("forbiddenDestination");
+  });
 });
