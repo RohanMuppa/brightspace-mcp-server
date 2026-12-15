@@ -24,6 +24,7 @@ import { isSubmission, readMySubmissions } from "../utils/dropbox-submissions.js
 import { fetchAllObjects } from "../api/paginate.js";
 import { buildIcs, icsUid, ICS_PRODID, type IcsEvent } from "../utils/ics.js";
 import { writeFileAtomic } from "../utils/atomic-write.js";
+import { diskWriteFailure } from "../utils/download-errors.js";
 import { folderProblem } from "./download-folder.js";
 import { log } from "../utils/logger.js";
 import type { AppConfig } from "../types/index.js";
@@ -369,7 +370,11 @@ export function registerExportDueDatesCalendar(
         if (fileName === null) return errorResponse(`Every name for ${wanted} in ${folder} is taken by another file. Choose another folder.`, "destination");
         const target = path.join(folder, fileName);
         diagnostic()?.step("publish");
-        await writeFileAtomic(target, ics);
+        try {
+          await writeFileAtomic(target, ics);
+        } catch (error) {
+          throw diskWriteFailure(error) ?? error;
+        }
 
         Object.assign(answer, { exported: true, eventCount: calendarEvents.length, path: target, folder, fileName });
         log("INFO", `export_due_dates_calendar: wrote ${calendarEvents.length} events across ${courses.length} courses${complete ? "" : " (partial)"}`);

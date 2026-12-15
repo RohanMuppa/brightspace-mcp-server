@@ -313,6 +313,18 @@ const DOWNLOAD_FAILURE_GUIDANCE: Record<DownloadFailureKind, string> = {
     "Try again.",
   empty:
     "The file is empty (0 bytes) on Brightspace, so nothing was saved.",
+  diskFull:
+    "The disk or the folder's storage limit is full. " +
+    "Free up space or choose a different folder, then try again.",
+  diskPermission:
+    "This computer would not let the server write to that folder: permission was denied, or another program has it locked. " +
+    "Choose a folder you can write to, such as ~/Documents/Brightspace, then try again.",
+  readOnly:
+    "That folder is on a read-only drive or share. " +
+    "Choose a folder on a drive you can write to, then try again.",
+  fileBusy:
+    "Another program is using the file or folder right now. " +
+    "Close it, wait a moment, then try again.",
   forbiddenDestination:
     "That folder is not an allowed place to save files: it is the home folder itself, a drive root, a hidden folder, a system folder, an application-data folder or a network path. " +
     "Choose a folder such as ~/Documents/Brightspace, or have the person who runs the server add the folder to D2L_DOWNLOAD_ROOTS.",

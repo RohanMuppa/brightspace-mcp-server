@@ -12,6 +12,8 @@ For a student whose Brightspace server is not working, or who wants to know what
 
 **Using the [shared server](shared-server.md) and every chat fails at once:** the `http` server is not running (clients never start it), or the chat's `D2L_HTTP_TOKEN` doesn't match the server's (it answers `401`). Look at the terminal running `http`: start it again if it stopped, and check that both see the same token. A `403` means the request came from a web page or through a host name other than `127.0.0.1` or `localhost`, which the server refuses on purpose.
 
+**"Could not save the file" with a full, locked or read-only folder:** the server could not write to the folder you chose, so nothing was saved. The message says which: the disk or its storage limit is full, the folder is locked or not writable, it is on a read-only drive, or another program is using it. Free up space, close the other program or choose another folder, such as `~/Documents/Brightspace`, then ask again.
+
 **Which version am I running:** ask the assistant "which version of the Brightspace server am I running?" It answers from `get_server_info`, which also reports the config and session paths, the school URL, who you are signed in as, and what Microsoft remembered, without contacting Brightspace or revealing secrets. Every field is in [the tool reference](reference/tools.md#get_server_info). On a source checkout, the version comes from the local `build/` output, so it reflects your latest `npm run build`, not what's on npm.
 
 **`npx` fails with `EPERM` on macOS:** run it from your home folder. macOS blocks `npx` from Documents, Desktop, or Downloads without Files and Folders permission. Grant access in System Settings → Privacy & Security → Files and Folders, or run it elsewhere.
