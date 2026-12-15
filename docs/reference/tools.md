@@ -755,6 +755,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - If the saved session is still valid, the call does nothing. After a new sign-in, it checks that the session can be read before reporting success.
   - If no password is saved, a visible browser window opens. A headless run has nothing to type, so it would only time out.
   - Otherwise, a background sign-in runs. The response reports the MFA number that the user must approve.
+  - It runs even during the 5-minute pause after a missed prompt, which refuses other tools. If a prompt is already waiting, it joins that one and sends no other.
   - The call that first meets the number answers with it at once, whatever the client can show.
   - If the client declared MCP elicitation, a later call made while that number is still pending also shows it in a prompt in the chat and waits for the approval, until 55 seconds after the call began (and not at all if less than 10 seconds of that are left). Declining the prompt, an error, or a client without elicitation gives the response above. This applies to every tool whose call has to sign in, not only `sign_in`. See [the internals](../internals/sign-in.md#how-long-a-call-waits).
 - When to pass `visible`:
@@ -762,7 +763,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - Pass `true` only when the user asks for a window, or when an error says a step needs the user's own hands (an unsupported sign-in, or no saved password).
   - Do not pass `true` after a "could not be reached", stuck or timeout failure. Call `sign_in` again. The saved password is typed in the background, and a window adds nothing.
   - Pass `false` to insist on a background sign-in.
-- Every answer says whether to call again. A cooldown, a held prompt and an unapproved number all need waiting rather than a retry.
+- Every answer says whether to call again. A held prompt and an unapproved number need waiting. After a `cooldown` answer, call `sign_in` again only when the user asks to sign in or is ready to approve.
 - For how the sign-in works, see [sign-in.md](../internals/sign-in.md). For the user's guide, see [sign-in.md](../sign-in.md).
 
 ### sign_out

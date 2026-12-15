@@ -185,6 +185,13 @@ const STUCK_MESSAGE = "Sign-in got stuck on the school's sign-in page and stoppe
  */
 const retryableStuck = new WeakSet<AuthProcessError>();
 
+/**
+ * Cooldown failures from a background child that was refused before it sent
+ * anything. A caller who asked to sign in, and happened to join that child,
+ * starts its own instead of repeating the refusal.
+ */
+const refusedByPause = new WeakSet<AuthProcessError>();
+
 export type AuthFailureKind = "busy" | "cooldown" | "unsupported" | "secureStorage" | "transport" | "timeout" | "failed" | "mfaPending" | "automaticPending" | "inProgress" | "browserInstall" | "dependencyMissing" | "cancelled" | "mfaHeld" | "stuck";
 
 /**
@@ -609,8 +616,15 @@ export class AuthRunner {
    * call once more. No caller waits past CALL_BUDGET_MS: a sign-in still
    * short of its challenge by then answers inProgress and keeps running for
    * the next call to join.
+   *
+   * userRequested marks a sign-in the student asked for (sign_in). A sign-in
+   * it starts ignores the missed-prompt pause; one already running is joined
+   * as usual, so no second prompt is sent while one is pending.
    */
-  async run(onChallenge?: (numberMatch: string | undefined) => void): Promise<boolean> {
+  async run(
+    onChallenge?: (numberMatch: string | undefined) => void,
+    { userRequested = false }: { userRequested?: boolean } = {},
+  ): Promise<boolean> {
     const sibling = this.queuedSiblingAnswer(Date.now());
     if (sibling) throw sibling;
     // Synchronous, before any await: calls in one tick cannot split a batch.
@@ -621,7 +635,7 @@ export class AuthRunner {
     const toldBefore = this.relayChallengesTold();
     this.waiting += 1;
     try {
-      return await this.attend(onChallenge, toldBefore);
+      return await this.attend(onChallenge, toldBefore, userRequested);
     } catch (error) {
       this.noteRelayReported(error);
       const answer = dedupeChallenge(error, wave);
@@ -771,10 +785,11 @@ export class AuthRunner {
   private async attend(
     onChallenge: ((numberMatch: string | undefined) => void) | undefined,
     toldBefore: ReadonlyMap<string, Telling>,
+    userRequested: boolean,
   ): Promise<boolean> {
     const startedAt = Date.now();
     try {
-      return await withinCallBudget(this.runOnce(startedAt), startedAt);
+      return await withinCallBudget(this.runOnce(startedAt, userRequested), startedAt);
     } catch (error) {
       if (this.sessionDir && error instanceof AuthProcessError && error.relayed) {
         return this.attendRelay(error, startedAt, onChallenge, toldBefore);
@@ -908,7 +923,7 @@ export class AuthRunner {
 
   // A local child can still be exiting after it relayed another process's
   // number. That owner may already have replaced the number or signed out.
-  private async refreshRelay(lockPath: string, child: Promise<boolean>, startedAt: number): Promise<boolean> {
+  private async refreshRelay(lockPath: string, child: Promise<boolean>, startedAt: number, userRequested: boolean): Promise<boolean> {
     const challenge = await relayChallenge(lockPath);
     const owner = await inspectLockOwner(lockPath);
     const held = owner ? !owner.gone : await fs.access(lockPath).then(() => true, () => false);
@@ -921,10 +936,19 @@ export class AuthRunner {
     // normal single-flight path tries again. The caller's original budget applies.
     this.relayTold.clear();
     await child.catch(() => {});
-    return this.runOnce(startedAt);
+    return this.runOnce(startedAt, userRequested);
   }
 
-  private runOnce(startedAt: number): Promise<boolean> {
+  private runOnce(startedAt: number, userRequested: boolean): Promise<boolean> {
+    const outcome = this.joinOrSpawn(startedAt, userRequested);
+    if (!userRequested) return outcome;
+    return outcome.catch((error: unknown) => {
+      if (!(error instanceof AuthProcessError) || !refusedByPause.has(error)) throw error;
+      return this.runOnce(startedAt, userRequested);
+    });
+  }
+
+  private joinOrSpawn(startedAt: number, userRequested: boolean): Promise<boolean> {
     if (this.inFlight) {
       log("DEBUG", "Joining the authentication already in flight");
       return this.inFlight;
@@ -935,7 +959,7 @@ export class AuthRunner {
     // instead of spawning a second child, which would only hit the
     // cross-process lock and return "busy".
     if (this.childDone && this.relayProbe) {
-      if (this.sessionDir) return this.refreshRelay(authLockPath(this.sessionDir), this.childDone, startedAt);
+      if (this.sessionDir) return this.refreshRelay(authLockPath(this.sessionDir), this.childDone, startedAt, userRequested);
       const probe = this.relayProbe;
       return Promise.reject(new AuthProcessError(probe.kind, probe.message, probe.numberMatch, false, true));
     }
@@ -949,13 +973,13 @@ export class AuthRunner {
     // prompt starts a fresh attempt rather than inheriting the stale
     // rejection. Ownership is checked because a caller could in principle
     // clear the latch while this flow is still running.
-    const flow = this.spawnAuth().catch((error: unknown) => {
+    const flow = this.spawnAuth(userRequested).catch((error: unknown) => {
       // The sign-in page jammed before anything reached the user: one more
       // try, in the same call. Anything else (a number shown, a prompt sent)
       // is reported as it is.
       if (error instanceof AuthProcessError && retryableStuck.has(error)) {
         log("WARN", "Sign-in got stuck before any challenge; trying once more");
-        return this.spawnAuth();
+        return this.spawnAuth(userRequested);
       }
       throw error;
     }).finally(() => {
@@ -1060,7 +1084,7 @@ export class AuthRunner {
    * before the child actually exits (see the stdout handler below); the
    * child's real completion is tracked separately on this.childDone.
    */
-  private async spawnAuth(): Promise<boolean> {
+  private async spawnAuth(userRequested: boolean): Promise<boolean> {
     const started = Date.now();
     // Read and cleared here, so a visible request never outlives the one
     // child it was made for.
@@ -1075,7 +1099,7 @@ export class AuthRunner {
     return await new Promise<boolean>((resolve, reject) => {
       const child = spawn(
         process.execPath, // use the same Node binary
-        [this.scriptPath, "--automatic"],
+        [this.scriptPath, "--automatic", ...(userRequested ? ["--requested"] : [])],
         {
           cwd: process.cwd(),
           // Background recovery never opens a browser over the user's work
@@ -1403,6 +1427,7 @@ export class AuthRunner {
           kill("SIGKILL");
           const challenged = kind === "mfaPending" || kind === "automaticPending" || kind === "inProgress";
           const failure = new AuthProcessError(kind, message, kind === "mfaPending" ? numberMatch : undefined, false, relayed && challenged);
+          if (code === 3 && !userRequested) refusedByPause.add(failure);
           if (kind === "stuck" && !challengeSeen && !automaticSeen && !heldSeen && !relayed) retryableStuck.add(failure);
           finishChild(failure);
         }

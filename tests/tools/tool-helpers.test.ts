@@ -166,6 +166,13 @@ describe("sanitizeError", () => {
     expect(textOf(sanitizeError(new AuthProcessError("inProgress", "x")))).toContain("No prompt has been sent yet");
   });
 
+  it("offers sign_in as the way past the pause, with the terminal as the fallback", () => {
+    const text = textOf(sanitizeError(new AuthProcessError("cooldown", "x")));
+    expect(text).toContain("call sign_in: it sends a new prompt despite the pause");
+    expect(text).toContain("only when the user asks to sign in or says they are ready to approve");
+    expect(text).toMatch(/If sign_in cannot finish, run `npx .* auth` in a terminal/);
+  });
+
   // Issue #199: a client that runs calls in a parallel batch can hold the
   // answer carrying the number until the whole batch finishes, so the user
   // never sees it in time.

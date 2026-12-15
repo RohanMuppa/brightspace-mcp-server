@@ -135,7 +135,7 @@ export function registerSignIn(
         // A window shows the number itself, and the user is already typing in
         // it, so the in-chat prompt is only for a sign-in with no window.
         const finished = await signInWithApprovalPrompt(
-          () => authRunner.run(),
+          () => authRunner.run(undefined, { userRequested: true }),
           windowOpened ? undefined : currentApprovalPrompt(),
           authRunner.joinApproval && ((first, options) => authRunner.joinApproval!(first, options)),
           authRunner.toldApproval && (() => authRunner.toldApproval!()),

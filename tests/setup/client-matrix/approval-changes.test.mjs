@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { studentSession } from "./student-session.mjs";
 
 test("approval changes for grades, the essay rubric and a file before sign-in", { timeout: 30000 }, mixedRequests);
 test("approval changes when a plain push expires and another client retries before and after cooldown", { timeout: 20000 }, plainPush);
+test("sign_in sends a new prompt while other tools are still paused after a missed one", { timeout: 20000 }, askedToSignIn);
 test("approval changes across two clients after one cancels", { timeout: 20000 }, twoClients);
 test("approval changes while a second client relays an earlier number", { timeout: 20000 }, changedWhileRelaying);
 
@@ -38,14 +39,18 @@ function student(t, scenario) {
       for (const screen of screens) writeFileSync(join(home, "advance-" + screen), "");
       return answer;
     }
+    async function signIn() {
+      const answer = await client.callTool({ name: "sign_in", arguments: {} }, { timeout: 10000 });
+      return answer.content[0].text;
+    }
     async function cancel() {
       const result = await client.callTool({ name: "sign_out", arguments: { scope: "this_computer" } }, { timeout: 10000 });
       assert.notEqual(result.isError, true);
       assert.match(result.content[0].text, /cancelled/i);
     }
-    return { ask, retry, cancel };
+    return { ask, retry, signIn, cancel };
   }
-  return { connect, attempts: () => readFileSync(join(home, "attempts"), "utf8") };
+  return { connect, holdScreen: screen => rmSync(join(home, "advance-" + screen)), attempts: () => readFileSync(join(home, "attempts"), "utf8") };
 }
 
 function notice(name, answer, courseId) {
@@ -125,6 +130,23 @@ async function plainPush(t) {
   assert.equal(attempts(), "1");
   const later = await connect({ elapsedMs: 301000 });
   checkNumber(await later.ask("download_file"), "73");
+  assert.equal(attempts(), "11");
+}
+
+async function askedToSignIn(t) {
+  const { connect, attempts, holdScreen } = student(t, "push-timeout");
+  const { ask, retry, signIn } = await connect();
+  checkPush(await ask("download_file"));
+  checkTimeout(await retry("get_my_grades", [0]));
+  holdScreen(0); // Keep the next prompt open, as a phone does.
+  const asked = await signIn();
+  assert.doesNotMatch(asked, /paused/i);
+  checkPush(asked);
+  assert.equal(attempts(), "11");
+  // Another app joins the prompt that is still open. Nothing more is sent.
+  const other = await connect();
+  checkPush(await other.signIn());
+  checkPush(await other.ask("get_assignment_rubric"));
   assert.equal(attempts(), "11");
 }
 

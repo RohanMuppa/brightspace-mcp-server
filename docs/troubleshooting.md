@@ -70,9 +70,9 @@ When a sign-in can't finish in the chat, the assistant gets one of the kinds bel
 
 **When:** automatic sign-in is paused because an MFA prompt went unanswered. Exit codes 3 and 7 both mean this.
 
-**What is happening:** a 5-minute pause is saved in `auth-status.json` in the session folder. Until it ends, tool calls send no prompt and get this answer. When it ends, the next call starts a new sign-in and sends a new prompt. A missed prompt starts the pause whichever way the sign-in was started, including a terminal `auth` run (see [the Ctrl-C known issue](#stopping-auth-with-ctrl-c-known-issue)).
+**What is happening:** a 5-minute pause is saved in `auth-status.json` in the session folder. Until it ends, tool calls that only read your courses send no prompt and get this answer. When it ends, the next call starts a new sign-in and sends a new prompt. A missed prompt starts the pause whichever way the sign-in was started, including a terminal `auth` run (see [the Ctrl-C known issue](#stopping-auth-with-ctrl-c-known-issue)).
 
-**What to do:** wait out the 5 minutes, or run `npx -y brightspace-mcp-server@latest auth` from your home folder to sign in now. `auth` doesn't check the pause, and it shows the number to enter.
+**What to do:** have your phone ready and ask your AI app to sign in to Brightspace. It calls `sign_in`, which sends a new prompt despite the pause. You can also wait out the 5 minutes, or run `npx -y brightspace-mcp-server@latest auth` from your home folder. `auth` doesn't check the pause either, and it shows the number to enter. Versions before 8.3.5 refuse `sign_in` during the pause, so use `auth` there.
 
 ### `timeout`
 
@@ -163,7 +163,7 @@ Where each message comes from in the code is in [Sign-in internals](internals/si
 Tracked in [issue #428](https://github.com/RohanMuppa/brightspace-mcp-server/issues/428). Until it is fixed, this is what happens:
 
 - If you press Ctrl-C while `auth` is waiting for approval, the run ends with "MFA approval failed or timed out" (exit code 7). That is not what happened: you stopped it.
-- That message records the 5-minute automatic cooldown. Background sign-ins from your AI app then pause for 5 minutes, and say so.
+- That message records the 5-minute automatic cooldown. Background sign-ins from your AI app then pause for 5 minutes, and say so. Asking it to sign in still works.
 - Running `auth` again works right away. The explicit run skips the cooldown check, so you don't have to wait the 5 minutes to retry it yourself.
 - Ctrl-C before the approval step gives "Automatic sign-in stopped before a supported MFA challenge completed" (exit code 4), and records no cooldown.
 

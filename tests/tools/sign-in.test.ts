@@ -56,6 +56,13 @@ describe("sign_in registration", () => {
   });
 });
 
+describe("sign_in as the user asking", () => {
+  it("marks the sign-in as asked for, so the pause after a missed prompt does not refuse it", async () => {
+    await signIn();
+    expect(run).toHaveBeenCalledWith(undefined, { userRequested: true });
+  });
+});
+
 describe("sign_in when a session already works", () => {
   it("starts nothing, so the user is never asked to approve a needless prompt", async () => {
     getToken.mockResolvedValue({ accessToken: "t" });

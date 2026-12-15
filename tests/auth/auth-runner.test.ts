@@ -214,6 +214,53 @@ describe("AuthRunner", () => {
     expect(await second).toBe(true);
   });
 
+  describe("a sign-in the user asked for", () => {
+    const asked = () => runner.run(undefined, { userRequested: true });
+    const spawnedWith = (index: number) => vi.mocked(spawn).mock.calls[index][1];
+
+    it("tells the child, so the pause after a missed prompt does not apply", async () => {
+      await expectSuccess(asked());
+      expect(spawnedWith(0)).toContain("--requested");
+    });
+
+    it("joins a prompt already waiting instead of sending another", async () => {
+      await afterSiblingGrace();
+      await expectSuccess(asked());
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts its own when the background sign-in it joined was refused by the pause", async () => {
+      const background = expect(runner.run()).rejects.toMatchObject({ kind: "cooldown" });
+      const requested = asked();
+      const refused = child;
+      child = nextChild();
+      refused.emit("close", 3);
+      await background;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(spawn).toHaveBeenCalledTimes(2);
+      expect(spawnedWith(0)).not.toContain("--requested");
+      expect(spawnedWith(1)).toContain("--requested");
+      await expectSuccess(requested);
+    });
+
+    it.each([3, 7])("does not loop when its own child ends with exit %s", async (code) => {
+      const failure = expect(asked()).rejects.toMatchObject({ kind: "cooldown" });
+      child.emit("close", code);
+      await failure;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it("hears that the prompt it was waiting on was missed, and sends no other by itself", async () => {
+      await afterSiblingGrace();
+      const failure = expect(asked()).rejects.toMatchObject({ kind: "cooldown" });
+      child.emit("close", 7);
+      await failure;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("hands the same failure to every caller that joined", async () => {
     const first = expect(runner.run()).rejects.toMatchObject({ kind: "cooldown" });
     const second = expect(runner.run()).rejects.toMatchObject({ kind: "cooldown" });
