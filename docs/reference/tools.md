@@ -24,7 +24,7 @@ An existing installation can ask once about [usage reports](../sign-in.md#usage-
 | [`get_video_transcript`](#get_video_transcript) | Transcript of an embedded video, with timestamps |
 | [`download_file`](#download_file) | Get one file, inline or saved to disk |
 | [`download_course_files`](#download_course_files) | Download every file of a course into a folder |
-| [`get_whats_new`](#get_whats_new) | What is new in a course: the file topics not saved yet, by topic id |
+| [`get_whats_new`](#get_whats_new) | What is new in one course or all of them: the file topics not saved yet, by topic id |
 | [`mark_course_files_saved`](#mark_course_files_saved) | Record files the student already has, without downloading them |
 | [`get_roster`](#get_roster) | Classlist for a course |
 | [`get_my_groups`](#get_my_groups) | Your project and discussion groups, with members |
@@ -575,11 +575,14 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 ### get_whats_new
 
 - Code: `src/tools/get-whats-new.ts`. How the saved state is kept: [downloads.md](../internals/downloads.md#what-is-already-saved).
-- Use it for "what's new", "what did the instructor release", "what am I missing" and "pull from Brightspace". It was called `get_unsaved_course_files` before 8.0.0; the answer's field names (`unsaved`, `unsavedNote`) did not change. It compares by topic id, not by date, so it finds a file the instructor uploaded weeks before releasing it. `get_course_content`'s `modifiedSince` cannot: releasing a topic does not change its `lastModified`.
+- Use it for "what's new", "what did the instructor release", "what am I missing" and "pull from Brightspace". It was called `get_unsaved_course_files` before 8.0.0; the answer's field names (`unsaved`, `unsavedNote`) did not change.
+  - With `courseId` left out it checks every active course in one call.
+  - It only lists. The description opens by saying it downloads nothing and that the files are pulled with `download_file`, using each topic's `downloadArgs`.
+  - It compares by topic id, not by date, so it finds a file the instructor uploaded weeks before releasing it. `get_course_content`'s `modifiedSince` cannot: releasing a topic does not change its `lastModified`.
 - Arguments:
-  - `courseId` (required).
-  - `moduleId` (optional). Only that module and the modules inside it.
-  - `syncFolder` (optional). An absolute local path (a network or device path is refused) to a folder a sync ran into that the server has not synced into itself (for example before this version). The tool reads `<folder>/.brightspace-sync.json` and checks local file metadata for this call only. Pass the folder on every call. It must exist, or the call is an `invalidInput` error. No file contents are ever returned.
+  - `courseId` (optional since 8.4.0). Leave it out to check every active course and get the [all-courses answer](#get_whats_new-across-all-courses) below. A `courseId` reads that one course, even one the course settings hide or that is inactive.
+  - `moduleId` (optional). Only that module and the modules inside it. It needs `courseId`; without one the call is an `invalidInput` error and nothing is read.
+  - `syncFolder` (optional). With no `courseId`, it is read for every course checked. An absolute local path (a network or device path is refused) to a folder a sync ran into that the server has not synced into itself (for example before this version). The tool reads `<folder>/.brightspace-sync.json` and checks local file metadata for this call only. Pass the folder on every call. It must exist, or the call is an `invalidInput` error. No file contents are ever returned.
 - It reads `/content/toc` fresh (never cached), the same table `download_course_files` plans from. It is read-only and writes nothing.
 - A regular file at its saved path counts as saved, even if edited. A file renamed in the same folder also counts when its [file identity or earlier sync record](../internals/downloads.md#what-is-already-saved) identifies it. The tool checks metadata without reading file contents or changing the sync manifest.
   - **Why:** A local rename could make a file appear deleted (#541). A copy moved to another folder can still appear missing. If the student confirms its new path, record it with `mark_course_files_saved`.
@@ -609,9 +612,23 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - `readOnlyHint` is set.
 - A file saved by hand, in a browser, or by a sync before the server kept the folder, shows as unsaved. So does a file `download_course_files` skipped under `existing: skip` because it was already on disk with no manifest entry (the sync does not claim it). Pass `syncFolder` for an older sync, or download the topic once.
 
+#### get_whats_new across all courses
+
+With no `courseId`, the courses are the same ones `get_upcoming_due_dates` and `get_calendar_events` read: the active enrollments, narrowed by `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` and `D2L_EXCLUDE_COURSES`. Up to four courses are read at a time. The answer is a new shape, so a caller that always sends `courseId` sees no change.
+
+- **Why a new shape and not a new tool:** `courseId` was required, so a call without one used to fail. Making it optional changes nothing for anyone who passes it. A separate tool would have duplicated the arguments and left agents choosing between two names for "what's new".
+- `allCourses: true`, `complete`, `courseCount` (courses read), `unsavedTotal` (topics in every `unsaved` list).
+- `courses`: one entry per course read, in enrollment order. Each has the per-course fields above (`courseId`, `complete`, `fileTopicCount`, `savedCount`, `unsaved`, `savedFileMissing`, `couldNotCheck`, `stateUnreadable`, `nonFileCounts`, `tableOfContents` and the rest) plus `courseName` and its own `notice`. `unsavedNote`, `notCovered` and the table-of-contents note are the same for every course, so they are given once at the top (`tableOfContentsNote`), not repeated.
+- `unreadCourses`: `{ courseId, courseName, reason, status? }` for every course that could not be read (a refused or failed table of contents, or a sign-in still in progress). Such a course is never in `courses` with an empty `unsaved`. `complete` is `false` while there is one, and the `notice` says not to report those courses as having nothing new.
+- A course that was read only in part has `complete: false` in its entry, which also makes the top-level `complete` `false`.
+- `hiddenByCourseSettings`: `{ settings, ids }`, present when the course settings removed enrolled courses. They were not checked; the `notice` says to call again with their `courseId`.
+- If the course list itself cannot be read, the call is an error answer, as for one course.
+- With no courses left to check, `courses` is empty and the `notice` says nothing was read.
+
 ### mark_course_files_saved
 
 - Code: `src/tools/mark-course-files-saved.ts`. Ledger format and rules: [downloads.md](../internals/downloads.md#what-is-already-saved).
+- The description opens by saying it does not pull or download anything and that `download_file` does.
 - Use it when the student already has files that `get_whats_new` lists as unsaved (saved before this version, in a browser, or by hand), so they stop being listed without a download.
 - **It writes, but only the server's own record** (`saved-topics.json`). It never writes, moves or deletes a course file, and takes no download folder. So it is not read-only (`readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`).
 - Arguments (`courseId` required, then exactly one of these; naming none, or more than one, is an `invalidInput` error and writes nothing):

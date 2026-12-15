@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { it, onTestFinished, vi } from "vitest";
+import type { AppConfig } from "../../src/types/index.js";
 import { useLedgerFile } from "../../src/sync/saved-topics.js";
 import { registerDownloadFile, settleSavedTopicRecords } from "../../src/tools/download-file.js";
 import { registerGetWhatsNew } from "../../src/tools/get-whats-new.js";
@@ -9,6 +10,7 @@ import { fakeBrightspace, fileTopic, module_, ok, registerTool, tempRoot, type S
 
 export const ORIGIN = "https://school.brightspace.test";
 export const COURSE = 42;
+export const ACTIVE_COURSES = { courseFilter: { activeOnly: true } } as AppConfig;
 export const json = (response: any) => JSON.parse(response.content[0].text);
 
 export async function setupLedger() {
@@ -36,7 +38,7 @@ export async function ledgerCourse(toc: unknown, bodies: Record<number, Step> = 
     };
     return { config, call, callRaw };
   };
-  const unsaved = () => tool(registerGetWhatsNew);
+  const unsaved = () => tool(registerGetWhatsNew, ACTIVE_COURSES);
   const diff = async (args = {}) => json(await unsaved().call({ courseId: COURSE, ...args }));
   const downloadFile = () => tool(registerDownloadFile);
   const mark = (options?: { lockWaitMs?: number }) => tool(registerMarkCourseFilesSaved, options);
