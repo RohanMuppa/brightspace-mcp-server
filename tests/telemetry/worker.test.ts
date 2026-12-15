@@ -37,6 +37,7 @@ function fixture(migrate = false) {
       report.version, report.client, report.protocol, report.nodeMajor, report.os, JSON.stringify([tool]));
     db.exec(readFileSync("telemetry/migrations/0001_optional_reporting.sql", "utf8"));
     db.exec(readFileSync("telemetry/migrations/0002_anonymous_diagnostics.sql", "utf8"));
+    db.exec(readFileSync("telemetry/migrations/0003_waiting_is_pending.sql", "utf8"));
   }
   db.exec(readFileSync("telemetry/schema.sql", "utf8"));
   const DB = {
@@ -200,6 +201,22 @@ describe("local telemetry collector", () => {
     expect(dashboard()[0].results[0].today).toBe(0);
     expect(dashboard()[2].results[0].name).toBe("approvalWait");
     expect((await worker.fetch(new Request("https://example.test/dashboard"), { DB })).status).toBe(404);
+    db.close();
+  });
+
+  it("reads an older client's sign-in approval wait as pending, not as a failed sign-in", () => {
+    const { db, dashboard } = fixture(true);
+    const row = { kind: "auth", name: "signIn", outcome: "error", duration: "lt100ms", count: 2 };
+    db.prepare("INSERT INTO reports (batch, day, version, client, protocol, node_major, os, counters, school) VALUES (?, ?, '8.2.0', 'codex-cli', 'legacy', 22, 'macos', ?, 'SUNY')")
+      .run(crypto.randomUUID(), today, JSON.stringify([
+        { ...row, reason: "mfaPending" }, { ...row, reason: "automaticPending" }, { ...row, reason: "inProgress" },
+        { ...row, reason: "timeout", count: 1 }, { ...row, outcome: "success", reason: "none", count: 5 },
+      ]));
+    expect(dashboard()[8].results).toEqual([
+      { school: "SUNY", attempts: 12, successes: 5, errors: 1, waiting_for_approval: 6, success_pct: 83.3 },
+    ]);
+    expect(db.prepare("SELECT outcome, reason FROM daily_counts WHERE kind = 'auth' AND reason = 'mfaPending'").all())
+      .toEqual([{ outcome: "pending", reason: "mfaPending" }]);
     db.close();
   });
 
