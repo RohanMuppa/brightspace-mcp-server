@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.2 (2026-12-15)
+
+- fix: a download that cannot be written now says why. A full disk or storage limit, a folder you cannot write to or that another program has locked, and a read-only drive each get their own plain answer. Before, a full disk could read "the connection closed", or "An unexpected error occurred", and the sync tried the file three times. This also covers `get_syllabus`, `download_dropbox_submission_file` and `export_due_dates_calendar`.
+- `get_announcements` and `get_discussions` now say so when Brightspace answered and there is nothing: no announcements, no forums, no topics in a forum, or no posts in a topic. The answer gains `confirmedNone: true` and a short notice, and keeps its existing shape. It is never added when a course could not be read, is still signing in, or is hidden by your course settings. When `get_announcements` answers with a bare array, the notice is an extra text block before the pagination block.
+- fix: on Windows, starting the shared server could fail with `EPERM` when several chats were waiting for it, which also failed a release build twice. The new server now removes the dead server's address file before publishing its own, so readers cannot block the replace.
+
 ## 8.3.1 (2026-12-14)
 
 - fix: **Changed behaviour** `download_file`, `get_syllabus`, `download_dropbox_submission_file`, `download_course_files` and `export_due_dates_calendar` refuse a network folder such as `\\server\share` unless it is listed in `D2L_DOWNLOAD_ROOTS`. Before, the server opened that folder to check it, and on Windows that alone sends your Windows sign-in to the computer named in the path. A mapped drive letter such as `Z:\` still works.
