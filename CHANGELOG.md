@@ -11,6 +11,11 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 - Ask "what's new in all my classes?" and get every active course's new files in one answer. `get_whats_new` now works without a `courseId`: it checks each course (four at a time), lists them in `courses`, and names any course it could not read in `unreadCourses` instead of calling it empty. Your course settings still apply, and a course they hide is named so your AI can ask for it. Passing a `courseId` works exactly as before. `moduleId` still needs a `courseId`.
 - The text your AI reads now says plainly that `get_whats_new` only lists new files and that `download_file` pulls them, and that `mark_course_files_saved` pulls nothing.
 
+## 8.3.1 (2026-12-14)
+
+- fix: **Changed behaviour** `download_file`, `get_syllabus`, `download_dropbox_submission_file`, `download_course_files` and `export_due_dates_calendar` refuse a network folder such as `\\server\share` unless it is listed in `D2L_DOWNLOAD_ROOTS`. Before, the server opened that folder to check it, and on Windows that alone sends your Windows sign-in to the computer named in the path. A mapped drive letter such as `Z:\` still works.
+- fix: a crafted page or caption file can no longer make the server spend minutes checking whether your session expired or reading a video's captions.
+
 ## 8.3.0 (2026-12-14)
 
 - Excel attachments and course files now show cell addresses, numbers and inline text. A spreadsheet could previously show only its labels.

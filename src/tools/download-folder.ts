@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
+import { isNetworkOrDevicePath, sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
 import { errorResponse } from "./tool-helpers.js";
 import { diagnostic } from "../utils/dev-activity.js";
 
@@ -15,6 +15,14 @@ export async function folderProblem(dir: string, tool: "download" | "submission"
       ? "downloadPath must be an absolute path (e.g., /Users/username/Downloads or C:\\Users\\username\\Downloads)"
       : `Download path must be an absolute path (e.g., /Users/username/${example} on Mac or C:\\Users\\username\\${example} on Windows)`;
     return errorResponse(message, "invalidInput");
+  }
+  // A network path is judged before it is opened: statting \\host\share makes Windows sign in to that host.
+  if (isNetworkOrDevicePath(dir)) {
+    const networkReason = await sensitiveDestination(dir);
+    if (networkReason) {
+      if (diagnose) diagnostic()?.fail("forbiddenDestination");
+      return errorResponse(sensitiveDestinationMessage(dir, networkReason), "destination");
+    }
   }
   if (mustExist) {
     try {

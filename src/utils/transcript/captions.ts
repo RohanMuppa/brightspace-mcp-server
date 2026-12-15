@@ -58,8 +58,52 @@ function cueText(text: string): string {
  * everything between any two angle brackets, so a lecture line like
  * "if x < y and y > z" silently lost the middle -- and maths and inequalities
  * are exactly what a course recording says out loud.
+ *
+ * A caption tag runs from a `<` to the first `>` after it: a timestamp, a bare
+ * `b`/`i`/`u`/`ruby`/`rt`/`c`/`v`/`lang`, `c.classes` with no whitespace, or
+ * `v`/`lang` then whitespace and an annotation, each optionally closing (`</`).
+ * That is what `/<\/?(?:[0-9:.]+|c(?:\.[^>\s]*)?|v(?:\s[^>]*)?|b|i|u|ruby|rt|lang(?:\s[^>]*)?)>/gi`
+ * matched, but the regex rescanned the rest of the cue from every `<v `,
+ * `<lang ` or `<c.` that no `>` (or no whitespace-free run) closed: quadratic
+ * time, on a caption file the video's host controls. Here the `<`, `>` and
+ * whitespace searches only ever move forward.
  */
-const CAPTION_TAG = /<\/?(?:[0-9:.]+|c(?:\.[^>\s]*)?|v(?:\s[^>]*)?|b|i|u|ruby|rt|lang(?:\s[^>]*)?)>/gi;
+const CAPTION_TAG_HEAD = /\/?(?:[0-9:.]+(?=>)|(c\.)|(?:v|lang)\s|(?:b|i|u|ruby|rt|c|v|lang)(?=>))/iy;
+const WHITESPACE = /\s/g;
+
+function stripCaptionTags(text: string): string {
+  let out = "";
+  let kept = 0;
+  let lt = text.indexOf("<");
+  let gt = text.indexOf(">");
+  let spaceFrom = -1;
+  let space = -1;
+  while (lt !== -1 && gt !== -1) {
+    if (gt < lt) {
+      gt = text.indexOf(">", lt);
+      continue;
+    }
+    // gt is now the first `>` after lt: the only place a tag opened at lt can end.
+    CAPTION_TAG_HEAD.lastIndex = lt + 1;
+    const head = CAPTION_TAG_HEAD.exec(text);
+    let isTag = head !== null;
+    if (head?.[1] !== undefined) {
+      const classesFrom = CAPTION_TAG_HEAD.lastIndex;
+      if (classesFrom < spaceFrom || space < classesFrom) {
+        WHITESPACE.lastIndex = classesFrom;
+        space = WHITESPACE.exec(text)?.index ?? text.length;
+        spaceFrom = classesFrom;
+      }
+      isTag = space > gt;
+    }
+    if (isTag) {
+      out += text.slice(kept, lt);
+      kept = gt + 1;
+    }
+    lt = text.indexOf("<", isTag ? kept : lt + 1);
+  }
+  return out + text.slice(kept);
+}
 
 /**
  * YouTube's auto-generated tracks roll: each cue repeats the tail of the one
@@ -104,9 +148,8 @@ function parseTimeExpression(raw: string): number {
  */
 function parseTimedText(xml: string): TranscriptCue[] {
   const cues: TranscriptCue[] = [];
-  const element = /<(p|text)\b([^>]*)>([\s\S]*?)<\/\1>/g;
-  for (const match of xml.matchAll(element)) {
-    const attrs = match[2];
+  for (const element of timedTextElements(xml)) {
+    const attrs = element.attrs;
     const numericStart = /\b(?:t|start)="([\d.]+)"/.exec(attrs)?.[1];
     const numericDur = /\b(?:d|dur)="([\d.]+)"/.exec(attrs)?.[1];
     const beginRaw = /\bbegin="([^"]+)"/.exec(attrs)?.[1];
@@ -123,7 +166,7 @@ function parseTimedText(xml: string): TranscriptCue[] {
         : ttmlDur !== undefined ? parseTimeExpression(ttmlDur) : 0;
     } else if (numericStart !== undefined) {
       // srv3 counts milliseconds, srv1 counts fractional seconds.
-      const scale = match[1] === "text" ? 1000 : 1;
+      const scale = element.name === "text" ? 1000 : 1;
       startMs = Math.round(Number(numericStart) * scale);
       durMs = Math.round(Number(numericDur ?? 0) * scale);
     } else {
@@ -131,10 +174,57 @@ function parseTimedText(xml: string): TranscriptCue[] {
     }
     if (!Number.isFinite(startMs) || !Number.isFinite(durMs)) continue;
     // <s> word segments inside a <p> carry the words for ASR tracks.
-    const text = cueText(match[3].replace(/<[^>]*>/g, " "));
+    const text = cueText(spaceOutMarkup(element.body));
     if (text) cues.push({ startMs, endMs: startMs + Math.max(0, durMs), text });
   }
   return cues;
+}
+
+const ELEMENT_NAME = /(p|text)\b/y;
+
+/**
+ * The `<p>` and `<text>` elements of a timed-text document, each ending at the
+ * first closing tag of its own name: what `/<(p|text)\b([^>]*)>([\s\S]*?)<\/\1>/g`
+ * matched. The regex rescanned to the end of the document from every `<p` that
+ * no `>` or no `</p>` followed, quadratic time on a caption asset anyone with a
+ * Kaltura account can upload. Here each search moves forward: once one element
+ * finds no closing tag, no later element of that name can find one either.
+ */
+function timedTextElements(xml: string): { name: string; attrs: string; body: string }[] {
+  const elements: { name: string; attrs: string; body: string }[] = [];
+  const unclosed = new Set<string>();
+  let lt = xml.indexOf("<");
+  while (lt !== -1) {
+    ELEMENT_NAME.lastIndex = lt + 1;
+    const name = ELEMENT_NAME.exec(xml)?.[1];
+    if (name !== undefined && !unclosed.has(name)) {
+      const attrsFrom = lt + 1 + name.length;
+      const gt = xml.indexOf(">", attrsFrom);
+      if (gt === -1) break;
+      const close = xml.indexOf(`</${name}>`, gt + 1);
+      if (close !== -1) {
+        elements.push({ name, attrs: xml.slice(attrsFrom, gt), body: xml.slice(gt + 1, close) });
+        lt = xml.indexOf("<", close + name.length + 3);
+        continue;
+      }
+      unclosed.add(name);
+    }
+    lt = xml.indexOf("<", lt + 1);
+  }
+  return elements;
+}
+
+/** `body.replace(/<[^>]*>/g, " ")`, without rescanning to the end from every `<` that no `>` follows. */
+function spaceOutMarkup(body: string): string {
+  let out = "";
+  let kept = 0;
+  for (let lt = body.indexOf("<"); lt !== -1; lt = body.indexOf("<", kept)) {
+    const gt = body.indexOf(">", lt + 1);
+    if (gt === -1) break;
+    out += body.slice(kept, lt) + " ";
+    kept = gt + 1;
+  }
+  return out + body.slice(kept);
 }
 
 /**
@@ -160,7 +250,7 @@ export function parseCaptions(raw: string): { format: CaptionFormat; cues: Trans
     const [startMs, endMs] = lines[timingIndex].split("-->", 2).map(parseTimestamp);
     if (Number.isNaN(startMs) || Number.isNaN(endMs)) continue;
 
-    const text = cueText(lines.slice(timingIndex + 1).join(" ").replace(CAPTION_TAG, ""));
+    const text = cueText(stripCaptionTags(lines.slice(timingIndex + 1).join(" ")));
     if (text) cues.push({ startMs, endMs, text });
   }
 

@@ -911,6 +911,8 @@ async function downloadOne(
   try {
     result = await secureStreamDownload({
       targetDir: dir!,
+      // Below the real path of the destination syncCourse checked as typed; a mapped drive's is \\host\share.
+      belowCheckedDestination: true,
       filename: where.saveAs,
       verbatimName: true,
       originalFilename: parseContentDispositionFilename(response.headers.get("Content-Disposition") ?? "") ?? undefined,

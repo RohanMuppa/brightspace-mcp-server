@@ -60,6 +60,34 @@ describe("parseCaptions", () => {
     const { cues } = parseCaptions(vtt);
     expect(cues[0].text).toBe("it's &#x110000; &#1114112; \u{1F600}");
   });
+
+  it("strips WebVTT voice, class, language and timestamp tags but keeps a bare < and >", () => {
+    const vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n"
+      + "<v Roger Bingham><c.yellow.bg_blue>if</c> x < y</v> <00:00:00.500><lang en-US>and y > z</lang> <c.a b>kept</c>\n";
+    const { cues } = parseCaptions(vtt);
+    expect(cues[0].text).toBe("if x < y and y > z <c.a b>kept");
+  });
+
+  /*
+   * Each payload made the old one-regex parsers rescan the rest of the file
+   * from every `<`: minutes of a blocked server at this size. A linear parser
+   * finishes in milliseconds, so the bound is loose enough for a slow runner.
+   */
+  const hostile: [string, string][] = [
+    ["timed text with no >", "<p".repeat(200_000)],
+    ["timed text with no closing tag", "<p>".repeat(200_000)],
+    ["a timed-text cue full of unclosed <", '<p t="0" d="1">' + "<".repeat(400_000) + "</p>"],
+    ["WebVTT voice tags with no >", "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n" + "<v ".repeat(200_000)],
+    ["WebVTT lang tags with no >", "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n" + "<lang ".repeat(200_000)],
+    ["WebVTT class tags broken by a space", "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n" + "<c.".repeat(200_000) + " >"],
+  ];
+  for (const [label, payload] of hostile) {
+    it(`parses ${label} in linear time`, () => {
+      const started = performance.now();
+      parseCaptions(payload);
+      expect(performance.now() - started).toBeLessThan(2000);
+    });
+  }
 });
 
 describe("formatTimestamp", () => {
