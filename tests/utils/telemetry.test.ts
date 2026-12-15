@@ -143,6 +143,26 @@ describe("usage reports", () => {
     expect(send.mock.calls[2][0].rows).toEqual([{ kind: "session", name: "1-5 min", count: 1 }]);
   });
 
+  it("counts a sign-in that is waiting for approval as pending and a stopped one as an error", async () => {
+    const call = createTelemetry(extended, version, send)!("sign_in", "codex-cli");
+    for (const reason of ["mfaPending", "automaticPending", "inProgress"] as const) {
+      call.auth("signIn", "error", 40_000, reason, "sso");
+    }
+    call.auth("signIn", "error", 40_000, "timeout", "sso");
+    call.auth("signIn", "success", 40_000, undefined, "sso");
+    call.finish("success", 1);
+    const [batch] = await flush(1);
+    const row = (kind: string, outcome: string, reason: string) => batch.rows.find((r: { kind: string; outcome?: string; reason?: string }) =>
+      r.kind === kind && r.outcome === outcome && r.reason === reason);
+    for (const kind of ["auth", "method"]) {
+      for (const reason of ["mfaPending", "automaticPending", "inProgress"]) {
+        expect(row(kind, "pending", reason)).toMatchObject({ count: 1 });
+        expect(row(kind, "error", reason)).toBeUndefined();
+      }
+      expect(row(kind, "error", "timeout")).toMatchObject({ count: 1 });
+    }
+  });
+
   it("does not collect optional data before consent, with either global opt-out, or for a different school", async () => {
     const store = { ...extended, telemetryConsent: true, telemetryExtras: { school: true, stats: true, arch: true, diagnostics: true } };
     for (const env of [{ DO_NOT_TRACK: "1" }, { D2L_ANONYMOUS_TELEMETRY: "off" }]) {

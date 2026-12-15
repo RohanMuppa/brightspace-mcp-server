@@ -19,6 +19,9 @@ const REASONS = new Set<Reason>(["none", ...ERROR_KINDS, "busy", "cooldown", "un
   "transport", "timeout", "failed", "mfaPending", "automaticPending", "inProgress", "browserInstall",
   "dependencyMissing", "cancelled", "mfaHeld", "stuck"]);
 
+/** Steps of a normal sign-in: the user is being asked to approve, or another sign-in is under way. */
+const WAITING = new Set<Reason | undefined>(["mfaPending", "automaticPending", "inProgress"]);
+
 function duration(ms: number) {
   if (ms < 100) return "lt100ms";
   if (ms < 500) return "100to500ms";
@@ -212,8 +215,7 @@ export function createTelemetry(config: Settings, version: string, send: (report
       diagnostic: diagnose?.(tool),
       finish(outcome, elapsedMs, reason) {
         const failure = this.authFailure;
-        const pending = failure === "mfaPending" || failure === "automaticPending" || failure === "inProgress";
-        const status = pending ? "pending" : outcome;
+        const status = WAITING.has(failure) ? "pending" : outcome;
         count("tool", tool, status, elapsedMs, failure ?? reason);
         this.diagnostic?.finish(status, failure ?? reason);
         const session = sessions.get(sessionKey);
@@ -228,6 +230,7 @@ export function createTelemetry(config: Settings, version: string, send: (report
         }, 300_000).unref();
       },
       auth(name, outcome, elapsedMs, reason, method = "unknown") {
+        if (outcome === "error" && WAITING.has(reason)) outcome = "pending";
         if (name === "signIn" || AUTH_PHASES.includes(name)) count("auth", name, outcome, elapsedMs, reason);
         if (name === "signIn" && data.details) count("method", method, outcome, elapsedMs, reason);
       },

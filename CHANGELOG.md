@@ -6,6 +6,12 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.4 (2026-12-15)
+
+- Optional usage reports no longer count a sign-in that is waiting for phone approval as a failed sign-in. Sign-in works the same way.
+
+<!-- 2026-12-15, feat/analytics-dashboard. Applied D1 migration 0003 (views only) and deployed the dashboard Worker brightspace-dashboard, which serves the usage dashboard to a valid Cloudflare Access token only. The Access application and its ACCESS_AUD still need an API token with Access write permission. -->
+
 ## 8.3.0 (2026-12-14)
 
 - Excel attachments and course files now show cell addresses, numbers and inline text. A spreadsheet could previously show only its labels.

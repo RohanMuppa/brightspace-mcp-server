@@ -48,7 +48,7 @@ WHERE school IS NOT NULL AND kind = 'tool' AND day >= date('now', '-29 days')
 GROUP BY school, name ORDER BY school, tool_calls DESC, name;
 
 SELECT school, SUM(calls) AS attempts, SUM(calls * (outcome = 'success')) AS successes,
-       SUM(calls * (outcome = 'error')) AS errors,
+       SUM(calls * (outcome = 'error')) AS errors, SUM(calls * (outcome = 'pending')) AS waiting_for_approval,
        ROUND(100.0 * SUM(calls * (outcome = 'success'))
          / NULLIF(SUM(calls * (outcome IN ('success', 'error'))), 0), 1) AS success_pct
 FROM report_counts WHERE school IS NOT NULL AND kind = 'auth' AND name = 'signIn' AND day >= date('now', '-29 days')
