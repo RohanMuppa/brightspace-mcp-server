@@ -10,7 +10,10 @@ import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
 import { GetWhatsNewSchema } from "./schemas.js";
-import { errorResponse, sanitizeError, toolResponse, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";
+import { errorResponse, sanitizeError, toolResponse, FIND_NEW_FILES_GUIDANCE, isAuthUnavailable, authPendingNotice, throwIfCredentialRejected } from "./tool-helpers.js";
+import { resolveCoursesWithHidden, type CourseRef } from "./resolve-courses.js";
+import type { SettingsHiddenCourses } from "../utils/course-filter.js";
+import type { AppConfig } from "../types/index.js";
 import { log } from "../utils/logger.js";
 import { validateContentId } from "../utils/file-validator.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
@@ -131,15 +134,215 @@ function tocNote(moduleId: number | undefined): string {
     : `${sum} These counts are for module ${moduleId} and the modules inside it only, not the whole course. Compare them with get_course_content for that module, and leave moduleId out to count the whole table.`;
 }
 
+const ALL_COURSES_CONCURRENCY = 4;
+
+/** One course's answer, and the notices that go with it. */
+interface CourseAnswer {
+  body: Record<string, unknown>;
+  notices: string[];
+  complete: boolean;
+}
+
+/**
+ * What one course's diff says. With `shared` set (the all-courses answer), the notes that are the
+ * same for every course are left out here and given once at the top.
+ */
+function describeCourse(courseId: number, moduleId: number | undefined, diff: CourseDiff, shared: boolean): CourseAnswer {
+  const { plan, state, unsaved, savedFileMissing, couldNotCheck, savedCount, markedSavedCount, markedTopicIds } = diff;
+
+  const notices: string[] = [];
+  if (state.unreadable.length > 0) {
+    notices.push(
+      "Some records of what is saved could not be read (see stateUnreadable). The topics in unsaved have no readable record and may already be saved. " +
+      "Do not tell the user nothing is new, or that these files are missing; say the records could not be read, and ask before downloading again."
+    );
+  }
+  if (state.unreadable.some((entry) => entry.lostRecords)) {
+    notices.push("The saved-topic ledger was damaged and set aside, so earlier saves are unknown: files saved before then are listed in unsaved even if the student has them.");
+  }
+  if (markedSavedCount > 0) {
+    notices.push(`${markedSavedCount} topic${markedSavedCount === 1 ? " is" : "s are"} marked saved (the student said they have them) and counted in savedCount, but the server never checked a file for the ones marked without a path. Their ids are in markedTopicIds.`);
+  }
+  if (savedFileMissing.length > 0) {
+    notices.push("savedFileMissing lists files missing from the recorded path with no matching rename found. Ask about moves or renames before downloading again. If the student confirms a new path, use mark_course_files_saved.");
+  }
+  if (couldNotCheck.length > 0) {
+    notices.push("couldNotCheck lists topics recorded as saved whose file or folder could not be checked (for example a drive that is not connected). Do not report them as saved or as missing.");
+  }
+  if (plan.truncated) {
+    notices.push("The course's table of contents is larger than is read, so part of it was cut off. Topics beyond the cut-off are in none of these lists.");
+  }
+  if (plan.unreadEntries > 0) {
+    notices.push(`${plan.unreadEntries} entr${plan.unreadEntries === 1 ? "y" : "ies"} in the table of contents could not be read as topics or modules, so they are in none of these lists.`);
+  }
+  if (state.unreadable.length) diagnostic()?.partial("ledger");
+  if (couldNotCheck.length) diagnostic()?.partial("verifyFiles");
+  if (plan.truncated || plan.unreadEntries) diagnostic()?.partial("inventory", plan.truncated ? "truncated" : "unreadable");
+  const complete = state.unreadable.length === 0 && couldNotCheck.length === 0 && !plan.truncated && plan.unreadEntries === 0;
+
+  log("INFO", `get_whats_new: course ${courseId}: ${unsaved.length} unsaved, ${savedFileMissing.length} saved but missing, ${savedCount} saved${complete ? "" : " (incomplete)"}`);
+
+  // `unavailable` is left out of the counts: this tool does not read each topic's release state, so it would always be 0.
+  const { unavailable: _notRead, ...nonFileCounts } = plan.nonFiles;
+  const body = {
+    courseId,
+    ...(moduleId !== undefined ? { moduleId } : {}),
+    complete,
+    fileTopicCount: plan.files.length,
+    savedCount,
+    markedSavedCount,
+    ...(markedTopicIds.length > 0 ? { markedTopicIds } : {}),
+    ...(markedSavedCount > markedTopicIds.length ? { markedTopicIdsTruncated: true } : {}),
+    ...(shared ? {} : { unsavedNote: UNSAVED_NOTE, notCovered: NOT_COVERED }),
+    unsaved,
+    savedFileMissing,
+    ...(couldNotCheck.length > 0 ? { couldNotCheck } : {}),
+    ...(state.unreadable.length > 0 ? { stateUnreadable: state.unreadable } : {}),
+    ...(plan.truncated ? { tocTruncated: true } : {}),
+    nonFileCounts,
+    tableOfContents: {
+      modules: plan.modulesSeen,
+      topics: plan.topicsSeen,
+      unreadEntries: plan.unreadEntries,
+      topicTypes: plan.typeCounts,
+      ...(shared ? {} : { note: tocNote(moduleId) }),
+    },
+  };
+  return { body, notices, complete };
+}
+
+async function checkSyncFolder(syncFolder: string): Promise<ReturnType<typeof errorResponse> | undefined> {
+  if (isNetworkOrDevicePath(syncFolder)) return errorResponse("syncFolder is a network or device path (starting with \\\\ or //), which is never opened. Use a local folder or a mapped drive letter.", "invalidInput");
+  if (!path.isAbsolute(syncFolder)) return errorResponse("syncFolder must be an absolute path.", "invalidInput");
+  try {
+    await new SavedFileChecks().requireFolder(path.resolve(syncFolder));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === "ENOTDIR") return errorResponse(`syncFolder is not a folder: ${syncFolder}`, "invalidInput");
+    return errorResponse(
+      code === "ENOENT"
+        ? `syncFolder does not exist: ${syncFolder}. Check the path (or that its drive is connected), then retry.`
+        : `syncFolder could not be opened: ${syncFolder}${typeof code === "string" ? ` (${code})` : ""}.`,
+      "invalidInput",
+    );
+  }
+  return undefined;
+}
+
+type CourseOutcome = { course: CourseRef; diff: CourseDiff } | { course: CourseRef; error: unknown };
+
+/** Read every course, at most ALL_COURSES_CONCURRENCY at a time. A course that fails is kept, never dropped. */
+async function diffCourses(apiClient: D2LApiClient, courses: CourseRef[], extraRoots: string[]): Promise<CourseOutcome[]> {
+  const outcomes: CourseOutcome[] = new Array(courses.length);
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (next < courses.length) {
+      const index = next++;
+      const course = courses[index];
+      try {
+        outcomes[index] = { course, diff: await diffCourse(apiClient, course.id, undefined, extraRoots) };
+      } catch (error) {
+        outcomes[index] = { course, error };
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(ALL_COURSES_CONCURRENCY, courses.length) }, worker));
+  return outcomes;
+}
+
+interface UnreadCourse {
+  courseId: number;
+  courseName: string | null;
+  reason: string;
+  status?: number;
+}
+
+function whyUnread(error: unknown): { reason: string; status?: number } {
+  if (isAuthUnavailable(error)) return { reason: "sign-in to Brightspace was still in progress" };
+  const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : undefined;
+  if (status === 403) return { reason: "Brightspace refused access to this course's contents", status };
+  return { reason: status === undefined ? "Brightspace could not be read for this course" : `Brightspace answered with an error for this course (${status})`, ...(status === undefined ? {} : { status }) };
+}
+
+async function whatsNewAcrossCourses(apiClient: D2LApiClient, config: AppConfig, syncFolder: string | undefined) {
+  diagnostic()?.step("inventory");
+  const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config);
+  const outcomes = await diffCourses(apiClient, courses, syncFolder === undefined ? [] : [syncFolder]);
+
+  const read: Array<Record<string, unknown>> = [];
+  const unread: UnreadCourse[] = [];
+  const notFull: number[] = [];
+  const pending: unknown[] = [];
+  let unsavedTotal = 0;
+  for (const outcome of outcomes) {
+    const { course } = outcome;
+    if ("error" in outcome) {
+      throwIfCredentialRejected(outcome.error);
+      if (isAuthUnavailable(outcome.error)) pending.push(outcome.error);
+      else log("INFO", `get_whats_new: could not read course ${course.id}`, outcome.error);
+      unread.push({ courseId: course.id, courseName: course.name, ...whyUnread(outcome.error) });
+      continue;
+    }
+    const answer = describeCourse(course.id, undefined, outcome.diff, true);
+    unsavedTotal += outcome.diff.unsaved.length;
+    if (!answer.complete) notFull.push(course.id);
+    read.push({
+      ...answer.body,
+      courseName: course.name,
+      ...(answer.notices.length > 0 ? { notice: answer.notices.join(" ") } : {}),
+    });
+  }
+  if (unread.length > 0) diagnostic()?.partial("inventory", "unreadable");
+
+  const notices: string[] = [];
+  if (courses.length === 0) {
+    notices.push("No enrolled courses were left to check (none are active, or the course settings hide them all), so this list is empty because nothing was read, not because nothing is new.");
+  }
+  if (unread.length > 0) {
+    notices.push(
+      `${unread.length} course(s) (${unread.map((course) => course.courseId).join(", ")}) could not be read (see unreadCourses), so what is new in them is unknown. ` +
+      "Do not tell the user those courses have nothing new: say they could not be read, or call get_whats_new again with that courseId."
+    );
+  }
+  if (pending.length > 0) notices.push(authPendingNotice(pending[0]));
+  if (notFull.length > 0) {
+    notices.push(`Course(s) ${notFull.join(", ")} were read but not in full (complete is false in each; read that course's notice). Do not tell the user those courses have nothing new.`);
+  }
+  if (hidden) notices.push(hiddenNotice(hidden));
+  if (unsavedTotal > 0) {
+    notices.push("To pull what is new, ask the student where to save, then call download_file for each listed topic with its downloadArgs. Ask before downloading anything the student may already have (see unsavedNote).");
+  }
+
+  return toolResponse({
+    allCourses: true,
+    complete: unread.length === 0 && notFull.length === 0,
+    courseCount: read.length,
+    unsavedTotal,
+    unsavedNote: UNSAVED_NOTE,
+    notCovered: NOT_COVERED,
+    tableOfContentsNote: tocNote(undefined),
+    courses: read,
+    ...(unread.length > 0 ? { unreadCourses: unread } : {}),
+    ...(hidden ? { hiddenByCourseSettings: hidden } : {}),
+    ...(notices.length > 0 ? { notice: notices.join(" ") } : {}),
+  });
+}
+
+function hiddenNotice(hidden: SettingsHiddenCourses): string {
+  return `${hidden.ids.length} enrolled course(s) (${hidden.ids.join(", ")}) are hidden by this server's course settings (${hidden.settings.join(", ")}), so they were not checked. ` +
+    "Do not tell the user those courses have nothing new or that they are not enrolled: call get_whats_new with that courseId, which reads a hidden course.";
+}
+
 /**
  * Register get_whats_new tool
  */
-export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient): void {
+export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient, config: AppConfig): void {
   readTools(server).registerTool("get_whats_new", {
       title: "Get What's New",
       annotations: { readOnlyHint: true },
       description:
-        "Say what is new in a course: the file topics in its Content area that the student has not saved yet, found by comparing topic ids with what download_file (when it saved to disk) and download_course_files saved. Use this whenever the user asks what is new, what the instructor released, what they are missing, or to pull or sync a course. It checks the Content area only: " + CONTENT_ONLY_SCOPE + " An empty unsaved list does not mean the whole course is saved. It reads the course's current table of contents fresh, so it also finds a file that was uploaded long ago and only released now. IMPORTANT: unsaved means the server has no record of saving it. A file the student already has from before this version, or saved another way (browser download, manual copy), appears as unsaved, so ask the user before downloading everything again; for files they already have, use mark_course_files_saved to record them without downloading (ask first, and never mark files as saved just to shorten this list). A listed topic may not be open yet (locked, hidden or outside its release dates); download_file explains why when it can. A verified rename in the original folder counts as saved. For savedFileMissing, ask about moves or renames before downloading again. Use mark_course_files_saved with a confirmed new path. markedSavedCount counts student marks, including those without a path to check. Each listed topic has downloadArgs for download_file, plus its title and lastModified when known; ask the user where to save before downloading, and never guess a folder. If complete is false, or there is a notice, something could not be read: say so, and never tell the user there is nothing new. syncFolder is read for this call only (it is not remembered): pass it again on every call. " +
+        "PULL what is new: list the course files the student has not downloaded yet, for every active course in one call (leave courseId out) or for one course (courseId). This tool only lists; it downloads nothing, so after it you must pull the files with download_file, using each listed topic's downloadArgs, once the student says where to save them. " +
+        "Say what is new in a course: the file topics in its Content area that the student has not saved yet, found by comparing topic ids with what download_file (when it saved to disk) and download_course_files saved. Use this whenever the user asks what is new, what the instructor released, what they are missing, what is new in their classes, or to pull or sync a course or all their courses. Leave courseId out for \"my classes\" or \"everything\": do not call it once per course. With courseId left out the answer has one entry per course in courses, with each entry's own complete flag and notice, plus unreadCourses for any course that could not be read; moduleId needs a courseId. It checks the Content area only: " + CONTENT_ONLY_SCOPE + " An empty unsaved list does not mean the whole course is saved. It reads the course's current table of contents fresh, so it also finds a file that was uploaded long ago and only released now. IMPORTANT: unsaved means the server has no record of saving it. A file the student already has from before this version, or saved another way (browser download, manual copy), appears as unsaved, so ask the user before downloading everything again; for files they already have, use mark_course_files_saved to record them without downloading (ask first, and never mark files as saved just to shorten this list). A listed topic may not be open yet (locked, hidden or outside its release dates); download_file explains why when it can. A verified rename in the original folder counts as saved. For savedFileMissing, ask about moves or renames before downloading again. Use mark_course_files_saved with a confirmed new path. markedSavedCount counts student marks, including those without a path to check. Each listed topic has downloadArgs for download_file, plus its title and lastModified when known; ask the user where to save before downloading, and never guess a folder. If complete is false, or there is a notice, something could not be read: say so, and never tell the user there is nothing new. syncFolder is read for this call only (it is not remembered): pass it again on every call. " +
         FIND_NEW_FILES_GUIDANCE,
       inputSchema: GetWhatsNewSchema,
     },
@@ -148,23 +351,15 @@ export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient):
         log("DEBUG", "get_whats_new tool called", { args });
         const { courseId, moduleId, syncFolder } = GetWhatsNewSchema.parse(args);
         diagnostic()?.begin(syncFolder === undefined ? "ledger" : "syncFolder", "destination");
-        validateContentId(courseId);
-        if (syncFolder !== undefined) {
-          if (isNetworkOrDevicePath(syncFolder)) return errorResponse("syncFolder is a network or device path (starting with \\\\ or //), which is never opened. Use a local folder or a mapped drive letter.", "invalidInput");
-          if (!path.isAbsolute(syncFolder)) return errorResponse("syncFolder must be an absolute path.", "invalidInput");
-          try {
-            await new SavedFileChecks().requireFolder(path.resolve(syncFolder));
-          } catch (error) {
-            const code = (error as NodeJS.ErrnoException)?.code;
-            if (code === "ENOTDIR") return errorResponse(`syncFolder is not a folder: ${syncFolder}`, "invalidInput");
-            return errorResponse(
-              code === "ENOENT"
-                ? `syncFolder does not exist: ${syncFolder}. Check the path (or that its drive is connected), then retry.`
-                : `syncFolder could not be opened: ${syncFolder}${typeof code === "string" ? ` (${code})` : ""}.`,
-              "invalidInput",
-            );
-          }
+        if (courseId === undefined && moduleId !== undefined) {
+          return errorResponse("moduleId belongs to one course. Pass courseId with it, or leave both out to check every course.", "invalidInput");
         }
+        if (courseId !== undefined) validateContentId(courseId);
+        if (syncFolder !== undefined) {
+          const refused = await checkSyncFolder(syncFolder);
+          if (refused) return refused;
+        }
+        if (courseId === undefined) return await whatsNewAcrossCourses(apiClient, config, syncFolder);
 
         let diff: CourseDiff;
         try {
@@ -174,68 +369,8 @@ export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient):
           if (error instanceof SyncInputError) return errorResponse(error.message, "invalidInput");
           throw error;
         }
-        const { plan, state, unsaved, savedFileMissing, couldNotCheck, savedCount, markedSavedCount, markedTopicIds } = diff;
-
-        const notices: string[] = [];
-        if (state.unreadable.length > 0) {
-          notices.push(
-            "Some records of what is saved could not be read (see stateUnreadable). The topics in unsaved have no readable record and may already be saved. " +
-            "Do not tell the user nothing is new, or that these files are missing; say the records could not be read, and ask before downloading again."
-          );
-        }
-        if (state.unreadable.some((entry) => entry.lostRecords)) {
-          notices.push("The saved-topic ledger was damaged and set aside, so earlier saves are unknown: files saved before then are listed in unsaved even if the student has them.");
-        }
-        if (markedSavedCount > 0) {
-          notices.push(`${markedSavedCount} topic${markedSavedCount === 1 ? " is" : "s are"} marked saved (the student said they have them) and counted in savedCount, but the server never checked a file for the ones marked without a path. Their ids are in markedTopicIds.`);
-        }
-        if (savedFileMissing.length > 0) {
-          notices.push("savedFileMissing lists files missing from the recorded path with no matching rename found. Ask about moves or renames before downloading again. If the student confirms a new path, use mark_course_files_saved.");
-        }
-        if (couldNotCheck.length > 0) {
-          notices.push("couldNotCheck lists topics recorded as saved whose file or folder could not be checked (for example a drive that is not connected). Do not report them as saved or as missing.");
-        }
-        if (plan.truncated) {
-          notices.push("The course's table of contents is larger than is read, so part of it was cut off. Topics beyond the cut-off are in none of these lists.");
-        }
-        if (plan.unreadEntries > 0) {
-          notices.push(`${plan.unreadEntries} entr${plan.unreadEntries === 1 ? "y" : "ies"} in the table of contents could not be read as topics or modules, so they are in none of these lists.`);
-        }
-        if (state.unreadable.length) diagnostic()?.partial("ledger");
-        if (couldNotCheck.length) diagnostic()?.partial("verifyFiles");
-        if (plan.truncated || plan.unreadEntries) diagnostic()?.partial("inventory", plan.truncated ? "truncated" : "unreadable");
-        const complete = state.unreadable.length === 0 && couldNotCheck.length === 0 && !plan.truncated && plan.unreadEntries === 0;
-
-        log("INFO", `get_whats_new: course ${courseId}: ${unsaved.length} unsaved, ${savedFileMissing.length} saved but missing, ${savedCount} saved${complete ? "" : " (incomplete)"}`);
-
-        // `unavailable` is left out of the counts: this tool does not read each topic's release state, so it would always be 0.
-        const { unavailable: _notRead, ...nonFileCounts } = plan.nonFiles;
-        return toolResponse({
-          courseId,
-          ...(moduleId !== undefined ? { moduleId } : {}),
-          complete,
-          fileTopicCount: plan.files.length,
-          savedCount,
-          markedSavedCount,
-          ...(markedTopicIds.length > 0 ? { markedTopicIds } : {}),
-          ...(markedSavedCount > markedTopicIds.length ? { markedTopicIdsTruncated: true } : {}),
-          unsavedNote: UNSAVED_NOTE,
-          notCovered: NOT_COVERED,
-          unsaved,
-          savedFileMissing,
-          ...(couldNotCheck.length > 0 ? { couldNotCheck } : {}),
-          ...(state.unreadable.length > 0 ? { stateUnreadable: state.unreadable } : {}),
-          ...(plan.truncated ? { tocTruncated: true } : {}),
-          nonFileCounts,
-          tableOfContents: {
-            modules: plan.modulesSeen,
-            topics: plan.topicsSeen,
-            unreadEntries: plan.unreadEntries,
-            topicTypes: plan.typeCounts,
-            note: tocNote(moduleId),
-          },
-          ...(notices.length > 0 ? { notice: notices.join(" ") } : {}),
-        });
+        const { body, notices } = describeCourse(courseId, moduleId, diff, false);
+        return toolResponse({ ...body, ...(notices.length > 0 ? { notice: notices.join(" ") } : {}) });
       } catch (error) {
         return sanitizeError(error);
       }

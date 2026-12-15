@@ -280,8 +280,8 @@ export const DownloadDropboxSubmissionFileSchema = z.object({
 });
 
 export const GetWhatsNewSchema = z.object({
-  courseId: positiveInt.describe("Course ID to compare against what has been saved."),
-  moduleId: positiveInt.optional().describe("Only compare this module and the modules inside it. Use a module id from get_course_content."),
+  courseId: positiveInt.optional().describe("Course ID to compare against what has been saved. Leave it out to check every active course in one call (the course settings still apply; pass a courseId to read a hidden or inactive course)."),
+  moduleId: positiveInt.optional().describe("Only compare this module and the modules inside it. Use a module id from get_course_content. Needs courseId."),
   syncFolder: z.string().min(1).optional()
     .describe("Absolute path of a folder the student ran download_course_files (or the sync command) into, that the server has not synced into itself: the server reads that folder's .brightspace-sync.json and checks file metadata for this call only. It is not remembered, so pass it again on every call. It must exist. Not needed for files saved with download_file, or for folders the server synced into itself."),
 });

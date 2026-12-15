@@ -49,9 +49,9 @@ Never report something that could not be read as if there were none.
 
 ## What is new since last time
 
-When a student asks "what's new?", "what did the instructor release?" or "what don't I have yet?", call `get_whats_new` with the course id. It checks the Content area only.
+When a student asks "what's new?", "what did the instructor release?" or "what don't I have yet?", call `get_whats_new`. Leave the course id out to check every active course in one call (do not call it once per course); pass a course id for one course. It only lists: pulling the files means calling `download_file` for each listed topic, after the student says where to save them. It checks the Content area only.
 
-- An empty `unsaved` list means "nothing new" only when `complete` is true. If `complete` is false, something could not be read and the answer is unknown.
+- An empty `unsaved` list means "nothing new" only when `complete` is true. Without a course id, each entry in `courses` has its own `complete`, and a course in `unreadCourses` could not be read: say so, never "nothing new". If `complete` is false, something could not be read and the answer is unknown.
 - It does not cover submissions, assignment or announcement files, or the syllabus. Its `notCovered` list says so.
 - A verified rename in the original folder already counts as saved. For `savedFileMissing` or a possible rename in `couldNotCheck`, ask whether the student moved or renamed the file before downloading again. If they confirm the new path, use `mark_course_files_saved` with that path.
 - A file the student got another way (a browser download, a copy they made) shows as unsaved. Ask before downloading everything again.

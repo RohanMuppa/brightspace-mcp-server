@@ -418,7 +418,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 
 ## What is already saved
 
-`get_whats_new` (`src/tools/get-whats-new.ts`) answers "which content topics do I not have yet?" by topic id. Its state comes from two places, joined in `readSavedState` (`src/sync/saved-topics.ts`).
+`get_whats_new` (`src/tools/get-whats-new.ts`) answers "which content topics do I not have yet?" by topic id, for one course or, with no `courseId`, for every active course (`whatsNewAcrossCourses`: the course list from `resolveCoursesWithHidden`, `diffCourse` on each at most four at a time, a failed course kept in `unreadCourses`). Its state comes from two places, joined in `readSavedState` (`src/sync/saved-topics.ts`).
 
 **The ledger** is `saved-topics.json` next to `config.json`, in `~/.brightspace-mcp/`. It is written atomically with mode `0600`.
 
