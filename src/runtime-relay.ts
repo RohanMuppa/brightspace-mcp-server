@@ -8,12 +8,14 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { closeSync, mkdirSync, openSync, readFileSync, statSync, truncateSync } from "node:fs";
 import * as path from "node:path";
+import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
+import type { Agent as UndiciAgent } from "undici";
 import type { Transport } from "@modelcontextprotocol/server";
 // Types only: the SDK's runtime schemas cost every chat's relay about 16 MB,
 // and the runtime validates every message itself.
 import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/server";
-import { CLIENT_ELICITATION_HEADER, readRuntimeAddress, type RuntimeAddress } from "./shared-runtime.js";
+import { CLIENT_ELICITATION_HEADER, describeCall, readRuntimeAddress, secondsSince, type RuntimeAddress } from "./shared-runtime.js";
 import { log } from "./utils/logger.js";
 import { startupPhase } from "./utils/startup-phase.js";
 import { clientLabel, CLIENT_LABEL_HEADER } from "./utils/telemetry-settings.js";
@@ -26,6 +28,28 @@ const DEFAULT_START_TIMEOUT_MS = 30_000;
  * waits for that, so the average wait for the next look is half this.
  */
 const ADDRESS_POLL_MS = 10;
+/**
+ * Node's fetch ends a request when the response sends no headers, or no body
+ * bytes, for 300 s. A whole-course download holds one POST open and silent for
+ * as long as it runs (up to two hours), so the default cut every call at five
+ * minutes, and the student saw "terminated". The relay waits instead: the
+ * client's own cancel and the runtime's per-call limits are what end a call.
+ * The plain agent comes from its own file, as in src/api/http-agent.ts, so the
+ * relay does not load all of undici.
+ *
+ * **Why:** a call that ran past five minutes was cut off with no log line that
+ * said why (found 2026-12-10; tests/http/long-request-relay.test.ts).
+ */
+const require = createRequire(import.meta.url);
+let patient: UndiciAgent | undefined;
+function patientAgent(): UndiciAgent {
+  if (!patient) {
+    const Agent = require("undici/lib/dispatcher/agent") as typeof UndiciAgent;
+    patient = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+  }
+  return patient;
+}
+
 /** One try, and one more on a runtime started fresh after the first could not be reached. */
 const MAX_ATTEMPTS = 2;
 const RUNTIME_LOG = "runtime.log";
@@ -135,6 +159,7 @@ export async function relaySharedRuntime(
     const envelope = requestEnvelope(message);
     const forwardedElicitation = envelope ? declaredElicitation(envelope[CLIENT_CAPABILITIES_KEY]) : elicitation;
     const cancelled = new AbortController();
+    const startedAt = Date.now();
     if (id !== undefined) inProgress.set(id, cancelled);
     const signal = AbortSignal.any([disconnected.signal, cancelled.signal]);
     let answered = false;
@@ -161,8 +186,11 @@ export async function relaySharedRuntime(
     } catch (error) {
       if (disconnected.signal.aborted) return;
       // The client cancelled this request: it is no longer waiting for an answer.
-      if (cancelled.signal.aborted) return;
-      log("ERROR", "Relaying to the shared runtime failed", error);
+      if (cancelled.signal.aborted) {
+        log("INFO", `Request ${String(id)} (${describeCall(message)}) cancelled by the client after ${secondsSince(startedAt)}s`);
+        return;
+      }
+      log("ERROR", `Relaying ${describeCall(message)} to the shared runtime failed after ${secondsSince(startedAt)}s`, error);
       if (id !== undefined && !answered) reply(failure(id, error));
     } finally {
       if (id !== undefined && inProgress.get(id) === cancelled) inProgress.delete(id);
@@ -284,7 +312,8 @@ async function post(
       },
       body: JSON.stringify(message),
       signal,
-    });
+      dispatcher: patientAgent(),
+    } as RequestInit);
   } catch (error) {
     if (signal.aborted) throw error;
     // A request fetch refused to build (a bad header value) is a TypeError with
