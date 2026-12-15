@@ -297,6 +297,9 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Without `courseId`, `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their announcements were not read. It sits where `unreadCourses` does, and comes with a notice that tells the agent to call again with that `courseId`, which bypasses the settings.
   - It is present only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`. Hidden courses do not affect `coverageComplete`.
   - **Why:** the agent never sees the settings, so a hidden course read as one with nothing new (#490).
+- `confirmedNone: true` means Brightspace answered for everything asked and there are no announcements, and a notice says so in plain words. An empty list alone cannot tell none from could not read. It is never set when a course is unread, pending sign-in or hidden by the course settings, when a post exists but none is newer than `modifiedSince`, or after a failed read.
+  - Without `modifiedSince`, `confirmedNone` sits next to `pagination` in the JSON block, and the notice is its own text block. With `modifiedSince`, both are fields of the response object. With no `courseId`, it also needs every course in the list to have answered.
+  - **Why:** an empty array reads the same as a failed read, so an agent could report "nothing new" for a course it never read, or hedge about a course that really had none (PR #560).
 - Offsets apply after filtering and after the global newest-first sort.
 - New or edited posts can shift offsets between calls. Use the same course and filter arguments on every call. Reconcile announcement IDs when archiving.
 - If a course's data is still loading in the background, see [Background sign-in](#background-sign-in).
@@ -322,6 +325,8 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `forumId` (optional). Returns topics and posts for that forum. Omit it for all forums.
   - `topicId` (optional, requires `forumId`). Returns posts for that topic.
 - Returns discussion forums and recent posts.
+- `confirmedNone: true` and a `notice` mean Brightspace answered and there is nothing at that level: no forums in the course, no topics in the forum, or no posts in the topic (a topic whose posts were all deleted counts). It is added next to the fields the answer already has, and never when a read failed: those say `topicsUnavailable` or `postsUnavailable`, with `null` for the list.
+  **Why:** an empty list could mean "none" or "could not read" (PR #560).
 - Every forum and topic `description` is the description's HTML as markdown, so links keep their URLs. When the HTML is missing or has no text, it is Brightspace's plain-text form.
   **Why:** #481. Forum descriptions, and topic descriptions in the course-wide list, used only the plain-text form. It has no link targets and can be empty while the HTML holds the text.
 - A 403 on discussions does not fail [search_course](#search_course). That tool skips the source and names it in `note`.
@@ -480,6 +485,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - It never sends an MCP `EmbeddedResource`.
   - Limits: 10MB of file and 400,000 characters of extracted text. Each limit has an explicit truncation or oversize message. Ask where to save the file and retry with an absolute `downloadPath`. If the reported size exceeds 2 GB, open it in Brightspace in a browser instead.
 - Disk result: a streamed download, up to 2GB.
+- A file the disk cannot take is reported as that, and nothing is saved. The answer begins "Could not save the file." and says which: the disk or its storage limit is full (`ENOSPC`, `EDQUOT`), the folder is not writable or is locked (`EACCES`, `EPERM`), it is on a read-only drive (`EROFS`), or another program is using it (`EBUSY`). It never says the connection closed. The same text answers `download_dropbox_submission_file`, `get_syllabus` with a save folder and `export_due_dates_calendar`.
 - A content file that answers 403 or 404 is checked against the topic's metadata and the course table of contents. A confirmed restriction returns `{ success: false, available: false, reason, message, startDate, endDate }`, so the caller can say when the content opens or why it closed. An unexplained 404, and a server or network failure, keep their original errors.
 - A content topic (`topicId`) saved to disk is recorded by topic id, with its absolute path, in the saved-topic ledger, wherever `downloadPath` and `customFilename` put it. [`get_whats_new`](#get_whats_new) reads it. Recording never fails the download. Inline results, and every other target (`coursePath`, dropbox, announcements), record nothing.
 - Instructor handouts (`source: "assignmentAttachment"`):
