@@ -119,7 +119,7 @@ export function registerGetDiscussions(server: McpServer, apiClient: D2LApiClien
     annotations: { readOnlyHint: true },
     inputSchema: GetDiscussionsSchema,
     description:
-      "Fetch discussion board content for a course including forums, topics, and posts. Use this when the user asks about discussion boards, forum posts, class discussions, or wants to see what's been posted. Provide just courseId to list all forums and their topics. Add forumId to get topics and posts for a specific forum. Add both forumId and topicId to get all posts in a specific discussion topic.",
+      "Fetch discussion board content for a course including forums, topics, and posts. Use this when the user asks about discussion boards, forum posts, class discussions, or wants to see what's been posted. Provide just courseId to list all forums and their topics. Add forumId to get topics and posts for a specific forum. Add both forumId and topicId to get all posts in a specific discussion topic. confirmedNone: true (with a notice) means Brightspace answered and there are none: tell the student there are none. A null topics or posts list with topicsUnavailable or postsUnavailable means it could not be read, never that it is empty.",
   },
   async ({ courseId, forumId, topicId }) => {
     diagnostic()?.begin(topicId !== undefined ? "topic" : forumId !== undefined ? "forum" : "overview", "forums");
@@ -145,6 +145,15 @@ export function registerGetDiscussions(server: McpServer, apiClient: D2LApiClien
     return await getForumsOverview(apiClient, courseId);
   });
 }
+
+/**
+ * Added only when Brightspace answered and the list is empty, so a student is
+ * told there are none instead of an empty list that could also mean a failed read.
+ */
+const confirmedNone = (what: string) => ({
+  confirmedNone: true,
+  notice: `Brightspace answered: ${what}. That is a real answer, not a failed read, so tell the student there are none.`,
+});
 
 /** Why one forum's topics or one topic's posts are missing from a multi-item view. */
 interface SubListUnavailable {
@@ -228,6 +237,7 @@ async function getForumsOverview(
     courseId,
     forumCount: result.length,
     forums: result,
+    ...(result.length === 0 ? confirmedNone("this course has no discussion forums") : {}),
   });
 }
 
@@ -312,6 +322,7 @@ async function getForumDetail(
     },
     topicCount: topicsWithPosts.length,
     topics: topicsWithPosts,
+    ...(topicsWithPosts.length === 0 ? confirmedNone("this forum has no discussion topics") : {}),
   });
 }
 
@@ -405,6 +416,7 @@ async function getTopicPosts(
     topic: formatTopic(topic),
     postCount: formatted.length,
     posts: formatted,
+    ...(formatted.length === 0 ? confirmedNone("this topic has no posts") : {}),
   });
 }
 

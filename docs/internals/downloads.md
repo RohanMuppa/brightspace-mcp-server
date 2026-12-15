@@ -174,7 +174,13 @@ Special cases:
   **Why:** the UTF-8 fallback would otherwise accept an empty body as `text/plain` and write a zero-byte file. The in-memory check used to say `undetectableType`, so a 0-byte syllabus read as "format could not be identified" (#436).
 - **Legacy names.** A legacy Office file saved under the wrong extension gets its real extension. For example, a `.xls` requested as `Grades.xlsx` is saved as `Grades.xls`. The response then carries a note.
 
-The error kinds are a closed set in `src/utils/download-errors.ts`: `unsupportedType`, `undetectableType`, `badFilename`, `pathTraversal`, `tooLarge`, `incomplete`, `forbiddenDestination` and `empty`.
+The error kinds are a closed set in `src/utils/download-errors.ts`: `unsupportedType`, `undetectableType`, `badFilename`, `pathTraversal`, `tooLarge`, `incomplete`, `forbiddenDestination`, `empty`, `diskFull`, `diskPermission`, `readOnly` and `fileBusy`.
+
+- **A disk that cannot take the file.** `diskWriteFailure` turns a write error into one of the last four kinds by its own `code`: `ENOSPC` and `EDQUOT` are `diskFull`, `EACCES` and `EPERM` are `diskPermission`, `EROFS` is `readOnly`, `EBUSY` is `fileBusy`. `secureStreamDownload`, `secureDownload` and the calendar export apply it. Their text is in `DOWNLOAD_FAILURE_GUIDANCE`, and the error kind is `destination`.
+  - Only the error's own code counts. A cut connection reaches the code as a bare `TypeError` with the network code on its `cause`, and a `connect` failure can also be `EACCES`, so neither is taken for a disk problem.
+  - The sync does not retry these. Its retry list is `incomplete` and a cut stream.
+  - The kind names are the diagnostic reasons of the same names, so a failed write is reported as what it was (see [Diagnostics](diagnostics.md)).
+  **Why:** a full or locked disk stops the body short, and the stream helper called every short body `incomplete`: "the connection closed". A student with a full disk was told to retry, and the sync retried three times. Without a Content-Length it was "An unexpected error occurred" (PR #560).
 
 ## A whole course: download_course_files and sync
 
@@ -323,6 +329,7 @@ Each failed file gets one short reason, from `describeFailure`:
 - A network error: "Could not connect to Brightspace".
 - A name or path the filesystem refuses: the path is too long, or the file system does not accept the name.
 - A dropped connection: "The connection to Brightspace dropped".
+- A disk that is full, locked or read-only: the `DownloadError` text above, which names it.
 - Anything else: "Unexpected error". The raw error is logged as a warning.
 
 Nothing from a response body or header is echoed into the message.

@@ -27,7 +27,11 @@ export type DownloadFailureKind =
   | "tooLarge"
   | "incomplete"
   | "forbiddenDestination"
-  | "empty";
+  | "empty"
+  | "diskFull"
+  | "diskPermission"
+  | "readOnly"
+  | "fileBusy";
 
 export class DownloadError extends Error {
   constructor(
@@ -53,4 +57,30 @@ export class DownloadError extends Error {
  */
 export function isSafeDetail(value: string): boolean {
   return value.length <= 64 && /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/.test(value);
+}
+
+const DISK_FAILURE_KINDS: Partial<Record<string, DownloadFailureKind>> = {
+  ENOSPC: "diskFull", EDQUOT: "diskFull",
+  EACCES: "diskPermission", EPERM: "diskPermission",
+  EROFS: "readOnly",
+  EBUSY: "fileBusy",
+};
+
+/**
+ * The download failure for an error from writing to the student's disk, or
+ * undefined for anything else.
+ *
+ * Only the error's own code counts. A connection that dropped reaches here as
+ * a bare TypeError with the network code on its `cause`, and `connect`
+ * failures carry the same EACCES/EPERM codes, so neither is taken for a full
+ * or locked folder. The kind is the name the diagnostics already use for the
+ * reason (see failureReason), so a failed write is reported as what it was.
+ */
+export function diskWriteFailure(error: unknown): DownloadError | undefined {
+  if (error instanceof DownloadError) return undefined;
+  const { code, syscall } = (error ?? {}) as { code?: unknown; syscall?: unknown };
+  const kind = typeof code === "string" ? DISK_FAILURE_KINDS[code] : undefined;
+  if (!kind || syscall === "connect") return undefined;
+  const message = error instanceof Error ? error.message : String(error);
+  return Object.assign(new DownloadError(kind, `Could not write the file: ${message}`), { cause: error });
 }
