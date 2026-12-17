@@ -78,6 +78,19 @@ describe("convertHtmlToMarkdown", () => {
       expect(markdown).not.toContain("undefined");
     });
 
+    it("finds each table's own first row across nested captions and multiple sections", () => {
+      const { markdown } = convertHtmlToMarkdown(
+        "<table><caption><table><tr><td>Nested</td></tr><tr><td>Inside</td></tr></table></caption>" +
+        "<thead><tr><th>Course</th><th>Day</th></tr></thead>" +
+        "<tbody><tr><td>Math</td><td>Monday</td></tr></tbody>" +
+        "<tbody><tr><td>English</td><td>Friday</td></tr></tbody></table>"
+      );
+      expect(markdown).toBe([
+        "| Nested |", "| --- |", "| Inside |", "",
+        "| Course | Day |", "| --- | --- |", "| Math | Monday |", "| English | Friday |",
+      ].join("\n"));
+    });
+
     it("drops an empty table rather than emitting stray pipes", () => {
       expect(convertHtmlToMarkdown("<p>hi</p><table></table>").markdown).toBe("hi");
     });

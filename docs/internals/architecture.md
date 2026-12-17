@@ -300,7 +300,7 @@ Read [downloads.md](downloads.md) before changing anything here.
 | `src/utils/course-filter.ts` | Enrolled versus archived courses, and current versus out-of-term |
 | `src/utils/course-files.ts` | Course-file path rules shared by `download_file` (`coursePath`) and `get_course_content` (`courseFiles`) |
 | `src/utils/deep-links.ts`, `src/utils/session-params.ts` | Links into the Brightspace web UI, with per-session parameters stripped |
-| `src/utils/html-converter.ts`, `src/utils/html-attributes.ts` | HTML to Markdown, and quote-aware attribute reading for raw D2L HTML |
+| `src/utils/html-converter.ts`, `src/utils/html-attributes.ts` | HTML to Markdown, and quote-aware attribute reading for raw D2L HTML. The converter finds each table's first row once, ignoring nested tables. Weak keys keep the shared converter from retaining finished documents. |
 | `src/utils/pdf-extractor.ts`, `src/utils/zip-extract.ts` | Text out of PDFs and Office files |
 | `src/utils/transcript/` | Video transcripts: platform detection, Kaltura, YouTube, LTI launch pages, captions |
 | `src/utils/simple-syllabus.ts` | Finding a course in a school's public Simple Syllabus library and reading it: parsing the Brightspace code into a course key, matching library documents, and the tagged result `get_syllabus` returns ([how](../reference/tools.md#get_syllabus)) |
