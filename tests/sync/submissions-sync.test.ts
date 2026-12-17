@@ -126,6 +126,27 @@ describe("full course pull: assignments", () => {
     expectContains(tree, "Assignments/Essay 2/my files/Essay.docx", "Assignments/Essay 2/my files/Essay (2).docx");
   });
 
+  it("keeps both files when two missing attachments now have the same name", async () => {
+    const setup = essay();
+    const files = (first: string, second: string) => [folder(5, "Essay 2", {
+      Attachments: [{ FileId: 21, FileName: first }, { FileId: 22, FileName: second }],
+    })];
+    setup.routes[FOLDERS] = files("Prompt.pdf", "Answers.pdf");
+    setup.files[attFile(5, 22)] = ok("answers");
+    const options = { includeSubmissions: false, includeAssignmentFiles: true };
+    await run(setup, options);
+    const dir = "Assignments/Essay 2/assignment files";
+    await fs.unlink(path.join(disk.root, dir, "Prompt.pdf"));
+    await fs.unlink(path.join(disk.root, dir, "Answers.pdf"));
+    extras.routes[FOLDERS] = files("Sheet.pdf", "Sheet.pdf");
+
+    const result = await sync(options);
+    expect(result.assignments?.assignmentFilesDownloaded).toBe(2);
+    expect(await read(dir + "/Sheet.pdf")).toContain("prompt");
+    expect(await read(dir + "/Sheet (2).pdf")).toContain("answers");
+    expect((await sync(options)).skippedExisting).toBe(2);
+  });
+
   it("reads EntityDropbox submissions and their embedded feedback", async () => {
     const setup = essay();
     delete setup.routes[fbRoute(5)];
