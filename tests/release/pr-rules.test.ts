@@ -18,13 +18,6 @@ const script = path.join(root, ".github", "scripts", "check-pr.mjs");
 const agents = fs.readFileSync(path.join(root, "AGENTS.md"), "utf8");
 const rows = parseReadTable(agents);
 
-const newer = (a: string, b: string) => {
-  const n = (v: string) => v.split(".").map(Number);
-  const [x, y] = [n(a), n(b)];
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
-  return false;
-};
-
 function run(overrides: Record<string, unknown> = {}) {
   return evaluate({
     title: "fix: a thing",
@@ -34,7 +27,6 @@ function run(overrides: Record<string, unknown> = {}) {
     changed: ["tests/x.test.ts"],
     baseVersion: "1.0.0",
     headVersion: "1.0.0",
-    versionNewer: newer,
     rows,
     ...overrides,
   }) as { failures: { rule: string; message: string }[]; warnings: { rule: string; message: string }[] };
@@ -132,6 +124,12 @@ describe("version bump (rule:version-bump)", () => {
 
   it("passes when a shipping change takes a newer version", () => {
     expect(run({ changed: ["src/server.ts"], headVersion: "1.0.1" }).failures).toEqual([]);
+  });
+
+  it("uses prerelease precedence for shipping changes", () => {
+    const changed = ["src/server.ts"];
+    expect(run({ changed, baseVersion: "1.0.0-rc.2", headVersion: "1.0.0-rc.10" }).failures).toEqual([]);
+    expect(rulesOf(run({ changed, baseVersion: "1.0.0", headVersion: "1.0.0-rc.10" }).failures)).toEqual(["rule:version-bump"]);
   });
 
   it("fails when the version went backwards, as when main moved on", () => {

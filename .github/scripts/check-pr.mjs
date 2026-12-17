@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isNewerVersion } from "./is-newer-version.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -112,7 +113,7 @@ function triggeredRows(changed, rows) {
  * changed [paths], baseVersion, headVersion, rows (from parseReadTable).
  * Output: failures and warnings, each { rule, message }.
  */
-export function evaluate({ title, body, author, commits, merges = [], changed, baseVersion, headVersion, versionNewer, rows }) {
+export function evaluate({ title, body, author, commits, merges = [], changed, baseVersion, headVersion, rows }) {
   const failures = [];
   const warnings = [];
 
@@ -136,7 +137,7 @@ export function evaluate({ title, body, author, commits, merges = [], changed, b
 
   const shipping = changed.filter(SHIPS);
   if (shipping.length > 0 && !isBot) {
-    if (!versionNewer(headVersion, baseVersion)) {
+    if (!isNewerVersion(headVersion, baseVersion)) {
       failures.push({
         rule: "rule:version-bump",
         message: `${shipping.slice(0, 3).join(", ")}${shipping.length > 3 ? ", ..." : ""} ships to users, so package.json "version" must be newer than the ${baseVersion} on the base branch, but it is ${headVersion}. Bump it in package.json, package-lock.json and server.json and add a CHANGELOG.md entry. If main already took that number, merge main and take the next one.`,
@@ -197,10 +198,6 @@ function readPullRequest(baseRef) {
   return { changed, commits, merges: read("--merges"), baseVersion: versionAt(baseRef), headVersion: versionAt("HEAD") };
 }
 
-function versionNewer(a, b) {
-  return execFileSync(process.execPath, [join(HERE, "semver-newer.mjs"), a, b], { encoding: "utf8" }).trim() === "true";
-}
-
 function main() {
   const required = (name) => {
     const value = process.env[name];
@@ -216,7 +213,7 @@ function main() {
     throw new Error("rule:read-before-change: could not read the 'Read before you change' table in AGENTS.md. Fix the table or the parser in this script.");
   }
   const pr = readPullRequest(baseRef);
-  const { failures, warnings } = evaluate({ title, body, author, versionNewer, rows, ...pr });
+  const { failures, warnings } = evaluate({ title, body, author, rows, ...pr });
 
   const annotate = process.env.GITHUB_ACTIONS === "true";
   for (const [level, list] of [["error", failures], ["warning", warnings]]) {
