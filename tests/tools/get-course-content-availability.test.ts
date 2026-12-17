@@ -1,24 +1,19 @@
-import { describe, expect, it, vi } from "vitest";
-import { toolHandler } from "./tool-fixtures.js";
-import { registerGetCourseContent } from "../../src/tools/get-course-content.js";
+import { describe, expect, it } from "vitest";
+import { content } from "./content-fixtures.js";
+import { parse } from "./tool-fixtures.js";
 
 function harness(moduleFlags: object = {}, topicFlags: object = {}) {
   const topic = { Id: 101, Type: 1, TopicType: 1, Title: 'Fixture file', LastModifiedDate: '2030-01-02T00:00:00Z', ...topicFlags };
   const module = { Id: 100, Type: 0, Title: 'Fixture module', LastModifiedDate: '2029-01-01T00:00:00Z', ...moduleFlags };
-  const client = {
-    le: (id: number, p: string) => `/d2l/api/le/1.99/${id}${p}`,
-    get: vi.fn(async (p: string) => {
-      if (p.endsWith('/content/root/')) return [module];
-      if (p.endsWith('/content/modules/100/structure/')) return [topic];
-      if (p.endsWith('/content/userprogress/')) return [];
-      throw new Error('Unexpected content route');
-    }),
-  };
-  const handler = toolHandler(registerGetCourseContent, client);
+  const { raw } = content(42, p => {
+    if (p.endsWith('/content/root/')) return [module];
+    if (p.endsWith('/content/modules/100/structure/')) return [topic];
+    throw new Error('Unexpected content route');
+  });
   return async (args: object = {}) => {
-    const response = await handler({ courseId: 42, ...args });
+    const response = await raw(args);
     expect(response.isError).toBeUndefined();
-    return JSON.parse(response.content[0].text);
+    return parse(response);
   };
 }
 
