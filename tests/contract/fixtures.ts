@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
 import type { ServerRuntime } from "../../src/server.js";
-import type { AppConfig } from "../../src/types/index.js";
+import { authConfig } from "../tools/mcp-fixtures.js";
 
 /**
  * The fake runtime and helpers the contract tests share: a Brightspace API
@@ -23,15 +23,7 @@ export const sortedByName = <T extends { name: string }>(items: T[]) =>
 
 export const sessionDir = mkdtempSync(join(tmpdir(), "mcp-surface-"));
 
-const config: AppConfig = {
-  baseUrl: "https://school.example",
-  sessionDir,
-  tokenTtl: 3600,
-  headless: true,
-  username: "student42",
-  password: "hunter2-secret",
-  courseFilter: { activeOnly: true },
-};
+const config = authConfig(sessionDir);
 
 const enrollment = (id: number, name: string, code: string) => ({
   OrgUnit: { Id: id, Name: name, Code: code },
