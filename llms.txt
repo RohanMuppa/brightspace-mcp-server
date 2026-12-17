@@ -19,6 +19,7 @@ Install: `npx -y brightspace-mcp-server@latest setup`
 - [Signing in](https://github.com/RohanMuppa/brightspace-mcp-server/blob/main/docs/sign-in.md): MFA, numbers, fewer prompts, per-school notes
 - [Troubleshooting](https://github.com/RohanMuppa/brightspace-mcp-server/blob/main/docs/troubleshooting.md): what each sign-in message means and how to fix it
 - [Shared server](https://github.com/RohanMuppa/brightspace-mcp-server/blob/main/docs/shared-server.md): one server for every chat, and running it yourself for Codex
+- [Docker](https://github.com/RohanMuppa/brightspace-mcp-server/blob/main/docs/docker.md): running the server always on, on your own Linux server or VPS
 - [Dev activity log](https://github.com/RohanMuppa/brightspace-mcp-server/blob/main/docs/dev-mode.md): the optional local log to attach to a bug report
 
 ## Reference

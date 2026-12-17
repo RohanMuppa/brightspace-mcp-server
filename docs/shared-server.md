@@ -41,6 +41,6 @@ Things that change:
 - **Stopping:** press Ctrl+C. Questions already running finish first; press Ctrl+C again to stop at once.
 - **Updating:** restart the server, not Codex. Stop it, then start the same `http` command again with the same `D2L_HTTP_TOKEN`, port and settings. From a source checkout, run `npm run update` first.
 
-Any other MCP client that can connect to a Streamable HTTP URL with a bearer token can share this server. To go back to the automatic shared server, put the `command`/`args` entry back (rerun `setup` and say yes when it offers to switch Codex back) and stop the server you started.
+Any other MCP client that can connect to a Streamable HTTP URL with a bearer token can share this server. To run it always on, on your own Linux server instead of your computer, use the [Docker image](docker.md). To go back to the automatic shared server, put the `command`/`args` entry back (rerun `setup` and say yes when it offers to switch Codex back) and stop the server you started.
 
 The exact flags and settings are in [Commands: http](reference/cli.md#http) and [Settings](reference/settings.md). Common problems: [troubleshooting](troubleshooting.md).

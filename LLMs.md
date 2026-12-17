@@ -2,7 +2,9 @@
 
 You are an AI agent installing `brightspace-mcp-server` so a person's AI app can read their Brightspace courses. You run steps 1 and 3. The person runs step 2.
 
-Not installing? A student's questions start at [README.md](README.md), and changing this repository starts at [AGENTS.md](AGENTS.md). Exact behaviour is in the reference for [tools](docs/reference/tools.md), [commands](docs/reference/cli.md) and [settings](docs/reference/settings.md).
+Not installing? A student's questions start at [README.md](README.md), and changing this repository starts at [AGENTS.md](AGENTS.md). Exact behaviour: the reference for [tools](docs/reference/tools.md), [commands](docs/reference/cli.md) and [settings](docs/reference/settings.md).
+
+Installing on a server, for phone apps? Follow [docs/docker.md](docs/docker.md) instead.
 
 ## Before you start
 

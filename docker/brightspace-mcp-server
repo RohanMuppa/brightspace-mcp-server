@@ -1,0 +1,4 @@
+#!/bin/sh
+# The package's command inside the container, for `docker compose exec`.
+# It uses the keyring the running container's entrypoint unlocked.
+exec node /app/build/index.js "$@"

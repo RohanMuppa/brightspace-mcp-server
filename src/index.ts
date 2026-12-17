@@ -178,10 +178,20 @@ if (subcommand === 'setup') {
         process.exit(0);
       }
 
-      const { resolveHttpPort, resolveHttpToken, startHttpServer } = await import("./http-server.js");
-      const running = await startHttpServer({ runtime, token: resolveHttpToken(), port: resolveHttpPort() });
+      const { MCP_PATH, resolveAllowedHosts, resolveHttpHost, resolveHttpPort, resolveHttpToken, startHttpServer } = await import("./http-server.js");
+      const { HttpOAuth, defaultOAuthStorePath, resolvePublicUrl } = await import("./http-oauth.js");
+      const token = resolveHttpToken();
+      const publicUrl = resolvePublicUrl();
+      const oauth = publicUrl
+        ? new HttpOAuth({ publicUrl, ownerSecret: token, storePath: defaultOAuthStorePath(), mcpPath: MCP_PATH })
+        : undefined;
+      const running = await startHttpServer({
+        runtime, token, port: resolveHttpPort(), host: resolveHttpHost(), oauth,
+        allowedHosts: [...resolveAllowedHosts(), ...(publicUrl ? [new URL(publicUrl).host] : [])],
+      });
       stopServing = running.close;
       log("INFO", `Brightspace MCP Server by Rohan Muppa — shared HTTP server listening on ${running.url} (tools registered)`);
+      if (oauth) log("INFO", `OAuth sign-in for cloud connectors is on: apps connect to ${oauth.resource} (${oauth.approvedClients} approved so far)`);
       log("INFO", "Leave this running; every MCP client on this computer connects to that URL. Press Ctrl+C to stop.");
     } catch (error) {
       log("ERROR", "MCP Server failed to start", error);

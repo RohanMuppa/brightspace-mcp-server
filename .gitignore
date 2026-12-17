@@ -16,3 +16,6 @@ GEMINI.md
 TODO.md
 graphify-out/
 .wrangler/
+
+# Docker Compose secrets (docs/docker.md)
+secrets/

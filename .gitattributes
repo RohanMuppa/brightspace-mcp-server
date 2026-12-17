@@ -3,3 +3,6 @@ tests/contract/__snapshots__/* text eol=lf
 # Skill files are served with a sha256 digest and parsed for frontmatter, so they are
 # byte-identical on every OS (a Windows checkout would otherwise get \r\n).
 skills/** text eol=lf
+# The container's shell scripts run in Linux, so a Windows checkout must not give them \r\n.
+docker/* text eol=lf
+Dockerfile text eol=lf

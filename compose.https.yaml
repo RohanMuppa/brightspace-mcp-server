@@ -1,0 +1,55 @@
+# HTTPS on your own domain, for apps that only take a URL: cloud connectors
+# such as Claude's custom connectors (also on your phone) and ChatGPT.
+# Caddy gets the certificate and passes only the MCP endpoint and its OAuth
+# sign-in to the server. Setup: docs/docker.md#phone-web-and-cloud-apps-https
+#
+# Turn it on with `sh docker/setup.sh --domain mcp.example.com`, which writes
+# these two lines to .env so plain `docker compose` commands include this file:
+#   MCP_DOMAIN=mcp.example.com
+#   COMPOSE_FILE=compose.yaml:compose.https.yaml
+services:
+  brightspace:
+    environment:
+      # Turns on OAuth sign-in for cloud connectors at this address.
+      D2L_HTTP_PUBLIC_URL: https://${MCP_DOMAIN:?Set MCP_DOMAIN in .env to the domain name that points at this server}
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: brightspace-caddy
+    restart: unless-stopped
+    depends_on:
+      - brightspace
+    # Only HTTPS. The certificate is fetched over this port too, so port 80
+    # stays closed.
+    ports:
+      - "443:443"
+    environment:
+      MCP_DOMAIN: ${MCP_DOMAIN:?Set MCP_DOMAIN in .env to the domain name that points at this server}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    # About 30 MB in use.
+    mem_limit: 96m
+    cpus: 0.5
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  # The certificate and its key. Keeping it avoids asking Let's Encrypt again
+  # on every restart.
+  caddy-data:
+  caddy-config:

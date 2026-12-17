@@ -5,7 +5,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { isIP, type AddressInfo } from "node:net";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   CLIENT_CAPABILITIES_META_KEY,
@@ -20,13 +20,17 @@ import { ApprovalRounds } from "./tools/approval-rounds.js";
 import { CLIENT_ELICITATION_HEADER } from "./shared-runtime.js";
 import { parseElicitationHeader } from "./tools/mfa-prompt.js";
 import { ServerRequestRouter } from "./utils/server-request-router.js";
+import type { HttpOAuth } from "./http-oauth.js";
 import { readEnvSecret } from "./utils/config.js";
 import { log } from "./utils/logger.js";
 import { clientLabel, CLIENT_LABEL_HEADER } from "./utils/telemetry-settings.js";
 
 const ENVELOPE_KEYS: string[] = [PROTOCOL_VERSION_META_KEY, CLIENT_INFO_META_KEY, CLIENT_CAPABILITIES_META_KEY];
 
-/** The only address the shared server listens on. Never a LAN interface. */
+/**
+ * The address the shared server listens on unless D2L_HTTP_HOST says
+ * otherwise. Never a LAN interface by default.
+ */
 export const HTTP_HOST = "127.0.0.1";
 export const DEFAULT_HTTP_PORT = 18765;
 export const MCP_PATH = "/mcp";
@@ -67,13 +71,64 @@ export function resolveHttpPort(argv: string[] = process.argv, env: NodeJS.Proce
   return port;
 }
 
+/**
+ * D2L_HTTP_HOST, else 127.0.0.1. Only an IP address: a name could resolve to
+ * a LAN interface nobody meant to open. A container sets 0.0.0.0, because
+ * Docker can publish a port only from the container's own network interface;
+ * the published port is what decides who can reach it.
+ *
+ * **Why:** the Docker image (docker/) cannot serve from 127.0.0.1 inside its
+ * container, since nothing outside the container can reach that address.
+ */
+export function resolveHttpHost(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.D2L_HTTP_HOST?.trim();
+  if (!raw) return HTTP_HOST;
+  if (isIP(raw) === 0) {
+    throw new Error(`Invalid D2L_HTTP_HOST ${JSON.stringify(raw)}: expected an IP address such as 127.0.0.1 or 0.0.0.0.`);
+  }
+  return raw;
+}
+
+const HOST_NAME = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?$/;
+
+/**
+ * D2L_HTTP_ALLOWED_HOSTS: Host header values accepted besides this server's
+ * own (127.0.0.1 and localhost on its port), comma separated. For a reverse
+ * proxy that serves the server under a domain name, such as
+ * `mcp.example.com`. A name with no port matches only a request with no port
+ * in its Host header, which is what a client on the default HTTPS port sends.
+ */
+export function resolveAllowedHosts(env: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = env.D2L_HTTP_ALLOWED_HOSTS?.trim();
+  if (!raw) return [];
+  return raw.split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean).map((entry) => {
+    if (!HOST_NAME.test(entry)) {
+      throw new Error(
+        `Invalid D2L_HTTP_ALLOWED_HOSTS entry ${JSON.stringify(entry)}: expected a host name with an optional port, ` +
+        `such as mcp.example.com or mcp.example.com:8443.`,
+      );
+    }
+    return entry;
+  });
+}
+
 export interface HttpServerOptions {
   runtime: ServerRuntime;
   token: string;
   /** 0 picks a free port (tests). */
   port: number;
+  /** The address to listen on. Defaults to 127.0.0.1. */
+  host?: string;
+  /** Host header values to accept besides 127.0.0.1 and localhost on this port. */
+  allowedHosts?: string[];
   /** Told how many requests are in progress whenever that number changes. */
   onActiveChange?: (active: number) => void;
+  /**
+   * OAuth sign-in for cloud connectors (D2L_HTTP_PUBLIC_URL). Its endpoints
+   * are served beside /mcp, and its access tokens are accepted there as well
+   * as the server token.
+   */
+  oauth?: HttpOAuth;
 }
 
 export interface RunningHttpServer {
@@ -194,11 +249,15 @@ function readBody(req: IncomingMessage): Promise<string> {
  * carry no Origin other than this server's own (a page in a browser always
  * sends one), and present the bearer token.
  */
-export function startHttpServer({ runtime, token, port, onActiveChange }: HttpServerOptions): Promise<RunningHttpServer> {
+export function startHttpServer({
+  runtime, token, port, host = HTTP_HOST, allowedHosts: extraHosts = [], onActiveChange, oauth,
+}: HttpServerOptions): Promise<RunningHttpServer> {
   const expectedToken = createHash("sha256").update(token).digest();
   const authorized = (header: string | undefined): boolean => {
     const match = /^Bearer[ ]+(\S+)[ ]*$/i.exec(header ?? "");
-    return match !== null && timingSafeEqual(createHash("sha256").update(match[1]).digest(), expectedToken);
+    if (match === null) return false;
+    return timingSafeEqual(createHash("sha256").update(match[1]).digest(), expectedToken)
+      || (oauth?.verifyAccessToken(match[1]) ?? false);
   };
   let allowedHosts = new Set<string>();
   let allowedOrigins = new Set<string>();
@@ -222,13 +281,16 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
   );
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    if (!allowedHosts.has(req.headers.host ?? "")) return sendError(res, 403, "Forbidden: unexpected Host header");
+    if (!allowedHosts.has((req.headers.host ?? "").toLowerCase())) return sendError(res, 403, "Forbidden: unexpected Host header");
     const origin = req.headers.origin;
     if (origin !== undefined && !allowedOrigins.has(origin)) return sendError(res, 403, "Forbidden: unexpected Origin header");
     const path = (req.url ?? "").split("?")[0];
+    if (oauth?.handles(path)) return oauth.handle(req, res, path);
     if (path !== MCP_PATH) return sendError(res, 404, "Not found");
     if (!authorized(req.headers.authorization)) {
-      return sendError(res, 401, "Unauthorized: missing or wrong bearer token", { "WWW-Authenticate": "Bearer" });
+      return sendError(res, 401, "Unauthorized: missing or wrong bearer token", {
+        "WWW-Authenticate": oauth ? oauth.wwwAuthenticate() : "Bearer",
+      });
     }
     if (req.method !== "POST") return sendError(res, 405, "Method not allowed", { Allow: "POST" });
     if (closing) return sendError(res, 503, "The server is shutting down", { Connection: "close" });
@@ -317,18 +379,25 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
     httpServer.once("error", (error: NodeJS.ErrnoException) => {
       reject(error.code === "EADDRINUSE"
         ? new Error(
-            `Port ${port} on ${HTTP_HOST} is already in use. If the Brightspace HTTP server is already running, ` +
+            `Port ${port} on ${host} is already in use. If the Brightspace HTTP server is already running, ` +
             `connect to it instead of starting another; otherwise choose a different port with --port or D2L_HTTP_PORT.`,
           )
         : error);
     });
-    httpServer.listen({ host: HTTP_HOST, port, exclusive: true }, () => {
+    httpServer.listen({ host, port, exclusive: true }, () => {
       const bound = (httpServer.address() as AddressInfo).port;
-      allowedHosts = new Set([`${HTTP_HOST}:${bound}`, `localhost:${bound}`]);
-      allowedOrigins = new Set([`http://${HTTP_HOST}:${bound}`, `http://localhost:${bound}`]);
+      // A client always names 127.0.0.1 or localhost (on a container's host,
+      // through its published port or an SSH tunnel), or a name a reverse
+      // proxy serves, which D2L_HTTP_ALLOWED_HOSTS lists. Listening on
+      // 0.0.0.0 never makes a LAN address acceptable as a Host by itself.
+      allowedHosts = new Set([`${HTTP_HOST}:${bound}`, `localhost:${bound}`, ...extraHosts]);
+      allowedOrigins = new Set([
+        `http://${HTTP_HOST}:${bound}`, `http://localhost:${bound}`,
+        ...extraHosts.flatMap((name) => [`https://${name}`, `http://${name}`]),
+      ]);
       httpServer.on("error", (error) => log("ERROR", "Shared HTTP server error", error));
       resolve({
-        url: `http://${HTTP_HOST}:${bound}${MCP_PATH}`,
+        url: `http://${host.includes(":") ? `[${host}]` : host}:${bound}${MCP_PATH}`,
         port: bound,
         server: httpServer,
         close: async () => {

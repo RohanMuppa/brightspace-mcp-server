@@ -6,6 +6,15 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.4.0 (2026-12-16)
+
+- feat: run the server always on, on your own Linux server, with Docker. `docker compose up -d` builds one container that fits a 1 vCPU, 1 GB RAM VPS: about 50 MB idle, with your saved password and session in an encrypted keyring on its data volume. Setup and connecting your apps: [docs/docker.md](docs/docker.md).
+- feat: the `http` command takes `D2L_HTTP_HOST` (the IP address to listen on) and `D2L_HTTP_ALLOWED_HOSTS` (domain names a reverse proxy serves it under). Without them nothing changes: it listens on 127.0.0.1 only.
+- feat: `D2L_HTTP_PUBLIC_URL` turns on OAuth sign-in in the `http` command, so cloud connectors (Claude on the web and phone, ChatGPT) can use the server over HTTPS. Each app is approved once with the server token. `compose.https.yaml` adds Caddy with a Let's Encrypt certificate to the Docker setup.
+- feat: `sh docker/setup.sh` sets up the Docker server in one command: it makes the token and keyring password, starts the server and signs you in. `--show-token`, `--new-token` and `--disconnect-apps` manage the token. It never prints a secret except the token, to a person at a terminal.
+- fix: the Docker image builds on a 1 GB server: its two stages no longer compile TypeScript and install Chromium at the same time, and `docker/setup.sh` offers a 1 GB swap file on servers with less than 1.5 GB of memory and no swap.
+- fix: the Docker image says when it cannot read a secret file, instead of calling it missing, and docs/docker.md makes the files readable to the container.
+
 ## 8.3.5 (2026-12-15)
 
 - fix: asking your AI app to sign in now sends a new prompt right after a missed one. `sign_in` was refused for 5 minutes and told you to open a terminal. Other tools still wait out the pause, and their answer now says `sign_in` can send a new prompt.

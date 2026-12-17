@@ -1,0 +1,11 @@
+# Only what the Dockerfile copies goes into the build context.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/
+!skills/
+!scripts/install-browser.cjs
+!docker/
+!README.md
+!LICENSE

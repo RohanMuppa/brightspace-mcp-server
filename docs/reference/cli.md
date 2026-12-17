@@ -206,6 +206,8 @@ fresh-user --status
 `src/http-server.ts`. Opt-in: one shared Streamable HTTP server at `http://127.0.0.1:18765/mcp` for every client on the computer, instead of the automatic shared runtime.
 
 - Needs `D2L_HTTP_TOKEN`. Takes `--port` (or `D2L_HTTP_PORT`).
+- Listens on 127.0.0.1 unless `D2L_HTTP_HOST` names another IP address. It accepts a request only when its Host header is 127.0.0.1 or localhost on that port, or an entry in `D2L_HTTP_ALLOWED_HOSTS`. The [Docker image](../docker.md) runs this command, listening on 0.0.0.0 inside the container.
+- With `D2L_HTTP_PUBLIC_URL` set, it also serves OAuth 2.1 for apps that cannot send a fixed header: metadata under `/.well-known/`, and `/oauth/register`, `/oauth/authorize`, `/oauth/token` and `/oauth/revoke`. An app registers itself, the owner approves it once by typing `D2L_HTTP_TOKEN` on the approval page, and the app then uses its own access token at `/mcp`. `D2L_HTTP_TOKEN` keeps working there too.
 - The person starts it and keeps it running. Clients connect by URL and never start it. A second copy on a taken port exits with an error.
 - Ctrl+C lets calls in progress finish.
 
