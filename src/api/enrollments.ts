@@ -50,18 +50,16 @@ export function readEnrollments(apiClient: D2LApiClient, activeOnly: boolean) {
   });
 }
 
+/** The enrollment fields shared by course responses and the configured course filter. */
+export function enrollmentFields({ OrgUnit, Access }: EnrollmentItem) {
+  const { Id: id, Name: name, Code: code } = OrgUnit;
+  const { IsActive: isActive, CanAccess: canAccess, StartDate: startDate, EndDate: endDate } = Access;
+  return { id, name, code, isActive, canAccess, startDate, endDate };
+}
+
 /** Keep the full list too so a tool can tell the caller which courses its settings hid. */
 export function filterEnrollments(items: EnrollmentItem[], courseFilter: CourseFilterConfig) {
-  const enrolled = items.map((item) => ({
-    id: item.OrgUnit.Id,
-    name: item.OrgUnit.Name,
-    code: item.OrgUnit.Code,
-    isActive: item.Access.IsActive,
-    canAccess: item.Access.CanAccess,
-    startDate: item.Access.StartDate,
-    endDate: item.Access.EndDate,
-    ...item,
-  }));
+  const enrolled = items.map((item) => ({ ...enrollmentFields(item), ...item }));
   return { enrolled, visible: applyCourseFilter(enrolled, courseFilter) };
 }
 
