@@ -8,8 +8,8 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 ## 8.3.3 (2026-12-15)
 
-- A course download or other call that runs longer than 5 minutes is no longer cut off with "Could not reach the shared Brightspace runtime: terminated". It runs until it finishes, you cancel it, or its own time limit ends it.
-- Cancelling a call now leaves a line in both logs (the app's log for the server, and `runtime.log`) saying which call was cancelled and after how many seconds. A relay failure now says which call failed and after how long.
+- The local relay no longer cuts off a quiet course download or other call after 5 minutes with "Could not reach the shared Brightspace runtime: terminated". Your app and the tool can still have their own time limits.
+- Cancelling an active call from your app now leaves a line in both logs (the app's log for the server, and `runtime.log`) saying which call was cancelled and after how many seconds. The relay log also says which call failed and after how long.
 
 ## 8.3.1 (2026-12-14)
 
