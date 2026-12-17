@@ -1,0 +1,41 @@
+# HTTPS in front of the Brightspace MCP server, for compose.https.yaml.
+# How to use it: docs/docker.md#phone-web-and-cloud-apps-https.
+{
+	# Nothing needs Caddy's admin API, so it is not served at all.
+	admin off
+	# Port 80 stays closed: the certificate comes over 443 (TLS-ALPN-01).
+	auto_https disable_redirects
+	servers {
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
+{$MCP_DOMAIN} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+
+	request_body {
+		max_size 1MB
+	}
+
+	# Only the MCP endpoint and its OAuth sign-in reach the server.
+	@server path /mcp /oauth/register /oauth/authorize /oauth/token /oauth/revoke /.well-known/oauth-authorization-server /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp
+	handle @server {
+		reverse_proxy brightspace:18765
+	}
+	handle {
+		respond 404
+	}
+}

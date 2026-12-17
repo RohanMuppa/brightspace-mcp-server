@@ -66,7 +66,22 @@ More on `D2L_DOWNLOAD_ROOTS`:
 | `D2L_DEV_MODE` | unset | Exactly `true` writes a local, content-free activity log ([docs/dev-mode.md](../dev-mode.md)) |
 | `D2L_RUNTIME_IDLE_SECONDS` | `600` | Default command only: seconds the shared runtime waits with no request in progress before stopping |
 | `D2L_HTTP_TOKEN` | none | `http` only, and required there: the bearer token every request to the shared server must carry. At least 32 characters; never logged ([docs/shared-server.md](../shared-server.md)) |
-| `D2L_HTTP_PORT` | `18765` | `http` only: the port on 127.0.0.1. `--port` overrides it |
+| `D2L_HTTP_PORT` | `18765` | `http` only: the port it listens on. `--port` overrides it |
+| `D2L_HTTP_HOST` | `127.0.0.1` | `http` only: the IP address it listens on. The [Docker image](../docker.md) sets `0.0.0.0`, because a container's port can be published only from its own network interface. Anything other than an IP address stops startup with an error. Requests must still name 127.0.0.1, localhost or a `D2L_HTTP_ALLOWED_HOSTS` entry in their Host header |
+| `D2L_HTTP_ALLOWED_HOSTS` | none | `http` only: comma-separated Host header values to accept besides 127.0.0.1 and localhost on the server's port, such as `mcp.example.com` behind a reverse proxy. A name with no port matches only a request with no port in its Host. Web pages from `https://` or `http://` on those names are accepted as Origin too. A malformed entry stops startup with an error |
+| `D2L_HTTP_PUBLIC_URL` | none | `http` only: the `https://` address apps reach the server at through a reverse proxy, such as `https://mcp.example.com`, with no path. Setting it turns on [OAuth sign-in for cloud connectors](../docker.md#phone-web-and-cloud-apps-https) and accepts that name in the Host header. Approved apps are kept in `~/.brightspace-mcp/http-oauth.json` |
+
+### Docker image only
+
+The [Docker image](../docker.md)'s entrypoint reads these before the server starts. The server itself never reads them.
+
+| Variable | Default | What it does |
+|----------|---------|--------------|
+| `KEYRING_PASSWORD_FILE` | `/run/secrets/keyring_password` | File holding the password that unlocks the container's keyring, where the saved password, authenticator key and session encryption key live. Required (or `KEYRING_PASSWORD`) |
+| `KEYRING_PASSWORD` | none | The keyring password itself, when there is no file. Removed from the environment before the server starts |
+| `HTTP_TOKEN_FILE` | `/run/secrets/http_token` | File the `D2L_HTTP_TOKEN` value is read from when that variable is not set |
+
+The image also sets `HOME=/data`, so `~/.brightspace-mcp/`, `~/.d2l-session/` and the keyring (`~/.local/share/keyrings/`) are all on the `/data` volume.
 
 Notification text never holds a password, cookie, token or code. It holds only the text it needs (`src/utils/notify.ts`): a 1 to 3 digit approval number; or a file count with `Course <id>` or the course's name (text the instructor wrote, cut short, and left out when it reads like a sign-in prompt) and the name of the destination folder. Notifications go only to macOS; nothing is sent over the network.
 

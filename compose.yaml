@@ -1,0 +1,52 @@
+# Brightspace MCP Server on a small VPS (1 vCPU, 1 GB RAM, 10 GB disk).
+# Setup and connecting your AI app: docs/docker.md
+services:
+  brightspace:
+    build: .
+    image: brightspace-mcp-server:local
+    container_name: brightspace-mcp
+    restart: unless-stopped
+    # Only this machine can reach the port. Reach it from your laptop through an
+    # SSH tunnel or a reverse proxy with HTTPS (docs/docker.md). Keep the two
+    # port numbers equal: the server checks the port in each request's Host.
+    ports:
+      - "127.0.0.1:18765:18765"
+    environment:
+      # Your school and username. Or leave these out and run `setup` once.
+      D2L_BASE_URL: ${D2L_BASE_URL:-}
+      D2L_USERNAME: ${D2L_USERNAME:-}
+      # Your time zone, so "due tomorrow" means your tomorrow. Example: America/New_York
+      TZ: ${TZ:-UTC}
+      # A domain name your reverse proxy serves this under, if you use one.
+      D2L_HTTP_ALLOWED_HOSTS: ${D2L_HTTP_ALLOWED_HOSTS:-}
+    secrets:
+      - http_token
+      - keyring_password
+    volumes:
+      - brightspace-data:/data
+    # Fits 1 GB with room for the OS and Docker. Sign-in briefly runs headless
+    # Chromium (up to about 450 MB); the rest of the time the server uses 80 to
+    # 180 MB. Measured on a 1 vCPU, 901 MB VM: docs/internals/architecture.md.
+    mem_limit: 768m
+    memswap_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+    # Chromium keeps shared memory in /dev/shm, and Docker's default 64 MB can
+    # crash it mid sign-in. Counted against memory only while in use.
+    shm_size: 256m
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+secrets:
+  http_token:
+    file: ./secrets/http_token
+  keyring_password:
+    file: ./secrets/keyring_password
+
+volumes:
+  brightspace-data:

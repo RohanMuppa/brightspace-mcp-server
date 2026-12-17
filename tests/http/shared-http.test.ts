@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { createMcpServer, createRuntime, type ServerRuntime } from "../../src/server.js";
-import { MAX_BODY_BYTES, resolveHttpPort, resolveHttpToken, startHttpServer, type RunningHttpServer } from "../../src/http-server.js";
+import { MAX_BODY_BYTES, resolveAllowedHosts, resolveHttpHost, resolveHttpPort, resolveHttpToken, startHttpServer, type RunningHttpServer } from "../../src/http-server.js";
 import { D2LApiClient } from "../../src/api/client.js";
 import { currentMfaAnnouncer } from "../../src/tools/mfa-relay.js";
 import type { TokenManager } from "../../src/auth/token-manager.js";
@@ -36,8 +36,11 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
     vi.unstubAllGlobals();
   });
 
-  async function listen(runtime: ServerRuntime = createRuntime(config, "test")): Promise<RunningHttpServer> {
-    running = await startHttpServer({ runtime, token: TOKEN, port: 0 });
+  async function listen(
+    runtime: ServerRuntime = createRuntime(config, "test"),
+    options: { host?: string; allowedHosts?: string[] } = {},
+  ): Promise<RunningHttpServer> {
+    running = await startHttpServer({ runtime, token: TOKEN, port: 0, ...options });
     return running;
   }
 
@@ -183,6 +186,31 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
     // The server's own origin, and localhost, are fine.
     expect((await raw(port, { headers: { ...goodHeaders(port), Origin: `http://127.0.0.1:${port}` }, body: initialize })).status).toBe(200);
     expect((await raw(port, { headers: { ...goodHeaders(port), Host: `localhost:${port}` }, body: initialize })).status).toBe(200);
+  });
+
+  it("listens on another address only when asked, and still accepts only the hosts it names", async () => {
+    const { port, url } = await listen(undefined, { host: "0.0.0.0", allowedHosts: ["mcp.example.com"] });
+    expect(url).toBe(`http://0.0.0.0:${port}/mcp`);
+    expect((await raw(port, { headers: goodHeaders(port), body: initialize })).status).toBe(200);
+    expect((await raw(port, { headers: { ...goodHeaders(port), Host: "MCP.example.com" }, body: initialize })).status).toBe(200);
+    expect((await raw(port, { headers: { ...goodHeaders(port), Host: "mcp.example.com", Origin: "https://mcp.example.com" }, body: initialize })).status).toBe(200);
+    // Listening on every interface does not make a LAN address a valid Host.
+    expect((await raw(port, { headers: { ...goodHeaders(port), Host: `192.168.1.5:${port}` }, body: initialize })).status).toBe(403);
+    expect((await raw(port, { headers: { ...goodHeaders(port), Host: "mcp.example.com:8443" }, body: initialize })).status).toBe(403);
+    expect((await raw(port, { headers: { ...goodHeaders(port), Host: "mcp.example.com", Origin: "https://evil.example" }, body: initialize })).status).toBe(403);
+  });
+
+  it("reads D2L_HTTP_HOST and D2L_HTTP_ALLOWED_HOSTS strictly", () => {
+    expect(resolveHttpHost({})).toBe("127.0.0.1");
+    expect(resolveHttpHost({ D2L_HTTP_HOST: "0.0.0.0" })).toBe("0.0.0.0");
+    expect(resolveHttpHost({ D2L_HTTP_HOST: "::" })).toBe("::");
+    expect(() => resolveHttpHost({ D2L_HTTP_HOST: "example.com" })).toThrow(/Invalid D2L_HTTP_HOST/);
+    expect(resolveAllowedHosts({})).toEqual([]);
+    expect(resolveAllowedHosts({ D2L_HTTP_ALLOWED_HOSTS: " MCP.example.com , vps.example.org:8443 ," }))
+      .toEqual(["mcp.example.com", "vps.example.org:8443"]);
+    for (const bad of ["*", "https://mcp.example.com", "mcp.example.com/mcp", "a b"]) {
+      expect(() => resolveAllowedHosts({ D2L_HTTP_ALLOWED_HOSTS: bad })).toThrow(/Invalid D2L_HTTP_ALLOWED_HOSTS/);
+    }
   });
 
   it("rejects the wrong path, method, content type, oversized and malformed bodies", async () => {

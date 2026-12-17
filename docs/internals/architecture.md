@@ -146,7 +146,8 @@ Named here are the files you are most likely to need. Every folder is listed; no
 | `src/runtime.ts` | `createRuntime`: the shared runtime's session, sign-in and API client. Imports no tool and no SDK, so the warm-up can start before they load |
 | `src/server.ts` | The McpServer factory that registers every tool and prompt; re-exports `createRuntime` |
 | `src/skills.ts` | Reads the bundled `skills/` folder into one catalog, once per runtime |
-| `src/http-server.ts` | `http`: stateless Streamable HTTP on 127.0.0.1 with Host/Origin, bearer token and body checks |
+| `src/http-server.ts` | `http`: stateless Streamable HTTP on 127.0.0.1 (or `D2L_HTTP_HOST`) with Host/Origin, bearer token and body checks |
+| `src/http-oauth.ts` | `http` with `D2L_HTTP_PUBLIC_URL`: the OAuth 2.1 authorization server for cloud connectors (registration, the approval page, PKCE codes, rotating refresh tokens, hashed token store) |
 | `src/setup.ts` | `setup`: the interactive wizard and `--sign-in`; routes `--prepare` |
 | `src/auth-cli.ts` | `auth`: manual sign-in; `auth --logout` ends the saved session; `--automatic` is the background child |
 | `src/doctor.ts` | `doctor`: the beginner diagnostic |
@@ -423,6 +424,36 @@ Rules a new tool must follow:
 - **Mark a read-only tool `readOnlyHint: true`.** **Why:** Claude Code runs unmarked tools one at a time, which holds a whole batch behind a sign-in.
 - **Leave `readOnlyHint` off a tool that can write a file** (one with a `downloadPath` argument). **Why:** clients also use the hint to skip permission prompts.
 - **Report a failed or pending read as unknown, never as empty.** See "Changing behaviour" in [AGENTS.md](../../AGENTS.md#changing-behaviour).
+
+## Docker image
+
+`Dockerfile`, `compose.yaml` and `docker/` package the `http` command as one container for a small always-on server (1 vCPU, 1 GB RAM, 10 GB disk). The student steps are in [docs/docker.md](../docker.md).
+
+- **Two stages.** The build stage compiles TypeScript with the dev dependencies. The runtime stage has only production dependencies, installed with `--ignore-scripts` so the postinstall browser download does not run, then Playwright's Chromium with its system libraries in `/ms-playwright`.
+- **Both Chromium builds are kept.** Sign-in uses the headless shell. The full browser adds about 400 MB of disk but no memory, and without it `doctor` and `repair` would report a missing browser. The image is about 1.4 GB unpacked.
+- **A real Secret Service inside the container.** On Linux the server keeps the password, the authenticator key and the session encryption key only through `secret-tool` (`src/auth/credential-store.ts`), and refuses kernel key storage.
+  - A container has no desktop keyring, so `docker/entrypoint.sh` starts a D-Bus session bus and `gnome-keyring-daemon`, unlocked with the password from `/run/secrets/keyring_password`.
+  - The keyring file is on the `/data` volume, encrypted with that password, which lives outside the volume.
+  - The entrypoint stores and reads back a probe item before starting the server, so a wrong password stops the container with a message instead of failing halfway through a sign-in.
+  - `DBUS_SESSION_BUS_ADDRESS` is set in the image, so a command started with `docker compose exec` (`setup --sign-in`, `doctor`, `auth`) uses the same unlocked keyring as the running server. `docker compose run` would start a second keyring daemon on the same file, so the docs never use it.
+  - **Why:** the alternative, a plain key file on the volume, would be the "temporary" storage the Linux backend deliberately refuses, and would need a second code path for secrets.
+- **Secret files keep their host owner and mode.** Compose bind-mounts each file as it is on the host, and the container runs as `node` (uid 1000). The docs therefore say `chmod 644` on the files and `chmod 700` on the folder, and the entrypoint names an unreadable file instead of calling it missing.
+  - **Why:** on the first real deployment (2026-12-16, an Ubuntu VPS whose login was uid 1001), `chmod 600` locked the container out, and Docker Desktop on Windows had hidden it.
+- **Listening address.** The image sets `D2L_HTTP_HOST=0.0.0.0`, the only address Docker can publish from. `compose.yaml` publishes the port on the host's 127.0.0.1 only. The Host header check still accepts only 127.0.0.1, localhost and `D2L_HTTP_ALLOWED_HOSTS`, so binding to every interface inside the container never makes a LAN address valid.
+- **Memory.** Measured on 8.4.0 on a 1 vCPU, 901 MB Debian 13 VM (2026-12-17): 80 to 180 MB idle; a sign-in peaks at 442 MB when the running server launches Chromium itself, and at about 310 MB through `setup --sign-in`. `NODE_OPTIONS=--max-old-space-size=384` and `mem_limit: 768m` keep the server from taking the whole machine. `shm_size: 256m` because Chromium can crash with Docker's default 64 MB `/dev/shm`.
+- **The build is what needs swap on 1 GB.** `tsc` needs about 300 MB of heap (it fails at 224 MB, and `--noCheck` does not help, because loading the program is the cost). The runtime stage copies `package.json` from the build stage so it waits for the compiler instead of installing Chromium beside it: together they left 33 MB available, one after the other 74 MB, and with a 1 GB swap file 144 MB. `docker/setup.sh` offers that swap file below 1.5 GB of memory.
+- **HTTPS for cloud connectors.** `compose.https.yaml` adds Caddy (`docker/Caddyfile`) on port 443 and sets `D2L_HTTP_PUBLIC_URL`, which turns on `src/http-oauth.ts`.
+  - Caddy passes on only `/mcp`, the `/oauth/` endpoints and the two OAuth metadata documents; everything else is a 404 from Caddy. It gets its certificate with TLS-ALPN-01, so port 80 can stay closed.
+  - An app is approved by typing the server token, so there are no accounts or passwords to manage, and the approval page shows where the app returns to. Approvals pause after 10 wrong tokens in 15 minutes. Only SHA-256 hashes of tokens are stored.
+  - **Why:** cloud connectors (Claude's custom connectors, also on phones, and ChatGPT's) send no fixed header; they need OAuth with dynamic client registration and PKCE (checked 2026-12-16).
+- **Image defaults.** `D2L_NO_UPDATE_CHECK=1`, because the auth CLI's self-update re-runs `npx … @latest`, which would bypass the image. `D2L_NOTIFY=0`, because there is no desktop. `tini` is PID 1 so Chromium's child processes are reaped.
+
+- **`docker/setup.sh` is the way in.** It makes both secrets on first run (never replacing one), writes `.env`, builds and starts, saves the school through `setup --prepare --json`, and runs `setup --sign-in` only when a person is at a terminal. It also shows, replaces and revokes the token. POSIX `sh`, so it runs on any Linux server without Node.
+  - It never prints a secret. `--show-token` prints only when stdout is a terminal, and the docs tell agents to run setup with `--no-sign-in` and leave the token to the student.
+  - `--new-token` writes the file in place, because Compose bind-mounts the file and a replaced file would not reach the container until it is recreated.
+  - **Why:** on the first deployment (2026-12-16) the token was made by hand, then printed into an AI chat, and had to be replaced.
+
+`tests/docker/setup-script.test.ts` covers the script without Docker (secrets, `.env`, refusing to print the token, bad input), on Linux and macOS. Nothing in CI builds the image. After changing the Dockerfile, the compose files or `docker/`, build it and check: a fresh `sh docker/setup.sh --<school> --no-sign-in` starts the server, a second run keeps the secrets, `--new-token` turns the old token away, and the container survives `docker compose restart` with the password still readable.
 
 ## Adding a school
 

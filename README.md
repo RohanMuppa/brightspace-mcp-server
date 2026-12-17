@@ -13,7 +13,7 @@ It only reads Brightspace. It never submits, edits, or deletes anything there.
 - **Learn from your mistakes.** "Why did I lose points on Lab 3? Check my feedback against the rubric."
 - **Make study material.** "Make a one-page crib sheet for Exam 2 from the lecture videos and slides." Or: "Quiz me on Week 5."
 - **Find anything fast.** "Where does the syllabus say how late work is graded?"
-- **Download a whole course** to a folder on your computer. Run it again later and it only fetches what's new.
+- **Download a whole course** to a folder on your computer. Later runs fetch only what's new.
 - **Review a lecture.** "Summarize the lecture review from Professor Leisure."
 
 It works with Claude Desktop, Claude Code, Cursor, ChatGPT Desktop, Windsurf, and any app that supports [MCP](https://modelcontextprotocol.io) (a standard way for AI apps to use tools).
@@ -81,7 +81,7 @@ If Brightspace hides something, the answer says "unknown", not "none".
 
 ## Tools
 
-Your AI picks the right tool. You never call them yourself. Every argument is in [docs/reference/tools.md](docs/reference/tools.md).
+Your AI picks the right tool for you. Every argument is in [docs/reference/tools.md](docs/reference/tools.md).
 
 | Tool | What it does |
 |------|--------------|
@@ -166,6 +166,7 @@ Still stuck? Read [docs/troubleshooting.md](docs/troubleshooting.md), or [open a
 ## More
 
 - [Run one server for all your chats](docs/shared-server.md)
+- [Run it on your own server, for phone apps](docs/docker.md)
 - [Privacy: what is stored where](docs/sign-in.md#whats-stored-where)
 - [Contribute](CONTRIBUTING.md), [what will not break](STABILITY.md), [what changed](CHANGELOG.md)
 
