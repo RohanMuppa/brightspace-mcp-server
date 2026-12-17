@@ -193,22 +193,34 @@ export function attachmentSaver(ctx: PhaseContext, record: AssignmentRecord | An
   if (folder) segments.push(folder);
   const prefix = `${segments.join("/")}/`;
   const names = new NameSet();
+  // Count owners once per assignment subfolder. More than one key can share a folded path.
+  const owners = folder ? new Map<string, number>() : undefined;
+  const countOwner = (path: string, delta: 1 | -1) => {
+    if (!owners) return;
+    const key = foldKey(path);
+    owners.set(key, (owners.get(key) ?? 0) + delta);
+  };
   for (const { path } of Object.values(record.files)) {
+    countOwner(path, 1);
     const name = path.slice(prefix.length);
     if (path.startsWith(prefix) && !name.includes("/")) names.add(name);
   }
   return (file: Attachment, key: string, url: () => string): Promise<SaveOutcome> => {
     const clean = sanitizeComponent(file.fileName, `File ${file.fileId}`, cap);
     const prior = record.files[key];
-    // Assignment keys span several subfolders. Their paths must not collide across submissions.
-    const taken = folder && new Set(Object.entries(record.files).filter(([k]) => k !== key).map(([, entry]) => foldKey(entry.path)));
     return ctx.saveFile({
       segments,
       name: prior ? clean : names.add(clean, false, cap),
       prior,
-      ownedByOther: taken ? (candidate) => taken.has(foldKey(candidate)) : undefined,
+      ownedByOther: owners ? (candidate) => {
+        const path = foldKey(candidate);
+        const own = prior && foldKey(prior.path) === path ? 1 : 0;
+        return (owners.get(path) ?? 0) > own;
+      } : undefined,
       open: async (signal) => ({ response: await ctx.apiClient.getRaw(url(), { signal }) }),
       onSaved: (entry) => {
+        if (prior) countOwner(prior.path, -1);
+        countOwner(entry.path, 1);
         record.files[key] = entry;
         ctx.manifest.touch();
       },
