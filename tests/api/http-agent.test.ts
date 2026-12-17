@@ -1,15 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { D2LApiClient } from "../../src/api/client.js";
 import { discoverVersions } from "../../src/api/version-discovery.js";
 import { viaBrightspacePool, enableBrightspacePool, envProxyInUse, KEEP_ALIVE_MS } from "../../src/api/http-agent.js";
 import type { TokenManager } from "../../src/auth/token-manager.js";
 import { BASE_URL, reply, token, versions } from "./fixtures.js";
+
+const execFileAsync = promisify(execFile);
 
 /** A module instance with no shared state from the rest of this file. */
 async function freshHttpAgent() {
@@ -122,7 +125,12 @@ describe("a command that exits when it is done", () => {
   it.skipIf(!existsSync(built))("exits within seconds of its last response, not after the pool's 2 minutes", async () => {
     const script = `
       import net from "node:net";
+      import { Agent, setGlobalDispatcher } from "undici";
       const { viaBrightspacePool } = await import(${JSON.stringify(pathToFileURL(built).href)});
+      // The accepted server socket keeps this child alive until the client
+      // closes it. Shorten only the default dispatcher's 4-second wait: an
+      // explicitly selected Brightspace pool still has its full idle timeout.
+      setGlobalDispatcher(new Agent({ keepAliveTimeout: 80, keepAliveMaxTimeout: 80 }));
       const server = net.createServer((socket) => {
         socket.on("data", () => socket.write("HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\n\\r\\n{}"));
         socket.on("error", () => {});
@@ -130,16 +138,12 @@ describe("a command that exits when it is done", () => {
       await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
       server.unref();
       const response = await fetch("http://127.0.0.1:" + server.address().port + "/", { ...viaBrightspacePool() });
-      await response.text();
-      const last = Date.now();
-      process.on("exit", () => console.log(Date.now() - last));
+      console.log(await response.text());
     `;
-    const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
-    let out = "";
-    child.stdout.on("data", (chunk) => { out += chunk; });
-    await new Promise((resolve) => child.once("exit", resolve));
-
-    expect(Number(out.trim())).toBeLessThan(15_000);
+    // Require a successful exit and the loopback response; a timed-out child
+    // is killed rather than waiting for the real pool's 2-minute idle limit.
+    const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "-e", script], { timeout: 15_000 });
+    expect(stdout.trim()).toBe("{}");
   }, 30_000);
 });
 
