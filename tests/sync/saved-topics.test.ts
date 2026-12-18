@@ -333,6 +333,19 @@ describe("sync folders in the ledger (review item 10)", () => {
     await expect(fs.stat(ledger)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("leaves the ledger untouched for the current folder, but promotes an older one", async () => {
+    const first = path.join(dir, "first");
+    const second = path.join(dir, "second");
+    await recordSyncRoot(ORIGIN, COURSE, first);
+    await recordSyncRoot(ORIGIN, COURSE, second);
+    const prior = new Date("2020-01-01T00:00:00Z");
+    await fs.utimes(ledger, prior, prior);
+    await recordSyncRoot(ORIGIN, COURSE, second);
+    expect((await fs.stat(ledger)).mtimeMs).toBe(prior.getTime());
+    await recordSyncRoot(ORIGIN, COURSE, first);
+    expect(await syncRoots()).toEqual([second, first]);
+  });
+
   it("keeps the 20 most recent folders per course", async () => {
     for (let i = 0; i < 25; i++) await recordSyncRoot(ORIGIN, COURSE, path.join(dir, `r${i}`));
     const roots = await syncRoots();

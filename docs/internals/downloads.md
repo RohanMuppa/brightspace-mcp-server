@@ -248,7 +248,7 @@ The manifest is `.brightspace-sync.json` in the destination root. It is written 
 
 - Shape: `version: 1`, then `courses`, then the course id, then the topic id. An optional `extras` key holds the assignment and announcement files (see [Beyond Content](#beyond-content-assignments-and-announcements)). Each entry has `path`, `bytes`, `size`, `mtimeMs` and an optional [`fileId`](#what-is-already-saved). `path` is relative to the destination, with `/` separators.
 - `size` and `mtimeMs` are recorded from the file as the sync left it.
-- The manifest is written every 25 files or every 2 seconds. It is also written at the end of every run, however the run ends.
+- When the manifest has changed, it is written every 25 files or every 2 seconds, and at the end of the run. A repeat sync that reuses the same assignment and announcement folders and has no new records leaves the manifest untouched.
 - It is read at the start. A missing manifest is empty. A manifest that cannot be read is treated as empty, with a warning.
 - An entry is dropped if its path is absolute, has `\` or a NUL byte, has an empty, `.` or `..` part, or is over 4096 characters.
 - A file is found again by its topic id, not its name.
@@ -420,7 +420,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 
 `get_whats_new` (`src/tools/get-whats-new.ts`) answers "which content topics do I not have yet?" by topic id. Its state comes from two places, joined in `readSavedState` (`src/sync/saved-topics.ts`).
 
-**The ledger** is `saved-topics.json` next to `config.json`, in `~/.brightspace-mcp/`. It is written atomically with mode `0600`.
+**The ledger** is `saved-topics.json` next to `config.json`, in `~/.brightspace-mcp/`. It is written atomically with mode `0600`. Remembering the same most-recent sync folder leaves the ledger file untouched; reusing an older folder moves it to the end of the list.
 
 - Shape: `version: 1`, then `schools`, then the school's origin, then `courses` (course id, then topic id) and `syncRoots` (course id, then a list of folders). Each topic entry has `path` (absolute), `size`, `savedAt` and, when available, `fileId` and `lastModified`.
 - A topic can also be marked by the student with `mark_course_files_saved` (`src/tools/mark-course-files-saved.ts`). That entry has `marked: true`. With a path it is an ordinary entry plus `marked`. Without one it has no `path`, only `marked`, `size` 0 and `savedAt`.
@@ -509,7 +509,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 | Extension kept in a name | 20 characters or fewer | `MAX_EXTENSION_CHARS` in `src/sync/names.ts` |
 | Shortest shortened name | 16 characters | `MIN_NAME_CHARS` in `src/sync/course-sync.ts` |
 | Windows full path | 250 characters (Windows only) | `WINDOWS_PATH_BUDGET` in `src/sync/course-sync.ts` |
-| Manifest save | Every 25 files or 2 seconds, and at the end | `MANIFEST_BATCH_FILES`, `MANIFEST_BATCH_MS` in `src/sync/course-sync.ts` |
+| Manifest save | If changed: every 25 files or 2 seconds, and at the end | `MANIFEST_BATCH_FILES`, `MANIFEST_BATCH_MS` in `src/sync/course-sync.ts` |
 | Sync folders remembered per course | 20 | `MAX_SYNC_ROOTS` in `src/sync/saved-topics.ts` |
 | Manifest path length | 4096 characters | `validRelativePath` in `src/sync/manifest.ts` |
 | Manifest mtime match | 1 ms | `unchangedSinceSync` in `src/sync/manifest.ts` |

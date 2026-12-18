@@ -5,7 +5,7 @@ import type { SyncOptions } from "../../src/sync/course-sync.js";
 import { SyncManifest } from "../../src/sync/manifest.js";
 import { expectContains, fileTopic, listTree, module_, ok, url } from "./harness.js";
 import {
-  cancelAfterDownload, fbRoute, folder, FOLDERS, mdPath, route, status, subFile, submission,
+  cancelAfterDownload, fbRoute, folder, FOLDERS, markManifestTime, mdPath, route, status, subFile, submission,
   subsRoute, useCourse, WHOAMI, type Extras,
 } from "./extras-harness.js";
 
@@ -294,11 +294,13 @@ describe("full course pull: feedback.md refresh and reruns", () => {
 
   it("a rerun skips files on disk and writes nothing when feedback.md is unchanged", async () => {
     await run(essay());
+    const manifestUnchanged = await markManifestTime(disk.root);
     const before = await fs.stat(path.join(disk.root, ...mdPath.split("/")));
     const result = await sync();
     expect(result.assignments).toMatchObject({ feedbackUnchanged: 1, feedbackWritten: 0, submissionFilesDownloaded: 0 });
     // The submitted file and the feedback attachment are on disk; feedback.md is unchanged, which is not a skip.
     expect(result.skippedExisting).toBe(2);
+    expect(await manifestUnchanged()).toBe(true);
     expect((await fs.stat(path.join(disk.root, ...mdPath.split("/")))).mtimeMs).toBe(before.mtimeMs);
   });
 

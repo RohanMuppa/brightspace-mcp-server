@@ -418,6 +418,14 @@ describe("a folder made by 5.2.21 re-syncs without loss", () => {
     expect(Object.keys(after.extras["42"].assignments["5"].files).sort()).toEqual(["fb:31", "sub:3:11"]);
   });
 
+  it("does not write inferred roots back during a dry run", async () => {
+    await run(essay(), all);
+    await removeRecordedRoots("assignmentsRoot", "announcementsRoot");
+    const before = await read(".brightspace-sync.json");
+    await sync({ ...all, dryRun: true });
+    expect(await read(".brightspace-sync.json")).toBe(before);
+  });
+
   it("a later graded run still refreshes that feedback.md", async () => {
     await run(essay());
     await removeRecordedRoots("assignmentsRoot");
