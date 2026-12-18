@@ -139,7 +139,7 @@ export function cleanLine(text: string): string {
 }
 
 const exitCodeFor = (result: SyncResult): number =>
-  result.failed.length === 0 && result.notAttempted === 0 && !result.authError ? 0 : 1;
+  result.failed.length === 0 && result.notAttempted === 0 && !result.authError && !result.tocUnreadEntries ? 0 : 1;
 
 const MAX_LABEL = 60;
 const NAME_LOOKUP_MS = 5000;
@@ -168,6 +168,7 @@ export function newFileCount(result: SyncResult): number {
 export function leftUnchecked(result: SyncResult): boolean {
   return (
     result.failed.length > 0 || result.notAttempted > 0 || result.stopped !== undefined || result.tocTruncated === true ||
+    (result.tocUnreadEntries ?? 0) > 0 ||
     Boolean(result.assignments?.listUnreadable) || Boolean(result.announcements?.listUnreadable) ||
     (result.assignments?.unknown.length ?? 0) > 0 || (result.announcements?.unknown.length ?? 0) > 0
   );

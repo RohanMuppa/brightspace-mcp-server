@@ -29,7 +29,7 @@ export const NOT_COVERED = [
 ] as const;
 
 /** A phase stopped before its first read still belongs in the "did not look at" list. */
-function scopeFor({ included, assignments, announcements }: Pick<SyncResult, "included" | "assignments" | "announcements">): string {
+function scopeFor({ included, assignments, announcements, tocUnreadEntries }: Pick<SyncResult, "included" | "assignments" | "announcements" | "tocUnreadEntries">): string {
   const covered = [
     included?.submissions && !assignments?.notRun && "the student's own submissions, a feedback.md per assignment and feedback attachments",
     included?.assignmentFiles && !assignments?.notRun && NOT_COVERED[1].what,
@@ -37,7 +37,8 @@ function scopeFor({ included, assignments, announcements }: Pick<SyncResult, "in
   ];
   const remaining = NOT_COVERED.filter((_, i) => !covered[i]).map(({ what, tool }) => `${what} (${tool})`);
   const extra = covered.filter(Boolean).join(", ");
-  const scope = extra ? `This covered the Content area plus ${extra}.` : "This covers the Content area only, not the whole course.";
+  const content = tocUnreadEntries ? "the readable part of the Content area" : "the Content area";
+  const scope = extra ? `This covered ${content} plus ${extra}.` : `This covers ${content} only, not the whole course.`;
   return `${scope} It did not look at: ${remaining.join("; ")}.`;
 }
 
@@ -117,17 +118,21 @@ function unknownLines(result: SyncResult): string[] {
   ];
 }
 
-/** A compact plain-text account of a sync: counts first, then the files that need attention. */
+/** A compact plain-text account of a sync: what could be checked, counts, then files. */
 export function summarizeSync(result: SyncResult): string {
-  const { nonFiles } = result;
+  const { nonFiles, tocUnreadEntries = 0 } = result;
   const lines: string[] = [];
+  if (tocUnreadEntries > 0) {
+    lines.push(`Could not read the full Content file list from Brightspace (${plural(tocUnreadEntries, "unread part")}). More files may exist.`);
+  }
   if (result.authError && result.tocTopicCount === undefined) {
     lines.push(result.authError);
     lines.push(`The file list for course ${result.courseId} could not be read. Nothing was downloaded. Retry after signing in.`);
   } else if (result.dryRun) {
-    lines.push(`Dry run for course ${result.courseId}: ${plural(result.planned?.length ?? 0, "file")} would be downloaded to ${result.destination}. Nothing was downloaded or created.`);
+    const action = tocUnreadEntries > 0 ? "confirmed for download" : "would be downloaded";
+    lines.push(`Dry run for course ${result.courseId}: ${plural(result.planned?.length ?? 0, "file")} ${action} to ${result.destination}. Nothing was downloaded or created.`);
   } else {
-    const status = result.authError ? "download interrupted in" : "saved to";
+    const status = result.authError ? "download interrupted in" : tocUnreadEntries > 0 ? "partial results for" : "saved to";
     lines.push(`Course ${result.courseId} ${status} ${result.destination}: ${result.downloaded.length} downloaded, ${result.skippedExisting} already on disk, ${result.failed.length} failed, ${result.notAttempted} not attempted.`);
   }
   if (result.authError && result.tocTopicCount !== undefined) {
@@ -152,9 +157,12 @@ export function summarizeSync(result: SyncResult): string {
   if (nonFiles.unavailable) skipped.push(`${plural(nonFiles.unavailable, "file")} locked or not yet released`);
   if (skipped.length > 0) lines.push(`Not files, so not downloaded: ${skipped.join("; ")}. These Content items are not files, so they are not missing from the Content sync.`);
 
-  if (result.tocTopicCount !== undefined) {
+  if (result.tocTopicCount !== undefined && (tocUnreadEntries === 0 || result.tocTopicCount > 0)) {
     const files = result.tocTopicCount - nonFiles.link - nonFiles.media - nonFiles.broken - nonFiles.other;
-    lines.push(`The table of contents lists ${result.tocTopicCount} topics: ${files} files and ${result.tocTopicCount - files} that are not files. If the course page shows more topics than that, Brightspace's table of contents does not include them.`);
+    const counts = `${result.tocTopicCount} topics: ${files} files and ${result.tocTopicCount - files} that are not files.`;
+    lines.push(tocUnreadEntries > 0
+      ? `The part of the table of contents that could be read lists ${counts}`
+      : `The table of contents lists ${counts} If the course page shows more topics than that, Brightspace's table of contents does not include them.`);
   }
   if (result.tocTruncated) lines.push("This course's table of contents is larger than the sync reads, so part of it was ignored.");
 
