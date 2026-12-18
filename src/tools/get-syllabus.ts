@@ -9,7 +9,9 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems, fetchAllObjects } from "../api/paginate.js";
 import { GetSyllabusSchema } from "./schemas.js";
-import { toolResponse, sanitizeError, errorResponse, isAuthUnavailable, throwIfCredentialRejected } from "./tool-helpers.js";
+import {
+  toolResponse, sanitizeError, errorResponse, isAuthUnavailable, throwIfCredentialRejected, downloadFailureMessage,
+} from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
 import { stripD2lSessionParams } from "../utils/session-params.js";
 import { secureDownload, readBodyCapped } from "../utils/download-helpers.js";
@@ -69,6 +71,21 @@ const SIMPLE_SYLLABUS_NOTE =
 
 function simpleSyllabusRead(fields: Record<string, unknown>): boolean {
   return (fields.simpleSyllabus as SimpleSyllabusResult | undefined)?.status === "found";
+}
+
+function attachmentSaveError(error: unknown): string {
+  if (error instanceof DownloadError) {
+    switch (error.kind) {
+      case "empty":
+        return "The syllabus attachment is empty (0 bytes) on Brightspace, so nothing was saved.";
+      case "diskFull":
+      case "diskPermission":
+      case "readOnly":
+      case "fileBusy":
+        return downloadFailureMessage(error);
+    }
+  }
+  return "Failed to save attachment to disk.";
 }
 
 // D2L enrollment (/enrollments/myenrollments/), trimmed to what the syllabus lookup reads
@@ -446,9 +463,7 @@ export function registerGetSyllabus(
             log("ERROR", "Failed to save syllabus attachment", error);
             download = {
               success: false,
-              error: error instanceof DownloadError && error.kind === "empty"
-                ? "The syllabus attachment is empty (0 bytes) on Brightspace, so nothing was saved."
-                : "Failed to save attachment to disk.",
+              error: attachmentSaveError(error),
             };
           }
         } else if (downloadPath && !attachmentBuffer) {

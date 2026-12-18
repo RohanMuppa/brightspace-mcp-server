@@ -330,6 +330,13 @@ const DOWNLOAD_FAILURE_GUIDANCE: Record<DownloadFailureKind, string> = {
     "Choose a folder such as ~/Documents/Brightspace, or have the person who runs the server add the folder to D2L_DOWNLOAD_ROOTS.",
 };
 
+
+/** Safe message shared by failed downloads and partial attachment results. */
+export function downloadFailureMessage(error: DownloadError): string {
+  const detail = error.detail && isSafeDetail(error.detail) ? ` (detected type: ${error.detail})` : "";
+  return `Could not save the file.${detail} ${DOWNLOAD_FAILURE_GUIDANCE[error.kind]}`;
+}
+
 /**
  * True when an error means the session itself is unusable, not that one
  * resource refused: a sign-in that failed or is still waiting on MFA, a 401
@@ -416,15 +423,7 @@ function describeError(error: unknown): CallToolResult {
   // Map to user-friendly messages
   // Without this every validation failure lands in the generic fallback, which
   // is how a .doc download reported nothing more than "unexpected error".
-  if (error instanceof DownloadError) {
-    const detail =
-      error.detail && isSafeDetail(error.detail)
-        ? ` (detected type: ${error.detail})`
-        : "";
-    return errorResponse(
-      `Could not save the file.${detail} ${DOWNLOAD_FAILURE_GUIDANCE[error.kind]}`
-    );
-  }
+  if (error instanceof DownloadError) return errorResponse(downloadFailureMessage(error));
 
   if (error instanceof ApiError) {
     if (error.status === 404) {
