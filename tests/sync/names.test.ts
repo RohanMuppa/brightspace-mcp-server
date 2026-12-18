@@ -83,6 +83,8 @@ describe("fileNameFromTopic", () => {
     ["decodes a percent-encoded name", "Lecture%201%20%28draft%29.pdf", "T", "Lecture 1 (draft).pdf"],
     ["leaves a literal percent sign alone when the name is not percent-encoded", "100% Final.pdf", "T", "100% Final.pdf"],
     ["does not let a Url name a dot-file", ".zshrc", "T", "_.zshrc"],
+    ["falls back to the title when the upload name cleans to nothing", "\u200b", "Module: 1", "Module_ 1"],
+    ["uses the final fallback when both names clean to nothing", "\u200b", " ", "x"],
   ])("%s", (_, name, title, expected) => {
     expect(fileNameFromTopic(`/content/enforced/1-x/${name}`, title, "x")).toBe(expected);
   });
