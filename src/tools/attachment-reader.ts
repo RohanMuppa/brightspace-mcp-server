@@ -126,7 +126,7 @@ export async function readAttachment(
       break;
     }
     case "ipynb": {
-      text = notebookText(buffer);
+      text = notebookText(buffer, maxChars + 1);
       if (!text) note = "Could not read any source cells in this Jupyter notebook.";
       break;
     }
