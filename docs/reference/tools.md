@@ -325,6 +325,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `forumId` (optional). Returns topics and posts for that forum. Omit it for all forums.
   - `topicId` (optional, requires `forumId`). Returns posts for that topic.
 - Returns discussion forums and recent posts.
+- An empty posts list in a post-first or moderated topic means no posts are visible to this account, not necessarily that nobody posted. The topic answer (or its row in a forum) carries a notice rather than `confirmedNone: true`. `posts: []` and `postCount: 0` still count only the posts returned. [Brightspace’s discussion settings](https://community.d2l.com/brightspace/kb/articles/3454-create-and-manage-discussions) explain these restrictions.
 - `confirmedNone: true` and a `notice` mean Brightspace answered and there is nothing at that level: no forums in the course, no topics in the forum, or no posts in the topic (a topic whose posts were all deleted counts). It is added next to the fields the answer already has, and never when a read failed: those say `topicsUnavailable` or `postsUnavailable`, with `null` for the list.
   **Why:** an empty list could mean "none" or "could not read" (PR #560).
 - Every forum and topic `description` is the description's HTML as markdown, so links keep their URLs. When the HTML is missing or has no text, it is Brightspace's plain-text form.

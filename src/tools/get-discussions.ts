@@ -155,6 +155,16 @@ const confirmedNone = (what: string) => ({
   notice: `Brightspace answered: ${what}. That is a real answer, not a failed read, so tell the student there are none.`,
 });
 
+/** An empty visible list need not mean that nobody has posted (see #560). */
+function limitedPostsNotice(topic: D2LTopic): { notice: string } | undefined {
+  if (topic.MustPostToParticipate) {
+    return { notice: "No posts are visible to this account. Other threads may be hidden until you start a thread in this topic." };
+  }
+  if (topic.RequiresApproval) {
+    return { notice: "No posts are visible to this account. Other posts may be waiting for approval." };
+  }
+}
+
 /** Why one forum's topics or one topic's posts are missing from a multi-item view. */
 interface SubListUnavailable {
   operation: "listTopics" | "listPosts";
@@ -302,6 +312,7 @@ async function getForumDetail(
       scoreOutOf: topic.ScoreOutOf,
       postCount: formatted?.length ?? null,
       posts: formatted,
+      ...(formatted?.length === 0 ? limitedPostsNotice(topic) : {}),
       ...(postsUnavailable ? { postsUnavailable } : {}),
     });
   }
@@ -416,7 +427,7 @@ async function getTopicPosts(
     topic: formatTopic(topic),
     postCount: formatted.length,
     posts: formatted,
-    ...(formatted.length === 0 ? confirmedNone("this topic has no posts") : {}),
+    ...(formatted.length === 0 ? limitedPostsNotice(topic) ?? confirmedNone("this topic has no posts") : {}),
   });
 }
 
