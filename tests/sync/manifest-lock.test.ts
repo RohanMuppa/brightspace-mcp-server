@@ -63,7 +63,9 @@ describe("SyncManifest", () => {
     JSON.stringify({ courses: { 1: { 2: null } } }),
   ])("ignores a malformed or unsafe manifest: %s", async (content) => {
     await fs.writeFile(path.join(dir, MANIFEST_NAME), content);
-    expect((await SyncManifest.load(dir)).get(1, 2)).toBeUndefined();
+    const full = await SyncManifest.load(dir);
+    expect(full.get(1, 2)).toBeUndefined();
+    expect(await SyncManifest.readCourseContent(dir, 1)).toEqual({ entries: [], unreadable: full.unreadable });
   });
 });
 

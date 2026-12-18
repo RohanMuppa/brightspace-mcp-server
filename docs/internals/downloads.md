@@ -452,7 +452,9 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 - A student who saves with `download_file`, `downloadPath` and `customFilename` has no sync folder at all. The manifest is rooted in a destination folder and holds paths relative to it, so there is nothing "nearest" to find, and a later `downloadPath` elsewhere would never see the entry.
 - A manifest entry means "this sync wrote the file", and `existing: replace` may overwrite such a file. A file the student named and filed by hand must never become one. Writing into the manifest would widen what `replace` can overwrite, which is a safety rule (see [Existing files](#existing-files-existing)).
 - The ledger is keyed by school as well as course, because two schools can reuse a course id. A manifest sits in one folder and cannot say which school wrote it.
-- **Why not copy sync results into the ledger:** a sync's files are already in its manifest, in the format and code that exist. The ledger remembers the folder and reads the manifest in place (`SyncManifest.load`, with `entries()`), so there is one record of each fact and an old sync is found as soon as its folder is passed as `syncFolder`.
+- **Why not copy sync results into the ledger:** the manifest already records the files a sync wrote. Passing an old sync folder as `syncFolder` makes those files visible immediately.
+  - The ledger remembers the folder. When checking saved files, `SyncManifest.readCourseContent` reads only the requested course’s Content entries.
+  - A malformed manifest still reports as unreadable. The read-only view cannot write an incomplete manifest back.
 
 **Writing it safely:**
 
