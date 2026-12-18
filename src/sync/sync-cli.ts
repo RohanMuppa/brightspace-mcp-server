@@ -16,6 +16,7 @@ import { sanitizeError } from "../tools/tool-helpers.js";
 import { summarizeSync } from "./summary.js";
 import { notify, setApprovalNotificationsSuppressed, type NotifyOptions } from "../utils/notify.js";
 import { AuthError } from "../utils/errors.js";
+import { diskWriteFailure } from "../utils/download-errors.js";
 
 export const SYNC_USAGE = `Usage: brightspace-mcp-server sync --course <id> --dest <dir> [options]
 
@@ -232,7 +233,13 @@ export async function runSync(argv: string[], io: SyncCliIO, deps: SyncCliDeps):
     const existing = await fs.stat(args.destination).catch(() => null);
     if (existing && !existing.isDirectory()) return report(cleanLine(`Destination is not a directory: ${args.destination}`), 2);
     // A real run may create the destination; a dry run creates nothing.
-    if (!args.dryRun) await fs.mkdir(args.destination, { recursive: true });
+    if (!args.dryRun) {
+      try {
+        await fs.mkdir(args.destination, { recursive: true });
+      } catch (error) {
+        throw diskWriteFailure(error) ?? error;
+      }
+    }
     const client = await deps.createClient();
     const result = await syncCourse(client, {
       ...options,
