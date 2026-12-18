@@ -423,6 +423,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `maxChars` (default 12000, max 100000).
 - Returns a transcript of a video embedded in course content, with timestamps.
 - Maximum per call: `maxChars` is capped at 100000 per call. Pass back `nextOffset` as `offset` until `truncated` is false to read the whole transcript.
+- Offsets count into the rendered transcript, including timestamps and line breaks, not into the video timeline.
 - Supported platforms:
   - Kaltura, for example Purdue's BoilerCast. The tool uses an anonymous widget session against the Kaltura API. No Brightspace session is needed or used for the transcript itself.
   - YouTube, through its InnerTube player endpoint, requested as a mobile client (`src/utils/transcript/youtube.ts`).
