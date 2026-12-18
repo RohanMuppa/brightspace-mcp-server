@@ -224,7 +224,7 @@ async function respondInline(
     content.push({ type: "text", text: JSON.stringify(metadata) });
     content.push({ type: "image", data: buffer.toString("base64"), mimeType: mime });
   } else if (isNotebook || INLINE_OFFICE_MIMES.has(mime)) {
-    const text = isNotebook ? notebookText(buffer) : officeDocumentText(buffer);
+    const text = isNotebook ? notebookText(buffer, INLINE_TEXT_MAX_CHARS + 1) : officeDocumentText(buffer);
     if (!text) {
       diagnostic()?.fallback("extract", "noText");
       metadata.representation = isNotebook ? "notebook_text_extraction_failed" : "office_text_extraction_failed";

@@ -140,6 +140,9 @@ describe("get_assignment_files reading one file", () => {
     expect(file.text).toContain("skipped: 2");
     expect(file.text).toContain("Start here\n\n[Cell 4 (code)]\nx = 1\nprint(x)");
     expect(file.text).not.toMatch(/PLOT|bad source/);
+    expect(parse(await call({ ...args, maxChars: file.text.length })).file).toMatchObject({
+      text: file.text, truncated: false,
+    });
     expect(parse(await call({ ...args, maxChars: 25 })).file).toMatchObject({
       text: file.text.slice(0, 25), truncated: true,
     });
