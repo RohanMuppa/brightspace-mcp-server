@@ -144,10 +144,7 @@ export function newsBodyText(body: NewsItem["Body"]): string {
   return markdown || body.Text || "";
 }
 
-/**
- * Map a raw D2L news item to a clean announcement object.
- */
-export function mapNewsItem(item: NewsItem) {
+function mapNewsFields<T>(item: NewsItem, bodyText: (body: NewsItem["Body"]) => T) {
   const attachments = (item.Attachments ?? []).map((file) => ({
     fileId: file.FileId,
     fileName: file.FileName,
@@ -156,13 +153,31 @@ export function mapNewsItem(item: NewsItem) {
   return {
     id: item.Id,
     title: item.Title,
-    body: newsBodyText(item.Body),
+    body: bodyText(item.Body),
     createdBy: item.CreatedBy?.DisplayName ?? "Unknown",
     date: effectiveDate(item),
     isPinned: item.IsPinned,
     lastModified: item.LastModifiedDate ?? null,
     ...(attachments.length > 0 ? { attachments } : {}),
   };
+}
+
+/** Search still needs rendered text from every item, not only a page. */
+export function mapNewsItem(item: NewsItem) {
+  return mapNewsFields(item, newsBodyText);
+}
+
+function prepareNewsItem(item: NewsItem) {
+  return mapNewsFields(item, (body) => {
+    // Preserve the per-course failure for an invalid HTML field, even when
+    // its post does not make this page. Attachment mapping stays here too.
+    if (body?.Html && typeof body.Html !== "string") newsBodyText(body);
+    return body;
+  });
+}
+
+function renderNewsItem<T extends { body: NewsItem["Body"] }>(item: T): Omit<T, "body"> & { body: string } {
+  return { ...item, body: newsBodyText(item.body) };
 }
 
 export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiClient, config: AppConfig): void {
@@ -182,12 +197,11 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
       try {
         const newsItems = await fetchCourseNews(apiClient, courseId);
 
-        // Drop drafts, then map to clean objects
-        const published = newsItems.filter(isPublishedNewsItem).map(mapNewsItem);
+        const published = newsItems.filter(isPublishedNewsItem).map(prepareNewsItem);
         const matched = cutoff
           ? published.filter((a) => matchesModifiedSince(a.lastModified, cutoff))
           : published;
-        const announcements = matched.sort(newestFirst).slice(offset, offset + count);
+        const announcements = matched.sort(newestFirst).slice(offset, offset + count).map(renderNewsItem);
         const pagination = pageInfo(offset, count, announcements.length, matched.length);
         if (pagination.truncated) diagnostic()?.step("pagination");
 
@@ -246,7 +260,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     const { courses, pending, unavailableCourseIds, unreadCourses } = await readCourses(
       "get_announcements", filteredEnrollments, async (course) => {
         const items = await fetchCourseNews(apiClient, course.courseId);
-        return items.filter(isPublishedNewsItem).map((item) => ({ ...mapNewsItem(item), ...course }));
+        return items.filter(isPublishedNewsItem).map((item) => ({ ...prepareNewsItem(item), ...course }));
       }
     );
     const allAnnouncements = courses.flat();
@@ -255,10 +269,11 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
       ? allAnnouncements.filter((a) => matchesModifiedSince(a.lastModified, cutoff))
       : allAnnouncements;
 
-    // Sort by the scheduled date and slice to count
+    // Sort and slice first; only the selected posts need Markdown bodies.
     const announcements = allMatched
       .sort(newestFirst)
-      .slice(offset, offset + count);
+      .slice(offset, offset + count)
+      .map(renderNewsItem);
     const pagination = pageInfo(offset, count, announcements.length, allMatched.length, unavailableCourseIds);
     if (pagination.truncated) diagnostic()?.step("pagination");
 
