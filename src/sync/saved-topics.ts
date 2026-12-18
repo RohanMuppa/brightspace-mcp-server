@@ -395,8 +395,9 @@ export function recordSyncRoot(origin: string, courseId: number, root: string): 
   return enqueue((school) => {
     const roots = (school.syncRoots[String(courseId)] ??= []);
     const resolved = path.resolve(root);
-    const next = [...roots.filter((existing) => existing !== resolved), resolved];
-    school.syncRoots[String(courseId)] = next.slice(-MAX_SYNC_ROOTS);
+    const next = [...roots.filter((existing) => existing !== resolved), resolved].slice(-MAX_SYNC_ROOTS);
+    if (next.length === roots.length && next.every((item, i) => item === roots[i])) return false;
+    school.syncRoots[String(courseId)] = next;
   }, origin, `sync folder for course ${courseId}`);
 }
 

@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { syncCourse, type SyncOptions } from "../../src/sync/course-sync.js";
 import { vi } from "vitest";
+import { MANIFEST_NAME } from "../../src/sync/manifest.js";
 import { ApiError } from "../../src/api/errors.js";
 import { fakeBrightspace, useDestination, type Fake, type Step } from "./harness.js";
 
@@ -105,6 +106,14 @@ export const subsRoute = (id: number) => route(`/dropbox/folders/${id}/submissio
 export const fbRoute = (id: number) => route(`/dropbox/folders/${id}/feedback/myFeedback/`);
 export const subFile = (folder: number, sub: number, file: number) => route(`/dropbox/folders/${folder}/submissions/${sub}/files/${file}`);
 export const mdPath = "Assignments/Essay 2/feedback.md";
+
+/** An old timestamp makes a no-rewrite assertion independent of the filesystem clock's resolution. */
+export async function markManifestTime(root: string): Promise<() => Promise<boolean>> {
+  const file = path.join(root, MANIFEST_NAME);
+  const prior = new Date("2020-01-01T00:00:00Z");
+  await fs.utimes(file, prior, prior);
+  return async () => (await fs.stat(file)).mtimeMs === prior.getTime();
+}
 
 interface Setup extends Partial<Extras> {
   toc?: unknown;

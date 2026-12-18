@@ -270,7 +270,7 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
       const dirRel = existingRecord?.dir || `${root}/${dirNames.add(sanitizeComponent(name, `Assignment ${folderId}`, caps.dir), true, caps.dir)}`;
       const dirSegments = dirRel.split("/");
       const record: AssignmentRecord = ctx.dryRun ? existingRecord ?? { dir: dirRel, files: Object.create(null) } : manifest.assignment(courseId, folderId);
-      if (!ctx.dryRun) {
+      if (!ctx.dryRun && record.dir !== dirRel) {
         record.dir = dirRel;
         ctx.manifest.touch();
       }

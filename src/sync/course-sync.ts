@@ -820,8 +820,8 @@ async function runSync(
       if (assignments || announcements) {
         const roots = await extraRoots();
         if (!dryRun) {
-          if (assignments && manifest.extrasRoot(courseId, "assignments") === undefined) manifest.setExtrasRoot(courseId, "assignments", roots.assignments);
-          if (announcements && manifest.extrasRoot(courseId, "announcements") === undefined) manifest.setExtrasRoot(courseId, "announcements", roots.announcements);
+          if (assignments) manifest.setExtrasRoot(courseId, "assignments", roots.assignments);
+          if (announcements) manifest.setExtrasRoot(courseId, "announcements", roots.announcements);
         }
         const context: PhaseContext = {
           apiClient, courseId, signal, dryRun, manifest,
