@@ -8,6 +8,23 @@ interface Course { courseId: number; courseName: string }
 interface Pending extends Course { authError: unknown }
 export interface UnreadCourse extends Course { status: number | null }
 
+function reportReadFailure(tool: Tool, course: Course, error: any) {
+  const status = typeof error?.status === "number" ? error.status : null;
+  const label = `${course.courseId} (${course.courseName})`;
+  const authPending = status !== 403 && isAuthUnavailable(error);
+  if (authPending) {
+    log("DEBUG", `${tool}: sign-in pending for course ${label}`);
+  } else if (status === 403 && tool !== "get_assignments") {
+    const reason = tool === "get_my_grades" ? "grade API access restricted" : "skipping";
+    log("DEBUG", `${tool}: 403 Forbidden for course ${label} - ${reason}`);
+  } else if (tool === "get_my_grades") {
+    log("DEBUG", `${tool}: grades unavailable for course ${label}`, error);
+  } else {
+    log("INFO", `${tool}: could not read course ${label}`, error);
+  }
+  return { status, authPending };
+}
+
 /**
  * Start all reads together. Keep enrollment order even when a slow course
  * answers last. A failed read must never look like a course with nothing
@@ -19,7 +36,17 @@ export async function readCourses<T>(
   read: (course: Course, index: number) => Promise<T>,
 ) {
   const refs = items.map(({ OrgUnit }) => ({ courseId: OrgUnit.Id, courseName: OrgUnit.Name }));
-  const results = await Promise.allSettled(refs.map(read));
+  // The grades tool logs each failure when it arrives, even if another course
+  // is still reading. The other tools log in enrollment order after settlement.
+  const reported = new Map<number, ReturnType<typeof reportReadFailure>>();
+  const results = await Promise.allSettled(refs.map((course, index) => {
+    const reading = read(course, index);
+    if (tool !== "get_my_grades") return reading;
+    return reading.catch(error => {
+      reported.set(index, reportReadFailure(tool, course, error));
+      throw error;
+    });
+  }));
   const courses: T[] = [];
   const pending: Pending[] = [];
   const unreadCourses: UnreadCourse[] = [];
@@ -30,24 +57,11 @@ export async function readCourses<T>(
       continue;
     }
     const course = refs[index];
-    const label = `${course.courseId} (${course.courseName})`;
     const error = result.reason;
-    const status = typeof error?.status === "number" ? error.status : null;
+    const { status, authPending } = reported.get(index) ?? reportReadFailure(tool, course, error);
     unavailableCourseIds.push(course.courseId);
-    if (status !== 403 && isAuthUnavailable(error)) {
-      log("DEBUG", `${tool}: sign-in pending for course ${label}`);
-      pending.push({ ...course, authError: error });
-      continue;
-    }
-    unreadCourses.push({ ...course, status });
-    if (status === 403 && tool !== "get_assignments") {
-      const reason = tool === "get_my_grades" ? "grade API access restricted" : "skipping";
-      log("DEBUG", `${tool}: 403 Forbidden for course ${label} - ${reason}`);
-    } else if (tool === "get_my_grades") {
-      log("DEBUG", `${tool}: grades unavailable for course ${label}`, error);
-    } else {
-      log("INFO", `${tool}: could not read course ${label}`, error);
-    }
+    if (authPending) pending.push({ ...course, authError: error });
+    else unreadCourses.push({ ...course, status });
   }
   return { courses, pending, unreadCourses, unavailableCourseIds };
 }
