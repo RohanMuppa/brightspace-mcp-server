@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.36 (2026-12-18)
+
+- What's new reports an unreadable course inventory instead of saying nothing is new when Brightspace answers without a table of contents. Marking everything as saved is refused in that case; a valid empty course is unchanged.
+
 ## 8.3.5 (2026-12-15)
 
 - fix: asking your AI app to sign in now sends a new prompt right after a missed one. `sign_in` was refused for 5 minutes and told you to open a terminal. Other tools still wait out the pause, and their answer now says `sign_in` can send a new prompt.

@@ -34,6 +34,21 @@ describe("every topic in the table of contents lands in exactly one counter", ()
     expect(result.tableOfContents.note).toMatch(/does not include them/i);
   });
 
+  it.each([null, {}, [], { Status: "unknown" }, { Modules: null }])("does not trust a missing inventory: %j", async (toc) => {
+    const course = await ledgerCourse(toc);
+    expect(await course.diff()).toMatchObject({ complete: false, tableOfContents: { unreadEntries: 1 } });
+    const mark = await course.mark().call({ courseId: COURSE, allUnsaved: true });
+    expect(mark.isError).toBe(true);
+    expect(mark.content[0].text).toMatch(/nothing was marked/i);
+    const scoped = await course.unsaved().call({ courseId: COURSE, moduleId: 3 });
+    expect(scoped.isError).toBe(true);
+    expect(scoped.content[0].text).toMatch(/could not be checked/i);
+  });
+
+  it.each([{ Modules: [] }, { Topics: [] }])("accepts a recognizable empty inventory: %j", async (toc) => {
+    expect(await (await ledgerCourse(toc)).diff()).toMatchObject({ complete: true, unsaved: [], tableOfContents: { unreadEntries: 0 } });
+  });
+
   it("counts an entry it could not read, and says the answer is incomplete", async () => {
     const odd = { Modules: [module_(1, "M", [fileTopic(10, "/content/enforced/42-C/a.pdf"), "stray", null, 7])] };
     const course = await ledgerCourse(odd, {});
