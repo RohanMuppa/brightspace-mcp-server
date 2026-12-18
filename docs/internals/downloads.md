@@ -285,6 +285,8 @@ The modes are `skip`, `replace` and `keep_both`. The CLI flag is `--existing`.
 - A second sync into the same folder fails with "Another sync into this folder is already running (process N)." That is `invalidInput` in the tool and exit 2 in the CLI.
 - A running sync renews `startedAt` every 5 minutes (`LOCK_HEARTBEAT_MS`, an unref'd interval, the file replaced by rename). A run may last two hours (`maxMinutes`), so without it a second sync would take over the lock of a live one after an hour. The age rule stays, because a pid can be reused by an unrelated process after a crash. The interval stops when the lock is released.
 - A lock is stale when its process is gone, when it is older than 1 hour without a renewal, when it cannot be read, when it has no start time, or when its start time is in the future.
+- A disk that cannot create the lock or takeover guard returns the same disk-specific guidance as a failed download. The sync does not fetch course files. An existing lock still follows the owner checks below.
+  **Why:** a failure creating the first file comes before the stream writer, so a full disk there otherwise looks like an unexpected error (PR #560).
 - Only one process may remove a stale lock. It does so through a guard file, `.brightspace-sync.lock.takeover`, which is created exclusively. A guard older than 30 seconds is treated as stale. The lock is read again before it is removed. There are up to 60 attempts.
   **Why:** "two running together would plan the same names and race each other's writes and manifest."
 
