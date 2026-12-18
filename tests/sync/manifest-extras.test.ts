@@ -39,6 +39,12 @@ describe("SyncManifest extras", () => {
     manifest.touch();
     await manifest.save();
 
+    // The Content-only read must not return a writable partial manifest, or touch the other course or the extras.
+    const before = await fs.readFile(file(), "utf8");
+    expect(await SyncManifest.readCourseContent(dir, 42)).toEqual({ entries: [[10, { path: "Week 1/A.pdf", bytes: 7 }]], unreadable: undefined });
+    expect(await SyncManifest.readCourseContent(dir, 43)).toEqual({ entries: [[10, { path: "Other/A.pdf", bytes: 8 }]], unreadable: undefined });
+    expect(await fs.readFile(file(), "utf8")).toBe(before);
+
     const again = await SyncManifest.load(dir);
     expect(again.get(42, 10)).toEqual({ path: "Week 1/A.pdf", bytes: 7 });
     expect(again.extrasRoot(42, "assignments")).toBe("Assignments");

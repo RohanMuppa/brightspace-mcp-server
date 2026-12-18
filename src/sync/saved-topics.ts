@@ -495,12 +495,12 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
       });
       continue;
     }
-    const manifest = await SyncManifest.load(root);
+    const manifest = await SyncManifest.readCourseContent(root, courseId);
     if (manifest.unreadable) {
       state.unreadable.push({ source: "manifest", where: root, reason: manifest.unreadable });
       continue;
     }
-    for (const [topicId, entry] of manifest.entries(courseId)) {
+    for (const [topicId, entry] of manifest.entries) {
       const file = path.join(root, ...entry.path.split("/"));
       add(topicId, { path: file, source: "download_course_files", size: entry.size, mtimeMs: entry.mtimeMs, fileId: entry.fileId });
     }

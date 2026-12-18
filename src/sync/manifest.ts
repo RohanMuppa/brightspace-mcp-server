@@ -155,13 +155,24 @@ export class SyncManifest {
   private constructor(private readonly file: string) {}
 
   /** Read the manifest in `root`. A missing, unreadable or malformed one reads as empty. */
-  static async load(root: string): Promise<SyncManifest> {
+  static load(root: string): Promise<SyncManifest> {
+    return SyncManifest.read(root);
+  }
+
+  /** Read-only callers need one course's Content entries, never a partial manifest they could write back. */
+  static async readCourseContent(root: string, courseId: number) {
+    const view = await SyncManifest.read(root, String(courseId));
+    return { entries: view.entries(courseId), unreadable: view.unreadable };
+  }
+
+  private static async read(root: string, contentCourse?: string): Promise<SyncManifest> {
     const manifest = new SyncManifest(path.join(root, MANIFEST_NAME));
     try {
       const parsed = JSON.parse(await fs.readFile(manifest.file, "utf8"));
       const courses = parsed?.courses;
       if (isRecord(courses)) {
         for (const [courseId, topics] of idEntries(courses)) {
+          if (contentCourse !== undefined && contentCourse !== courseId) continue;
           for (const [topicId, raw] of idEntries(topics)) {
             const entry = readEntry(raw);
             if (entry) (manifest.courses[courseId] ??= {})[topicId] = entry;
@@ -171,7 +182,7 @@ export class SyncManifest {
         // It parsed, but it is not a manifest: the sync still starts from empty, but a caller must not take it for "nothing saved".
         manifest.unreadable = "it does not hold a course record";
       }
-      manifest.readExtras(parsed?.extras);
+      if (contentCourse === undefined) manifest.readExtras(parsed?.extras);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         manifest.unreadable = error instanceof SyntaxError ? "it is not valid JSON" : ((error as NodeJS.ErrnoException).code ?? "it could not be opened");
