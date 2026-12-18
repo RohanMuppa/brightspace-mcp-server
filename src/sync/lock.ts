@@ -12,6 +12,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { LOCK_NAME } from "./manifest.js";
 import { SyncInputError } from "./errors.js";
+import { diskWriteFailure } from "../utils/download-errors.js";
 import { writeFileAtomic } from "../utils/atomic-write.js";
 
 /** A lock older than this is a sync that died without cleaning up. */
@@ -48,6 +49,17 @@ async function retryTransient<T>(attempt: () => Promise<T>): Promise<T> {
       if (!isTransient(error) || tried >= 5) throw error;
       await new Promise((resolve) => setTimeout(resolve, 20 * tried));
     }
+  }
+}
+
+/** False means this lock already exists; a disk that cannot create it is a different failure. */
+async function createLockFile(file: string, content: string): Promise<boolean> {
+  try {
+    await fs.writeFile(file, content, { flag: "wx" });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw diskWriteFailure(error) ?? error;
   }
 }
 
@@ -110,12 +122,7 @@ export async function acquireSyncLock(
   const body = JSON.stringify({ pid: process.pid, startedAt: now(), token });
 
   const create = async (): Promise<(() => Promise<void>) | null> => {
-    try {
-      await fs.writeFile(file, body, { flag: "wx" });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") return null;
-      throw error;
-    }
+    if (!(await createLockFile(file, body))) return null;
     // Renew the start time while the sync runs. The age rule stays in force (it is what ends a
     // lock whose owner's pid was reused by an unrelated process), so the owner must keep proving
     // it is alive. The file is replaced by rename, so a reader never sees half of it.
@@ -168,10 +175,7 @@ export async function acquireSyncLock(
     if (!verdict.stale) throw alreadyRunning(verdict.pid);
 
     // Stale: only the holder of the guard may remove it.
-    try {
-      await fs.writeFile(guard, token, { flag: "wx" });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (!(await createLockFile(guard, token))) {
       const guardStat = await fs.stat(guard).catch(() => null);
       if (guardStat && now() - guardStat.mtimeMs > TAKEOVER_STALE_MS) await fs.rm(guard, { force: true });
       else await pause(25);
