@@ -120,6 +120,8 @@ Downloads a whole course into folders named after its modules, using the saved s
 | 2 | Usage error. An unknown module, a refused destination, or a sync already running into the same folder all count |
 | 130 | Stopped by Ctrl-C or SIGTERM, with no partial file left behind |
 
+If the command cannot create `--dest` because its disk is full, locked, or read-only, it reports the reason and exits 1 before reading the course.
+
 The CLI has no time limit; the `download_course_files` tool does. The rules for where files may be saved and what `replace` may overwrite are in [docs/internals/downloads.md](../internals/downloads.md).
 
 ## schedule

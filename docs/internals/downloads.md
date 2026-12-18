@@ -416,6 +416,8 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 ### The `sync` command
 
 - A real run creates `--dest` if it is missing. It does this after the destination check, so a refused path leaves no folder behind. The tool does not create its folder.
+- The command classifies errors from the initial `mkdir` before creating its client or taking the sync lock. The error handler reports the reason without changing the exit code.
+  **Why:** a disk failure creating `--dest` came before the download paths covered by PR #560, so it gave only an unexpected error.
 - The CLI applies the 5 GB byte default. It has no time limit.
 - Exit codes:
   - 0: everything done.
