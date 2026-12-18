@@ -152,17 +152,6 @@ describe("get_assignments quiz discovery: date-restricted content", () => {
     expect(quizzes.map((q: any) => q.id)).toEqual([1408600]);
   });
 
-  it("falls back to the default table of contents and says date-hidden quizzes may be missing", async () => {
-    const { result, quizzes } = await discover({
-      [TOC_ALL_DATES]: () => { throw badRequest(); },
-      [TOC_PLAIN]: tocOf(quizTopic()),
-      [QUIZ_3]: quiz3(),
-    });
-    expect(quizzes.map((q: any) => q.name)).toEqual(["Quiz 3"]);
-    expect(result.quizCoverage).toBe("incomplete");
-    expect(result.quizCoverageNote).toMatch(/date/i);
-  });
-
   it("marks a quiz found only in date-restricted content with its source and window", async () => {
     const { quizzes } = await discover({
       [TOC_ALL_DATES]: tocOf(quizTopic()),
@@ -198,13 +187,7 @@ describe("get_assignments quiz discovery: the quiz list", () => {
     }));
     expect(quizzes.map((q: any) => q.name)).toEqual(["Quiz 8"]);
   });
-
-  it("labels a listed quiz with its source", async () => {
-    const { quizzes } = await discover(quizList(quiz7()));
-    expect(quizzes[0].source).toBe("quizList");
-  });
 });
-
 describe("get_assignments quiz discovery: content topic shapes", () => {
   it("reads the quiz id from the topic's quiz_summary Url when ToolItemId is null", async () => {
     const { quizzes, requested } = await discover({
@@ -232,6 +215,7 @@ describe("get_assignments quiz discovery: content topic shapes", () => {
       source: "courseContent",
       endDate: "2026-09-08T03:59:00.000Z",
       attemptStatus: "unknown",
+      detailsStatus: "unavailable",
       url: `${BASE}/d2l/le/content/${COURSE_A.Id}/viewContent/5001/View`,
     });
   });
@@ -247,6 +231,7 @@ describe("get_assignments quiz discovery: content topic shapes", () => {
   it("lists a quiz topic exempt from grading, which can still be taken", async () => {
     const { quizzes } = await discover(contentQuiz({ IsExempt: true }, { Name: "Practice Quiz" }));
     expect(quizzes.map((q: any) => q.name)).toEqual(["Practice Quiz"]);
+    expect(quizzes[0]).toMatchObject({ name: "Practice Quiz", exempt: true });
   });
 
   it("still skips a hidden quiz topic and a broken one", async () => {
@@ -348,11 +333,6 @@ describe("get_assignments quiz discovery: how quiz topics are recognized", () =>
   it("reads the quiz id from ActivityId when ToolItemId and the Url carry none", async () => {
     const { quizzes } = await discover(contentQuiz({ ToolItemId: null, ActivityId: "1408600", Url: `${plainUrl}&type=quiz` }));
     expect(quizzes.map((q: any) => q.id)).toEqual([1408600]);
-  });
-
-  it("labels a content quiz fetched by id with source courseContent", async () => {
-    const { quizzes } = await discover(contentQuiz());
-    expect(quizzes[0].source).toBe("courseContent");
   });
 
   it("lists a quiz once when two modules link to it", async () => {
@@ -630,6 +610,7 @@ describe("get_assignments quiz discovery: the content table of contents fallback
       expect(requested).toContain(TOC_PLAIN);
       expect(quizzes.map((q: any) => q.name)).toEqual(["Quiz 3"]);
       expect(result.quizCoverage).toBe("incomplete");
+      expect(result.quizCoverageNote).toMatch(/date/i);
     }
   );
 
@@ -707,11 +688,6 @@ describe("get_assignments quiz discovery: what a row says about itself", () => {
     expect(quiz.detailsStatusNote).toMatch(/Open the link to check\.$/);
   });
 
-  it("marks an id-less content quiz as details unavailable", async () => {
-    const { quizzes } = await discover({ [TOC_ALL_DATES]: tocOf(idlessTopic()) });
-    expect(quizzes[0].detailsStatus).toBe("unavailable");
-  });
-
   it("does not emit detailsStatus on a listed quiz or a content quiz that was read", async () => {
     const { quizzes } = await discover({ ...quizList(quiz7()), ...contentQuiz() });
     expect(quizzes).toHaveLength(2);
@@ -721,35 +697,26 @@ describe("get_assignments quiz discovery: what a row says about itself", () => {
     }
   });
 
-  it("flags a quiz topic exempt from the activity as exempt, and still lists it", async () => {
-    const { quizzes } = await discover(contentQuiz({ IsExempt: true }, { Name: "Practice Quiz" }));
-    expect(quizzes[0]).toMatchObject({ name: "Practice Quiz", exempt: true });
-  });
-
   it("flags an exempt topic that fell back to content metadata", async () => {
     const { quizzes } = await discover({ [TOC_ALL_DATES]: tocOf(idlessTopic({ IsExempt: true })) });
     expect(quizzes[0].exempt).toBe(true);
   });
-
-  it("does not emit exempt on an ordinary quiz", async () => {
-    const { quizzes } = await discover(contentQuiz());
-    expect(quizzes[0]).not.toHaveProperty("exempt");
-  });
 });
-
 describe("get_assignments quiz discovery: attempts for quizzes the list did not return", () => {
   it("reads a 404 from a listed quiz's attempts as zero attempts", async () => {
     const { quizzes } = await discover(quizList(quiz7()));
-    expect(quizzes[0]).toMatchObject({ attemptStatus: "known", attemptsUsed: 0 });
+    expect(quizzes[0]).toMatchObject({ source: "quizList", attemptStatus: "known", attemptsUsed: 0 });
   });
 
   it("reads a 404 from a content-found quiz's attempts as unknown", async () => {
     const { quizzes } = await discover(contentQuiz());
     expect(quizzes[0]).toMatchObject({
+      source: "courseContent",
       attemptStatus: "unknown",
       attemptsUsed: null,
       attemptsAvailable: false,
     });
+    expect(quizzes[0]).not.toHaveProperty("exempt");
   });
 
   it("reads a 404 from a gradebook-found quiz's attempts as unknown", async () => {
