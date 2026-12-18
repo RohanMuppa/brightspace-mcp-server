@@ -383,6 +383,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - A result that matches every query term always ranks above one that matches only some terms.
 - Within the same tier, a title match ranks above a body-only match.
 - The response keeps results from sources it could search. Its `note` names any failed sources and says if the module depth limit stopped the search (#542).
+- When two results have the same score, they stay in their original reading order. The snippet is from the result's description or body when present, otherwise from its title.
 
 ### get_syllabus
 

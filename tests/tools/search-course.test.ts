@@ -247,6 +247,20 @@ describe("rankEntries (pure)", () => {
     expect(rankEntries(entries, "midterm", 10)).toEqual([]);
   });
 
+  it("keeps source order for ties across the result cutoff and preserves snippets", () => {
+    const entries: SearchEntry[] = [
+      { kind: "announcement", id: 11, title: "Lab review", body: "Bring last week's notes." },
+      { kind: "discussion", id: 12, title: "Lab review", body: "" },
+      { kind: "topic", id: 13, title: "Lab review", body: "Please read pages 4 to 10." },
+      { kind: "topic", id: 14, title: "Schedule", body: "Lab review begins soon." },
+    ];
+
+    expect(rankEntries(entries, "lab review", 2)).toEqual([
+      { kind: "announcement", id: 11, title: "Lab review", snippet: "Bring last week's notes.", score: 1020 },
+      { kind: "discussion", id: 12, title: "Lab review", snippet: "Lab review", score: 1020 },
+    ]);
+  });
+
   it("matches an accented query against the same accented term in an entry", () => {
     const entries: SearchEntry[] = [
       { kind: "topic", id: 1, title: "Réunion du café", body: "" },
