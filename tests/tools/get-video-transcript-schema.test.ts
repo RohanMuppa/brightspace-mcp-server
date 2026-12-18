@@ -1,7 +1,5 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport } from "@modelcontextprotocol/client";
+import { listedTool } from "./mcp-fixtures.js";
 import { registerGetVideoTranscript } from "../../src/tools/get-video-transcript.js";
 
 /**
@@ -13,13 +11,7 @@ import { registerGetVideoTranscript } from "../../src/tools/get-video-transcript
 let tool: any;
 
 beforeAll(async () => {
-  const server = new McpServer({ name: "brightspace-test", version: "0.0.0-test" });
-  registerGetVideoTranscript(server, {} as any);
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "test-client", version: "0.0.0-test" });
-  await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
-  const { tools } = await client.listTools();
-  tool = tools.find((t) => t.name === "get_video_transcript");
+  tool = await listedTool("get_video_transcript", server => registerGetVideoTranscript(server, {} as any));
 });
 
 describe("get_video_transcript — advertised input schema", () => {
