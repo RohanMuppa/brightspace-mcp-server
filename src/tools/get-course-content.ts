@@ -190,6 +190,26 @@ async function readProgress(
   }
 }
 
+const renderMarkdown = (html: string) => convertHtmlToMarkdown(html).markdown;
+type MarkdownRenderer = (html: string) => string | (() => string);
+
+function deferMarkdown(html: string): ReturnType<MarkdownRenderer> {
+  // A malformed API field must still fail during the read, even if its item
+  // will be filtered out. Only defer rendering of actual HTML strings.
+  return typeof html === 'string' ? () => renderMarkdown(html) : renderMarkdown(html);
+}
+
+function renderTreeMarkdown(tree: any[]): void {
+  for (const item of tree) {
+    if (item.type === 'module') {
+      if (typeof item.description === 'function') item.description = item.description();
+      if (item.children) renderTreeMarkdown(item.children);
+    } else if (typeof item.content === 'function') {
+      item.content = item.content();
+    }
+  }
+}
+
 /**
  * Recursively build the content tree with progress tracking.
  */
@@ -200,6 +220,7 @@ export async function buildContentTree(
   progress: ProgressMap | PendingProgress,
   typeFilter: string,
   maxDepth?: number,
+  markdown: MarkdownRenderer = renderMarkdown,
   currentDepth: number = 0,
   parentAvailability?: ContentAvailability,
   now = new Date(),
@@ -244,7 +265,7 @@ export async function buildContentTree(
 
         if (children) {
           processedChildren = await buildContentTree(
-            apiClient, courseId, children, progress, typeFilter, maxDepth, currentDepth + 1, availability, now
+            apiClient, courseId, children, progress, typeFilter, maxDepth, markdown, currentDepth + 1, availability, now
           );
         }
       } else if (currentDepth >= MAX_CONTENT_DEPTH) {
@@ -258,7 +279,7 @@ export async function buildContentTree(
           id: item.Id,
           title: item.Title,
           description: item.Description?.Html?.trim()
-            ? convertHtmlToMarkdown(item.Description.Html).markdown
+            ? markdown(item.Description.Html)
             : item.Description?.Text ?? null,
           ...(courseFiles.length > 0 ? { courseFiles } : {}),
           ...(item.ModuleDueDate ? { dueDate: item.ModuleDueDate } : {}),
@@ -319,7 +340,7 @@ export async function buildContentTree(
 
       // HTML content — include body converted to markdown
       if (item.Description?.Html) {
-        topic.content = convertHtmlToMarkdown(item.Description.Html).markdown;
+        topic.content = markdown(item.Description.Html);
       }
 
       return topic;
@@ -469,8 +490,9 @@ export function registerGetCourseContent(server: McpServer, apiClient: D2LApiCli
 
         const progress: PendingProgress = { result: readProgress(apiClient, courseId) };
         progress.result.catch(error => { progress.failure = error; });
+        const defer = Boolean(moduleTitle || modifiedSince);
         const treeRead = fetchRootContent(apiClient, courseId).then(roots =>
-          buildContentTree(apiClient, courseId, roots, progress, typeFilter, maxDepth)
+          buildContentTree(apiClient, courseId, roots, progress, typeFilter, maxDepth, defer ? deferMarkdown : undefined)
         );
         let [contentTree, progressMap] = await Promise.all([treeRead, progress.result]);
 
@@ -500,6 +522,10 @@ export function registerGetCourseContent(server: McpServer, apiClient: D2LApiCli
         if (modifiedSince) {
           contentTree = filterTreeByModifiedSince(contentTree, new Date(modifiedSince));
         }
+
+        // The filters use dates and other metadata, not Markdown. Render
+        // only the content the caller will read, leaving coverage unchanged.
+        if (defer) renderTreeMarkdown(contentTree);
 
         const summary = summarizeContentTree(contentTree);
         const { topicCount, moduleCount, unreadable } = summary;
