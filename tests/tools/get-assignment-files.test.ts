@@ -154,6 +154,18 @@ describe("get_assignment_files reading one file", () => {
     expect(rawRequested).toEqual(["/d2l/api/le/1.0/101/dropbox/folders/1/attachments/11"]);
   });
 
+  it("keeps numbered slides and their separators intact at the preview boundary", async () => {
+    const slide = (n: number, xml: string) => ({
+      name: `ppt/slides/slide${n}.xml`, content: Buffer.from(`<p:sld><a:t>${xml}</a:t></p:sld>`), deflate: true,
+    });
+    const deck = buildZip([slide(10, "C&amp;D"), slide(2, "  "), slide(1, "ABC"), slide(11, "")]);
+    const full = "ABC\n\nC&D";
+    for (const maxChars of [2, 3, 4, 5, full.length - 1, full.length, full.length + 1]) {
+      const { payload } = await read("lecture.pptx", deck, { maxChars });
+      expect(payload.file).toMatchObject({ text: full.slice(0, maxChars), truncated: full.length > maxChars });
+    }
+  });
+
   it("truncates at maxChars and says it did", async () => {
     const { payload } = await read("spec.docx", docxBuffer("x".repeat(500)), { maxChars: 50 });
 
