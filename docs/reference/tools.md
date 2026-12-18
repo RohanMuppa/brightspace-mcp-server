@@ -324,7 +324,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `courseId` (required).
   - `forumId` (optional). Returns topics and posts for that forum. Omit it for all forums.
   - `topicId` (optional, requires `forumId`). Returns posts for that topic.
-- Returns discussion forums and recent posts.
+- Returns discussion forums and recent posts. A topic normally costs one posts request. If a full page contains only deleted posts, the tool checks up to three pages of 1,000 rows for a visible post. If all three pages were full and deleted, the topic (or its row in a forum) carries `postsIncomplete: true` and a notice instead of claiming that there are none. See the [discussion posts endpoint](https://docs.valence.desire2learn.com/res/discuss.html).
 - An empty posts list in a post-first or moderated topic means no posts are visible to this account, not necessarily that nobody posted. The topic answer (or its row in a forum) carries a notice rather than `confirmedNone: true`. `posts: []` and `postCount: 0` still count only the posts returned. [Brightspace’s discussion settings](https://community.d2l.com/brightspace/kb/articles/3454-create-and-manage-discussions) explain these restrictions.
 - `confirmedNone: true` and a `notice` mean Brightspace answered and there is nothing at that level: no forums in the course, no topics in the forum, or no posts in the topic (a topic whose posts were all deleted counts). It is added next to the fields the answer already has, and never when a read failed: those say `topicsUnavailable` or `postsUnavailable`, with `null` for the list.
   **Why:** an empty list could mean "none" or "could not read" (PR #560).

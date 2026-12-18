@@ -119,7 +119,7 @@ export function registerGetDiscussions(server: McpServer, apiClient: D2LApiClien
     annotations: { readOnlyHint: true },
     inputSchema: GetDiscussionsSchema,
     description:
-      "Fetch discussion board content for a course including forums, topics, and posts. Use this when the user asks about discussion boards, forum posts, class discussions, or wants to see what's been posted. Provide just courseId to list all forums and their topics. Add forumId to get topics and posts for a specific forum. Add both forumId and topicId to get all posts in a specific discussion topic. confirmedNone: true (with a notice) means Brightspace answered and there are none: tell the student there are none. A null topics or posts list with topicsUnavailable or postsUnavailable means it could not be read, never that it is empty.",
+      "Fetch discussion board content for a course including forums, topics, and posts. Use this when the user asks about discussion boards, forum posts, class discussions, or wants to see what's been posted. Provide just courseId to list all forums and their topics. Add forumId to get topics and posts for a specific forum. Add both forumId and topicId to get recent visible posts in a specific discussion topic. If postsIncomplete is true, older posts were not checked. confirmedNone: true (with a notice) means Brightspace answered and there are none: tell the student there are none. A null topics or posts list with topicsUnavailable or postsUnavailable means it could not be read, never that it is empty.",
   },
   async ({ courseId, forumId, topicId }) => {
     diagnostic()?.begin(topicId !== undefined ? "topic" : forumId !== undefined ? "forum" : "overview", "forums");
@@ -283,23 +283,19 @@ async function getForumDetail(
   for (const topic of topics) {
     // A failed posts read is reported as null with a reason, never as an
     // empty thread, matching the single-topic view.
-    let formatted: ReturnType<typeof formatPosts> | null;
+    let page: Awaited<ReturnType<typeof readRecentPosts>> | null;
     let postsUnavailable: SubListUnavailable | undefined;
     try {
       const postsPath = apiClient.le(
         courseId,
         `/discussions/forums/${forumId}/topics/${topic.TopicId}/posts/`
       );
-      formatted = formatPosts(
-        await apiClient.get<D2LPost[]>(postsPath, {
-          ttl: DEFAULT_CACHE_TTLS.announcements,
-        })
-      );
+      page = await readRecentPosts(apiClient, postsPath);
     } catch (error) {
       diagnostic()?.caught("posts", error);
       postsUnavailable = subListUnavailable(error, "listPosts", "posts");
       log("INFO", `get_discussions: Posts for topic ${topic.TopicId} unavailable`, error);
-      formatted = null;
+      page = null;
     }
 
     topicsWithPosts.push({
@@ -310,9 +306,9 @@ async function getForumDetail(
       isLocked: topic.IsLocked,
       mustPostToParticipate: topic.MustPostToParticipate,
       scoreOutOf: topic.ScoreOutOf,
-      postCount: formatted?.length ?? null,
-      posts: formatted,
-      ...(formatted?.length === 0 ? limitedPostsNotice(topic) : {}),
+      postCount: page?.posts.length ?? null,
+      posts: page?.posts ?? null,
+      ...(page?.incomplete ?? (page?.posts.length === 0 ? limitedPostsNotice(topic) : {})),
       ...(postsUnavailable ? { postsUnavailable } : {}),
     });
   }
@@ -387,12 +383,10 @@ async function getTopicPosts(
     courseId,
     `/discussions/forums/${forumId}/topics/${topicId}/posts/`
   );
-  let posts: D2LPost[];
+  let page: Awaited<ReturnType<typeof readRecentPosts>>;
   try {
     diagnostic()?.step("posts");
-    posts = await apiClient.get<D2LPost[]>(postsPath, {
-      ttl: DEFAULT_CACHE_TTLS.announcements,
-    });
+    page = await readRecentPosts(apiClient, postsPath);
   } catch (error: any) {
     if (error?.status !== 403) throw error;
     diagnostic()?.partial("posts", "permission");
@@ -413,8 +407,7 @@ async function getTopicPosts(
     });
   }
 
-  // Count what is returned: formatPosts drops deleted posts.
-  const formatted = formatPosts(posts);
+  const formatted = page.posts;
 
   log(
     "INFO",
@@ -427,8 +420,27 @@ async function getTopicPosts(
     topic: formatTopic(topic),
     postCount: formatted.length,
     posts: formatted,
-    ...(formatted.length === 0 ? limitedPostsNotice(topic) ?? confirmedNone("this topic has no posts") : {}),
+    ...(page.incomplete ?? (formatted.length === 0 ? limitedPostsNotice(topic) ?? confirmedNone("this topic has no posts") : {})),
   });
+}
+
+// The posts route defaults to 1,000 newest rows, including deleted posts for
+// accounts allowed to see them. A full deleted page cannot prove a topic empty.
+const POSTS_PAGE_SIZE = 1_000;
+const MAX_POST_PAGES = 3;
+async function readRecentPosts(apiClient: D2LApiClient, path: string) {
+  for (let page = 1; page <= MAX_POST_PAGES; page++) {
+    const raw = await apiClient.get<D2LPost[]>(page === 1 ? path : `${path}?pageNumber=${page}`, {
+      ttl: DEFAULT_CACHE_TTLS.announcements,
+    });
+    const posts = formatPosts(raw);
+    if (posts.length || raw.length < POSTS_PAGE_SIZE) return { posts };
+  }
+  diagnostic()?.partial("posts", "truncated");
+  return {
+    posts: [],
+    incomplete: { postsIncomplete: true, notice: "Only deleted posts were found in the first three pages. Older posts were not checked; this topic may still have visible posts." },
+  };
 }
 
 function formatTopic(topic: D2LTopic) {
