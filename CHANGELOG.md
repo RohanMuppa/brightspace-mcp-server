@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.37 (2026-12-18)
+
+- Discussions can now find older visible posts behind a full page of deleted posts, and say when the search limit leaves older pages unchecked.
+
 ## 8.3.33 (2026-12-18)
 
 - `get_discussions` distinguishes a topic with no visible posts from one that is confirmed empty when you must post first or posts need approval.

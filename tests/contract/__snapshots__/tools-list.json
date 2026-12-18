@@ -610,7 +610,7 @@
   {
     "name": "get_discussions",
     "title": "Get Discussions",
-    "description": "Fetch discussion board content for a course including forums, topics, and posts. Use this when the user asks about discussion boards, forum posts, class discussions, or wants to see what's been posted. Provide just courseId to list all forums and their topics. Add forumId to get topics and posts for a specific forum. Add both forumId and topicId to get all posts in a specific discussion topic. confirmedNone: true (with a notice) means Brightspace answered and there are none: tell the student there are none. A null topics or posts list with topicsUnavailable or postsUnavailable means it could not be read, never that it is empty.",
+    "description": "Fetch discussion board content for a course including forums, topics, and posts. Use this when the user asks about discussion boards, forum posts, class discussions, or wants to see what's been posted. Provide just courseId to list all forums and their topics. Add forumId to get topics and posts for a specific forum. Add both forumId and topicId to get recent visible posts in a specific discussion topic. If postsIncomplete is true, older posts were not checked. confirmedNone: true (with a notice) means Brightspace answered and there are none: tell the student there are none. A null topics or posts list with topicsUnavailable or postsUnavailable means it could not be read, never that it is empty.",
     "inputSchema": {
       "type": "object",
       "properties": {
