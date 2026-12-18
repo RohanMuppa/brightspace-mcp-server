@@ -1,9 +1,10 @@
+import { enrollmentReadCases } from "./enrollment-read-cases.js";
 import { describe, it, expect, vi } from "vitest";
 import { readCourse } from "./assignment-fixtures.js";
 import { ApiError } from "../../src/api/errors.js";
 import { fetchCourseAssignments, registerGetAssignments } from "../../src/tools/get-assignments.js";
 import {
-  BASE, COURSE_A, COURSE_B, useCourseClock, enrollmentItem, enrollments, bookmarkedEnrollments,
+  BASE, COURSE_A, COURSE_B, useCourseClock, enrollmentItem, enrollments,
   filteredEnrollments, withFilter, mfaPending, forbidden, notFound, body, le, courseTool,
 } from "./course-tool-fixtures.js";
 
@@ -220,36 +221,15 @@ const courseWork = (path: string): unknown => {
 };
 
 describe("get_assignments across all courses", () => {
-  it("follows the enrollment bookmark chain instead of stopping at page one", async () => {
-    const { call, requested } = setupTool((path) => {
-      if (path.includes("/enrollments/")) return bookmarkedEnrollments(path);
-      return courseWork(path);
-    });
-
-    const { courses } = body(await call({}));
-    expect(courses.map((c: any) => c.courseId)).toEqual([COURSE_A.Id, COURSE_B.Id]);
-    expect(requested.filter((p) => p.includes("/enrollments/"))).toHaveLength(2);
-  });
-
-  it("drops isActive=true from the query when activeOnly is off", async () => {
-    const { call, requested } = setupTool((path) => {
-      if (path.includes("/enrollments/")) return filteredEnrollments(path);
-      return courseWork(path);
-    }, withFilter({ activeOnly: false }));
-
-    const { courses } = body(await call({}));
-    expect(requested[0]).not.toContain("isActive=true");
-    expect(courses.map((c: any) => c.courseId)).toEqual([COURSE_A.Id, COURSE_B.Id]);
-  });
-
-  it("still asks only for active enrollments under the default policy", async () => {
-    const { call, requested } = setupTool((path) => {
-      if (path.includes("/enrollments/")) return enrollments(COURSE_A);
-      return courseWork(path);
-    });
-
-    await call({});
-    expect(requested[0]).toContain("isActive=true");
+  enrollmentReadCases(setupTool, {
+    names: ["follows the enrollment bookmark chain instead of stopping at page one",
+      "drops isActive=true from the query when activeOnly is off"],
+    values: data => data.courses.map((course: { courseId: number }) => course.courseId),
+    paged: [courseWork, [COURSE_A.Id, COURSE_B.Id]],
+    archived: [courseWork, [COURSE_A.Id, COURSE_B.Id]],
+    archivedPage: filteredEnrollments,
+    lastPage: () => ({ ...enrollments(COURSE_B), PagingInfo: { HasMoreItems: false } }),
+    defaultRead: { name: "still asks only for active enrollments under the default policy", enrollments: () => enrollments(COURSE_A), work: courseWork },
   });
 
   it("still returns the other courses when one course fails for a non-auth reason", async () => {
