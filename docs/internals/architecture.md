@@ -36,7 +36,12 @@ The [diagnostic coverage table](diagnostics.md#coverage) explains the operations
 
 #### Collector rollout
 
-For an existing database, apply pending migrations once **before** deploying the new Worker. Then release the client. A database already running migration 0001 needs only 0002, which adds the independent diagnostics table. An older Worker rejects the separate diagnostics route and can still receive ordinary reports. A fresh database uses `telemetry/schema.sql` instead of the upgrade migration. Do not apply both to a fresh database.
+For an existing database, apply every pending migration in order **before** deploying the new Worker. Then release the client.
+
+- If the database is on 0001, apply 0002 to add the diagnostics table, then 0003 to count historical sign-in waits as pending. If 0002 is already applied, apply 0003.
+- For a fresh database, use `telemetry/schema.sql` instead of the upgrade migrations.
+
+An older Worker rejects the separate diagnostics route and can still receive ordinary reports.
 
 ```sh
 npx wrangler d1 migrations apply DB --remote --config telemetry/production.jsonc
