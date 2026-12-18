@@ -905,7 +905,12 @@ async function downloadOne(
     return { kind: "duplicate" };
   }
 
-  const dir = await locateFolder(where.root, where.segments, true);
+  const dir = await locateFolder(where.root, where.segments, true).catch((error: unknown) => {
+    // The response is already open, but the stream writer will never receive it.
+    // A failed or slow cancellation must not replace or delay the folder error.
+    void response.body?.cancel().catch(() => {});
+    throw error;
+  });
   const { replaceEntry } = where;
   let result: Awaited<ReturnType<typeof secureStreamDownload>>;
   try {
