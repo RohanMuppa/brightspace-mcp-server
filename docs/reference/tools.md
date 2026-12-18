@@ -326,6 +326,8 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   **Why:** #481. Forum descriptions, and topic descriptions in the course-wide list, used only the plain-text form. It has no link targets and can be empty while the HTML holds the text.
 - A 403 on discussions does not fail [search_course](#search_course). That tool skips the source and names it in `note`.
 
+- Opening a specific topic still works when an unrelated entry in its forum list is unreadable. A refused posts read is still reported as unavailable, not empty.
+
 ## Course content
 
 ### get_course_content

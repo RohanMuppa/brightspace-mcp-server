@@ -330,7 +330,7 @@ async function fetchTopic(
 ): Promise<D2LTopic> {
   try {
     const listed = (await fetchForumTopics(apiClient, courseId, forumId)).find(
-      (t) => t.TopicId === topicId
+      (t) => t?.TopicId === topicId
     );
     if (listed) return listed;
   } catch (error) {

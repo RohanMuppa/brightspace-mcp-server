@@ -60,7 +60,7 @@ function setupWith(routes: Record<string, unknown>, baseUrl?: string) {
       return value;
     }),
   };
-  return captureTool(server => registerGetDiscussions(server, apiClient as any, baseUrl));
+  return { ...captureTool(server => registerGetDiscussions(server, apiClient as any, baseUrl)), get: apiClient.get };
 }
 
 const withPosts = () => ({
@@ -99,6 +99,13 @@ const topicRoutes = (topics: unknown, topic: unknown) => setupWith({
   [TOPICS_PATH]: topics, [TOPIC_PATH]: topic, [POSTS_PATH]: POSTS,
 });
 
+const malformedTopicRows = [
+  null,
+  { ForumId: FORUM_ID, Name: "Missing topic ID" },
+  { ...TOPIC, TopicId: String(TOPIC_ID), Name: "String topic ID" },
+  { ...TOPIC, TopicId: TOPIC_ID + 1, Name: "Different topic" },
+];
+
 describe("get_discussions topic read (#364)", () => {
   it("reads a topic whose per-topic metadata route is forbidden but which its forum lists", async () => {
     const { call } = topicRoutes([TOPIC], forbidden(TOPIC_PATH));
@@ -111,6 +118,24 @@ describe("get_discussions topic read (#364)", () => {
     expect(payload.posts.map((p: any) => p.postId)).toEqual([1, 3]);
   });
 
+  it("uses a matching topic after malformed rows without requiring a redundant forum ID", async () => {
+    const listed = { ...TOPIC, ForumId: undefined };
+    const { call, get } = topicRoutes([...malformedTopicRows, listed], forbidden(TOPIC_PATH));
+
+    const result = await call(TOPIC_ARGS);
+
+    expect(result.isError).toBeFalsy();
+    expect(parse(result)).toMatchObject({ topic: { topicId: TOPIC_ID, name: TOPIC.Name }, postCount: 2 });
+    expect(get.mock.calls.map(([path]) => path)).toEqual([TOPICS_PATH, POSTS_PATH]);
+  });
+
+  it("keeps a true miss as an error if separate topic metadata is denied", async () => {
+    const { call, get } = topicRoutes(malformedTopicRows, forbidden(TOPIC_PATH));
+
+    expect((await call(TOPIC_ARGS)).isError).toBe(true);
+    expect(get.mock.calls.map(([path]) => path)).toEqual([TOPICS_PATH, TOPIC_PATH]);
+  });
+
   it("falls back to the per-topic route when the forum's list does not include the topic", async () => {
     const { call } = topicRoutes([], TOPIC);
 
@@ -121,8 +146,8 @@ describe("get_discussions topic read (#364)", () => {
   });
 
   it("returns the topic with posts marked unavailable, not empty, when the posts read is forbidden", async () => {
-    const { call } = setupWith({
-      [TOPICS_PATH]: [TOPIC], [POSTS_PATH]: forbidden(POSTS_PATH),
+    const { call, get } = setupWith({
+      [TOPICS_PATH]: [...malformedTopicRows, TOPIC], [POSTS_PATH]: forbidden(POSTS_PATH),
     }, "https://school.example.edu/");
 
     const result = await call(TOPIC_ARGS);
@@ -137,6 +162,7 @@ describe("get_discussions topic read (#364)", () => {
       status: 403,
       url: `https://school.example.edu/d2l/le/${COURSE_ID}/discussions/topics/${TOPIC_ID}/View`,
     });
+    expect(get.mock.calls.map(([path]) => path)).toEqual([TOPICS_PATH, POSTS_PATH]);
   });
 
   it("still fails the call when the topic's forum refuses its topic list and the topic route", async () => {
