@@ -626,6 +626,13 @@ describe("download_file: inline mode (downloadPath omitted)", () => {
     expect(textOf(result)).toContain("Office hours are Tuesdays at 2pm");
   });
 
+  it("retains the exact number of omitted Word characters in an inline download", async () => {
+    const body = fakeDocxBuffer("x".repeat(400_000) + " &amp; 🌱");
+    const result = await inline("guide.docx", body);
+    expect(parse(result)).toMatchObject({ representation: "extracted_text", truncated: true });
+    expect(textOf(result)).toContain("5 more characters");
+  });
+
   it("reads notebook source in order even when renamed, and saves the complete original on disk", async () => {
     const body = Buffer.from(JSON.stringify({
       cells: [

@@ -166,6 +166,19 @@ describe("get_assignment_files reading one file", () => {
     }
   });
 
+  it("keeps truncated Word previews identical across rich text runs", async () => {
+    const run = "<w:r><w:rPr><w:b/></w:rPr><w:t>Read &amp; discuss 🌱.</w:t></w:r>";
+    const xml = "<w:document><w:body>" + ("<w:p>" + run + "</w:p>").repeat(200) + "</w:body></w:document>";
+    const doc = buildZip([{ name: "word/document.xml", content: Buffer.from(xml), deflate: true }]);
+    const expected = "Read & discuss 🌱. ".repeat(200).trim();
+    for (const maxChars of [1, 16, 17, 128, expected.length, expected.length + 1]) {
+      const { payload } = await read("guide.docx", doc, { maxChars });
+      expect(payload.file).toMatchObject({
+        text: expected.slice(0, maxChars), truncated: expected.length > maxChars, bytes: doc.length,
+      });
+    }
+  });
+
   it("truncates at maxChars and says it did", async () => {
     const { payload } = await read("spec.docx", docxBuffer("x".repeat(500)), { maxChars: 50 });
 
