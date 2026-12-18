@@ -268,8 +268,8 @@ async function whatsNewAcrossCourses(apiClient: D2LApiClient, config: AppConfig,
   diagnostic()?.step("inventory");
   let enrollmentListIncomplete = false;
   const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config, undefined, () => { enrollmentListIncomplete = true; });
-  // A repeated enrollment page can contain courses already read on a previous page.
-  const distinct = enrollmentListIncomplete ? [...new Map(courses.map((course) => [course.id, course])).values()] : courses;
+  // Even a final, complete page can repeat a course from a previous page.
+  const distinct = [...new Map(courses.map((course) => [course.id, course])).values()];
   const outcomes = await diffCourses(apiClient, distinct, syncFolder === undefined ? [] : [syncFolder]);
 
   const read: Array<Record<string, unknown>> = [];
