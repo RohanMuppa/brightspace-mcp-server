@@ -329,7 +329,8 @@ Each failed file gets one short reason, from `describeFailure`:
 - A network error: "Could not connect to Brightspace".
 - A name or path the filesystem refuses: the path is too long, or the file system does not accept the name.
 - A dropped connection: "The connection to Brightspace dropped".
-- A disk that is full, locked or read-only: the `DownloadError` text above, which names it.
+- A disk that is full, locked or read-only: the `DownloadError` text above, which names it. This includes a failed `mkdir` for a new module or attachment folder, before any file bytes are written. If the folder check fails after the response has opened, the unused body is cancelled. Other files can still be saved.
+  **Why:** `locateFolder` creates these folders before the stream writer runs. A disk error at that step otherwise reads only “Unexpected error” for the affected file (PR #560).
 - Anything else: "Unexpected error". The raw error is logged as a warning.
 
 Nothing from a response body or header is echoed into the message.
