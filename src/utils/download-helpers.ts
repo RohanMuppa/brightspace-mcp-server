@@ -167,8 +167,8 @@ function verbatimComponent(targetDir: string, name: string): string {
  * secureDownload for a response body that is streamed to disk rather than
  * held in memory, so a file's size is bounded by `maxBytes` instead of by
  * MAX_FILE_SIZE. The body is written to a hidden temporary file in targetDir,
- * type-checked there, and only then published under its final name; a refused or
- * failed download leaves nothing behind.
+ * type-checked there, and only then published under its final name. Removing
+ * the temporary file must not change the result of that download.
  *
  * With `expectedBytes` (the response's Content-Length, see expectedLength), a
  * body that ends short of it fails and leaves nothing behind: a dropped
@@ -300,7 +300,11 @@ export async function secureStreamDownload(options: {
   } catch (error) {
     throw diskWriteFailure(error) ?? error;
   } finally {
-    await fs.rm(partialPath, { force: true });
+    // Another program may still hold the temp file. Report what happened to
+    // the download itself, not a second error that would hide that result.
+    await fs.rm(partialPath, { force: true }).catch(() => {
+      log("WARN", "Could not remove a temporary download file.");
+    });
   }
 }
 
