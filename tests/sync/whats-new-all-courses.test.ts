@@ -173,6 +173,22 @@ describe("get_whats_new without a courseId", () => {
     expect(reply.notice).not.toMatch(/none are active/);
   });
 
+  it("reads and counts each course once when two complete enrollment pages overlap", async () => {
+    const { client, asked } = school([], { 1: tocOf(10), 2: tocOf(20), 3: tocOf(30) });
+    const getContent = client.get.getMockImplementation()!;
+    client.get.mockImplementation(async (p) => {
+      if (!p.includes("/enrollments/")) return getContent(p);
+      return p.includes("bookmark=")
+        ? { Items: [enrolled(2, "Math"), enrolled(3, "Art")], PagingInfo: { HasMoreItems: false } }
+        : { Items: [enrolled(1, "CS"), enrolled(2, "Math")], PagingInfo: { HasMoreItems: true, Bookmark: "next" } };
+    });
+    const reply = answer(await tool(registerGetWhatsNew, client, config()).call({}));
+    expect(reply).toMatchObject({ complete: true, courseCount: 3, unsavedTotal: 3 });
+    expect(reply.enrollmentListIncomplete).toBeUndefined();
+    expect(reply.courses.map((c: any) => c.courseId)).toEqual([1, 2, 3]);
+    expect(asked).toEqual([1, 2, 3]);
+  });
+
   it("fails the call when the course list itself cannot be read", async () => {
     const client = { origin: ORIGIN, lp: (p: string) => p, le: () => "", get: vi.fn(async () => { throw new ApiError(500, "/enrollments", "boom"); }) };
     const reply = await tool(registerGetWhatsNew, client, config()).call({});
