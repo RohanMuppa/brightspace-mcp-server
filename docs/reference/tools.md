@@ -588,7 +588,9 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - **Why:** A local rename could make a file appear deleted (#541). A copy moved to another folder can still appear missing. If the student confirms its new path, record it with `mark_course_files_saved`.
 - Result fields:
   - `complete`: `false` when anything below could not be read or checked. Never read an empty `unsaved` as "nothing new" unless it is `true`.
-  - `fileTopicCount`, `savedCount`. `savedCount` includes topics marked saved.
+  - `fileTopicCount` counts the table's file entries. `savedCount` includes topics marked saved.
+  - `repeatedFileEntries` counts identical topic records in the same module that are shown only once in the saved/unsaved results. The table's counts still include every entry.
+  - The `notice` identifies when distinct file entries share a topic ID. Those entries are not collapsed; the same `downloadArgs` refer to one download.
   - `markedSavedCount`: of `savedCount`, the topics the student marked saved with [`mark_course_files_saved`](#mark_course_files_saved), with or without a path. Without a path the server never checked a file for them; with one it still checks the file. A notice says so.
   - `markedTopicIds`: those topics' ids, at most 500 (`markedTopicIdsTruncated: true` when there are more).
   - `unsavedNote`: one sentence on what `unsaved` means: the server has no record of saving the topic. A file the student already has from before this version, or saved another way (browser, manual copy), appears there too, so ask before downloading everything again. A listed topic may not be open yet; `download_file` says why when it can.

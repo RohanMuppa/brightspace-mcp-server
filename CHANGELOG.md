@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.4.14 (2026-12-18)
+
+- What's new lists an identical file entry only once if Brightspace repeats it in the same module, and points out distinct entries that share a download ID. The original course inventory count stays visible.
+
 ## 8.4.3 (2026-12-18)
 
 - What's new counts each course and its files only once when Brightspace repeats a course across two otherwise complete enrollment pages.
