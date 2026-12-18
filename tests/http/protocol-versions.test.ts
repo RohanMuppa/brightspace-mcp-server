@@ -171,8 +171,15 @@ describe("a client that claims 2026-07-28", () => {
 
     it("answers 413 for a body over the cap", async () => {
       const big = JSON.stringify({ ...listBody, params: { _meta: envelope, pad: "x".repeat(MAX_BODY_BYTES) } });
-      // This one-off upload can receive its response before its socket goes idle.
-      expect((await post(undefined, { ...headers, connection: "close" }, big)).status).toBe(413);
+      expect((await post(undefined, headers, big)).status).toBe(413);
+
+      // post() has consumed the response. Stop this test's listener before
+      // closing its connections, without waiting for the keep-alive timeout.
+      const fixture = running!;
+      const closed = fixture.close();
+      fixture.server.closeAllConnections();
+      await closed;
+      running = undefined;
     });
 
     it("answers 405 to a GET", async () => {
