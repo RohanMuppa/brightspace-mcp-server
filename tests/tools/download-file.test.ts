@@ -920,6 +920,46 @@ describe("download_file: course file links (coursePath)", () => {
   });
 });
 
+describe("download_file: temporary file cleanup", () => {
+  it.each([true, false])("preserves the file outcome when cleanup is blocked (disk full: %s)", async (diskFull) => {
+    const link = vi.spyOn(fs, "link");
+    const realRm = fs.rm;
+    const cleanup = vi.spyOn(fs, "rm");
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    cleanup.mockImplementation((file, options) =>
+      typeof file === "string" && path.dirname(file) === targetDir && /^\.download-.*\.part$/.test(path.basename(file))
+        ? Promise.reject(Object.assign(new Error("simulated busy temporary file"), { code: "EBUSY" }))
+        : realRm(file, options)
+    );
+    const bytes = pdfBuffer();
+    if (diskFull) link.mockRejectedValueOnce(Object.assign(new Error("simulated full disk"), { code: "ENOSPC", syscall: "link" }));
+    try {
+      const answer = await saveTopic({ disposition: lecture, body: bytes });
+      const files = await fs.readdir(targetDir);
+      expect(files.filter(name => name.startsWith(".download-") && name.endsWith(".part"))).toHaveLength(1);
+      if (diskFull) {
+        expect(files).not.toContain("Lecture 7.pdf");
+        expect(answer.isError).toBe(true);
+        expect(textOf(answer)).toMatch(/could not save the file\..*full/i);
+        expect(textOf(answer)).not.toMatch(/busy temporary file|connection/i);
+      } else {
+        expect(await fs.readFile(path.join(targetDir, "Lecture 7.pdf"))).toEqual(bytes);
+        expect(answer.isError).not.toBe(true);
+        const payload = parse(answer);
+        expect(payload).toMatchObject({ success: true, mode: "disk", fileSize: bytes.length });
+        expect(path.basename(payload.filePath)).toBe("Lecture 7.pdf");
+      }
+      const notices = warn.mock.calls.filter(([line]) => String(line).includes("Could not remove a temporary download file."));
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toEqual([expect.stringMatching(/\[WARN\] Could not remove a temporary download file\.$/)]);
+    } finally {
+      link.mockRestore();
+      cleanup.mockRestore();
+      warn.mockRestore();
+    }
+  });
+});
+
 describe("download_file: disk destinations must already exist (#333)", () => {
   function registration() {
     let meta: any;

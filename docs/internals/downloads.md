@@ -97,7 +97,7 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
   - If the name is taken, the next free name is used, with up to 100 attempts. The form is `name(1).ext`, with no space.
   **Why:** `rename` overwrites. Two downloads could pick the same free name. The later rename would then silently replace the earlier file.
 - The temporary file is removed in a `finally`. A refused or failed download leaves nothing behind.
-- A killed process can leave its `.part` file. Only a later course sync removes it. See the sync section.
+- A killed process or failed cleanup can leave a `.part` file. A cleanup error is logged without replacing the download's result. See the sync section for when stale partial files are removed.
 - The cap is 2 GB (`DISK_MAX_FILE_SIZE`). The stream fails with `tooLarge` once the body passes it.
 - **Short body (`incomplete`):**
   - When a Content-Length is known and fewer bytes arrive, the download fails with `incomplete`. Nothing is published.
@@ -290,7 +290,7 @@ The modes are `skip`, `replace` and `keep_both`. The CLI flag is `--existing`.
 
 ### Partial files
 
-- A real run starts by removing `.download-<uuid>.part` files left by a killed run. Only regular files with that exact name, and older than 1 hour by mtime, are removed.
+- A real run starts by removing stale `.download-<uuid>.part` files. Only regular files with that exact name, and older than 1 hour by mtime, are removed.
 - Nothing is followed through a symbolic link. Hidden folders are not walked. The walk stops at 64 levels or 50,000 entries.
 - Each run that removes any file logs a line at INFO.
 
