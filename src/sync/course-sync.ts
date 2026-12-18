@@ -17,7 +17,7 @@ import { writeFileAtomic } from "../utils/atomic-write.js";
 import { localTimezone } from "../utils/timezone.js";
 import { openContentTopic, parseContentDispositionFilename } from "../tools/download-file.js";
 import { isAuthUnavailable, sanitizeError } from "../tools/tool-helpers.js";
-import { DownloadError } from "../utils/download-errors.js";
+import { diskWriteFailure, DownloadError } from "../utils/download-errors.js";
 import { expectedLength, secureStreamDownload } from "../utils/download-helpers.js";
 import { DISK_MAX_FILE_SIZE } from "../utils/file-validator.js";
 import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
@@ -360,7 +360,7 @@ export async function locateFolder(root: string, segments: string[], create: boo
       } catch (mkdirError) {
         const code = (mkdirError as NodeJS.ErrnoException).code;
         if (code === "ENAMETOOLONG" || code === "ENOENT") throw new RefusedFolder("The path is too long for this filesystem.");
-        throw mkdirError;
+        throw diskWriteFailure(mkdirError) ?? mkdirError;
       }
       current = next;
       continue;

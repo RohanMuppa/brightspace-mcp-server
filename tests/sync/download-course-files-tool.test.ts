@@ -44,6 +44,34 @@ describe("download_course_files", () => {
     expect(await fs.readFile(path.join(dir, "Week 1", "A.pdf"))).toEqual(pdf("a"));
   });
 
+  it.each([
+    ["ENOSPC", /storage limit is full/],
+    ["EDQUOT", /storage limit is full/],
+    ["EROFS", /read-only drive/],
+    ["EBUSY", /another program/i],
+    ["EACCES", /permission was denied/],
+    ["EPERM", /permission was denied/],
+    ["EIO", /Unexpected error/],
+  ] as const)("keeps the reason when a module folder cannot be created (%s), and saves other modules", async (code, guidance) => {
+    const { call } = await register({ 10: { body: pdf("a") }, 12: { body: pdf("b") } }, { Modules: [
+      module_(1, "Week 1", [fileTopic(10, "/content/enforced/42-C/A.pdf")]),
+      module_(2, "Week 2", [fileTopic(12, "/content/enforced/42-C/B.pdf")]),
+    ] });
+    const mkdir = fs.mkdir.bind(fs);
+    const failAt = path.join(await fs.realpath(dir), "Week 1");
+    vi.spyOn(fs, "mkdir").mockImplementation((async (...args: Parameters<typeof fs.mkdir>) => {
+      if (String(args[0]) === failAt) throw Object.assign(new Error("raw synthetic mkdir detail"), { code, syscall: "mkdir" });
+      return mkdir(...args);
+    }) as typeof fs.mkdir);
+    const response = await call({ courseId: 42, downloadPath: dir });
+    const text = response.content[0].text as string;
+    expect(text).toMatch(/1 downloaded, 0 already on disk, 1 failed, 0 not attempted/);
+    expect(text.split('"Week 1/A.pdf": ')[1]).toMatch(guidance);
+    expect(text).not.toContain("raw synthetic mkdir detail");
+    expect(await fs.readFile(path.join(dir, "Week 2", "B.pdf"))).toEqual(pdf("b"));
+    await expect(fs.stat(failAt)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("lists failures and caps a long list", async () => {
     const many = { Modules: [module_(1, "M", Array.from({ length: 30 }, (_, i) => fileTopic(100 + i, `/content/enforced/42-C/f${i}.pdf`)))] };
     const { call } = await register({}, many);
