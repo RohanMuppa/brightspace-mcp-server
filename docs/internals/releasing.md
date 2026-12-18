@@ -10,7 +10,7 @@ How a change reaches users, for anyone merging a PR or touching `.github/workflo
 
 Every PR that ships takes its own version number. If another PR merged first and took the number you chose, merge `main` into your branch and take the next one. Never add your line to a version that is already on `main`: that version is already published.
 
-A PR needs the bump when it changes what ships in the npm package: anything under `src/`, `README.md`, or `package.json`. Users run `npx -y brightspace-mcp-server@latest`, so they get a change only after a publish, and the workflow skips publishing when the version is unchanged. A PR that touches only tests, CI or files under `docs/` does not need one.
+A PR needs the bump when it changes what ships in the npm package: compiled source under `src/`, bundled `skills/`, `scripts/install-browser.cjs`, `README.md`, `LICENSE`, or `package.json`. Users run `npx -y brightspace-mcp-server@latest`, so they get a change only after a publish, and the workflow skips publishing when the version is unchanged. A PR that touches only tests, CI or files under `docs/` does not need one.
 
 [LLMs.md](../../LLMs.md) starts on `main` and sends installing agents to the guide at npm's `gitHead`. That commit is available before the GitHub release job creates the tag. Ship changes to the setup steps with a version bump so npm can point agents to them. Keep the initial release lookup usable with the previous release.
 
@@ -140,7 +140,7 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 |------|-----------|
 | `rule:conventional-commits` | the PR title or any commit subject is not `type: subject` or `type(scope): subject`. Merge commits are not read. A commit (never the title) may be a GitHub `Revert "..."` or start with `fixup!`. A dependency bot's PR is exempt. Squash merge makes the title the commit on `main`. |
 | `rule:no-ai-attribution` | a commit message (merge commits included, since a squash merge copies their trailers to `main`), the title or the description has a `Co-Authored-By` trailer naming an AI tool (a bare first name like Devin is not enough), or "Generated with" followed by one. |
-| `rule:version-bump` | the PR changes `src/`, `README.md` or `package.json` and its `version` is not newer than the one on the base branch. A dependency bot's PR is exempt. |
+| `rule:version-bump` | the PR changes a file listed under [What you do](#what-you-do) as shipping to users and its `version` is not newer than the one on the base branch. A dependency bot's PR is exempt. |
 | `rule:docs-updated` | a warning only: a file in the "Read before you change" table changed, and none of the docs on its row did. A line `Not user-visible: <why>` in the description silences it. |
 
 - **The script never passes by not looking.** A shallow clone, a missing base ref, no changed files, no commits of its own, an unset `PR_TITLE` or `BASE_REF`, or a table it cannot read ends with exit code 2 and an error, not a green check.

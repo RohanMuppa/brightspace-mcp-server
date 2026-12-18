@@ -29,7 +29,8 @@ const AI_TRAILER = new RegExp(`^[ \\t]*co-authored-by:[^<\\n]*\\b(?:${TRAILER_NA
 const AI_GENERATED = new RegExp(`(?:generated|made|created|written) (?:with|by|using)\\s+\\[?(?:${GENERATED_NAMES})\\b`, "i");
 
 // What ships in the npm package, so what needs a new version.
-const SHIPS = (file) => file.startsWith("src/") || file === "README.md" || file === "package.json";
+const SHIPS = (file) => file.startsWith("src/") || file.startsWith("skills/") ||
+  ["package.json", "README.md", "LICENSE", "scripts/install-browser.cjs"].includes(file);
 
 const NOT_USER_VISIBLE = /^[ \t]*(?:[-*][ \t]*)?not user-visible\b/im;
 
