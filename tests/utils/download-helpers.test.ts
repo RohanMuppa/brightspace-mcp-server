@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import { cfbBuffer, pdfBuffer } from "../download-fixtures.js";
 import os from "node:os";
 import path from "node:path";
-import { secureDownload, secureStreamDownload, resolveFilenameConflict, readBodyCapped } from "../../src/utils/download-helpers.js";
+import { secureDownload, secureStreamDownload, resolveFilenameConflict, readBodyCapped, countBodyCapped } from "../../src/utils/download-helpers.js";
 import { DownloadError } from "../../src/utils/download-errors.js";
 import { MAX_FILE_SIZE } from "../../src/utils/file-validator.js";
 
@@ -232,24 +232,26 @@ describe("readBodyCapped", () => {
     expect([...buffer]).toEqual([1, 2, 3]);
   });
 
-  it("cancels the stream and throws tooLarge once the body passes the cap", async () => {
-    let pulled = 0;
-    let cancelled = false;
-    const body = new ReadableStream<Uint8Array>({
-      pull(controller) {
-        pulled += 1;
-        controller.enqueue(new Uint8Array(4));
-      },
-      cancel() {
-        cancelled = true;
-      },
-    });
+  it.each([["buffering", readBodyCapped], ["counting", countBodyCapped]] as const)(
+    "cancels the stream and throws tooLarge while %s once the body passes the cap", async (_mode, read) => {
+      let pulled = 0;
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += 1;
+          controller.enqueue(new Uint8Array(4));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
 
-    const error = await readBodyCapped(new Response(body), 10).catch((e) => e);
+      const error = await read(new Response(body), 10).catch((e) => e);
 
-    expect(error).toBeInstanceOf(DownloadError);
-    expect(error.kind).toBe("tooLarge");
-    expect(cancelled).toBe(true);
-    expect(pulled).toBeLessThanOrEqual(4);
-  });
+      expect(error).toBeInstanceOf(DownloadError);
+      expect(error.kind).toBe("tooLarge");
+      expect(cancelled).toBe(true);
+      expect(pulled).toBeLessThanOrEqual(4);
+    }
+  );
 });

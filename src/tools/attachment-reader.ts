@@ -9,7 +9,7 @@ import { D2LApiClient } from "../api/index.js";
 import { notebookText } from "../utils/notebook-text.js";
 import { extractPdfText } from "../utils/pdf-extractor.js";
 import { officeDocumentText } from "../utils/zip-extract.js";
-import { readBodyCapped } from "../utils/download-helpers.js";
+import { countBodyCapped, readBodyCapped } from "../utils/download-helpers.js";
 import { DownloadError } from "../utils/download-errors.js";
 import { MAX_FILE_SIZE } from "../utils/file-validator.js";
 
@@ -78,9 +78,8 @@ export async function readAttachment(
   diagnostic()?.step("metadata");
   if (!extract) return { ...base, text: null, note: "Text extraction was not requested." };
 
-  // Extraction holds the whole file in memory, so it is capped: refused from
-  // the listed size when that is already over, and cut off mid-read when the
-  // listed size (or Content-Length) understated it.
+  // Refuse an oversized listed size before fetching. Apply the same cap while
+  // reading the body, even for files whose bytes we count without keeping.
   const tooLarge = {
     ...base,
     text: null,
@@ -98,6 +97,12 @@ export async function readAttachment(
   const response = await apiClient.getRaw(sourcePath);
   let buffer: Buffer;
   try {
+    if (base.kind === "image" || base.kind === "other") {
+      const bytes = await countBodyCapped(response, MAX_FILE_SIZE, diagnostic());
+      diagnostic()?.step("extract");
+      diagnostic()?.fallback("extract", "noText");
+      return { ...base, bytes, text: null, truncated: false, note: unsupportedAttachmentNote(base.kind) };
+    }
     buffer = await readBodyCapped(response, MAX_FILE_SIZE, diagnostic());
   } catch (error) {
     if (error instanceof DownloadError && error.kind === "tooLarge") {
@@ -135,7 +140,7 @@ export async function readAttachment(
       break;
     }
     default: {
-      note = `Cannot extract text from a ${base.kind} file. Use download_file to save it.`;
+      note = unsupportedAttachmentNote(base.kind);
     }
   }
 
@@ -149,4 +154,8 @@ export async function readAttachment(
     truncated,
     ...(note ? { note } : {}),
   };
+}
+
+function unsupportedAttachmentNote(kind: FileKind): string {
+  return `Cannot extract text from a ${kind} file. Use download_file to save it.`;
 }

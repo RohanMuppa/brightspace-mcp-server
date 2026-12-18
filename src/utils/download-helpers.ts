@@ -352,14 +352,29 @@ async function publishExclusively(
  * @throws DownloadError("tooLarge") once the body passes maxBytes
  */
 export async function readBodyCapped(response: Response, maxBytes: number, file?: CallDiagnostic): Promise<Buffer> {
+  const chunks: Uint8Array[] = [];
+  const size = await consumeBodyCapped(response, maxBytes, file, chunk => chunks.push(chunk));
+  return Buffer.concat(chunks, size);
+}
+
+/** Count a body without retaining it when its contents are not needed. Uses the same cap and diagnostics as a buffered read. */
+export function countBodyCapped(response: Response, maxBytes: number, file?: CallDiagnostic): Promise<number> {
+  return consumeBodyCapped(response, maxBytes, file);
+}
+
+async function consumeBodyCapped(
+  response: Response,
+  maxBytes: number,
+  file?: CallDiagnostic,
+  onChunk?: (value: Uint8Array) => void
+): Promise<number> {
   file?.step("stream");
   if (!response.body) {
     file?.measure(0, "actual");
-    return Buffer.alloc(0);
+    return 0;
   }
 
   const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read().catch(error => {
@@ -373,8 +388,8 @@ export async function readBodyCapped(response: Response, maxBytes: number, file?
       await reader.cancel().catch(() => {});
       throw new DownloadError("tooLarge", `File exceeds ${maxBytes} bytes`);
     }
-    chunks.push(value);
+    onChunk?.(value);
   }
   file?.measure(size, "actual");
-  return Buffer.concat(chunks, size);
+  return size;
 }
