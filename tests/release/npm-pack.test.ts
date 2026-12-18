@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packedFilePaths } from "./pack-json.js";
@@ -37,6 +37,15 @@ describe("npm pack", () => {
     for (const required of ["package.json", "README.md", "LICENSE", "build/index.js"]) {
       expect(paths).toContain(required);
     }
+  });
+
+  it("ships the entry point for every bundled skill", () => {
+    const entries = readdirSync(resolve(root, "skills"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => `skills/${entry.name}/SKILL.md`)
+      .sort();
+    expect(entries.length, "no bundled skill directories found").toBeGreaterThan(0);
+    expect(entries.filter((file) => !paths.includes(file)), "skill entries missing from the tarball").toEqual([]);
   });
 
   it("does not ship sources, tests, or dependencies", () => {

@@ -3,7 +3,7 @@
  * tools, arguments and sign-in kinds, so they can drift from the code the way
  * any doc can. This fails `npm run test:run` when a skill:
  *
- * - is not shipped (`files` in package.json), or holds anything but Markdown;
+ * - holds anything but Markdown;
  * - has frontmatter that is not a `name` equal to its folder plus a description;
  * - names a tool, argument or sign-in kind (any `backticked` identifier in
  *   snake_case or camelCase) that no tool, no AuthFailureKind and no entry in
@@ -46,11 +46,6 @@ describe("bundled skills", () => {
     const catalog = await loadSkills(SKILLS, { onWarning: (w) => warnings.push(`${w.path}: ${w.message}`) });
     expect(warnings).toEqual([]);
     expect(catalog.entries.map((skill) => skill.frontmatter.name).sort()).toEqual(skillFolders);
-  });
-
-  it("ship in the npm package", () => {
-    const pkg = JSON.parse(read("package.json")) as { files: string[] };
-    expect(pkg.files).toContain("skills");
   });
 
   it("are plain Markdown: no scripts, no binaries", () => {
