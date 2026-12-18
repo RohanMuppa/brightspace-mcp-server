@@ -74,7 +74,9 @@ export function scoreEntry(entry: SearchEntry, queryTerms: string[]): number {
   if (queryTerms.length === 0) return 0;
 
   const titleTokens = tokenize(entry.title);
-  const bodyTokens = tokenize(entry.body);
+  // A title match never needs to scan the body for that term. Preserve the
+  // same failure if an upstream value is not actually a string.
+  let bodyTokens = typeof entry.body === "string" ? undefined : tokenize(entry.body);
 
   let score = 0;
   let matchedTerms = 0;
@@ -83,7 +85,7 @@ export function scoreEntry(entry: SearchEntry, queryTerms: string[]): number {
     if (titleTokens.some((t) => t.includes(term))) {
       score += TITLE_WEIGHT;
       matchedTerms++;
-    } else if (bodyTokens.some((t) => t.includes(term))) {
+    } else if ((bodyTokens ??= tokenize(entry.body)).some((t) => t.includes(term))) {
       score += BODY_WEIGHT;
       matchedTerms++;
     }
@@ -134,21 +136,23 @@ export function buildSnippet(text: string, matchIndex: number, maxLen = 200): st
 }
 
 /**
- * Score, snippet, sort, and trim every entry to `limit`. Pure and
- * network-free so ranking can be tested without mocking the API client.
+ * Score and sort the entries, then make snippets only for the returned ranks.
+ * Sorting stays stable, so ties still come back in their original source order.
  */
 export function rankEntries(entries: SearchEntry[], query: string, limit: number): SearchResult[] {
   const queryTerms = tokenize(query);
-  const results: SearchResult[] = [];
+  const ranked: Array<{ entry: SearchEntry; score: number }> = [];
 
   for (const entry of entries) {
     const score = scoreEntry(entry, queryTerms);
-    if (score <= 0) continue;
+    if (score > 0) ranked.push({ entry, score });
+  }
 
+  ranked.sort((a, b) => b.score - a.score);
+  return ranked.slice(0, limit).map(({ entry, score }) => {
     const snippetSource = entry.body.trim() ? entry.body : entry.title;
     const snippet = buildSnippet(snippetSource, firstMatchIndex(snippetSource, queryTerms));
-
-    results.push({
+    return {
       kind: entry.kind,
       id: entry.id,
       title: entry.title,
@@ -156,11 +160,8 @@ export function rankEntries(entries: SearchEntry[], query: string, limit: number
       ...(entry.moduleTitle ? { moduleTitle: entry.moduleTitle } : {}),
       ...(entry.url ? { url: entry.url } : {}),
       score,
-    });
-  }
-
-  results.sort((a, b) => b.score - a.score);
-  return results.slice(0, limit);
+    };
+  });
 }
 
 /**
