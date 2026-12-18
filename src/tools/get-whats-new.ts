@@ -19,7 +19,7 @@ import { validateContentId } from "../utils/file-validator.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
 import { SyncInputError, planFiles, type Plan } from "../sync/course-sync.js";
 import { SavedFileChecks, SavedFileError } from "../sync/saved-files.js";
-import { readSavedState, type SavedCandidate, type SavedState } from "../sync/saved-topics.js";
+import { savedStateForRequest, type SavedCandidate, type SavedState } from "../sync/saved-topics.js";
 import { CONTENT_ONLY_SCOPE, NOT_COVERED } from "../sync/summary.js";
 
 export type Listed = {
@@ -81,13 +81,13 @@ const MAX_MARKED_IDS = 500;
 const FILE_CHECK_BATCH = 16;
 
 /** The course's current file topics, set against everything recorded as saved. Shared with mark_course_files_saved. */
-export async function diffCourse(apiClient: D2LApiClient, courseId: number, moduleId: number | undefined, extraRoots: string[]): Promise<CourseDiff> {
+export async function diffCourse(apiClient: D2LApiClient, courseId: number, moduleId: number | undefined, extraRoots: string[], readState = savedStateForRequest(apiClient.origin)): Promise<CourseDiff> {
   // Read fresh, like the sync: a cached copy would hide what the instructor released since.
   // A failure here propagates (sign-in guidance included), never an empty list.
   const toc = await apiClient.get<unknown>(apiClient.le(courseId, "/content/toc"));
   const plan = planFiles(toc, moduleId, new Map());
   const checks = new SavedFileChecks();
-  const state = await readSavedState(apiClient.origin, courseId, extraRoots, checks);
+  const state = await readState(courseId, extraRoots, checks);
 
   const diff: CourseDiff = { plan, state, unsaved: [], savedFileMissing: [], couldNotCheck: [], savedCount: 0, markedSavedCount: 0, markedTopicIds: [] };
   const results = new Map<number, Presence>();
@@ -234,13 +234,14 @@ type CourseOutcome = { course: CourseRef; diff: CourseDiff } | { course: CourseR
 /** Read every course, at most ALL_COURSES_CONCURRENCY at a time. A course that fails is kept, never dropped. */
 async function diffCourses(apiClient: D2LApiClient, courses: CourseRef[], extraRoots: string[]): Promise<CourseOutcome[]> {
   const outcomes: CourseOutcome[] = new Array(courses.length);
+  const readState = savedStateForRequest(apiClient.origin);
   let next = 0;
   async function worker(): Promise<void> {
     while (next < courses.length) {
       const index = next++;
       const course = courses[index];
       try {
-        outcomes[index] = { course, diff: await diffCourse(apiClient, course.id, undefined, extraRoots) };
+        outcomes[index] = { course, diff: await diffCourse(apiClient, course.id, undefined, extraRoots, readState) };
       } catch (error) {
         outcomes[index] = { course, error };
       }
