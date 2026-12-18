@@ -160,6 +160,8 @@ async function modern(method: string, params: Record<string, unknown>, options: 
 const pull = (extra: Record<string, unknown> = {}) => ({ name: "download_course_files", arguments: { courseId: 42, downloadPath: dest, ...extra } });
 const start1 = async (extra: Record<string, unknown> = {}, options: Parameters<typeof modern>[2] = {}) => (await modern("tools/call", pull(extra), options)).body.result;
 const poll = async (taskId: string) => (await modern("tasks/get", { taskId })).body.result;
+const cancellationLogs = () => vi.mocked(console.error).mock.calls.filter(([message]) =>
+  typeof message === "string" && message.includes("Background task cancellation requested by the client"));
 /** Poll until the task reads `status`, and return that reading (an answer with an approval number is handed over once). */
 async function until(taskId: string, status: string): Promise<any> {
   let seen: any;
@@ -320,9 +322,20 @@ describe("download_course_files as a task", () => {
       expect(cancelled.body.result).toMatchObject({ resultType: "complete" });
       await vi.waitFor(() => expect(signal.aborted).toBe(true));
 
-      // Still stopping: the folder is locked, and the task does not say it is over.
+      // The default fixture has no telemetry. The log keeps no task ID or arguments.
+      expect(cancellationLogs()).toEqual([
+        [expect.stringMatching(/^\[[^\]]+\] \[INFO\] Background task cancellation requested by the client$/)],
+      ]);
+      const firstStopping = await poll(task.taskId);
+      expect(firstStopping).toMatchObject({ status: "working", statusMessage: "Stopping…" });
+      clock += 1000;
+      expect((await modern("tasks/cancel", { taskId: task.taskId })).body.result).toMatchObject({ resultType: "complete" });
+      expect(cancellationLogs()).toHaveLength(1);
+      // The duplicate cancel did not restart the stop or touch its reported time.
       const stopping = await poll(task.taskId);
-      expect(stopping).toMatchObject({ status: "working", statusMessage: "Stopping…" });
+      expect(stopping).toEqual(firstStopping);
+
+      // Still stopping: the folder is locked, and the task does not say it is over.
       synced.fake = locked(async () => finished(1));
       const early = await start1({}, { tasks: false });
       expect(early.isError).toBe(true);
@@ -339,6 +352,7 @@ describe("download_course_files as a task", () => {
       expect(again.content[0].text).toMatch(/1 downloaded/);
       // Cancelling again, or a task that is over, is still acknowledged.
       expect((await modern("tasks/cancel", { taskId: task.taskId })).body.result).toMatchObject({ resultType: "complete" });
+      expect(cancellationLogs()).toHaveLength(1);
     });
 
     it("is cancelled when the cancel arrives as the sync finishes, and completed when the sync finished first", async () => {
@@ -351,8 +365,11 @@ describe("download_course_files as a task", () => {
       synced.fake = async () => finished(1);
       const early = await start1();
       await vi.waitFor(() => expect(store.running).toBe(0));
-      await modern("tasks/cancel", { taskId: early.taskId });
-      expect((await poll(early.taskId)).status).toBe("completed");
+      const completed = await poll(early.taskId);
+      expect(completed.status).toBe("completed");
+      expect((await modern("tasks/cancel", { taskId: early.taskId })).body.result).toMatchObject({ resultType: "complete" });
+      expect(await poll(early.taskId)).toEqual(completed);
+      expect(cancellationLogs()).toHaveLength(1);
     });
   });
 
@@ -361,6 +378,7 @@ describe("download_course_files as a task", () => {
       const { body } = await modern(method, { taskId: "no-such-task" });
       expect(body.error).toMatchObject({ code: -32602, message: expect.stringContaining("Failed to retrieve task: Task not found") });
     }
+    expect(cancellationLogs()).toHaveLength(0);
   });
 
   it("acknowledges tasks/update for a known task, which never has input outstanding, and changes nothing", async () => {
@@ -392,6 +410,7 @@ describe("download_course_files as a task", () => {
     }
     // The refused cancel did nothing.
     expect((await poll(task.taskId)).status).toBe("working");
+    expect(cancellationLogs()).toHaveLength(0);
     gate.resolve();
   });
 
@@ -629,6 +648,7 @@ describe("download_course_files as a task", () => {
       expect(signal.aborted).toBe(true);
       await ended.promise;
       expect(store.running).toBe(0);
+      expect(cancellationLogs()).toHaveLength(0);
     });
   });
 });
