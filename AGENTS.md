@@ -56,7 +56,7 @@ Every fact has one home, and everywhere else links to it. Do not paste a fact in
 
 - `npm run build` and `npm run test:run` pass.
 - Docs updated as above, or the PR says the change is not user-visible.
-- A change that ships to users (anything under `src/`, `README.md` or `package.json`) bumps `version` in `package.json`, `package-lock.json` and `server.json`, and adds a line under that version in `CHANGELOG.md`. See [docs/internals/releasing.md](docs/internals/releasing.md).
+- A change that ships to users (code under `src/`, bundled `skills/`, `scripts/install-browser.cjs`, `README.md`, `LICENSE` or `package.json`) bumps `version` in `package.json`, `package-lock.json` and `server.json`, and adds a line under that version in `CHANGELOG.md`. See [docs/internals/releasing.md](docs/internals/releasing.md).
 - Commit subjects are conventional commits: `feat:`, `fix:`, `docs:`, `test:`, `ci:`, `chore:`.
 - No AI attribution anywhere: no `Co-Authored-By` trailers and no "Generated with" lines in commits, PR text, code comments or docs.
 - Browser tests are opt-in behind `BRIGHTSPACE_TEST_BROWSER=1`. CI installs with `npm ci --ignore-scripts` and has no Chromium, so nothing in the default suite may need one.
