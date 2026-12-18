@@ -282,6 +282,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `modifiedSince` (optional ISO 8601 datetime). See [lastModified and modifiedSince](#lastmodified-and-modifiedsince).
 - Each announcement has its `attachments` listed.
 - `body` is the full post as Markdown, converted from D2L's Html. Links, lists, tables and embedded-content addresses are kept. D2L's plain `Text` is used only for a text-only post.
+- Only posts on the returned page are converted to Markdown. The full list of matching posts still sets the pagination counts.
 - `pagination.truncated` means more posts remain. It never means that a body was cut.
 - To page through results, read `pagination.nextOffset` and continue until it is null.
 - Response shape:

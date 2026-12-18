@@ -1,6 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { ApiError } from "../../src/api/errors.js";
 import { registerGetAnnouncements } from "../../src/tools/get-announcements.js";
+import * as html from "../../src/utils/html-converter.js";
 import {
   COURSE_A, COURSE_B, enrollmentItem, enrollments, bookmarkedEnrollments, filteredEnrollments,
   withFilter, mfaPending, forbidden, body, notice, type Responder, courseTool,
@@ -97,6 +98,57 @@ describe("announcement continuation", () => {
     const result = await call({ count: 5, offset: 29 });
     expect(parse(result).map((item) => item.id)).toEqual([32, 31, 30, 29, 28]);
     expect(pagination(result)).toMatchObject({ total: 61, nextOffset: 34, coverageComplete: true });
+  });
+
+  it.each(["single course", "all courses"])("renders only the selected page for %s", async (scope) => {
+    const highlighted = '<p>Read the <a href="https://course.invalid/notes">notes</a>.</p>';
+    const old = post(1, "Old", sept(1));
+    const first = post(2, "Tie first", sept(5), {
+      Body: { Html: highlighted }, LastModifiedDate: sept(6),
+      Attachments: [{ FileId: 12, FileName: "rules.pdf", Size: 31 }],
+    });
+    const second = post(3, "Tie second", sept(5), { LastModifiedDate: sept(6) });
+    const newest = post(4, "Newest", sept(9), { LastModifiedDate: sept(9) });
+    const draft = post(5, "Draft", sept(10), { IsPublished: false });
+    const one = scope === "single course";
+    const { call } = one
+      ? single([old, first, second, newest, draft])
+      : setup(manyCourses({ [COURSE_A.Id]: [old, first], [COURSE_B.Id]: [second, newest, draft] }));
+    const convert = vi.spyOn(html, "convertHtmlToMarkdown");
+    try {
+      const result = body(await call({
+        ...(one ? { courseId: COURSE_A.Id } : {}),
+        count: 1, offset: 1, modifiedSince: sept(4),
+      }));
+      expect(result).toMatchObject({
+        announcements: [{
+          id: 2, body: "Read the [notes](https://course.invalid/notes).",
+          attachments: [{ fileId: 12, fileName: "rules.pdf", size: 31 }],
+          ...(!one ? { courseId: COURSE_A.Id } : {}),
+        }],
+        returned: 1, filteredOut: 1,
+        pagination: { total: 3, nextOffset: 2, coverageComplete: true },
+      });
+      expect(convert.mock.calls).toEqual([[highlighted]]);
+    } finally {
+      convert.mockRestore();
+    }
+  });
+
+  it.each([
+    ["HTML", { Body: { Html: 42 } }],
+    ["attachments", { Attachments: {} }],
+  ])("does not hide malformed off-page %s from course coverage", async (_field, invalid) => {
+    const broken = [post(2, "Newest", sept(10)), post(3, "Malformed older post", sept(1), invalid)];
+    const one = await single(broken).call({ courseId: COURSE_B.Id, count: 1 });
+    expect(one.isError).toBe(true);
+    const { call } = setup(manyCourses({ [COURSE_A.Id]: [post(1, "Readable", sept(9))], [COURSE_B.Id]: broken }));
+    const result = await call({ count: 1 });
+    expect(parse(result).map((item) => item.id)).toEqual([1]);
+    expect(pageBlock(result)).toMatchObject({
+      pagination: { total: 1, coverageComplete: false, unavailableCourseIds: [COURSE_B.Id] },
+      unreadCourses: [{ courseId: COURSE_B.Id, status: null }],
+    });
   });
 
   it.each([mfaPending, forbidden, () => new Error("Network unavailable")])(
