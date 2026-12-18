@@ -35,6 +35,10 @@ describe.skipIf(!existsSync(indexJs))("entry point subcommand routing", () => {
     expect(result.stderr).toContain(`Unknown command: ${args[0]}`);
     expect(result.stderr).toContain("http");
     expect(result.stderr).toContain("setup");
+    expect(result.stderr).toContain("sync");
+    expect(result.stderr).not.toContain("running on stdio");
+    expect(result.stderr).not.toContain("listening on");
+    expect(result.homeEntries).toEqual([]);
   });
 
   it("routes `sync` to its own usage check, exits 2 without a course and starts no server", () => {
@@ -43,17 +47,6 @@ describe.skipIf(!existsSync(indexJs))("entry point subcommand routing", () => {
     expect(result.stderr).toContain("--course");
     expect(result.stderr).toContain("Usage: brightspace-mcp-server sync");
     expect(result.stderr).not.toContain("Unknown command");
-    expect(result.homeEntries).toEqual([]);
-  });
-
-  it("lists sync in the usage for an unknown command", () => {
-    expect(run("htp").stderr).toContain("sync");
-  });
-
-  it("starts nothing for an unknown command", () => {
-    const result = run("htp");
-    expect(result.stderr).not.toContain("running on stdio");
-    expect(result.stderr).not.toContain("listening on");
     expect(result.homeEntries).toEqual([]);
   });
 
