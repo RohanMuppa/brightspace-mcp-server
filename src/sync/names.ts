@@ -125,7 +125,7 @@ export function fileNameFromTopic(url: string | null | undefined, title: string,
 
   const { stem, ext } = splitExtension(base);
   const useBase = stem.trim() !== "" && !/^\.+$/.test(base);
-  if (useBase) return sanitizeComponent(base, sanitizeComponent(neutraliseEscapes(title), fallback));
+  if (useBase) return sanitizeComponent(base, "") || sanitizeComponent(neutraliseEscapes(title), fallback);
   return sanitizeComponent(neutraliseEscapes(`${title}${ext}`), fallback);
 }
 

@@ -204,7 +204,7 @@ Names are in `src/sync/names.ts`.
 - The base name comes from the upload name in the topic's Url. The query is removed. A `#` stays, because topic Urls keep the upload name unencoded and `#` is part of it. **Why:** #522 (2026-12-06), `Workshop #1_and_info_session.pdf` was saved as `Workshop`, with no extension.
 - A percent-encoded name is decoded once. Any `%XX` that is still left becomes `_`.
   **Why:** "a valid %XX escape left in a name would be decoded a second time by anything that decodes names, so none is left."
-- If there is no usable base name, the topic title is used with the Url's extension.
+- The title is cleaned only when the upload name gives no usable name. A missing base name uses the title with the Url's extension.
 - `sanitizeComponent` makes one safe path component:
   - Invisible and format characters are removed. These are bidi controls, zero-width and joiner characters, tags, variation selectors and invisible fillers.
   - `< > : " / \ | ? *`, control characters, noncharacters, private-use and unassigned code points become `_`.
