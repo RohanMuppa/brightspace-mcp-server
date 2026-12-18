@@ -447,6 +447,8 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
   - **Why:** the ledger paths are statted on every `get_whats_new` call, and statting a UNC path on Windows makes the machine authenticate to that host.
   - A mapped drive letter is allowed: the string cannot tell it from a local drive, and the person mapped it.
 
+An all-courses `get_whats_new` call reads the saved-topic ledger and lists any set-aside ledgers once, when the first course has a readable table of contents. The reading belongs only to that call and school. Each course still checks its own sync folders and file paths.
+
 **Why a per-user ledger, and not the nearest `.brightspace-sync.json`:**
 
 - A student who saves with `download_file`, `downloadPath` and `customFilename` has no sync folder at all. The manifest is rooted in a destination folder and holds paths relative to it, so there is nothing "nearest" to find, and a later `downloadPath` elsewhere would never see the entry.

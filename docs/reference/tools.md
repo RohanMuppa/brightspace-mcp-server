@@ -616,6 +616,8 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 With no `courseId`, the courses are the same ones `get_upcoming_due_dates` and `get_calendar_events` read: the active enrollments, narrowed by `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` and `D2L_EXCLUDE_COURSES`. Up to four courses are read at a time. The answer is a new shape, so a caller that always sends `courseId` sees no change.
 
+All courses in an answer use the same reading of the local saved-topic ledger. A mark made while the check is running is visible on the next call.
+
 - **Why a new shape and not a new tool:** `courseId` was required, so a call without one used to fail. Making it optional changes nothing for anyone who passes it. A separate tool would have duplicated the arguments and left agents choosing between two names for "what's new".
 - `allCourses: true`, `complete`, `courseCount` (courses read), `unsavedTotal` (topics in every `unsaved` list).
 - `courses`: one entry per course read, in enrollment order. Each has the per-course fields above (`courseId`, `complete`, `fileTopicCount`, `savedCount`, `unsaved`, `savedFileMissing`, `couldNotCheck`, `stateUnreadable`, `nonFileCounts`, `tableOfContents` and the rest) plus `courseName` and its own `notice`. `unsavedNote`, `notCovered` and the table-of-contents note are the same for every course, so they are given once at the top (`tableOfContentsNote`), not repeated.

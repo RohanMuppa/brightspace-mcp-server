@@ -425,12 +425,55 @@ export interface SavedState {
   unreadable: Unreadable[];
 }
 
+async function readLedgerSnapshot(origin: string) {
+  const file = ledgerPath();
+  let school: SchoolRecord | undefined;
+  const unreadable: Unreadable[] = [];
+  try {
+    school = (await readLedgerFile(file)).schools[origin];
+  } catch (error) {
+    const reason = error instanceof LedgerUnreadable ? error.message : describeReadError(error).message;
+    log("WARN", `Saved-topic ledger could not be read (${reason})`, error);
+    unreadable.push({ source: "ledger", where: file, reason });
+  }
+
+  // A damaged ledger that was set aside took its saves with it. Say so until the student removes the file.
+  try {
+    const base = path.basename(file) + ASIDE_MARK;
+    for (const name of (await fs.readdir(path.dirname(file))).filter((entry) => entry.startsWith(base)).sort()) {
+      unreadable.push({
+        source: "ledger",
+        where: path.join(path.dirname(file), name),
+        reason: "an earlier ledger was damaged and set aside in this file, so earlier saves are unknown. Delete this file once you have checked what is saved",
+        lostRecords: true,
+      });
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      unreadable.push({ source: "ledger", where: path.dirname(file), reason: describeReadError(error).message });
+    }
+  }
+
+  return { school, unreadable };
+}
+
+/** One ledger read for the courses in this tool call. Never retained across tool calls or origins. */
+export function savedStateForRequest(origin: string) {
+  let snapshot: ReturnType<typeof readLedgerSnapshot> | undefined;
+  return (courseId: number, extraRoots: string[] = [], checks = new SavedFileChecks()) =>
+    readCourseState(courseId, extraRoots, checks, snapshot ??= readLedgerSnapshot(origin));
+}
+
 /**
  * Everything recorded as saved for one course: the ledger, and the manifest of
  * every sync folder it remembers plus `extraRoots`. A source that cannot be
  * read is named in `unreadable`; it is not treated as holding nothing.
  */
-export async function readSavedState(origin: string, courseId: number, extraRoots: string[] = [], checks = new SavedFileChecks()): Promise<SavedState> {
+export function readSavedState(origin: string, courseId: number, extraRoots: string[] = [], checks = new SavedFileChecks()): Promise<SavedState> {
+  return savedStateForRequest(origin)(courseId, extraRoots, checks);
+}
+
+async function readCourseState(courseId: number, extraRoots: string[], checks: SavedFileChecks, snapshot: ReturnType<typeof readLedgerSnapshot>): Promise<SavedState> {
   const state: SavedState = { topics: new Map(), unreadable: [] };
   const add = (topicId: number, candidate: SavedCandidate): void => {
     checks.record(candidate);
@@ -444,35 +487,12 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
     if (isNetworkOrDevicePath(root)) state.unreadable.push({ source: "syncFolder", where: root, reason: "a network or device path is never opened" });
     else roots.add(path.resolve(root));
   }
-  const file = ledgerPath();
-  try {
-    const school = (await readLedgerFile(file)).schools[origin];
-    for (const [topicId, entry] of Object.entries(school?.courses[String(courseId)] ?? {})) {
-      add(Number(topicId), { source: "download_file", path: entry.path, marked: entry.marked, size: entry.size, savedAt: entry.savedAt, fileId: entry.fileId });
-    }
-    for (const root of school?.syncRoots[String(courseId)] ?? []) roots.add(path.resolve(root));
-  } catch (error) {
-    const reason = error instanceof LedgerUnreadable ? error.message : describeReadError(error).message;
-    log("WARN", `Saved-topic ledger could not be read (${reason})`, error);
-    state.unreadable.push({ source: "ledger", where: file, reason });
+  const { school, unreadable } = await snapshot;
+  for (const entry of unreadable) state.unreadable.push(entry);
+  for (const [topicId, entry] of Object.entries(school?.courses[String(courseId)] ?? {})) {
+    add(Number(topicId), { source: "download_file", path: entry.path, marked: entry.marked, size: entry.size, savedAt: entry.savedAt, fileId: entry.fileId });
   }
-
-  // A damaged ledger that was set aside took its saves with it. Say so until the student removes the file.
-  try {
-    const base = path.basename(file) + ASIDE_MARK;
-    for (const name of (await fs.readdir(path.dirname(file))).filter((entry) => entry.startsWith(base)).sort()) {
-      state.unreadable.push({
-        source: "ledger",
-        where: path.join(path.dirname(file), name),
-        reason: "an earlier ledger was damaged and set aside in this file, so earlier saves are unknown. Delete this file once you have checked what is saved",
-        lostRecords: true,
-      });
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      state.unreadable.push({ source: "ledger", where: path.dirname(file), reason: describeReadError(error).message });
-    }
-  }
+  for (const root of school?.syncRoots[String(courseId)] ?? []) roots.add(path.resolve(root));
 
   for (const root of roots) {
     // A folder that is not found (moved, deleted, a drive not connected) says nothing about what it held.

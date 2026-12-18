@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../src/api/errors.js";
@@ -85,6 +86,42 @@ describe("get_whats_new without a courseId", () => {
     expect(asked.sort()).toEqual([1, 2, 3]);
     expect(reply.unreadCourses).toBeUndefined();
     expect(reply.notice).toMatch(/download_file/);
+  });
+
+  it("reads the local ledger once across courses and sees changed marks on the next call", async () => {
+    const { client } = school([enrolled(1, "One"), enrolled(2, "Two")], { 1: tocOf(10), 2: tocOf(10) });
+    const { call } = tool(registerGetWhatsNew, client, config());
+    const file = path.join(state, "saved-topics.json");
+    const records = (id: number) => ({ courses: { [id]: { 10: { marked: true, savedAt: "2026-01-01", size: 0 } } }, syncRoots: {} });
+    const save = (id: number) => fs.writeFile(file, JSON.stringify({ version: 1, schools: { [ORIGIN]: records(id), "https://other.test": records(2) } }));
+    const reads = vi.spyOn(fs, "readFile");
+    const listings = vi.spyOn(fs, "readdir");
+    await save(1);
+    const first = answer(await call({}));
+    expect(first.courses.map((c: any) => [c.courseId, c.savedCount])).toEqual([[1, 1], [2, 0]]);
+    expect(reads.mock.calls.filter(([name]) => name === file)).toHaveLength(1);
+    expect(listings.mock.calls.filter(([name]) => name === state)).toHaveLength(1);
+
+    await save(2);
+    const second = answer(await call({}));
+    expect(second.courses.map((c: any) => [c.courseId, c.savedCount])).toEqual([[1, 0], [2, 1]]);
+    expect(reads.mock.calls.filter(([name]) => name === file)).toHaveLength(2);
+    expect(listings.mock.calls.filter(([name]) => name === state)).toHaveLength(2);
+  });
+
+  it("carries a damaged ledger warning to every course, but not into the next call after repair", async () => {
+    const { client } = school([enrolled(1, "One"), enrolled(2, "Two")], { 1: tocOf(10), 2: tocOf(20) });
+    const { call } = tool(registerGetWhatsNew, client, config());
+    const file = path.join(state, "saved-topics.json");
+    await fs.writeFile(file, "{");
+    const first = answer(await call({}));
+    expect(first.complete).toBe(false);
+    for (const course of first.courses) {
+      expect(course).toMatchObject({ complete: false, stateUnreadable: [{ source: "ledger", reason: "it is not valid JSON" }] });
+    }
+    expect(await fs.readFile(file, "utf8")).toBe("{");
+    await fs.writeFile(file, JSON.stringify({ version: 1, schools: {} }));
+    expect(answer(await call({}))).toMatchObject({ complete: true, unsavedTotal: 2 });
   });
 
   it("says which course could not be read instead of reporting nothing new for it", async () => {
