@@ -39,7 +39,7 @@ const hw12Course = () =>
   );
 
 describe("get_course_content modifiedSince names what it hid", () => {
-  it("lists the old file next to the new link in hiddenByFilter", async () => {
+  it("reports a filtered file, the omitted module count, and what the filter cannot prove", async () => {
     const body = await hw12Course().read({ modifiedSince: BETWEEN });
 
     const hw12 = body.contentTree[0].children.find((m: any) => m.id === 2);
@@ -47,12 +47,12 @@ describe("get_course_content modifiedSince names what it hid", () => {
     expect(hw12.hiddenByFilter).toEqual([
       { id: 10, title: "ECE2k2_HW12", type: "file", lastModified: OLD },
     ]);
-  });
-
-  it("counts dropped child modules instead of listing them", async () => {
-    const body = await hw12Course().read({ modifiedSince: BETWEEN });
-
     expect(body.contentTree[0].hiddenModulesByFilter).toBe(1);
+    expect(body.notice).not.toMatch(/modules list them/i);
+    expect(body.notice).toMatch(/hiddenModulesByFilter/);
+    expect(body.notice).toMatch(/left out/i);
+    expect(body.notice).toMatch(/never conclude a file is absent/i);
+    expect(body.notice).toMatch(/search_course/);
   });
 
   it("adds no hidden fields to a module that lost nothing", async () => {
@@ -61,13 +61,6 @@ describe("get_course_content modifiedSince names what it hid", () => {
     expect(body.contentTree[0]).not.toHaveProperty("hiddenByFilter");
     expect(body.contentTree[0]).not.toHaveProperty("hiddenModulesByFilter");
     expect(body).not.toHaveProperty("notice");
-  });
-
-  it("adds a notice saying lastModified is not visibility when something was filtered out", async () => {
-    const body = await hw12Course().read({ modifiedSince: BETWEEN });
-
-    expect(body.notice).toMatch(/never conclude a file is absent/i);
-    expect(body.notice).toMatch(/search_course/);
   });
 
   it("leaves the response without hidden fields when modifiedSince is not set", async () => {
@@ -198,16 +191,5 @@ describe("get_course_content moduleTitle notices stay honest", () => {
     expect(body.notice).toMatch(/only the first 1 level/i);
     expect(body.notice).toMatch(/without maxDepth/i);
     expect(body.notice).not.toMatch(/at any level/i);
-  });
-});
-
-describe("get_course_content modifiedSince notice wording", () => {
-  it("does not claim every hidden topic is listed", async () => {
-    const body = await hw12Course().read({ modifiedSince: BETWEEN });
-
-    expect(body.notice).not.toMatch(/modules list them/i);
-    expect(body.notice).toMatch(/hiddenModulesByFilter/);
-    expect(body.notice).toMatch(/left out/i);
-    expect(body.notice).toMatch(/never conclude a file is absent/i);
   });
 });
