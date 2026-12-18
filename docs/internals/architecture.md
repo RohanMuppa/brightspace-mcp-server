@@ -363,6 +363,7 @@ The `skills/` folder at the repository root holds the skills the server serves (
   - A server built for the older era never gets that. So an `initialize` answer is what `tests/contract/__snapshots__/initialize-*.json` hold, and `skills/list` and the skill resources are not found there.
 - **Why:** an installed older client must not see a new capability, and 2026-07-28 is the revision that clients load skills on (#498, phase 2 step 5).
 - **Through the stdio relay,** `skills/list`, `skills/get` and `resources/read` are ordinary requests the relay forwards with the headers it already adds (`Mcp-Method`, and `Mcp-Name` for `resources/read`).
+- **Packaging:** `tests/release/npm-pack.test.ts` checks that every skill folder contributes its `SKILL.md` to the actual npm file list.
 - **Drift:** `tests/docs/skills.test.ts` checks that every tool, argument and sign-in kind a skill mentions exists. Change a tool or an `AuthFailureKind` and a skill that names it must change in the same PR. `tests/skills/skills-served.test.ts` covers serving.
 
 ## Tasks
