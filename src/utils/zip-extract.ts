@@ -225,10 +225,15 @@ function xlsxValue(xml: string, type: string, shared: string[]): string {
   return decodeXlsxText(value);
 }
 
-function xlsxText(sheets: CentralEntry[], strings: string, read: (entry: CentralEntry) => string): string {
+function xlsxText(
+  sheets: CentralEntry[], strings: string, read: (entry: CentralEntry) => string, previewChars: number
+): string {
   if (!sheets.length) return xmlToText(strings);
   const shared = Array.from(xlsxElements(strings, "si"), (item) => xlsxString(item.body));
 
+  // A preview needs one extra character to report truncation. An inline
+  // download keeps the original workbook cap and its existing count.
+  const limit = Math.min(MAX_XLSX_CHARS, previewChars + 1);
   let text = "";
   for (const sheet of sheets) {
     let header = `${text ? "\n\n" : ""}Sheet ${partNumber(sheet)}`;
@@ -240,8 +245,8 @@ function xlsxText(sheets: CentralEntry[], strings: string, read: (entry: Central
         if (!value) continue;
         const ref = /\sr\s*=\s*["']([A-Z]+\d+)["']/.exec(cell.attributes)?.[1];
         const field = header + separator + (ref ? ref + "=" : "") + value;
-        text += field.slice(0, MAX_XLSX_CHARS - text.length);
-        if (text.length === MAX_XLSX_CHARS) return text;
+        text += field.slice(0, limit - text.length);
+        if (text.length === limit) return text;
         header = "";
         separator = "\t";
       }
@@ -283,7 +288,7 @@ export function officeDocumentText(buffer: Buffer, previewChars = Infinity): str
     text = wordPreview(read(document), previewChars);
   } else if (strings || sheets.length) {
     sheets.sort((a, b) => partNumber(a) - partNumber(b));
-    text = xlsxText(sheets, strings ? read(strings) : "", read);
+    text = xlsxText(sheets, strings ? read(strings) : "", read, previewChars);
   } else {
     const slides = entries.filter((e) => /^ppt\/slides\/slide\d+\.xml$/.test(e.name));
     slides.sort((a, b) => partNumber(a) - partNumber(b));

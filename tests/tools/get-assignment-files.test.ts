@@ -186,6 +186,26 @@ describe("get_assignment_files reading one file", () => {
     expect(payload.file.truncated).toBe(true);
   });
 
+  it("keeps worksheet headers, cell delimiters and truncation in Excel previews", async () => {
+    const sheet = (n: number, entries: string) => ({
+      name: `xl/worksheets/sheet${n}.xml`,
+      content: Buffer.from(`<worksheet><sheetData><row r="1">${entries}</row></sheetData></worksheet>`),
+      deflate: true,
+    });
+    const archive = buildZip([
+      sheet(10, '<c r="A1" t="inlineStr"><is><t>Carry &amp; compare 🌱</t></is></c>'),
+      sheet(2, '<c r="A1" t="s"><v>0</v></c><c r="B1"/><c r="C1"><f>8/2</f><v>4</v></c>'),
+      { name: "xl/sharedStrings.xml", content: Buffer.from("<sst><si><t>Reading list</t></si></sst>") },
+    ]);
+    const full = "Sheet 2\nA1=Reading list\tC1=4\n\nSheet 10\nA1=Carry & compare 🌱";
+    for (const maxChars of [1, 8, 19, 30, full.length - 1, full.length, full.length + 1]) {
+      const { payload } = await read("plan.xlsx", archive, { maxChars });
+      expect(payload.file).toMatchObject({
+        text: full.slice(0, maxChars), truncated: full.length > maxChars, bytes: archive.length,
+      });
+    }
+  });
+
   it("reads plain text directly", async () => {
     const { payload } = await read("readme.txt", Buffer.from("Answer all six questions.", "utf-8"));
     expect(payload.file.text).toBe("Answer all six questions.");
