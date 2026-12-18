@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.4.1 (2026-12-18)
+
+- “What’s new in my classes?” now warns when Brightspace returns an incomplete course list. It keeps results for known courses without treating a partial list as everything new.
+
 ## 8.4.0 (2026-12-15)
 
 - Ask "what's new in all my classes?" and get every active course's new files in one answer. `get_whats_new` now works without a `courseId`: it checks each course (four at a time), lists them in `courses`, and names any course it could not read in `unreadCourses` instead of calling it empty. Your course settings still apply, and a course they hide is named so your AI can ask for it. Passing a `courseId` works exactly as before. `moduleId` still needs a `courseId`.

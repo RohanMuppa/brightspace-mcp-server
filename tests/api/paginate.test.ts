@@ -72,7 +72,9 @@ describe("fetchAllItems", () => {
 
   it("stops at 200 pages when every bookmark is new", async () => {
     const apiClient = endless(n => itemPage([n], "b" + n));
-    const items = await fetchAllItems<{ id: number }>(apiClient, FIRST);
+    const onIncomplete = vi.fn();
+    const items = await fetchAllItems<{ id: number }>(apiClient, FIRST, undefined, onIncomplete);
+    expect(onIncomplete).toHaveBeenCalledOnce();
 
     expect(apiClient.get).toHaveBeenCalledTimes(200);
     expect(items).toHaveLength(200);

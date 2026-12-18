@@ -148,7 +148,29 @@ describe("get_whats_new without a courseId", () => {
     const reply = answer(await tool(registerGetWhatsNew, client, config()).call({}));
 
     expect(reply).toMatchObject({ allCourses: true, courseCount: 0, courses: [] });
+    expect(reply.complete).toBe(true);
+    expect(reply.enrollmentListIncomplete).toBeUndefined();
     expect(reply.notice).toMatch(/nothing was read/);
+  });
+
+  it.each([
+    ["missing list", { PagingInfo: { HasMoreItems: false } }, undefined, []],
+    ["no continuation bookmark", { Items: [enrolled(1, "CS")], PagingInfo: { HasMoreItems: true } }, undefined, [1]],
+    ["repeated bookmark", { Items: [enrolled(1, "CS")], PagingInfo: { HasMoreItems: true, Bookmark: "next" } },
+      { Items: [enrolled(1, "CS"), enrolled(2, "MA")], PagingInfo: { HasMoreItems: true, Bookmark: "next" } }, [1, 2]],
+  ] as const)("keeps known courses but marks coverage unknown for a %s", async (_, first, next, expected) => {
+    const { client, asked } = school([], { 1: tocOf(10), 2: tocOf(20) });
+    const getContent = client.get.getMockImplementation()!;
+    client.get.mockImplementation(async (p) => p.includes("/enrollments/")
+      ? (p.includes("bookmark=") ? next : first)
+      : getContent(p));
+
+    const reply = answer(await tool(registerGetWhatsNew, client, config()).call({}));
+    expect(reply).toMatchObject({ complete: false, enrollmentListIncomplete: true, courseCount: expected.length, unsavedTotal: expected.length });
+    expect(reply.courses.map((c: any) => c.courseId)).toEqual(expected);
+    expect(asked).toEqual(expected);
+    expect(reply.notice).toMatch(/Some courses may be missing/);
+    expect(reply.notice).not.toMatch(/none are active/);
   });
 
   it("fails the call when the course list itself cannot be read", async () => {
