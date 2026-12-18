@@ -135,6 +135,10 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 
 **Why:** reported 2026-11-19 from a live course. `get_assignments` listed a submission file but `download_file` answered "not found" with an empty list for all 7 submissions, because it read `Files` off the outer entry.
 
+### Attachment text previews
+
+`get_assignment_files` and `get_announcement_files` count the bytes of images and other types they cannot extract as text without retaining the body. These previews still report the actual byte count, apply the same 50 MB cap during the read, and report stream errors instead of trusting the listed size.
+
 ### Names in single-file downloads
 
 - `validateDownloadPath` decodes the name once, then sanitises it. A bare `%` makes the decode fail, and the raw name is used. A path that leaves the folder is refused with `pathTraversal`.

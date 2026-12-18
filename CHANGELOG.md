@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.35 (2026-12-18)
+
+- Image and other non-text attachments no longer have to fit entirely in memory to report their byte count in assignment and announcement previews. The size limit and response stay the same.
+
 ## 8.3.5 (2026-12-15)
 
 - fix: asking your AI app to sign in now sends a new prompt right after a missed one. `sign_in` was refused for 5 minutes and told you to open a terminal. Other tools still wait out the pause, and their answer now says `sign_in` can send a new prompt.

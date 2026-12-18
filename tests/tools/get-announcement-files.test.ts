@@ -101,17 +101,29 @@ describe("get_announcement_files reading one file", () => {
     expect(payload.file.truncated).toBe(true);
   });
 
-  it("returns metadata only for a file type it cannot read", async () => {
-    const { payload } = await read("map.png", Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  it.each([["map.png", "image"], ["materials.zip", "other"]])(
+    "reports received bytes without text for %s, even when the listed size is wrong",
+    async (name, kind) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2]));
+          controller.enqueue(new Uint8Array([3, 4, 5]));
+          controller.close();
+        },
+      });
+      const { payload } = await read(name, stream, { size: 1 });
 
-    expect(payload.file).toMatchObject({ fileId: 77, fileName: "map.png", kind: "image", text: null });
-    expect(payload.file.note).toMatch(/download_file/);
-  });
+      expect(payload.file).toMatchObject({
+        fileId: 77, fileName: name, kind, size: 1, bytes: 5, text: null, truncated: false,
+      });
+      expect(payload.file.note).toMatch(/download_file/);
+    }
+  );
 
-  it("stops reading an attachment whose body runs past the extraction limit", async () => {
+  it.each(["prompts.pdf", "materials.zip"])("stops reading %s when its body runs past the extraction limit", async (name) => {
     // The listed Size understates the file and there is no Content-Length.
     const { stream, state } = oversizeBody();
-    const { payload } = await read("prompts.pdf", stream, { size: 1 });
+    const { payload } = await read(name, stream, { size: 1 });
 
     expect(payload.file).toMatchObject({ fileId: 77, text: null });
     expect(payload.file.note).toMatch(/extraction limit.*downloadPath/);
