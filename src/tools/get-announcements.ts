@@ -34,7 +34,8 @@ function arrayPage(
   notice?: string,
   unreadCourses: UnreadCourse[] = [],
   hiddenCourseIds: number[] = [],
-  confirmedNone = false
+  confirmedNone = false,
+  enrollmentListIncomplete = false,
 ) {
   const result = notice ? toolResponseWithNotice(items, notice) : toolResponse(items);
   result.content.push({
@@ -42,6 +43,7 @@ function arrayPage(
     text: JSON.stringify({
       pagination,
       ...(confirmedNone ? { confirmedNone } : {}),
+      ...(enrollmentListIncomplete ? { enrollmentListIncomplete } : {}),
       ...(unreadCourses.length > 0 ? { unreadCourses } : {}),
       ...(hiddenCourseIds.length > 0 ? { hiddenCourseIds } : {}),
     }),
@@ -253,8 +255,11 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     }
 
     // All courses case
-    const enrollmentItems = await readEnrollments(apiClient, config.courseFilter.activeOnly);
-    const { enrolled, visible: filteredEnrollments } = filterEnrollments(enrollmentItems, config.courseFilter);
+    let enrollmentListIncomplete = false;
+    const enrollmentItems = await readEnrollments(apiClient, config.courseFilter.activeOnly, () => { enrollmentListIncomplete = true; });
+    // A repeated bookmark can include enrollments from pages already read.
+    const distinct = enrollmentListIncomplete ? [...new Map(enrollmentItems.map(item => [item.OrgUnit.Id, item])).values()] : enrollmentItems;
+    const { enrolled, visible: filteredEnrollments } = filterEnrollments(distinct, config.courseFilter);
 
     diagnostic()?.step("news");
     const { courses, pending, unavailableCourseIds, unreadCourses } = await readCourses(
@@ -274,6 +279,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
       .sort(newestFirst)
       .slice(offset, offset + count);
     const pagination = pageInfo(offset, count, announcements.length, allMatched.length, unavailableCourseIds);
+    if (enrollmentListIncomplete) pagination.coverageComplete = false;
     if (pagination.truncated) diagnostic()?.step("pagination");
 
     log(
@@ -289,6 +295,9 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     // caller — so a pending course adds a second content block carrying
     // the notice instead of changing content[0].
     const notices: string[] = [];
+    if (enrollmentListIncomplete) {
+      notices.push("Brightspace did not return a complete course list, so these announcements cover only the courses it returned. Other courses may have announcements. Retry from offset 0, or request a known course by its courseId.");
+    }
     if (pending.length > 0) notices.push(pendingNotice("get_announcements", pending));
     if (unreadCourses.length > 0) notices.push(unreadCoursesNotice(unreadCourses));
     // A course the settings removed was never asked for its news. The
@@ -309,7 +318,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     if (confirmedNone) notices.push(noAnnouncementsNotice("courses"));
     const notice = notices.length > 0 ? notices.join(" ") : undefined;
     if (!modifiedSince) {
-      return arrayPage(announcements, pagination, notice, unreadCourses, hiddenCourseIds, confirmedNone);
+      return arrayPage(announcements, pagination, notice, unreadCourses, hiddenCourseIds, confirmedNone, enrollmentListIncomplete);
     }
 
     const response: Record<string, unknown> = {
@@ -326,6 +335,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     if (unreadCourses.length > 0) response.unreadCourses = unreadCourses;
     if (hiddenCourseIds.length > 0) response.hiddenCourseIds = hiddenCourseIds;
     if (confirmedNone) response.confirmedNone = true;
+    if (enrollmentListIncomplete) response.enrollmentListIncomplete = true;
     if (notice) response.notice = notice;
     return toolResponse(response);
   });
