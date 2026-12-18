@@ -250,7 +250,7 @@ What each tool takes and returns is in [docs/reference/tools.md](../reference/to
 | `src/tools/schemas.ts` | Zod input schemas for every tool |
 | `src/tools/get-*.ts`, `src/tools/search-course.ts`, `src/tools/sign-in.ts`, `src/tools/sign-out.ts` | One file per tool |
 | `src/tools/read-tools.ts` | Registers read-only handlers with typed input, debug logging and the standard error response |
-| `src/tools/course-reads.ts` | Keeps enrollment order and separates successful, pending and failed course reads for assignments, announcements and grades |
+| `src/tools/course-reads.ts` | Keeps enrollment order and separates successful, pending and failed course reads for assignments, announcements and grades; grades still logs failures as they arrive, even while another course is reading |
 | `src/tools/dropbox.ts` | Assignment folder responses, permission errors and submission details for the instructor tools |
 | `src/tools/download-folder.ts` | Checks the destination of a single file or calendar export |
 | `src/tools/tool-helpers.ts` | Shared helpers, and the text a tool answers with when sign-in is pending or failed |
