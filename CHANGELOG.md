@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.4.10 (2026-12-18)
+
+- Stopping a background course download now leaves one line in the local runtime log, without task IDs or download details. This works even when anonymous diagnostics are off.
+
 ## 8.3.3 (2026-12-15)
 
 - The local relay no longer cuts off a quiet course download or other call after 5 minutes with "Could not reach the shared Brightspace runtime: terminated". Your app and the tool can still have their own time limits.
