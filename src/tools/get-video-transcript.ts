@@ -10,7 +10,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetVideoTranscriptSchema } from "./schemas.js";
 import { toolResponse, errorResponse } from "./tool-helpers.js";
-import { cuesToText, paginateText } from "../utils/transcript/captions.js";
+import { paginateCues } from "../utils/transcript/captions.js";
 import {
   detectVideoPlatform,
   extractKalturaIds,
@@ -295,8 +295,7 @@ export function registerGetVideoTranscript(
     }
 
     const { result } = outcome;
-    const fullText = cuesToText(result.cues);
-    const { window, truncated, nextOffset, totalChars } = paginateText(fullText, offset, maxChars);
+    const { window, truncated, nextOffset, totalChars } = paginateCues(result.cues, offset, maxChars);
     if (truncated) diagnostic()?.step("pagination");
 
     log(

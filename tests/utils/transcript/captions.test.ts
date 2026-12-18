@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseCaptions, formatTimestamp, cuesToText, paginateText } from "../../../src/utils/transcript/captions.js";
+import { parseCaptions, formatTimestamp, cuesToText, paginateText, paginateCues } from "../../../src/utils/transcript/captions.js";
 
 const WEBVTT_SAMPLE = `WEBVTT
 
@@ -123,5 +123,36 @@ describe("paginateText", () => {
     ["reaches the end with no next offset", 8, 4, "89", false, null],
   ])("%s", (_, offset, limit, window, truncated, nextOffset) => {
     expect(paginateText(text, offset, limit)).toEqual({ window, truncated, nextOffset, totalChars: 10 });
+  });
+});
+
+describe("paginateCues", () => {
+  it("matches slicing the rendered transcript at every boundary", () => {
+    const cues = [
+      { startMs: 0, endMs: 1_000, text: "Café 🧪" },
+      { startMs: 59_000, endMs: 60_000, text: "日本語" },
+      { startMs: 360_000_000, endMs: 360_001_000, text: "Long recording" },
+    ];
+    const text = cuesToText(cues);
+
+    for (let offset = 0; offset <= text.length + 1; offset++) {
+      for (const maxChars of [1, 2, 9, 12_000, 100_000]) {
+        expect(paginateCues(cues, offset, maxChars)).toEqual(paginateText(text, offset, maxChars));
+      }
+    }
+  });
+
+  it("counts text beyond the page even when one cue exceeds the largest page", () => {
+    const cues = [
+      { startMs: 0, endMs: 60_000, text: "Lecture notes 🧪. ".repeat(6_000) },
+      { startMs: 60_000, endMs: 61_000, text: "Wrap-up" },
+    ];
+    const text = cuesToText(cues);
+    expect(paginateCues(cues, 0, 100_000)).toEqual(paginateText(text, 0, 100_000));
+    expect(paginateCues(cues, 100_000, 12_000)).toEqual(paginateText(text, 100_000, 12_000));
+  });
+
+  it("matches the empty transcript window", () => {
+    expect(paginateCues([], 0, 12_000)).toEqual(paginateText("", 0, 12_000));
   });
 });

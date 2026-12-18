@@ -285,3 +285,32 @@ export function paginateText(text: string, offset: number, maxChars: number): Te
   const truncated = offset + maxChars < totalChars;
   return { window, truncated, nextOffset: truncated ? offset + maxChars : null, totalChars };
 }
+
+/** Page over the rendered cues without building the complete transcript string. */
+export function paginateCues(cues: TranscriptCue[], offset: number, maxChars: number): TextWindow {
+  const end = offset + maxChars;
+  const fragments: string[] = [];
+  let totalChars = 0;
+
+  for (const cue of cues) {
+    const lineStart = totalChars;
+    const separator = lineStart === 0 ? "" : "\n";
+    const timestamp = formatTimestamp(cue.startMs);
+    const textStart = lineStart + separator.length + timestamp.length + 3; // "[", "]", and space
+    totalChars = textStart + cue.text.length;
+
+    // Match String.slice offsets, including boundaries inside a timestamp,
+    // a newline, or a surrogate pair. Off-page cues only contribute lengths.
+    if (lineStart >= end || totalChars <= offset) continue;
+    if (offset < textStart) {
+      const prefix = `${separator}[${timestamp}] `;
+      fragments.push(prefix.slice(Math.max(0, offset - lineStart), end - lineStart));
+    }
+    if (end > textStart) {
+      fragments.push(cue.text.slice(Math.max(0, offset - textStart), end - textStart));
+    }
+  }
+
+  const truncated = end < totalChars;
+  return { window: fragments.join(""), truncated, nextOffset: truncated ? end : null, totalChars };
+}
