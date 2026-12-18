@@ -1,3 +1,4 @@
+import { enrollmentReadCases } from "./enrollment-read-cases.js";
 import { describe, it, expect, vi } from "vitest";
 import { ApiError } from "../../src/api/errors.js";
 import { registerGetMyGrades } from "../../src/tools/get-my-grades.js";
@@ -40,47 +41,18 @@ async function examGrades() {
 }
 
 describe("get_my_grades all-courses course resolution", () => {
-  it("returns grades for courses on every page of enrollments", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("/enrollments/")) {
-        return path.includes("bookmark=b1")
-          ? enrollmentPage(COURSE_B, true)
-          : enrollmentPage(COURSE_A, true, "b1");
-      }
+  enrollmentReadCases(setup, {
+    names: ["returns grades for courses on every page of enrollments",
+      "honours a configured activeOnly:false instead of forcing isActive=true"],
+    values: data => data.courses.map((course: { courseId: number }) => course.courseId),
+    paged: [path => {
       if (path.includes(`/${COURSE_A.Id}/grades/`)) return [grade("Exam 1")];
       if (path.includes(`/${COURSE_B.Id}/grades/`)) return [grade("Quiz 2")];
       return [];
-    });
-
-    const payload = body(await call({}));
-    expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual([COURSE_A.Id, COURSE_B.Id]);
-  });
-
-  it("honours a configured activeOnly:false instead of forcing isActive=true", async () => {
-    // Stand in for the server: isActive=true really does withhold the archived
-    // course, so a hardcoded filter loses it before applyCourseFilter is asked.
-    const { call, requested } = setup((path) => {
-      if (path.includes("/enrollments/")) {
-        if (path.includes("isActive=true")) return { Items: [] };
-        return enrollmentPage(COURSE_B, false);
-      }
-      if (path.includes(`/${COURSE_B.Id}/grades/`)) return [grade("Final")];
-      return [];
-    }, withFilter({ activeOnly: false }));
-
-    const payload = body(await call({}));
-    expect(requested[0]).not.toContain("isActive=true");
-    expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual([COURSE_B.Id]);
-  });
-
-  it("keeps asking for isActive=true under the default policy", async () => {
-    const { call, requested } = setup((path) => {
-      if (path.includes("/enrollments/")) return enrollmentPage(COURSE_A, true);
-      return [grade("Exam 1")];
-    });
-
-    await call({});
-    expect(requested[0]).toContain("isActive=true");
+    }, [COURSE_A.Id, COURSE_B.Id]],
+    archived: [path => path.includes(`/${COURSE_B.Id}/grades/`) ? [grade("Final")] : [], [COURSE_B.Id]],
+    archivedPage: path => path.includes("isActive=true") ? { Items: [] } : enrollmentPage(COURSE_B, false),
+    defaultRead: { name: "keeps asking for isActive=true under the default policy", enrollments: () => enrollmentPage(COURSE_A, true), work: () => [grade("Exam 1")] },
   });
 
   it("returns a single course's grades without touching enrollments", async () => {
