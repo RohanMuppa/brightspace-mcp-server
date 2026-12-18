@@ -89,6 +89,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - The notice appears only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`.
   - **Why:** the agent never sees the settings, so a hidden course read as one with nothing due (#492).
 - If a course's data is still loading in the background, see [Background sign-in](#background-sign-in).
+- Course calendar entries here give the event's title, time, location when available, and link. Use [get_calendar_events](#get_calendar_events) when you need the description.
 
 ### export_due_dates_calendar
 

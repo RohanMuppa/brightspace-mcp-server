@@ -1,6 +1,7 @@
 import { event, page, dueQuiz, folder, calendarSources, courseFilterCases, singleCourseAuthCases } from "./calendar-fixtures.js";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { ApiError } from "../../src/api/errors.js";
+import * as htmlConverter from "../../src/utils/html-converter.js";
 import { registerGetUpcomingDueDates } from "../../src/tools/get-upcoming-due-dates.js";
 import {
   BASE, COURSE_A, COURSE_B, NOW, daysFromNow, useCourseClock, enrollmentItem, enrollments, enrollmentPage,
@@ -344,6 +345,41 @@ describe("get_upcoming_due_dates calendar events", () => {
       "/dropbox/folders/": [{ ...hw4, DueDate: null, Availability: { StartDate: null, EndDate: hw4.DueDate } }],
     });
     expect(items.map((i) => `${i.type}:${i.title}`)).toEqual(["assignment:HW 4"]);
+  });
+
+  it.each(["single course", "batched courses", "batch fallback"] as const)(
+    "skips calendar description rendering in due-date answers for %s",
+    async (route) => {
+      const render = vi.spyOn(htmlConverter, "convertHtmlToMarkdown");
+      const raw = { ...midterm, OrgUnitId: COURSE_A.Id, Description: { Html: "<p>Bring a <b>calculator</b></p>" } };
+      const { call, requested } = setup(path => {
+        if (path.includes("/enrollments/")) {
+          return route === "single course" ? enrollments(COURSE_A) : enrollments(COURSE_A, COURSE_B);
+        }
+        if (path.includes("/calendar/")) {
+          if (route === "batch fallback" && path.includes("orgUnitIdsCSV")) return page();
+          if (path.includes(`/${COURSE_B.Id}/`)) return page();
+          return page(raw);
+        }
+        return [];
+      });
+      try {
+        const [entry] = parse(await call({ daysAhead: 7 }));
+        expect(entry).toMatchObject({ title: raw.Title, type: "event", courseId: COURSE_A.Id });
+        expect(entry).not.toHaveProperty("description");
+        expect(render).not.toHaveBeenCalled();
+        expect(requested.filter(path => path.includes("/calendar/"))).toHaveLength(route === "batch fallback" ? 3 : 1);
+      } finally {
+        render.mockRestore();
+      }
+    }
+  );
+
+  it("keeps warning about a calendar source with an unreadable description", async () => {
+    const result = await week({ "/calendar/": page({ ...midterm, Description: { Html: ["not a string"] } }) });
+
+    expect(parse(result)).toEqual([]);
+    expect(notice(result)).toContain("calendar");
   });
 
   it("omits location when the event has none", async () => {

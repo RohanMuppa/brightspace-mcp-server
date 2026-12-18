@@ -390,9 +390,10 @@ export async function readUpcomingItems(
   log("DEBUG", `get_upcoming_due_dates: querying ${courses.length} course(s), window=${daysAhead} days`);
 
   // One calendar request covers many courses; each course still gets
-  // its own answer, or its own failure, to report.
+  // its own answer, or its own failure, to report. This view never returns
+  // event descriptions; the detailed calendar tool still renders them.
   const calendars = includeEvents
-    ? fetchCalendarEventsByCourse(apiClient, config.baseUrl, courses, now, windowEnd)
+    ? fetchCalendarEventsByCourse(apiClient, config.baseUrl, courses, now, windowEnd, false)
     : null;
 
   // Fetch every course in parallel; the API client rate limits itself
