@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.24 (2026-12-18)
+
+- An all-course announcement search now warns when Brightspace sends an incomplete course list instead of saying there are definitely no announcements.
+
 ## 8.3.2 (2026-12-15)
 
 - fix: a download that cannot be written now says why. A full disk or storage limit, a folder you cannot write to or that another program has locked, and a read-only drive each get their own plain answer. Before, a full disk could read "the connection closed", or "An unexpected error occurred", and the sync tried the file three times. This also covers `get_syllabus`, `download_dropbox_submission_file` and `export_due_dates_calendar`.
