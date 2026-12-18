@@ -16,7 +16,7 @@ A PR needs the bump when it changes what ships in the npm package: anything unde
 
 ## What happens next
 
-`.github/workflows/publish.yml` runs on every push to `main`. Its `publish` job runs `.github/scripts/npm-release.sh`, which makes every npm decision.
+`.github/workflows/publish.yml` runs only on a push to `main`. `tests/release/publish-workflow.test.ts` checks the entire trigger block. Its `publish` job runs `.github/scripts/npm-release.sh`, which makes every npm decision.
 
 - It publishes only when `version` in `package.json` changed, and only after the CI matrix passes on macOS, Windows and Linux.
 - A stable version reaches users in three steps:
