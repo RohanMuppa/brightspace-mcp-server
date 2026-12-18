@@ -17,7 +17,7 @@ import { writeFileAtomic } from "../utils/atomic-write.js";
 import { localTimezone } from "../utils/timezone.js";
 import { openContentTopic, parseContentDispositionFilename } from "../tools/download-file.js";
 import { isAuthUnavailable, sanitizeError } from "../tools/tool-helpers.js";
-import { DownloadError } from "../utils/download-errors.js";
+import { diskWriteFailure, DownloadError } from "../utils/download-errors.js";
 import { expectedLength, secureStreamDownload } from "../utils/download-helpers.js";
 import { DISK_MAX_FILE_SIZE } from "../utils/file-validator.js";
 import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
@@ -752,7 +752,11 @@ async function runSync(
       if (dryRun) return preview(target);
       try {
         const folder = await locateFolder(root, segments, true);
-        await writeFileAtomic(path.join(folder!, saveAs), spec.content);
+        try {
+          await writeFileAtomic(path.join(folder!, saveAs), spec.content);
+        } catch (error) {
+          throw diskWriteFailure(error) ?? error;
+        }
         const written = await fs.stat(path.join(folder!, saveAs));
         spec.onWritten({ path: target, size: written.size, mtimeMs: written.mtimeMs, hash });
         result.downloaded.push({ path: target, bytes: written.size });
