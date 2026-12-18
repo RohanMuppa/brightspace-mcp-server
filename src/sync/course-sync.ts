@@ -135,6 +135,8 @@ export interface SyncResult {
   authError?: string;
   /** The table of contents was larger than the sync reads; the rest of it was ignored. */
   tocTruncated?: boolean;
+  /** Unreadable parts of the Content table, omitted when none were detected. */
+  tocUnreadEntries?: number;
   /** Set only when an extra phase was asked for: which ones ran, so the summary lists only what is still not covered. */
   included?: { submissions: boolean; assignmentFiles: boolean; announcementFiles: boolean };
   /** Set only when assignments were asked for: what the assignments phase saw and saved. */
@@ -597,6 +599,7 @@ async function runSync(
     const plan = planWithinBudget(toc, moduleId, root.length, budget, reservedRoots);
     result.nonFiles = plan.nonFiles;
     if (plan.truncated) result.tocTruncated = true;
+    if (plan.unreadEntries > 0) result.tocUnreadEntries = plan.unreadEntries;
     result.tocTopicCount = plan.topicsSeen;
 
     let total = plan.files.length;

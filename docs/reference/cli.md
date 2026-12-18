@@ -108,7 +108,7 @@ Downloads a whole course into folders named after its modules, using the saved s
 | `--existing <mode>` | `skip` (default), `replace` or `keep_both` |
 | `--module <id>` | Only this module and the modules inside it |
 | `--dry-run` | List what would be downloaded and download nothing |
-| `--json` | Print only the result object on stdout. Progress and the summary go to stderr |
+| `--json` | Print only the result object on stdout. Progress and the summary go to stderr. `tocUnreadEntries` is set when some of the Content file list could not be read |
 | `--max-files <n>` | Most files to download in one run (default 300) |
 | `--notify` | macOS notification when new files arrive or the sign-in has expired; says it could not check (never "0 new files") when a run failed or left files unchecked; quiet when nothing changed |
 | `--help` | Print the flags |
@@ -116,7 +116,7 @@ Downloads a whole course into folders named after its modules, using the saved s
 | Exit | Meaning |
 |------|---------|
 | 0 | Everything was done |
-| 1 | Something failed or was not attempted. A sign-in lost partway counts |
+| 1 | Something failed or was not attempted, the Content file list could not be read in full, or sign-in was lost partway |
 | 2 | Usage error. An unknown module, a refused destination, or a sync already running into the same folder all count |
 | 130 | Stopped by Ctrl-C or SIGTERM, with no partial file left behind |
 

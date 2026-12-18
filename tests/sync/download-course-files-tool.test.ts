@@ -105,6 +105,36 @@ describe("download_course_files", () => {
     expect(await fs.readdir(dir)).toEqual([]);
   });
 
+  it.each([false, true])("distinguishes unreadable Content from an empty list (dry run: %s)", async (dryRun) => {
+    const args = { courseId: 42, downloadPath: dir, dryRun };
+    const empty = await register({}, { Modules: [] });
+    const malformed = await register({}, null);
+    const emptyText = (await empty.call(args)).content[0].text as string;
+    const unreadText = (await malformed.call(args)).content[0].text as string;
+
+    expect(emptyText).toContain("The table of contents lists 0 topics");
+    expect(emptyText).not.toMatch(/could not read the full Content file list/i);
+    expect(unreadText).toMatch(/could not read the full Content file list/i);
+    expect(unreadText).not.toContain("The table of contents lists 0 topics");
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
+
+  it.each([false, true])("reports both a readable file and unreadable Content (dry run: %s)", async (dryRun) => {
+    const contents = { Modules: [module_(1, "Week 1", [fileTopic(10, "/content/enforced/42-C/A.pdf"), null])] };
+    const fake = await fakeBrightspace(contents, { 10: { body: pdf("a") } });
+    const { call } = registerTool(fake, registerDownloadCourseFiles);
+    const response = await call({ courseId: 42, downloadPath: dir, dryRun });
+    const text = response.content[0].text as string;
+
+    expect(response.isError).toBeUndefined();
+    expect(text).toMatch(/could not read the full Content file list/i);
+    expect(text).toContain("Week 1/A.pdf");
+    expect(text).not.toContain("Brightspace's table of contents does not include them");
+    expect(fake.requests.get(10) ?? 0).toBe(dryRun ? 0 : 1);
+    if (dryRun) expect(await fs.readdir(dir)).toEqual([]);
+    else expect(await fs.readFile(path.join(dir, "Week 1", "A.pdf"))).toEqual(pdf("a"));
+  });
+
   it("answers an expired session as an error with the sign-in guidance", async () => {
     const { call } = await register({ 10: { status: 401 } });
     const response = await call({ courseId: 42, downloadPath: dir });

@@ -128,7 +128,7 @@ Ask your AI or run this command:
 npx -y brightspace-mcp-server@latest sync --course 123456 --dest ~/Courses/ECE-264
 ```
 
-After sign-in, retry for missing files. [What's new](docs/reference/tools.md#get_whats_new) recognizes same-folder renames. For moves, give your AI the new path. See [docs/reference/cli.md](docs/reference/cli.md#sync) and [docs/internals/downloads.md](docs/internals/downloads.md).
+Once signed in, retry missing files. [What's new](docs/reference/tools.md#get_whats_new) recognizes same-folder renames. For moves, give your AI the new path. See [download results](docs/reference/tools.md#download_course_files) and [sync flags](docs/reference/cli.md#sync).
 
 ## Signing in
 

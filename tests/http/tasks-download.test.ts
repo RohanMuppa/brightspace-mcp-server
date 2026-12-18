@@ -252,6 +252,18 @@ describe("download_course_files as a task", () => {
     expect(done.result.content[0].text).toMatch(/37 downloaded/);
   });
 
+  it("retains the unread Content notice when the result is polled", async () => {
+    synced.fake = async () => ({ ...finished(1), tocTopicCount: 1, tocUnreadEntries: 1 });
+    const task = await start1();
+    const done = await until(task.taskId, "completed");
+    const direct = await start1({}, { tasks: false });
+
+    expect(done.result.content).toEqual(direct.content);
+    expect(done.result.isError).toEqual(direct.isError);
+    expect(done.result.content[0].text).toMatch(/could not read the full Content file list/i);
+    expect(done.result.content[0].text).toMatch(/1 downloaded/);
+  });
+
   it("does not put file names in the status message", async () => {
     const gate = deferred();
     let report!: () => void;
