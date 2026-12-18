@@ -48,6 +48,7 @@ describe("usage reports", () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     rmSync(file, { force: true });
     rmSync(historyPath, { force: true });
@@ -181,6 +182,9 @@ describe("usage reports", () => {
   });
 
   it.each([false, true])("starts counting after a saved in-app yes, with Stats=%s", async stats => {
+    // Test the opt-in branch with mocked fetch, even when a contributor opts out in their shell.
+    vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", undefined);
+    vi.stubEnv("DO_NOT_TRACK", undefined);
     configStore.saveConfigStore({ baseUrl: "https://school.invalid" });
     const runtime = createRuntime({
       baseUrl: "https://school.invalid", sessionDir: root, headless: true, tokenTtl: 3600,
