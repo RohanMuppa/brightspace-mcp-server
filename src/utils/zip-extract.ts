@@ -203,16 +203,36 @@ function decodeXlsxText(value: string): string {
   return decodeEntities(value.replace(/&apos;/g, "'")).replace(/\s+/g, " ").trim();
 }
 
-function xlsxValue(xml: string, type: string, shared: string[]): string {
+function xlsxSharedLookup(strings: string): (index: number) => string {
+  const parts = xlsxElements(strings, "si");
+  // Walk only to the index a cell needs. Keep earlier entries for references
+  // that go backwards, but decode each entry only on its first use.
+  const values: Array<string | { decoded: string }> = [];
+  return (index) => {
+    if (!Number.isSafeInteger(index)) return "";
+    while (index >= values.length) {
+      const next = parts.next();
+      if (next.done) return "";
+      values.push(next.value.body);
+    }
+    const value = values[index];
+    if (typeof value !== "string") return value.decoded;
+    const decoded = xlsxString(value);
+    values[index] = { decoded };
+    return decoded;
+  };
+}
+
+function xlsxValue(xml: string, type: string, shared: (index: number) => string): string {
   if (type === "inlineStr") return xlsxString(xml);
   const value = /<(?:\w+:)?v>([^<]*)<\/(?:\w+:)?v>/.exec(xml)?.[1].trim() ?? "";
-  if (type === "s") return /^\d+$/.test(value) ? shared[Number(value)] ?? "" : "";
+  if (type === "s") return /^\d+$/.test(value) ? shared(Number(value)) : "";
   return decodeXlsxText(value);
 }
 
 function xlsxText(sheets: CentralEntry[], strings: string, read: (entry: CentralEntry) => string): string {
   if (!sheets.length) return xmlToText(strings);
-  const shared = Array.from(xlsxElements(strings, "si"), (item) => xlsxString(item.body));
+  const shared = xlsxSharedLookup(strings);
 
   let text = "";
   for (const sheet of sheets) {

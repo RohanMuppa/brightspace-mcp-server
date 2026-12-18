@@ -120,6 +120,21 @@ describe("officeDocumentText", () => {
     expect(officeDocumentText(zip)).toBe("Sheet 1\nA1=Score ≤ 5\tB1=0\tC1=7\nXFD1048576=Done");
   });
 
+  it("keeps shared string indices after a forward lookup misses", () => {
+    const zip = buildZip([
+      {
+        name: "xl/sharedStrings.xml",
+        content: Buffer.from("<x:sst><x:si/><x:si><x:t>One</x:t></x:si><x:si><x:t>Two</x:t></x:si></x:sst>"),
+      },
+      worksheet(
+        1,
+        '<row><c r="A1" t="s"><v>9007199254740993</v></c><c r="B1" t="s"><v>9</v></c>' +
+          '<c r="C1" t="s"><v>02</v></c><c r="D1" t="s"><v>0</v></c><c r="E1" t="s"><v>1</v></c></row>'
+      ),
+    ]);
+    expect(officeDocumentText(zip)).toBe("Sheet 1\nC1=Two\tE1=One");
+  });
+
   it("does not substitute unused strings for empty worksheets or invalid references", () => {
     const zip = buildZip([
       { name: "xl/sharedStrings.xml", content: Buffer.from("<sst><si><t>Unused</t></si></sst>") },
