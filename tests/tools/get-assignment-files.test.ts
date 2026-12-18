@@ -166,6 +166,25 @@ describe("get_assignment_files reading one file", () => {
     expect(payload.file.text).toBe("Answer all six questions.");
   });
 
+  it("keeps the exact trimmed UTF-8 prefix and truncation flag for text previews", async () => {
+    for (const [body, maxChars] of [
+      [Buffer.from("\uFEFF🌱abcé".repeat(40)), 2],
+      [Buffer.from("abc" + " ".repeat(200)), 3],
+      // The byte cut lands inside a three-byte space: it is not replacement text.
+      [Buffer.from("abc" + " ".repeat(12) + "　   "), 3],
+      [Buffer.from("abc" + " ".repeat(200) + "é"), 3],
+      [Buffer.from(" ".repeat(200) + "tail"), 3],
+      [Buffer.from("　 ".repeat(50)), 5],
+      [Buffer.concat([Buffer.from("abc🌱"), Buffer.from([0xf0, 0x9f, 0x20])]), 1],
+    ] as const) {
+      const { payload } = await read("reading.txt", body, { maxChars });
+      const full = body.toString("utf8").trim();
+      expect(payload.file).toMatchObject({
+        text: full.slice(0, maxChars) || null, truncated: full.length > maxChars, bytes: body.length,
+      });
+    }
+  });
+
   it("reports a type it cannot read instead of failing", async () => {
     const { payload } = await read("diagram.png", Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     expect(payload.file.text).toBeNull();
