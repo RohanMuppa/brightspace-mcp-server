@@ -121,6 +121,7 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
   - `image/jpeg`, `image/png`, `image/gif` and `image/webp`: an `ImageContent` block, with `representation: "image"`. An image over 3.5 MB (`INLINE_IMAGE_MAX_SIZE`) is not sent as an image. It gets `binary_description_only`.
   - `text/plain`, `text/csv`, `text/html` and `application/json`: the text, decoded as UTF-8, with `representation: "text"`.
   - Anything else, such as zip, legacy Office, SVG, video or audio: `binary_description_only`, with a note to use disk mode.
+- The assignment and announcement attachment tools use a separate `maxChars` preview. For a plain-text attachment, they still read the full body under its existing byte cap. They decode a UTF-8 prefix first; if its trimmed length does not prove the result will be truncated, they decode the full text.
 - Extracted or plain text is capped at 400,000 characters (`INLINE_TEXT_MAX_CHARS`). Cut text ends with a note that names `downloadPath`.
 - The code never emits an MCP `EmbeddedResource`.
   **Why:** some clients send an embedded `application/pdf` into a document pipeline that rejects PDFs with JBIG2-compressed images. That can fail the whole tool response.

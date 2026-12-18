@@ -4,6 +4,7 @@
  * Licensed under MIT. See LICENSE file for details.
  */
 
+import { StringDecoder } from "node:string_decoder";
 import { diagnostic } from "../utils/dev-activity.js";
 import { D2LApiClient } from "../api/index.js";
 import { notebookText } from "../utils/notebook-text.js";
@@ -60,6 +61,17 @@ export function describeAttachment(attachment: D2LFileAttachment) {
     size: attachment.Size,
     kind: fileKind(attachment.FileName),
   };
+}
+
+function plainTextPreview(buffer: Buffer, maxChars: number): string | null {
+  // A partial UTF-8 character at the byte boundary isn't a replacement character.
+  // Fall back when leading or trailing whitespace makes truncation uncertain.
+  const prefixBytes = (maxChars + 1) * 4;
+  if (buffer.length > prefixBytes) {
+    const prefix = new StringDecoder("utf8").write(buffer.subarray(0, prefixBytes)).trim();
+    if (prefix.length > maxChars) return prefix;
+  }
+  return buffer.toString("utf8").trim() || null;
 }
 
 /**
@@ -131,7 +143,7 @@ export async function readAttachment(
       break;
     }
     case "text": {
-      text = buffer.toString("utf-8").trim() || null;
+      text = plainTextPreview(buffer, maxChars);
       break;
     }
     default: {
