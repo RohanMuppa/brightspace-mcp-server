@@ -364,7 +364,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Each module whose title matches is returned in `contentTree` with its subtree up to the depth limit and a `path` such as `Homeworks > HW12`. A top-level match has `path` equal to its title and is returned as before.
 - The walk does not descend into a match, so a matching module inside another match is listed once, within its parent.
-- Matching needs the tree below the root modules, so the call builds the full tree (the same fetches and cache entries as a call without `moduleTitle`) and then picks matches. A `moduleTitle` call therefore costs what the full tree costs, not less.
+- Matching needs the tree below the root modules, so the call makes the same Brightspace requests and uses the same cache entries as a call without `moduleTitle`. It converts descriptions and topic bodies to Markdown only for items the filters return.
 - When nothing matches, `contentTree` is `[]` and a `notice` says no module title matched at any level, that the module is not empty or missing because of that, and to try `search_course`. If the depth limit stopped the search, the notice explains how to check deeper modules.
 - A module whose contents could not be read may hold the match. The notice counts every unreadable module in the full tree that is not inside a returned match, says a match may be inside one, and says to try again. This also applies when other matches were found.
   **Why:** `moduleTitle: "HW12"` returned an empty tree although "Homeworks > HW12" existed, because only root modules were matched (course 1632232, 2026-11-19).

@@ -6,12 +6,12 @@
     "url": "https://github.com/RohanMuppa/brightspace-mcp-server",
     "source": "github"
   },
-  "version": "8.3.5",
+  "version": "8.3.16",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "brightspace-mcp-server",
-      "version": "8.3.5",
+      "version": "8.3.16",
       "transport": {
         "type": "stdio"
       },
