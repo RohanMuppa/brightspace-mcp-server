@@ -99,6 +99,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `courseId` (optional, one course only).
   - `reminderMinutesBefore` (optional, 0 to 40320). Adds a display alert before each deadline. 0 alerts at the due time. Omitted, there is no alert.
   - `downloadPath` (optional). An absolute path to a folder that exists. Without it the file goes in `~/Documents/Brightspace`, which the tool creates when it has something to write. This is the one place a tool creates a folder for the student.
+    If creating it fails because the disk is full, read-only or locked, the answer gives the same [disk guidance as a failed file write](#download_file).
 - Which items: assignments, quizzes and graded discussion topics, read by the same code as [`get_upcoming_due_dates`](#get_upcoming_due_dates) (`readUpcomingItems`), minus calendar events.
   - An assignment with a submission is left out. A quiz with a completed attempt is left out. Both are listed in `skippedAlreadyDone`.
   - An item whose submission list or attempts could not be read is kept, with `done: "unknown"`, and listed in `statusUnknown`. "Could not read it" is never "done". That includes a submissions entry with no submission date and no files (a wrapper whose submission list is missing), an attempts answer that is not a list, and a later page of attempts that failed. Every page of attempts is read, and neither check is answered from the cache.
