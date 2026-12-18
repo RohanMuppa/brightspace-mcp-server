@@ -162,6 +162,30 @@ const OTHER_TOPIC = { ...TOPIC, TopicId: OTHER_TOPIC_ID, Name: "Week 1" };
 const OTHER_POSTS_PATH = `${TOPICS_PATH}${OTHER_TOPIC_ID}/posts/`;
 
 describe("get_discussions sub-lists that couldn't be read (#398)", () => {
+  it.each([
+    { label: "null", rows: null }, { label: "an object", rows: {} },
+    { label: "a null entry", rows: [null] }, { label: "an entry without an ID", rows: [{}] },
+  ])("keeps other forums when Brightspace returns $label instead of readable topics", async ({ rows }) => {
+    const { call } = setupWith({
+      [FORUMS_PATH]: [FORUM, OTHER_FORUM], [TOPICS_PATH]: rows, [OTHER_TOPICS_PATH]: [OTHER_TOPIC],
+    });
+    const [unread, sibling] = parse(await call({ courseId: COURSE_ID })).forums;
+    expect(unread).toMatchObject({ topics: null, topicsUnavailable: { operation: "listTopics", status: null } });
+    expect(sibling.topics).toMatchObject([{ topicId: OTHER_TOPIC_ID }]);
+  });
+
+  it("keeps known topics in a partial list and distinguishes a truly empty sibling", async () => {
+    const { call } = setupWith({
+      [FORUMS_PATH]: [FORUM, OTHER_FORUM], [TOPICS_PATH]: [null, TOPIC], [OTHER_TOPICS_PATH]: [],
+    });
+    const [mixed, empty] = parse(await call({ courseId: COURSE_ID })).forums;
+    expect(mixed).toMatchObject({ topicsIncomplete: true, topics: [{ topicId: TOPIC_ID }] });
+    expect(mixed.notice).toMatch(/could not be read/);
+    expect(empty.topics).toEqual([]);
+    expect(empty.topicsUnavailable).toBeUndefined();
+    expect(empty.topicsIncomplete).toBeUndefined();
+  });
+
   it("marks a forum's topics unavailable, not empty, when its topic list fails", async () => {
     const { call } = setupWith({
       [FORUMS_PATH]: [FORUM, OTHER_FORUM],

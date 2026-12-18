@@ -322,6 +322,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `forumId` (optional). Returns topics and posts for that forum. Omit it for all forums.
   - `topicId` (optional, requires `forumId`). Returns posts for that topic.
 - Returns discussion forums and recent posts.
+- In the course overview, a forum whose topic list is not readable has `topics: null` and a `topicsUnavailable` reason. Other forums still appear. A genuine empty list stays `[]`. If only some entries lack a topic ID, the readable topics stay in the list with `topicsIncomplete: true` and a notice.
 - Every forum and topic `description` is the description's HTML as markdown, so links keep their URLs. When the HTML is missing or has no text, it is Brightspace's plain-text form.
   **Why:** #481. Forum descriptions, and topic descriptions in the course-wide list, used only the plain-text form. It has no link targets and can be empty while the HTML holds the text.
 - A 403 on discussions does not fail [search_course](#search_course). That tool skips the source and names it in `note`.
