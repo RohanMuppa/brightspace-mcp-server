@@ -169,6 +169,21 @@ function xmlToText(xml: string): string {
     .trim();
 }
 
+function wordPreview(xml: string, maxChars: number): string {
+  // Allow some room for Word formatting before falling back to the full text.
+  const probeChars = Math.max(2048, maxChars * 5);
+  if (xml.length > probeChars) {
+    // A ">" cannot occur inside a stripped tag or a decoded entity. Cut there
+    // so the same replacements produce a complete prefix of the full text.
+    const end = xml.lastIndexOf(">", probeChars);
+    if (end >= 0) {
+      const prefix = xmlToText(xml.slice(0, end + 1));
+      if (prefix.length > maxChars) return prefix.slice(0, maxChars + 1);
+    }
+  }
+  return xmlToText(xml);
+}
+
 // One shared string can occur in many cells. Keep one character beyond the
 // largest inline response so callers can still detect truncation.
 const MAX_XLSX_CHARS = 400_001;
@@ -239,7 +254,7 @@ function xlsxText(sheets: CentralEntry[], strings: string, read: (entry: Central
  * Readable text from a DOCX, XLSX, or PPTX buffer, or null when the archive
  * is not an Office document or carries nothing readable.
  */
-export function officeDocumentText(buffer: Buffer, slidePreviewChars = Infinity): string | null {
+export function officeDocumentText(buffer: Buffer, previewChars = Infinity): string | null {
   const entries = readCentralDirectory(buffer);
   if (!entries) return null;
 
@@ -265,7 +280,7 @@ export function officeDocumentText(buffer: Buffer, slidePreviewChars = Infinity)
   const strings = entries.find((e) => e.name === "xl/sharedStrings.xml");
   const sheets = entries.filter((e) => /^xl\/worksheets\/sheet\d+\.xml$/.test(e.name));
   if (document) {
-    text = xmlToText(read(document));
+    text = wordPreview(read(document), previewChars);
   } else if (strings || sheets.length) {
     sheets.sort((a, b) => partNumber(a) - partNumber(b));
     text = xlsxText(sheets, strings ? read(strings) : "", read);
@@ -278,7 +293,7 @@ export function officeDocumentText(buffer: Buffer, slidePreviewChars = Infinity)
       text += (text ? "\n\n" : "") + body;
       // A preview needs one character past the limit to distinguish an exact fit.
       // An inline download needs the exact omitted count, so it reads every slide.
-      if (text.length > slidePreviewChars) break;
+      if (text.length > previewChars) break;
     }
   }
 

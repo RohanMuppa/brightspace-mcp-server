@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.23 (2026-12-18)
+
+- Short previews of richly formatted Word attachments on assignments and announcements can finish without converting the rest of the document to text.
+
 ## 8.3.17 (2026-12-18)
 
 - Short previews of PowerPoint attachments on assignments and announcements no longer read the rest of the slides once the requested text is available.
