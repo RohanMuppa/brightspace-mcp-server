@@ -380,11 +380,13 @@ describe("D2LApiClient", () => {
         await expect(client.get("/path-" + status)).rejects.toThrow(ApiError);
       }
 
-      mockFetch.mockResolvedValueOnce(failure(429, "rate limited", new Headers({ "Retry-After": "1" })));
-      await expect(client.get("/path-429")).rejects.toThrow(RateLimitError);
-
       mockFetch.mockResolvedValueOnce(failure(500, "boom"));
       await expect(client.get("/path-5xx")).rejects.toThrow(ApiError);
+
+      // Count the rate limit last so this stats check does not sleep through
+      // its Retry-After. client-throttle.test.ts checks the pause itself.
+      mockFetch.mockResolvedValueOnce(failure(429, "rate limited", new Headers({ "Retry-After": "1" })));
+      await expect(client.get("/path-429")).rejects.toThrow(RateLimitError);
 
       expect(client.stats().statusClasses).toEqual({
         "2xx": 1, "401": 1, "403": 1, "404": 1, "429": 1, "5xx": 1, other: 0,
