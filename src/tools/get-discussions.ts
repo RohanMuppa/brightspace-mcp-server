@@ -189,8 +189,17 @@ async function getForumsOverview(
     // reason, never as [], so it can't pass for a forum with no topics.
     let topics: D2LTopic[] | null;
     let topicsUnavailable: SubListUnavailable | undefined;
+    let topicsIncomplete = false;
     try {
-      topics = await fetchForumTopics(apiClient, courseId, forum.ForumId);
+      const rows = await fetchForumTopics(apiClient, courseId, forum.ForumId);
+      if (!Array.isArray(rows)) throw new Error("Brightspace did not return a topic list");
+      topics = rows;
+      if (rows.some(row => row?.TopicId == null)) {
+        topics = rows.filter(row => row?.TopicId != null);
+        if (topics.length === 0) throw new Error("Brightspace returned no readable topic entries");
+        topicsIncomplete = true;
+        diagnostic()?.partial("topics", "unreadable");
+      }
     } catch (error) {
       diagnostic()?.caught("topics", error);
       topicsUnavailable = subListUnavailable(error, "listTopics", "topics");
@@ -205,6 +214,7 @@ async function getForumsOverview(
       isLocked: forum.IsLocked,
       isHidden: forum.IsHidden,
       ...(topicsUnavailable ? { topicsUnavailable } : {}),
+      ...(topicsIncomplete ? { topicsIncomplete: true, notice: "Some discussion topics could not be read. Only the identifiable topics are listed." } : {}),
       topics: topics?.map((t) => ({
         topicId: t.TopicId,
         forumId: t.ForumId,
