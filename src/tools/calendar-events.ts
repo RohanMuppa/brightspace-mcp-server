@@ -76,13 +76,21 @@ function utcLabelForLocalDay(ms: number): number {
   return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
-function descriptionMarkdown(description: EventDataInfo["Description"]): string {
+function descriptionMarkdown(description: EventDataInfo["Description"], includeDescription: boolean): string {
   const html = typeof description === "string" ? description : description?.Html || description?.Text || "";
+  // The due-date view never shows descriptions. Skip rendering well-formed
+  // strings there, but keep the same source failure on unreadable rich text.
+  if (!includeDescription && typeof html === "string") return "";
   return convertHtmlToMarkdown(html).markdown.trim();
 }
 
 /** One raw event as a CalendarEvent, or null when it has no start at all. */
-function toCalendarEvent(raw: EventDataInfo, baseUrl: string, course: CourseRef): CalendarEvent | null {
+function toCalendarEvent(
+  raw: EventDataInfo,
+  baseUrl: string,
+  course: CourseRef,
+  includeDescription: boolean
+): CalendarEvent | null {
   // All-day events carry their dates in StartDay/EndDay instead.
   const start = raw.StartDateTime ?? raw.StartDay ?? null;
   if (!start) return null;
@@ -90,7 +98,7 @@ function toCalendarEvent(raw: EventDataInfo, baseUrl: string, course: CourseRef)
   const allDay = !raw.StartDateTime;
   const end = raw.EndDateTime ?? raw.EndDay ?? null;
   const location = raw.LocationName?.trim();
-  const description = descriptionMarkdown(raw.Description);
+  const description = descriptionMarkdown(raw.Description, includeDescription);
   const entity = raw.AssociatedEntity;
 
   return {
@@ -126,14 +134,15 @@ export async function fetchCourseCalendarEvents(
   baseUrl: string,
   course: CourseRef,
   from: number,
-  to: number
+  to: number,
+  includeDescription = true
 ): Promise<CalendarEvent[]> {
   const raw = await fetchAllObjects<EventDataInfo>(
     apiClient,
     apiClient.le(course.id, `/calendar/events/myEvents/?${calendarWindowQuery(from, to)}`),
     { ttl: DEFAULT_CACHE_TTLS.calendar }
   );
-  return eventsInWindow(raw, baseUrl, course, from, to);
+  return eventsInWindow(raw, baseUrl, course, from, to, includeDescription);
 }
 
 /** Start no later than the first local day's UTC label and request through the hour of the last. */
@@ -146,9 +155,16 @@ function calendarWindowQuery(from: number, to: number): string {
 }
 
 /** The raw events of one course that fall inside [from, to], as CalendarEvents. */
-function eventsInWindow(raw: EventDataInfo[], baseUrl: string, course: CourseRef, from: number, to: number): CalendarEvent[] {
+function eventsInWindow(
+  raw: EventDataInfo[],
+  baseUrl: string,
+  course: CourseRef,
+  from: number,
+  to: number,
+  includeDescription: boolean
+): CalendarEvent[] {
   return raw
-    .map((event) => toCalendarEvent(event, baseUrl, course))
+    .map((event) => toCalendarEvent(event, baseUrl, course, includeDescription))
     .filter((event): event is CalendarEvent => {
       if (!event) return false;
       const start = new Date(event.start);
@@ -188,11 +204,12 @@ export function fetchCalendarEventsByCourse(
   baseUrl: string,
   courses: CourseRef[],
   from: number,
-  to: number
+  to: number,
+  includeDescription = true
 ): Map<number, Promise<CalendarEvent[]>> {
   const byCourse = new Map<number, Promise<CalendarEvent[]>>();
   if (courses.length === 1) {
-    byCourse.set(courses[0].id, fetchCourseCalendarEvents(apiClient, baseUrl, courses[0], from, to));
+    byCourse.set(courses[0].id, fetchCourseCalendarEvents(apiClient, baseUrl, courses[0], from, to, includeDescription));
     return byCourse;
   }
 
@@ -228,8 +245,8 @@ export function fetchCalendarEventsByCourse(
     for (const course of batch) {
       const own = grouped.then((filed) =>
         filed
-          ? eventsInWindow(filed.get(course.id) ?? [], baseUrl, course, from, to)
-          : fetchCourseCalendarEvents(apiClient, baseUrl, course, from, to)
+          ? eventsInWindow(filed.get(course.id) ?? [], baseUrl, course, from, to, includeDescription)
+          : fetchCourseCalendarEvents(apiClient, baseUrl, course, from, to, includeDescription)
       );
       // The caller attaches its own handler; this only stops a course nobody
       // reads from surfacing as an unhandled rejection.
