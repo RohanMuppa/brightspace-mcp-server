@@ -239,7 +239,7 @@ function xlsxText(sheets: CentralEntry[], strings: string, read: (entry: Central
  * Readable text from a DOCX, XLSX, or PPTX buffer, or null when the archive
  * is not an Office document or carries nothing readable.
  */
-export function officeDocumentText(buffer: Buffer): string | null {
+export function officeDocumentText(buffer: Buffer, slidePreviewChars = Infinity): string | null {
   const entries = readCentralDirectory(buffer);
   if (!entries) return null;
 
@@ -272,7 +272,14 @@ export function officeDocumentText(buffer: Buffer): string | null {
   } else {
     const slides = entries.filter((e) => /^ppt\/slides\/slide\d+\.xml$/.test(e.name));
     slides.sort((a, b) => partNumber(a) - partNumber(b));
-    text = slides.map((entry) => xmlToText(read(entry))).filter(Boolean).join("\n\n");
+    for (const slide of slides) {
+      const body = xmlToText(read(slide));
+      if (!body) continue;
+      text += (text ? "\n\n" : "") + body;
+      // A preview needs one character past the limit to distinguish an exact fit.
+      // An inline download needs the exact omitted count, so it reads every slide.
+      if (text.length > slidePreviewChars) break;
+    }
   }
 
   return text.length > 0 ? text : null;

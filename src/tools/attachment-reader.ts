@@ -121,7 +121,7 @@ export async function readAttachment(
     case "docx":
     case "xlsx":
     case "pptx": {
-      text = officeDocumentText(buffer);
+      text = officeDocumentText(buffer, maxChars);
       if (!text) note = "No readable text found in this Office document.";
       break;
     }
