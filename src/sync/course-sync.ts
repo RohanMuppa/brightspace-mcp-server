@@ -586,10 +586,14 @@ async function runSync(
     const manifest = await SyncManifest.load(root);
     // Folders the extras use, from earlier runs. A Content module is never moved: only one with nothing saved under
     // the name yet, and a name the extras hold, is planned under the next free name.
-    const contentFirstSegments = new Set(manifest.entries(courseId).map(([, entry]) => foldKey(entry.path.split("/")[0])));
-    const reservedRoots = (["assignments", "announcements"] as const)
+    const recordedRoots = (["assignments", "announcements"] as const)
       .map((kind) => manifest.extrasRoot(courseId, kind))
-      .filter((name): name is string => name !== undefined && !contentFirstSegments.has(foldKey(name)));
+      .filter((name): name is string => name !== undefined);
+    const contentFirstSegments = new Set<string>();
+    if (recordedRoots.length) {
+      for (const [, entry] of manifest.entries(courseId)) contentFirstSegments.add(foldKey(entry.path.split("/", 1)[0]));
+    }
+    const reservedRoots = recordedRoots.filter((name) => !contentFirstSegments.has(foldKey(name)));
     const plan = planWithinBudget(toc, moduleId, root.length, budget, reservedRoots);
     result.nonFiles = plan.nonFiles;
     if (plan.truncated) result.tocTruncated = true;

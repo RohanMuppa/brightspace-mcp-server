@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { ApiError, NetworkError } from "../../src/api/errors.js";
+import { SyncManifest } from "../../src/sync/manifest.js";
 import { syncCourse, type SyncOptions } from "../../src/sync/course-sync.js";
 import { expectContains, fakeBrightspace, fileTopic, listTree, module_, ok, pdf, url, useDestination, type Fake, type Step } from "./harness.js";
 
@@ -58,6 +59,18 @@ describe("syncCourse: table of contents mapping", () => {
     expect(result.destination).toBe(disk.root);
     expect(result.failed).toEqual([]);
     expect(result.notAttempted).toBe(0);
+  });
+
+  it.each([false, true])("reserves only previously recorded extras roots on a Content preview (recorded: %s)", async (recorded) => {
+    await fs.writeFile(path.join(disk.root, ".brightspace-sync.json"), JSON.stringify({
+      version: 1, courses: { "42": { "77": { path: "Earlier/Old.pdf", bytes: 1 } } },
+      ...(recorded && { extras: { "42": { assignmentsRoot: "Assignments", assignments: {}, announcements: {} } } }),
+    }));
+    const enumerate = vi.spyOn(SyncManifest.prototype, "entries");
+    const result = await run({ Modules: [module_(1, "Assignments", [fileTopic(8, url("New.pdf"))])] }, {}, { dryRun: true, moduleId: 1 });
+    expect(result.planned).toEqual([`${recorded ? "Assignments (2)" : "Assignments"}/New.pdf`]);
+    // Without a root to reserve, planning this module must not walk every old course file.
+    if (!recorded) expect(enumerate).not.toHaveBeenCalled();
   });
 
   it("reads the table of contents once", async () => {
