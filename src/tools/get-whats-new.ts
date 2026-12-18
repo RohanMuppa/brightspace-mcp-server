@@ -266,8 +266,11 @@ function whyUnread(error: unknown): { reason: string; status?: number } {
 
 async function whatsNewAcrossCourses(apiClient: D2LApiClient, config: AppConfig, syncFolder: string | undefined) {
   diagnostic()?.step("inventory");
-  const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config);
-  const outcomes = await diffCourses(apiClient, courses, syncFolder === undefined ? [] : [syncFolder]);
+  let enrollmentListIncomplete = false;
+  const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config, undefined, () => { enrollmentListIncomplete = true; });
+  // A repeated enrollment page can contain courses already read on a previous page.
+  const distinct = enrollmentListIncomplete ? [...new Map(courses.map((course) => [course.id, course])).values()] : courses;
+  const outcomes = await diffCourses(apiClient, distinct, syncFolder === undefined ? [] : [syncFolder]);
 
   const read: Array<Record<string, unknown>> = [];
   const unread: UnreadCourse[] = [];
@@ -292,10 +295,12 @@ async function whatsNewAcrossCourses(apiClient: D2LApiClient, config: AppConfig,
       ...(answer.notices.length > 0 ? { notice: answer.notices.join(" ") } : {}),
     });
   }
-  if (unread.length > 0) diagnostic()?.partial("inventory", "unreadable");
+  if (enrollmentListIncomplete || unread.length > 0) diagnostic()?.partial("inventory", "unreadable");
 
   const notices: string[] = [];
-  if (courses.length === 0) {
+  if (enrollmentListIncomplete) {
+    notices.push("Brightspace did not return a complete course list. Some courses may be missing. Do not report this as everything new across all courses; retry or ask for a known course by courseId.");
+  } else if (courses.length === 0) {
     notices.push("No enrolled courses were left to check (none are active, or the course settings hide them all), so this list is empty because nothing was read, not because nothing is new.");
   }
   if (unread.length > 0) {
@@ -315,7 +320,8 @@ async function whatsNewAcrossCourses(apiClient: D2LApiClient, config: AppConfig,
 
   return toolResponse({
     allCourses: true,
-    complete: unread.length === 0 && notFull.length === 0,
+    complete: !enrollmentListIncomplete && unread.length === 0 && notFull.length === 0,
+    ...(enrollmentListIncomplete ? { enrollmentListIncomplete: true } : {}),
     courseCount: read.length,
     unsavedTotal,
     unsavedNote: UNSAVED_NOTE,
