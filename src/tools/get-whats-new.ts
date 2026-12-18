@@ -6,6 +6,7 @@
 
 import { diagnostic } from "../utils/dev-activity.js";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient } from "../api/index.js";
@@ -17,7 +18,7 @@ import type { AppConfig } from "../types/index.js";
 import { log } from "../utils/logger.js";
 import { validateContentId } from "../utils/file-validator.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
-import { SyncInputError, planFiles, type Plan } from "../sync/course-sync.js";
+import { SyncInputError, planFiles, type Plan, type PlannedFile } from "../sync/course-sync.js";
 import { SavedFileChecks, SavedFileError } from "../sync/saved-files.js";
 import { readSavedState, type SavedCandidate, type SavedState } from "../sync/saved-topics.js";
 import { CONTENT_ONLY_SCOPE, NOT_COVERED } from "../sync/summary.js";
@@ -66,6 +67,8 @@ async function presenceOf(candidates: SavedCandidate[], checks: SavedFileChecks)
 export interface CourseDiff {
   plan: Plan;
   state: SavedState;
+  repeatedFileEntries: number;
+  topicIdCollisions: number[];
   unsaved: Listed[];
   savedFileMissing: Array<Listed & { savedTo: string }>;
   couldNotCheck: Array<Listed & { savedTo: string; reason: string }>;
@@ -80,6 +83,38 @@ export interface CourseDiff {
 const MAX_MARKED_IDS = 500;
 const FILE_CHECK_BATCH = 16;
 
+/** Bucket possible repeats in the same module; compare the actual rows before collapsing. */
+function fileEntryIdentity(file: PlannedFile): string | undefined {
+  const topic = file.sources.at(-1);
+  if (topic === undefined) return undefined;
+  try {
+    return JSON.stringify([file.segments, topic]);
+  } catch {
+    return undefined;
+  }
+}
+
+function fileEntriesForDiff(files: PlannedFile[]) {
+  const seen = new Map<number, { first: PlannedFile; identities?: Map<string | undefined, PlannedFile> }>();
+  const collisions = new Set<number>();
+  const checked = files.filter((file) => {
+    const previous = seen.get(file.topicId);
+    if (!previous) {
+      seen.set(file.topicId, { first: file });
+      return true;
+    }
+    const identities = previous.identities ??= new Map([[fileEntryIdentity(previous.first), previous.first]]);
+    const identity = fileEntryIdentity(file);
+    const matching = identity === undefined ? undefined : identities.get(identity);
+    if (matching && isDeepStrictEqual(file.segments, matching.segments) &&
+      isDeepStrictEqual(file.sources.at(-1), matching.sources.at(-1))) return false;
+    if (identity !== undefined && !matching) identities.set(identity, file);
+    collisions.add(file.topicId);
+    return true;
+  });
+  return { checked, repeatedFileEntries: files.length - checked.length, topicIdCollisions: [...collisions] };
+}
+
 /** The course's current file topics, set against everything recorded as saved. Shared with mark_course_files_saved. */
 export async function diffCourse(apiClient: D2LApiClient, courseId: number, moduleId: number | undefined, extraRoots: string[]): Promise<CourseDiff> {
   // Read fresh, like the sync: a cached copy would hide what the instructor released since.
@@ -89,15 +124,19 @@ export async function diffCourse(apiClient: D2LApiClient, courseId: number, modu
   const checks = new SavedFileChecks();
   const state = await readSavedState(apiClient.origin, courseId, extraRoots, checks);
 
-  const diff: CourseDiff = { plan, state, unsaved: [], savedFileMissing: [], couldNotCheck: [], savedCount: 0, markedSavedCount: 0, markedTopicIds: [] };
+  const { checked, repeatedFileEntries, topicIdCollisions } = fileEntriesForDiff(plan.files);
+  const diff: CourseDiff = {
+    plan, state, repeatedFileEntries, topicIdCollisions,
+    unsaved: [], savedFileMissing: [], couldNotCheck: [], savedCount: 0, markedSavedCount: 0, markedTopicIds: [],
+  };
   const results = new Map<number, Presence>();
-  for (let start = 0; start < plan.files.length; start += FILE_CHECK_BATCH) {
-    await Promise.all(plan.files.slice(start, start + FILE_CHECK_BATCH).map(async ({ topicId }) => {
+  for (let start = 0; start < checked.length; start += FILE_CHECK_BATCH) {
+    await Promise.all(checked.slice(start, start + FILE_CHECK_BATCH).map(async ({ topicId }) => {
       const candidates = state.topics.get(topicId);
       if (candidates) results.set(topicId, await presenceOf(candidates, checks));
     }));
   }
-  for (const file of plan.files) {
+  for (const file of checked) {
     const listed: Listed = {
       topicId: file.topicId,
       fileName: file.name,
@@ -148,7 +187,7 @@ interface CourseAnswer {
  * same for every course are left out here and given once at the top.
  */
 function describeCourse(courseId: number, moduleId: number | undefined, diff: CourseDiff, shared: boolean): CourseAnswer {
-  const { plan, state, unsaved, savedFileMissing, couldNotCheck, savedCount, markedSavedCount, markedTopicIds } = diff;
+  const { plan, state, unsaved, savedFileMissing, couldNotCheck, savedCount, markedSavedCount, markedTopicIds, repeatedFileEntries, topicIdCollisions } = diff;
 
   const notices: string[] = [];
   if (state.unreadable.length > 0) {
@@ -175,6 +214,11 @@ function describeCourse(courseId: number, moduleId: number | undefined, diff: Co
   if (plan.unreadEntries > 0) {
     notices.push(`${plan.unreadEntries} entr${plan.unreadEntries === 1 ? "y" : "ies"} in the table of contents could not be read as topics or modules, so they are in none of these lists.`);
   }
+  if (topicIdCollisions.length > 0) {
+    const ids = topicIdCollisions.slice(0, 8).join(", ");
+    const more = topicIdCollisions.length > 8 ? ", and others" : "";
+    notices.push(`Distinct file entries share a topic ID (${ids}${more}). Identical downloadArgs refer to the same download.`);
+  }
   if (state.unreadable.length) diagnostic()?.partial("ledger");
   if (couldNotCheck.length) diagnostic()?.partial("verifyFiles");
   if (plan.truncated || plan.unreadEntries) diagnostic()?.partial("inventory", plan.truncated ? "truncated" : "unreadable");
@@ -189,6 +233,7 @@ function describeCourse(courseId: number, moduleId: number | undefined, diff: Co
     ...(moduleId !== undefined ? { moduleId } : {}),
     complete,
     fileTopicCount: plan.files.length,
+    ...(repeatedFileEntries > 0 ? { repeatedFileEntries } : {}),
     savedCount,
     markedSavedCount,
     ...(markedTopicIds.length > 0 ? { markedTopicIds } : {}),

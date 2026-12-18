@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { MANIFEST_NAME } from "../../src/sync/manifest.js";
 import { registerDownloadCourseFiles } from "../../src/tools/download-course-files.js";
 import { fileTopic, module_, pdf } from "./harness.js";
 import { COURSE, json, ledgerCourse, setupLedger } from "./ledger-harness.js";
@@ -49,6 +50,55 @@ describe("every topic in the table of contents lands in exactly one counter", ()
     await fs.mkdir(root);
     const response = await course.tool(registerDownloadCourseFiles).call({ courseId: COURSE, downloadPath: root, existing: "skip", maxFiles: 300, maxMinutes: 8, maxTotalMB: 100 });
     expect(response.content[0].text).toMatch(/table of contents lists 8 topics: 2 files and 6 that are not files/);
+  });
+});
+
+describe("repeated file topic records", () => {
+  const file = fileTopic(10, "/content/enforced/42-C/a.pdf", { Title: "Original" });
+
+  it("counts an exact repeat once in the diff without changing inventory counters", async () => {
+    const other = fileTopic(11, "/content/enforced/42-C/older.pdf");
+    const course = await ledgerCourse({ Modules: [module_(1, "A", [file, { ...file }, other])] }, {});
+    const syncFolder = path.join(dir, "existing-sync");
+    await fs.mkdir(syncFolder);
+    const contents = pdf("b");
+    await fs.writeFile(path.join(syncFolder, "older.pdf"), contents);
+    const manifest = path.join(syncFolder, MANIFEST_NAME);
+    const earlier = Buffer.from(JSON.stringify({ version: 1, courses: { [COURSE]: { 11: { path: "older.pdf", bytes: contents.length } } } }) + "\n");
+    await fs.writeFile(manifest, earlier);
+
+    const before = await course.diff({ syncFolder });
+    expect(before.unsaved.map((entry: { downloadArgs: unknown }) => entry.downloadArgs)).toEqual([{ courseId: COURSE, topicId: 10 }]);
+    expect(before).toMatchObject({
+      complete: true, fileTopicCount: 3, savedCount: 1, repeatedFileEntries: 1, tableOfContents: { topics: 3, unreadEntries: 0 },
+    });
+    expect(before.notice).toBeUndefined();
+
+    const marked = await course.mark().call({ courseId: COURSE, topics: [{ topicId: 10 }] });
+    expect(marked.isError).toBeUndefined();
+    expect(await course.diff({ syncFolder })).toMatchObject({
+      complete: true, fileTopicCount: 3, repeatedFileEntries: 1, unsaved: [], savedCount: 2, markedSavedCount: 1, markedTopicIds: [10],
+    });
+    expect(await fs.readFile(manifest)).toEqual(earlier);
+  });
+
+  it("retains differing metadata and module paths for a repeated ID and reports the collision", async () => {
+    const course = await ledgerCourse({
+      Modules: [
+        module_(1, "A", [file, { ...file }, { ...file, Title: "Different metadata" }]),
+        module_(2, "B", [{ ...file }]),
+      ],
+    }, {});
+    const result = await course.diff();
+    expect(result.unsaved).toMatchObject([
+      { topicId: 10, title: "Original", modulePath: ["A"] },
+      { topicId: 10, title: "Different metadata", modulePath: ["A"] },
+      { topicId: 10, title: "Original", modulePath: ["B"] },
+    ]);
+    expect(result).toMatchObject({
+      complete: true, fileTopicCount: 4, repeatedFileEntries: 1, tableOfContents: { topics: 4 },
+    });
+    expect(result.notice).toMatch(/distinct file entries share a topic ID \(10\).*identical downloadArgs refer to the same download/i);
   });
 });
 

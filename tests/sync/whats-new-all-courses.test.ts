@@ -87,6 +87,18 @@ describe("get_whats_new without a courseId", () => {
     expect(reply.notice).toMatch(/download_file/);
   });
 
+  it("counts a repeated record once within its course but retains the same ID in another course", async () => {
+    const { client } = school([enrolled(1, "CS 180"), enrolled(2, "MA 261")], { 1: tocOf(10, 10), 2: tocOf(10) });
+    const reply = answer(await tool(registerGetWhatsNew, client, config()).call({}));
+    expect(reply).toMatchObject({ complete: true, courseCount: 2, unsavedTotal: 2 });
+    expect(reply.courses[0]).toMatchObject({ courseId: 1, fileTopicCount: 2, repeatedFileEntries: 1, tableOfContents: { topics: 2 } });
+    expect(reply.courses[1]).not.toHaveProperty("repeatedFileEntries");
+    expect(reply.courses.map((course: any) => course.unsaved.map((file: any) => file.downloadArgs))).toEqual([
+      [{ courseId: 1, topicId: 10 }],
+      [{ courseId: 2, topicId: 10 }],
+    ]);
+  });
+
   it("says which course could not be read instead of reporting nothing new for it", async () => {
     const { client } = school(
       [enrolled(1, "CS 180"), enrolled(2, "MA 261"), enrolled(3, "ENGL 106")],
