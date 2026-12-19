@@ -134,6 +134,11 @@ export function registerDownloadCourseFiles(
         // (the request is over by then). A dry run only lists, so it answers
         // directly. When the store has no room the call just runs to the end.
         if (tasks && !dryRun && requestAcceptsTasks(ctx) && await sessionReady().catch(() => false)) {
+          // Why: the initiating request can end during readiness, before it has a task ID.
+          if (ctx?.mcpReq?.signal?.aborted) {
+            log("INFO", "Course download cancelled before the background task started");
+            return errorResponse("The download was cancelled before it started.");
+          }
           const task = tasks.create((run) =>
             // No request's prompt or announcer: nothing may be asked of, or sent
             // to, a call that has already returned.
