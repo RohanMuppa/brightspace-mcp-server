@@ -201,6 +201,20 @@ describe("doctor: (g) version check", () => {
     await expectCheck("version", overrides, ok, ...messages);
   });
 
+  it.each([
+    ["numeric", 7],
+    ["unparseable", "local metadata is invalid"],
+  ])("reports a %s local version without looking up npm or dropping the report", async (_, installedVersion) => {
+    const fetchLatestVersion = vi.fn(async () => "3.9.9");
+    const result = await doctor({ installedVersion, fetchLatestVersion });
+
+    expect(result.checks.map((check) => check.id)).toEqual(checkIds);
+    expect(result.allOk).toBe(false);
+    expect(idOf(result, "version")).toMatchObject({ ok: false, line: expect.stringContaining("Could not read the installed version") });
+    expect(idOf(result, "version").line).not.toContain(String(installedVersion));
+    expect(fetchLatestVersion).not.toHaveBeenCalled();
+  });
+
   it("tells a global npm install to upgrade with the global-install command", async () => {
     const result = await doctor({ fetchLatestVersion: newer, installKind: "npm-install" });
     expect(idOf(result, "version").line).toContain(GLOBAL_INSTALL_COMMAND);
