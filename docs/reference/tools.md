@@ -324,6 +324,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Returns discussion forums and recent posts.
 - Every forum and topic `description` is the description's HTML as markdown, so links keep their URLs. When the HTML is missing or has no text, it is Brightspace's plain-text form.
   **Why:** #481. Forum descriptions, and topic descriptions in the course-wide list, used only the plain-text form. It has no link targets and can be empty while the HTML holds the text.
+- `postsIncomplete: true` and a notice mean some posts could not be read; only the readable posts are listed. If Brightspace returns malformed data and no posts can be read, `posts` and `postCount` are null and `postsUnavailable` explains why. Neither means there are no posts.
 - A 403 on discussions does not fail [search_course](#search_course). That tool skips the source and names it in `note`.
 
 ## Course content

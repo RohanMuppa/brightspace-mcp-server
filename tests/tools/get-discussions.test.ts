@@ -85,6 +85,34 @@ describe("get_discussions postCount", () => {
   });
 });
 
+it.each([["topic", TOPIC_ARGS], ["forum", FORUM_ARGS]] as const)(
+  "distinguishes malformed posts from a genuine empty list in the %s view", async (view, args) => {
+    const read = async (rows: unknown) => {
+      const result = await setupWith({ ...withPosts(), [POSTS_PATH]: rows }).call(args);
+      expect(result.isError).toBeFalsy();
+      const body = parse(result);
+      return view === "forum" ? body.topics[0] : body;
+    };
+    const partial = await read([null, post(3, false), post(2, true), { IsDeleted: false }]);
+    expect(partial).toMatchObject({ postCount: 1, posts: [{ postId: 3 }], postsIncomplete: true });
+    expect(partial.posts).toHaveLength(1);
+    expect(partial.notice).toMatch(/some discussion posts could not be read/i);
+    expect(partial.confirmedNone).toBeUndefined();
+    for (const malformed of [[null], [{ IsDeleted: false }], [post(2, true), null], { Items: [] }]) {
+      const unreadable = await read(malformed);
+      expect(unreadable).toMatchObject({ postCount: null, posts: null, postsUnavailable: { operation: "listPosts", status: null } });
+      expect(unreadable.postsUnavailable.reason).toMatch(/posts may exist/i);
+      expect(unreadable.confirmedNone).toBeUndefined();
+    }
+    for (const noVisible of [[], [post(2, true)]]) {
+      const empty = await read(noVisible);
+      expect(empty).toMatchObject({ postCount: 0, posts: [] });
+      expect(empty.postsIncomplete).toBeUndefined();
+      expect(empty.postsUnavailable).toBeUndefined();
+    }
+  },
+);
+
 /**
  * Issue #364: a student can list a topic through its forum's topic list yet be
  * refused the per-topic metadata route. The topic read must take its metadata
