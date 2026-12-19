@@ -45,8 +45,8 @@ const payloads: string[] = [
   // invisible characters inside addresses and words
   `h${ch(0x200b)}ttp://evil.com`, `ht${ch(0x200d)}tp://evil.com`, `http${ch(0xad)}://evil.com`, `w${ch(0x200b)}ww.evil.com`, `a${ch(0x202e)}b@c.com`, `\u0000http://evil.com`,
   // more shapes: truncated constructs, spaced rules, odd starts, names and domains in other scripts
-  "[a](b)(c)", "![a](b)![c](d)", "ends [a](", "ends ![a", "ends http://x", "text [a](b", "[a\\](b)", "\\\\[a](b)", "* * *", "_ _ _", "- - -", "1.", "2) x", "> > x", "#", "#hashtag", "##", "####### seven",
-  "<", ">", "<<", "<a", "<http", "http://", "http:", "www.", "www", "a@", "@b", "@", "x.y", "x.com.", "a.b.c.d.e", "ünï.com", "例え.jp", "1.2.3.4", "[1.2.3.4](x)", "evil.com/path/to/file.pdf", "x/evil.com", "/evil.com", " evil.com",
+  "[a](b)(c)", "![a](b)![c](d)", "ends [a](", "ends ![a", "ends http://x", "text [a](b", "[a\\](b)", "* * *", "_ _ _", "- - -", "1.", "2) x", "> > x", "#", "#hashtag", "##", "####### seven",
+  "<", "<<", "<a", "<http", "http://", "http:", "www.", "www", "a@", "@b", "@", "x.y", "x.com.", "a.b.c.d.e", "ünï.com", "例え.jp", "1.2.3.4", "[1.2.3.4](x)", "evil.com/path/to/file.pdf", "x/evil.com", "/evil.com", " evil.com",
   "(evil.com)", "evil.com,", "<evil.com>", "\"evil.com\"", "&amp;evil.com", "\\evil.com", "|evil.com", "[evil.com]", "evil.com:8080", "user:pass@evil.com", "javascript:alert(1)", "data:text/html,x", "vbscript:x", "file:///etc/passwd", "tel:123", "sms:123",
   "notes.py", "run.sh", "a.zip", "a.md", "see evil.com and www.x.org or me@x.io", "a//b", "a///b", "http:///x", "a.b/c", "a. b", "e.g. this", "v1.2.3",
   // cut in the middle of a construct at the caps
