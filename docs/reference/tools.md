@@ -441,6 +441,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - A caption track that was listed, but then served an empty or unreadable body, is a failure. It is not reported as an absent transcript, because the captions do exist.
 - Every failure has these parts:
   - The message is the first content block.
+  - For a Kaltura caption-list refusal, this message gives the local explanation without copying provider-supplied diagnostic text.
   - A second, JSON block follows. It has `videoUrl` (session parameters stripped), `platform`, `hasTranscript: false`, a `reason`, and a `recovery` sentence.
 - The `reason` values are:
   - `sign_in_required`: a YouTube sign-in or bot check.

@@ -26,13 +26,13 @@ function textResponse(body: string) {
 }
 
 /** A fetch stub that answers the Kaltura widget-session/caption-list/serve/media-get sequence. */
-function kalturaFetch(overrides: Partial<{ captionAssets: unknown[]; captionText: string }> = {}): FetchLike {
+function kalturaFetch(overrides: Partial<{ captionAssets: unknown[]; captionText: string; captionList: object }> = {}): FetchLike {
   const captionAssets = overrides.captionAssets ?? [{ id: "cap1", languageCode: "en", isDefault: true }];
   const captionText = overrides.captionText ?? KALTURA_WEBVTT;
 
   return vi.fn(async (url: string) => {
     if (url.includes("session/action/startWidgetSession")) return jsonResponse({ ks: "widget-ks-token" });
-    if (url.includes("caption_captionasset/action/list")) return jsonResponse({ objects: captionAssets });
+    if (url.includes("caption_captionasset/action/list")) return jsonResponse(overrides.captionList ?? { objects: captionAssets });
     if (url.includes("caption_captionasset/action/serve")) return textResponse(captionText);
     if (url.includes("media/action/get")) return jsonResponse({ name: "Lecture 7", duration: 3000 });
     throw new Error(`Unexpected fetch: ${url}`);
@@ -83,6 +83,30 @@ describe("get_video_transcript — Kaltura", () => {
     expect(body.hasTranscript).toBe(false);
     expect(body.message).toMatch(/no captions/i);
     expect(result.isError).toBeUndefined();
+  });
+
+  it.each([
+    { label: "top-level missing entry", captionList: { objectType: "KalturaAPIException", code: "ENTRY_ID_NOT_FOUND", message: "provider diagnostic fixture" }, missing: true },
+    { label: "nested list failure", captionList: { error: { code: "CAPTION_LIST_FAILED", message: "provider diagnostic fixture" } }, missing: false },
+  ])("keeps $label actionable without returning provider diagnostics", async ({ captionList, missing }) => {
+    const { call } = setup(kalturaFetch({ captionList }));
+    const result = await call({ ...topic });
+
+    expect(result.isError).toBe(true);
+    expect(resultErrorKind(result)).toBe("transport");
+    expect(result.content).toHaveLength(2);
+    expect(result.content[0].text).toMatch(/^Kaltura rejected the caption list request/);
+    expect(result.content[0].text).toContain("Open it in Brightspace directly.");
+    if (missing) expect(result.content[0].text).toContain("Entry id not found.");
+    expect(JSON.stringify(result)).not.toContain("provider diagnostic fixture");
+    expect(JSON.parse(result.content[1].text)).toEqual({
+      ...topic,
+      videoUrl: KALTURA_URL,
+      platform: "kaltura",
+      hasTranscript: false,
+      reason: "fetch_failed",
+      recovery: `Try again in a moment. If it keeps failing, open ${KALTURA_URL} in your browser.`,
+    });
   });
 
   it("pages a long transcript across multiple calls via offset/nextOffset", async () => {
