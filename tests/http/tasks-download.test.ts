@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from "@modelcontextprotocol/server";
@@ -28,6 +28,26 @@ vi.mock("../../src/sync/course-sync.js", async (importOriginal) => ({
   syncCourse: (_api: unknown, options: SyncOptions) => synced.fake!(options),
 }));
 
+const transportProbe = vi.hoisted(() => ({ active: undefined as undefined | { signal?: AbortSignal; ended: boolean } }));
+vi.mock("../../src/tools/download-course-files.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/tools/download-course-files.js")>();
+  return { ...actual, registerDownloadCourseFiles: (server: any, ...args: any[]) => {
+    const register = server.registerTool;
+    const wrap = vi.spyOn(server, "registerTool").mockImplementation((...registration: any[]) => {
+      if (registration[0] === "download_course_files") {
+        const handler = registration[2];
+        registration[2] = async (params: any, ctx: any) => {
+          const observed = transportProbe.active;
+          if (observed) observed.signal = ctx?.mcpReq?.signal;
+          try { return await handler(params, ctx); } finally { if (observed) observed.ended = true; }
+        };
+      }
+      return register.apply(server, registration);
+    });
+    try { return (actual.registerDownloadCourseFiles as any)(server, ...args); } finally { wrap.mockRestore(); }
+  }};
+});
+
 const TOKEN = "k".repeat(40);
 const EMPTY_RESULT: Omit<SyncResult, "emptyOnBrightspace"> = {
   courseId: 42, destination: "/d", existing: "skip", dryRun: false, downloaded: [], skippedExisting: 0, failed: [], notAttempted: 0,
@@ -46,7 +66,7 @@ const active: number[] = [];
  * Otherwise it fails (a revoked token's 401, or a sign-in that did not finish), unless `signsIn`:
  * the call's own sign-in finishes inside the read, as it does for a call that can wait for the phone.
  */
-let session: { ready: boolean; signsIn: boolean; reads: number; prompts: unknown[] };
+let session: { ready: boolean; signsIn: boolean; reads: number; prompts: unknown[]; wait?: Promise<void> };
 
 /** Every gate a test made, opened in afterEach so a failed test never leaves a sync waiting forever. */
 const gates: Array<() => void> = [];
@@ -110,6 +130,7 @@ async function start(tasks: TaskStore | undefined, telemetry?: ServerRuntime["te
       get: async () => {
         session.reads += 1;
         session.prompts.push(currentApprovalPrompt());
+        if (session.wait) await session.wait;
         if (session.signsIn && !session.ready) session.ready = true;
         if (!session.ready) throw new Error("Brightspace answered 401");
         return { Identifier: 1 };
@@ -122,11 +143,12 @@ async function start(tasks: TaskStore | undefined, telemetry?: ServerRuntime["te
 interface Reply { status: number; body: any }
 
 /** One 2026-07-28 request, as the HTTP binding asks for it (headers mirroring the body). */
-async function modern(method: string, params: Record<string, unknown>, options: { tasks?: boolean; capabilities?: Record<string, unknown>; meta?: Record<string, unknown> } = {}): Promise<Reply> {
+async function modern(method: string, params: Record<string, unknown>, options: { tasks?: boolean; capabilities?: Record<string, unknown>; meta?: Record<string, unknown>; signal?: AbortSignal } = {}): Promise<Reply> {
   const capabilities = options.capabilities ?? (options.tasks === false ? {} : { extensions: { [TASKS_EXTENSION]: {} } });
   const name = typeof params.taskId === "string" ? params.taskId : typeof params.name === "string" ? params.name : undefined;
   const response = await fetch(running!.url, {
     method: "POST",
+    signal: options.signal,
     headers: {
       Authorization: `Bearer ${TOKEN}`,
       "Content-Type": "application/json",
@@ -304,6 +326,42 @@ describe("download_course_files as a task", () => {
   });
 
   describe("cancel", () => {
+    it("probe: a normal pre-handle disconnect does not start a detached task", async () => {
+      const ready = deferred();
+      session.wait = ready.promise;
+      // The fake preflight deliberately ignores caller closure and eventually succeeds only
+      // after the test independently proves the SDK provided normal cancellation.
+      const probe: NonNullable<typeof transportProbe.active> = { ended: false };
+      transportProbe.active = probe;
+      const sync = vi.fn(async (options: SyncOptions) => { writeFileSync(join(options.destination, "probe.synthetic"), "synthetic probe only"); return finished(1); });
+      synced.fake = sync;
+      const create = vi.spyOn(store, "create");
+      const caller = new AbortController();
+      const reply = start1({}, { signal: caller.signal }).then(
+        value => ({ value }), error => ({ error }),
+      );
+      try {
+        await vi.waitFor(() => expect(session.reads).toBe(1));
+        expect(probe.signal, "Handler must expose the normal MCP request signal").toBeDefined();
+        expect(probe.signal!.aborted).toBe(false);
+        caller.abort();
+        expect(await reply).toMatchObject({ error: { name: "AbortError" } });
+        await vi.waitFor(() => expect(probe.signal!.aborted, "NORMAL_SERVER_ABORT_NOT_OBSERVED while readiness was pending").toBe(true), { timeout: 1_000 });
+        expect(probe.ended).toBe(false);
+        expect(create).not.toHaveBeenCalled();
+        expect(sync).not.toHaveBeenCalled();
+        ready.resolve();
+        await vi.waitFor(() => expect(probe.ended).toBe(true));
+        expect(vi.mocked(console.error).mock.calls.filter(([line]) =>
+          typeof line === "string" && line.includes("Course download cancelled before the background task started"))).toHaveLength(1);
+        expect({ detachedTaskCreates: create.mock.calls.length, syncStarts: sync.mock.calls.length, destinationFiles: readdirSync(dest) }).toEqual({ detachedTaskCreates: 0, syncStarts: 0, destinationFiles: [] });
+      } finally {
+        // Never supply successful readiness when the transport abort was not observed.
+        session.ready = false;
+        ready.resolve();
+        transportProbe.active = undefined;
+      }
+    });
     it("acknowledges at once; the task reads working (Stopping…) until the sync has ended, then cancelled", async () => {
       const release = deferred();
       let signal!: AbortSignal;
