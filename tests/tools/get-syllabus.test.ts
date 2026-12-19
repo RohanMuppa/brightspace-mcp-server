@@ -217,6 +217,20 @@ describe("get_syllabus external LTI syllabus sources", () => {
   });
 });
 
+describe("get_syllabus overview description", () => {
+  const literal = '  Read "Getting Started".\nUse [brackets] and *literal stars*.  ';
+
+  it.each([
+    { label: "returns literal plain text when the HTML is empty", description: { Text: literal, Html: "" }, expected: literal },
+    { label: "keeps HTML Markdown when plain text differs", description: { Text: "Alternate plain text", Html: "<p>Read <strong>the guide</strong>.</p>" }, expected: "Read **the guide**." },
+    { label: "returns null when both overview formats are blank", description: { Text: "  ", Html: "" }, expected: null },
+    { label: "keeps a missing description null", description: null, expected: null },
+  ])("$label", async ({ description, expected }) => {
+    const result = await syllabus({ overview: { Description: description } });
+    expect(result.description).toBe(expected);
+  });
+});
+
 describe("get_syllabus external discovery outcome (#188)", () => {
   const networkError = () => new TypeError("fetch failed");
 

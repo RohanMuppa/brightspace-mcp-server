@@ -341,10 +341,11 @@ export function registerGetSyllabus(
           throw error;
         }
 
-        // Convert description HTML to markdown
+        // Prefer HTML for formatting; some overviews only supply plain text.
+        const plainText = overview?.Description?.Text;
         const description = overview?.Description?.Html
           ? convertHtmlToMarkdown(overview.Description.Html).markdown
-          : null;
+          : (typeof plainText === "string" && plainText.trim() ? plainText : null);
 
         // Always attempt to fetch the attachment so we can extract PDF text
         let attachmentBuffer: Buffer | null = null;

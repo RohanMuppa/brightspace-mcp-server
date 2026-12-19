@@ -391,7 +391,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `courseId` (required).
   - `downloadPath` (optional). An absolute path to an existing directory where the attachment is saved. See [Writing to disk](#writing-to-disk).
 - Returns the syllabus document for a course.
-  - `description`: the course overview as markdown, or `null`.
+  - `description`: the course overview as Markdown. If Brightspace supplies no HTML, the overview is returned as plain text, or `null` if there is no text.
   - `syllabusText` and `totalPages`: the text of a PDF syllabus attachment, when there is one. Otherwise `hasAttachment`. If the attachment request failed for any reason but a 404, `attachmentUnreadable` is `true` and `hasAttachment: false` is not proof there is no file.
   - `externalSyllabusSources`: syllabus links that live in an external LTI tool, as `{ title, location, url }`, with launch tokens stripped. `externalSyllabusNote` explains them. `externalSyllabusDiscovery` appears when a lookup failed or a place could not be checked (the course navbar, which no Brightspace API exposes), and says an empty result is then not proof of no syllabus.
   - `simpleSyllabus`: present when one of those sources is a Simple Syllabus link. It is an object whose `status` is one of the following. Only `found` carries text.
