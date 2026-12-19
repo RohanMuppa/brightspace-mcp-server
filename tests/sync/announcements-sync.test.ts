@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import { syncCourse, type SyncOptions } from "../../src/sync/course-sync.js";
 import { SyncManifest } from "../../src/sync/manifest.js";
+import { summarizeSync } from "../../src/sync/summary.js";
 import { expectContains, listTree, ok } from "./harness.js";
 import { cancelAfterDownload, news, NEWS, route, status, useCourse, type Extras } from "./extras-harness.js";
 
@@ -46,10 +47,22 @@ describe("full course pull: announcement attachments", () => {
     expect((await run({ [NEWS]: status(404) }, {})).announcements?.listUnreadable).toBeUndefined();
   });
 
-  it("an announcement whose attachment list is unreadable is unknown, not 'no files'", async () => {
-    const result = await run({ [NEWS]: [news(8, "Odd", [], { Attachments: "oops" })] }, {});
-    expect(result.announcements?.unknown).toEqual([expect.objectContaining({ newsId: 8, title: "Odd" })]);
+  it.each([
+    { attachments: "oops", unreadable: true },
+    { attachments: [], unreadable: false },
+  ])("distinguishes unreadable attachment metadata from a known-empty list (unreadable=$unreadable)", async ({ attachments, unreadable }) => {
+    const result = await run({ [NEWS]: [news(8, "Odd", [], { Attachments: attachments })] }, {});
     expect(result.announcements?.withFiles).toBe(0);
+    expect(result.announcements?.unknown).toEqual(unreadable ? [expect.objectContaining({ newsId: 8, title: "Odd" })] : []);
+    expect(course.fake.client.getRaw).not.toHaveBeenCalled();
+
+    const count = unreadable ? "0 confirmed with files" : "0 with files";
+    const text = summarizeSync(result);
+    expect(text).toContain(`Announcements: 1 announcement read, ${count}, 0 files saved.`);
+    expect(text.includes("Not fully saved:")).toBe(unreadable);
+    const preview = summarizeSync({ ...result, dryRun: true, planned: [] });
+    expect(preview).toContain(`Announcements: 1 announcement read, ${count}. Dry run:`);
+    expect(preview.includes("Not fully saved:")).toBe(unreadable);
   });
 
   it("one attachment refused fails by name and the others are saved", async () => {
