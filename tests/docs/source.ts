@@ -27,6 +27,11 @@ export function parse(relative: string): ts.SourceFile {
   return ts.createSourceFile(relative, read(relative), ts.ScriptTarget.Latest, true);
 }
 
+/** Parse one file at a time; callers keep the original relative path for diagnostics. */
+export function* parsedSources(): IterableIterator<{ file: string; source: ts.SourceFile }> {
+  for (const file of sourceFiles()) yield { file, source: parse(file) };
+}
+
 /** Calls `visit` on every node under `node`, depth first. */
 export function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
   visit(node);
@@ -51,16 +56,19 @@ export function authFailureKinds(): { kind: string; file: string }[] {
   return kinds;
 }
 
+export function registeredToolName(node: ts.Node): string | undefined {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+  if (node.expression.name.text !== "registerTool") return;
+  const first = node.arguments[0];
+  if (first && ts.isStringLiteralLike(first)) return first.text;
+}
+
 export function registeredTools(): { name: string; file: string }[] {
   const tools: { name: string; file: string }[] = [];
-  for (const file of sourceFiles()) {
-    walk(parse(file), (node) => {
-      if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
-      if (node.expression.name.text !== "registerTool") return;
-      const first = node.arguments[0];
-      if (first && ts.isStringLiteralLike(first)) {
-        tools.push({ name: first.text, file });
-      }
+  for (const { file, source } of parsedSources()) {
+    walk(source, (node) => {
+      const name = registeredToolName(node);
+      if (name !== undefined) tools.push({ name, file });
     });
   }
   return tools;
