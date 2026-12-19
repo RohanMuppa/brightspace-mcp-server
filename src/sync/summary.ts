@@ -88,7 +88,8 @@ function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements
         `feedback.md: ${phase.feedbackWritten} written, ${phase.feedbackRefreshed} refreshed, ${phase.feedbackUnchanged} unchanged.${folderNote(phase.folder)}`);
     }
   } else {
-    const read = `Announcements: ${plural(phase.read, item)} read, ${phase.withFiles} with files`;
+    const qualified = phase.unknown.length > 0 ? " confirmed" : "";
+    const read = `Announcements: ${plural(phase.read, item)} read, ${phase.withFiles}${qualified} with files`;
     lines.push(dryRun ? `${read}. ${preview}` : `${read}, ${plural(phase.filesDownloaded, "file")} saved.${folderNote(phase.folder)}`);
   }
   if (assignment) {
