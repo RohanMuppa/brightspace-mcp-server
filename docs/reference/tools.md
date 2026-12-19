@@ -598,6 +598,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `couldNotCheck` lists saved files whose folders are unavailable, whose possible renames are uncertain, or whose checks failed or exceeded the search limit. These entries count as neither saved nor missing.
   - `stateUnreadable`: something that records saves could not be read. Each has `source` (`ledger`, `manifest` or `syncFolder`), `where` and `reason`. The `unsaved` topics may then already be saved.
     - A damaged or newer-version ledger, a manifest that is not valid JSON or has no `courses` object, or a remembered sync folder that is not found.
+    - A saved topic record for this course is malformed. Other valid records still count.
     - A ledger that was damaged and set aside appears here with `lostRecords: true`. It stays until the student deletes the `saved-topics.json.corrupt-<time>` file in `~/.brightspace-mcp/`. Earlier saves are unknown until then.
   - `tocTruncated`: the table of contents was cut off at the sync's limits.
   - `nonFileCounts`: `link`, `media`, `broken` and `other` topics, which are not files. There is no `unavailable` count here (the tool does not read release state).

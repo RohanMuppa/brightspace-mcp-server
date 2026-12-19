@@ -500,6 +500,9 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
       state.unreadable.push({ source: "manifest", where: root, reason: manifest.unreadable });
       continue;
     }
+    if (manifest.hasUnreadableContentEntries(courseId)) {
+      state.unreadable.push({ source: "manifest", where: root, reason: "one or more saved topic records for this course could not be read" });
+    }
     for (const [topicId, entry] of manifest.entries(courseId)) {
       const file = path.join(root, ...entry.path.split("/"));
       add(topicId, { path: file, source: "download_course_files", size: entry.size, mtimeMs: entry.mtimeMs, fileId: entry.fileId });

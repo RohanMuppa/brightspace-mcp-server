@@ -144,6 +144,7 @@ function readFeedback(value: unknown, dir: string): FeedbackEntry | undefined {
 export class SyncManifest {
   // No prototype: a course or topic key read from a file must never reach Object.prototype.
   private courses: Record<string, Record<string, ManifestEntry>> = Object.create(null);
+  private readonly unreadableContentCourses = new Set<string>();
   /** What a full-course sync saved beyond the Content area. The Content code never reads it. */
   private extras: Record<string, CourseExtras> = bare();
   private changed = false;
@@ -162,9 +163,11 @@ export class SyncManifest {
       const courses = parsed?.courses;
       if (isRecord(courses)) {
         for (const [courseId, topics] of idEntries(courses)) {
-          for (const [topicId, raw] of idEntries(topics)) {
-            const entry = readEntry(raw);
+          for (const [topicId, raw] of Object.entries(topics)) {
+            if (!ID_KEY.test(topicId)) continue;
+            const entry = isRecord(raw) ? readEntry(raw) : null;
             if (entry) (manifest.courses[courseId] ??= {})[topicId] = entry;
+            else manifest.unreadableContentCourses.add(courseId);
           }
         }
       } else {
@@ -248,6 +251,11 @@ export class SyncManifest {
 
   get(courseId: number, topicId: number): ManifestEntry | undefined {
     return this.courses[String(courseId)]?.[String(topicId)];
+  }
+
+  /** A partially unreadable Content manifest still holds the valid saves. */
+  hasUnreadableContentEntries(courseId: number): boolean {
+    return this.unreadableContentCourses.has(String(courseId));
   }
 
   /** Every topic recorded for a course, with the entry kept for it. */

@@ -1,7 +1,9 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../src/api/errors.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
+import { MANIFEST_NAME } from "../../src/sync/manifest.js";
 import { useLedgerFile } from "../../src/sync/saved-topics.js";
 import { registerGetWhatsNew } from "../../src/tools/get-whats-new.js";
 import { registerMarkCourseFilesSaved } from "../../src/tools/mark-course-files-saved.js";
@@ -224,5 +226,54 @@ describe("mark_course_files_saved description", () => {
     const { meta } = tool(registerMarkCourseFilesSaved, {});
     expect(meta.description.startsWith("This does NOT pull or download anything")).toBe(true);
     expect(meta.description.slice(0, 160)).toMatch(/download_file/);
+  });
+});
+
+describe("course-scoped manifest record errors", () => {
+  it("flags only the affected course and preserves readable saved records", async () => {
+    const root = path.join(state, "shared");
+    await fs.mkdir(root);
+    await fs.writeFile(path.join(root, "legacy.pdf"), "x");
+    await fs.writeFile(path.join(root, "other.pdf"), "y");
+    const manifestPath = path.join(root, MANIFEST_NAME);
+    const legacy = { path: "legacy.pdf", bytes: 1, fileId: "legacy", size: "unknown", mtimeMs: null };
+    const otherCourse = { 10: { path: "other.pdf", bytes: 1 }, note: null };
+    await fs.writeFile(manifestPath, JSON.stringify({
+      courses: { 42: { 10: null, 12: legacy, 13: { path: "unknown.pdf", bytes: "unknown" } }, 43: otherCourse },
+    }));
+    const { client } = school([enrolled(42, "First"), enrolled(43, "Second")], { 42: tocOf(10, 12, 13), 43: tocOf(10) });
+    const get = tool(registerGetWhatsNew, client, config());
+    const result = answer(await get.call({ syncFolder: root }));
+    const [affected, independent] = result.courses;
+    expect(result.complete).toBe(false);
+    expect(affected).toMatchObject({ courseId: 42, complete: false, savedCount: 1, savedFileMissing: [] });
+    expect(affected.unsaved.map((topic: any) => topic.topicId)).toEqual([10, 13]);
+    expect(affected.stateUnreadable).toEqual([{ source: "manifest", where: root, reason: expect.stringMatching(/saved topic records/) }]);
+    expect(affected.notice).toMatch(/may already be saved/);
+    expect(independent).toMatchObject({ courseId: 43, complete: true, savedCount: 1, unsaved: [] });
+    expect(independent.stateUnreadable).toBeUndefined();
+
+    // Missing entries, ignored non-ID keys and legacy optional metadata are not malformed required records.
+    await fs.writeFile(manifestPath, JSON.stringify({ courses: { 42: { 12: legacy, note: null }, 43: otherCourse } }));
+    const repaired = answer(await get.call({ syncFolder: root }));
+    expect(repaired.complete).toBe(true);
+    expect(repaired.courses[0]).toMatchObject({ complete: true, savedCount: 1 });
+    expect(repaired.courses[0].stateUnreadable).toBeUndefined();
+    expect(repaired.courses[0].unsaved.map((topic: any) => topic.topicId)).toEqual([10, 13]);
+  });
+
+  it("refuses to mark everything from a partially unreadable remembered manifest", async () => {
+    const root = path.join(state, "remembered");
+    await fs.mkdir(root);
+    await fs.writeFile(path.join(root, MANIFEST_NAME), JSON.stringify({ courses: { 42: { 10: null } } }));
+    const ledger = path.join(state, "saved-topics.json");
+    const before = JSON.stringify({ version: 1, schools: { [ORIGIN]: { courses: {}, syncRoots: { 42: [root] } } } });
+    await fs.writeFile(ledger, before);
+    const { client } = school([enrolled(42, "First")], { 42: tocOf(10) });
+    const reply = await tool(registerMarkCourseFilesSaved, client).call({ courseId: 42, allUnsaved: true });
+    expect(reply.isError).toBe(true);
+    expect(reply.content[0].text).toMatch(/saved records could not be read/);
+    expect(reply.content[0].text).toMatch(/nothing was marked/i);
+    expect(await fs.readFile(ledger, "utf8")).toBe(before);
   });
 });
