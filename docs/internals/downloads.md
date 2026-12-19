@@ -465,6 +465,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 **Reading it: "could not read" is never "there is none":**
 
 - A missing ledger or manifest is empty. One that exists and cannot be read goes in `stateUnreadable`, `complete` is `false`, and the notice says the unsaved topics may already be saved. `SyncManifest.unreadable` carries this for a manifest: invalid JSON, and also a file that parses but has no `courses` object (`{}`, `[]`, `courses` as an array). The sync itself still starts from empty in those cases.
+- A malformed saved topic entry in an otherwise readable manifest only makes the affected course's saved state incomplete. Valid saved entries still count. This does not give the sync permission to replace an unrecognized file.
 - **A set-aside ledger stays visible.** While any `saved-topics.json.corrupt-<time>` file sits next to the ledger, every read reports it in `stateUnreadable` (with `where` naming the file), `complete` is `false`, and the notice says earlier saves are unknown.
   **Why:** the new ledger starts empty, so without this the tool would report every earlier save as unsaved and say nothing was wrong. To clear it, the student checks what they have, then deletes the `.corrupt-` file (it is in `~/.brightspace-mcp/`).
 - A sync folder the ledger remembers that is not found (moved, deleted, a drive not connected) is reported as `stateUnreadable` with source `syncFolder`, not read as an empty manifest. A `syncFolder` argument that does not exist is an `invalidInput` error.
