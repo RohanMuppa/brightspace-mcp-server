@@ -58,6 +58,9 @@ export class ConcurrencyLimiter {
     if (this.active >= this.max) await this.waitForSlot(signal, background);
     else this.active++;
     try {
+      // A grant removes the waiting abort listener before this continuation runs.
+      // Skip cancelled work here, but let finally release the reserved slot.
+      signal?.throwIfAborted();
       return await fn();
     } finally {
       const next = this.waiting.shift() ?? this.waitingInBackground.shift();
