@@ -91,6 +91,56 @@ describe("runSync", () => {
     expect(JSON.parse(out).failed).toHaveLength(1);
   });
 
+  it.each(["EACCES", "EPERM", "EBUSY", "ENOENT", "EIO"])(
+    "keeps published bytes when checking metadata returns %s", async (code) => {
+      const base = await fs.realpath(disk.root);
+      const target = path.join(base, "Week 1", "A.pdf");
+      const raw = "untrusted raw syscall detail";
+      const lstat = fs.lstat;
+      let presentAtError: Buffer | undefined;
+      const probe = vi.spyOn(fs, "lstat").mockImplementation(async (file, options) => {
+        if (file === target && typeof options === "object" && options?.bigint) {
+          presentAtError = await fs.readFile(target);
+          throw Object.assign(new Error(raw), { code });
+        }
+        return lstat(file, options);
+      });
+      const classified = code !== "ENOENT" && code !== "EIO";
+      try {
+        expect(await go(args("--json"))).toBe(1);
+        const answer = JSON.parse(out);
+        expect(answer.downloaded.map((item: { path: string }) => item.path)).toEqual(["Week 1/A.pdf", "Week 1/B.pdf"]);
+        expect(presentAtError).toEqual(pdf("a"));
+        expect(await fs.readFile(target)).toEqual(pdf("a"));
+        expect(await fs.readFile(path.join(base, "Week 1", "B.pdf"))).toEqual(pdf("b"));
+        expect([...fake.requests]).toEqual([[10, 1], [11, 1]]);
+        const manifest = JSON.parse(await fs.readFile(path.join(base, ".brightspace-sync.json"), "utf8"));
+        expect(Object.keys(manifest.courses["42"])).toEqual(["11"]);
+        if (classified) {
+          expect(answer.failed).toEqual([]);
+          expect(answer.downloadMetadataUnverified).toEqual(["Week 1/A.pdf"]);
+          expect(err).toContain('Downloaded, but tracking metadata was not recorded:\n  "Week 1/A.pdf"');
+        } else {
+          expect(answer.failed).toEqual([{ path: "Week 1/A.pdf", error: "Unexpected error" }]);
+          expect(answer).not.toHaveProperty("downloadMetadataUnverified");
+        }
+        expect(out + err).not.toContain(raw);
+      } finally {
+        probe.mockRestore();
+      }
+      if (code === "EPERM") {
+        await fake.close();
+        const edited = pdf("my annotated copy");
+        await fs.writeFile(target, edited);
+        out = "";
+        expect(await go(args("--json", "--existing", "replace"), { 11: ok("b") })).toBe(0);
+        expect(JSON.parse(out).skippedExisting).toBe(1);
+        expect(fake.requests.has(10)).toBe(false);
+        expect(await fs.readFile(target)).toEqual(edited);
+      }
+    },
+  );
+
   it("exits 1 when files were not attempted", async () => {
     expect(await go(args("--max-files", "1", "--json"))).toBe(1);
     expect(JSON.parse(out).notAttempted).toBe(1);

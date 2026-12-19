@@ -44,6 +44,37 @@ describe("download_course_files", () => {
     expect(await fs.readFile(path.join(dir, "Week 1", "A.pdf"))).toEqual(pdf("a"));
   });
 
+  it("lists a published file with unreadable tracking metadata once and reports download progress", async () => {
+    const { call } = await register();
+    const target = path.join(await fs.realpath(dir), "Week 1", "A.pdf");
+    const lstat = fs.lstat;
+    const probe = vi.spyOn(fs, "lstat").mockImplementation(async (file, options) => {
+      if (file === target && typeof options === "object" && options?.bigint) {
+        throw Object.assign(new Error("raw details only for this fixture"), { code: "EBUSY" });
+      }
+      return lstat(file, options);
+    });
+    const notify = vi.fn(async () => {});
+    try {
+      const answer = await call({ courseId: 42, downloadPath: dir }, { mcpReq: { _meta: { progressToken: "published" }, notify } });
+      expect(answer.isError).toBeUndefined();
+      const text = answer.content[0].text as string;
+      expect(text).toContain("1 downloaded, 0 already on disk, 0 failed");
+      expect(text).toContain('Downloaded, but tracking metadata was not recorded:\n  "Week 1/A.pdf"');
+      expect(text.split('"Week 1/A.pdf"')).toHaveLength(2);
+      expect(text).not.toContain("raw details");
+      expect(await fs.readFile(target)).toEqual(pdf("a"));
+      await expect(fs.access(path.join(dir, ".brightspace-sync.json"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith({
+        method: "notifications/progress",
+        params: { progressToken: "published", progress: 1, total: 1, message: 'downloaded "Week 1/A.pdf"' },
+      });
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
   it("lists failures and caps a long list", async () => {
     const many = { Modules: [module_(1, "M", Array.from({ length: 30 }, (_, i) => fileTopic(100 + i, `/content/enforced/42-C/f${i}.pdf`)))] };
     const { call } = await register({}, many);

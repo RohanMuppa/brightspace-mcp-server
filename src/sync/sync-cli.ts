@@ -176,7 +176,7 @@ export function leftUnchecked(result: SyncResult): boolean {
 /** The notification text for a finished run, or null when there is nothing to say. */
 export function syncNotificationMessage(result: SyncResult, label: string): string | null {
   const count = newFileCount(result);
-  const unchecked = leftUnchecked(result);
+  const unchecked = leftUnchecked(result) || Boolean(result.downloadMetadataUnverified?.length);
   if (count > 0) return `${label}: ${count} new ${count === 1 ? "file" : "files"}${unchecked ? "; some could not be checked" : ""}`;
   return unchecked ? `${label}: could not check everything for new files` : null;
 }
@@ -264,7 +264,7 @@ export async function runSync(argv: string[], io: SyncCliIO, deps: SyncCliDeps):
       io.stderr("Interrupted. Files already saved are kept; run it again to continue.\n");
       return 130;
     }
-    return exitCodeFor(result);
+    return result.downloadMetadataUnverified?.length ? 1 : exitCodeFor(result);
   } catch (error) {
     if (error instanceof SyncInputError) return report(cleanLine(error.message), 2);
     if (error instanceof AuthError) await signInNeeded();

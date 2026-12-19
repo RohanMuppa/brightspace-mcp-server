@@ -555,6 +555,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - A lost session (401) stops the run with sign-in guidance. The rest count as not attempted. When sign-in blocks the file list itself, the answer gives no file count, including for a dry run.
 - Locked or unreleased topics count as `unavailable`, not as failures.
 - Text result: the answer counts downloaded, already on disk, failed and not attempted. It also says what was not a file (links, embedded media, broken, other).
+  - If access is denied or a saved file is busy during the tracking check, the file counts as downloaded and is listed separately, not listed as failed.
 - Extra result blocks, set only when the matching option was on. Their files also appear in `downloaded`, `failed` and `planned` with their `Assignments/...` and `Announcements/...` paths. `included` says which phases ran.
   - `assignments`: `folder`, `notRun`, `foldersListed`, `folders`, `foldersUnusable`, `hiddenFoldersSkipped`, `groupFolders`, `foldersNotReached`, `foldersPartlySaved`, `submissionFilesDownloaded`, `assignmentFilesDownloaded`, `feedbackFilesDownloaded`, `feedbackWritten`, `feedbackRefreshed`, `feedbackUnchanged`, `feedbackEditedNotRefreshed`, `notSubmitted`, `listUnreadable` and `unknown`.
   - `assignments.unknown` is a list of `{ folderId, name, what, reason }`, where `what` is `submissions`, `feedback`, `feedbackFiles` or `attachments`.
