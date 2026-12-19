@@ -430,7 +430,7 @@ export interface SavedState {
  * every sync folder it remembers plus `extraRoots`. A source that cannot be
  * read is named in `unreadable`; it is not treated as holding nothing.
  */
-export async function readSavedState(origin: string, courseId: number, extraRoots: string[] = [], checks = new SavedFileChecks()): Promise<SavedState> {
+export async function readSavedState(origin: string, courseId: number, extraRoots: string[] = [], checks = new SavedFileChecks(), loadManifest = SyncManifest.load): Promise<SavedState> {
   const state: SavedState = { topics: new Map(), unreadable: [] };
   const add = (topicId: number, candidate: SavedCandidate): void => {
     checks.record(candidate);
@@ -495,7 +495,7 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
       });
       continue;
     }
-    const manifest = await SyncManifest.load(root);
+    const manifest = await loadManifest(root);
     if (manifest.unreadable) {
       state.unreadable.push({ source: "manifest", where: root, reason: manifest.unreadable });
       continue;

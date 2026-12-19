@@ -18,6 +18,7 @@ import { log } from "../utils/logger.js";
 import { validateContentId } from "../utils/file-validator.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
 import { SyncInputError, planFiles, type Plan } from "../sync/course-sync.js";
+import { SyncManifest } from "../sync/manifest.js";
 import { SavedFileChecks, SavedFileError } from "../sync/saved-files.js";
 import { readSavedState, type SavedCandidate, type SavedState } from "../sync/saved-topics.js";
 import { CONTENT_ONLY_SCOPE, NOT_COVERED } from "../sync/summary.js";
@@ -81,13 +82,13 @@ const MAX_MARKED_IDS = 500;
 const FILE_CHECK_BATCH = 16;
 
 /** The course's current file topics, set against everything recorded as saved. Shared with mark_course_files_saved. */
-export async function diffCourse(apiClient: D2LApiClient, courseId: number, moduleId: number | undefined, extraRoots: string[]): Promise<CourseDiff> {
+export async function diffCourse(apiClient: D2LApiClient, courseId: number, moduleId: number | undefined, extraRoots: string[], loadManifest?: typeof SyncManifest.load): Promise<CourseDiff> {
   // Read fresh, like the sync: a cached copy would hide what the instructor released since.
   // A failure here propagates (sign-in guidance included), never an empty list.
   const toc = await apiClient.get<unknown>(apiClient.le(courseId, "/content/toc"));
   const plan = planFiles(toc, moduleId, new Map());
   const checks = new SavedFileChecks();
-  const state = await readSavedState(apiClient.origin, courseId, extraRoots, checks);
+  const state = await readSavedState(apiClient.origin, courseId, extraRoots, checks, loadManifest);
 
   const diff: CourseDiff = { plan, state, unsaved: [], savedFileMissing: [], couldNotCheck: [], savedCount: 0, markedSavedCount: 0, markedTopicIds: [] };
   const results = new Map<number, Presence>();
@@ -232,7 +233,14 @@ async function checkSyncFolder(syncFolder: string): Promise<ReturnType<typeof er
 type CourseOutcome = { course: CourseRef; diff: CourseDiff } | { course: CourseRef; error: unknown };
 
 /** Read every course, at most ALL_COURSES_CONCURRENCY at a time. A course that fails is kept, never dropped. */
-async function diffCourses(apiClient: D2LApiClient, courses: CourseRef[], extraRoots: string[]): Promise<CourseOutcome[]> {
+async function diffCourses(apiClient: D2LApiClient, courses: CourseRef[], syncFolder: string | undefined): Promise<CourseOutcome[]> {
+  const extraRoots = syncFolder === undefined ? [] : [syncFolder];
+  const explicitRoot = syncFolder === undefined ? undefined : path.resolve(syncFolder);
+  let sharedManifest: ReturnType<typeof SyncManifest.load> | undefined;
+  // Only keep the explicit root's manifest, and only for this request. Each course still checks its own saved files.
+  const loadManifest = (root: string) => root === explicitRoot
+    ? (sharedManifest ??= SyncManifest.load(root))
+    : SyncManifest.load(root);
   const outcomes: CourseOutcome[] = new Array(courses.length);
   let next = 0;
   async function worker(): Promise<void> {
@@ -240,7 +248,7 @@ async function diffCourses(apiClient: D2LApiClient, courses: CourseRef[], extraR
       const index = next++;
       const course = courses[index];
       try {
-        outcomes[index] = { course, diff: await diffCourse(apiClient, course.id, undefined, extraRoots) };
+        outcomes[index] = { course, diff: await diffCourse(apiClient, course.id, undefined, extraRoots, loadManifest) };
       } catch (error) {
         outcomes[index] = { course, error };
       }
@@ -270,7 +278,7 @@ async function whatsNewAcrossCourses(apiClient: D2LApiClient, config: AppConfig,
   const { courses, hidden } = await resolveCoursesWithHidden(apiClient, config, undefined, () => { enrollmentListIncomplete = true; });
   // Even a final, complete page can repeat a course from a previous page.
   const distinct = [...new Map(courses.map((course) => [course.id, course])).values()];
-  const outcomes = await diffCourses(apiClient, distinct, syncFolder === undefined ? [] : [syncFolder]);
+  const outcomes = await diffCourses(apiClient, distinct, syncFolder);
 
   const read: Array<Record<string, unknown>> = [];
   const unread: UnreadCourse[] = [];

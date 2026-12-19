@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.4.18 (2026-12-19)
+
+- Checking what's new across all your courses reads a shared sync folder once instead of once per course. The next check still picks up changes.
+
 ## 8.4.3 (2026-12-18)
 
 - What's new counts each course and its files only once when Brightspace repeats a course across two otherwise complete enrollment pages.
