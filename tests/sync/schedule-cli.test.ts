@@ -253,6 +253,40 @@ describe("runSchedule list and remove", () => {
     expect(t.out()).toBe("No scheduled syncs.\n");
   });
 
+  it("reports a missing schedule directory as empty", async () => {
+    const t = setup();
+    t.fs.readdir.mockRejectedValueOnce(Object.assign(new Error("directory not found"), { code: "ENOENT" }));
+
+    expect(await runSchedule(["--list"], t.io, t.deps)).toBe(0);
+    expect(t.out()).toBe("No scheduled syncs.\n");
+    expect(t.err()).toBe("");
+  });
+
+  it("reports a directory read error instead of saying there are no scheduled syncs", async () => {
+    const t = setup({}, { [plistPath(7)]: ours(7) });
+    t.fs.readdir.mockRejectedValueOnce(Object.assign(new Error("access denied\ntry again"), { code: "EACCES" }));
+
+    expect(await runSchedule(["--list"], t.io, t.deps)).toBe(1);
+    expect(t.out()).toBe("");
+    expect(t.err()).toBe("Could not list scheduled syncs: access denied try again\n");
+    expect(t.fs.readFile).not.toHaveBeenCalled();
+    expect(t.fs.mkdir).not.toHaveBeenCalled();
+    expect(t.fs.chmod).not.toHaveBeenCalled();
+    expect(t.fs.writeFileAtomic).not.toHaveBeenCalled();
+    expect(t.fs.rm).not.toHaveBeenCalled();
+    expect(t.launchctl).not.toHaveBeenCalled();
+    expect(t.files.has(plistPath(7))).toBe(true);
+  });
+
+  it("still lists known unreadable plists alongside readable ones", async () => {
+    const t = setup({}, { [plistPath(7)]: ours(7), [plistPath(8)]: ours(8) });
+    t.fs.readFile.mockRejectedValueOnce(Object.assign(new Error("permission denied"), { code: "EACCES" }));
+
+    expect(await runSchedule(["--list"], t.io, t.deps)).toBe(0);
+    expect(t.out()).toBe("course 7  daily at ?  (unreadable)\ncourse 8  daily at 09:00  /home/u/C\n");
+    expect(t.err()).toBe("");
+  });
+
   it("removes only its own plist after booting it out", async () => {
     const t = setup({}, { [plistPath(7)]: ours(7), [`${AGENTS}/com.apple.something.plist`]: "x" });
     expect(await runSchedule(["--remove", "--course", "7"], t.io, t.deps)).toBe(0);
