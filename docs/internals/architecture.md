@@ -209,7 +209,7 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/api/errors.ts` | API error taxonomy |
 | `src/api/types.ts` | D2L response types |
 
-**How requests are paced.** Every request the client sends takes one token from the bucket (capacity 100, 40 per second) and one of 12 in-flight slots. Three rules follow.
+**How requests are paced.** Every request the client sends takes one token from the bucket (capacity 100, 40 per second) and one of 12 in-flight slots. The bucket refills by elapsed time, so system clock changes do not take away or add tokens. Three rules follow.
 
 - **A tool fans out with plain `Promise.all`.** The client starts at most 12 requests at a time and queues the rest, so a tool needs no pool of its own and must not add one.
 - **A 429 pauses every request that has not started** for its `Retry-After` (1 s when it names none, nothing when it is longer than the retry layer waits). The 429 request itself is retried by `src/api/retry.ts`. A request already waiting out a pause looks again when its sleep ends, so a longer pause set meanwhile by another 429 is waited out too.
