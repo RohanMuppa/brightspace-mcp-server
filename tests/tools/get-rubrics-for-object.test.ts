@@ -117,6 +117,30 @@ describe("get_rubrics_for_object", () => {
     ]);
   });
 
+  it("renders a repeated HTML descriptor and preserves each level's own plain fallback", async () => {
+    const rich = { Text: "Unused plain text", Html: "<p><strong>Clear</strong> 🧪</p>" };
+    const grouped = essay([
+      { LevelId: 71, Points: 5, Description: rich },
+      { LevelId: 72, Points: 1, Description: { Text: "Grouped fallback", Html: "<p></p>" } },
+    ])[0];
+    const flat = rubricFolder().Assessment.Rubrics[0];
+    flat.RubricId = 10;
+    flat.Criteria[0].Levels = [
+      { LevelId: 1, Name: "Excellent", Points: 10, Description: { ...rich } },
+      { LevelId: 2, Name: "Partial", Points: 5, Description: { Text: "Flat fallback", Html: "<p></p>" } },
+      { LevelId: 3, Name: "Other", Points: 1, Description: { Text: "", Html: "<p>Distinct résumé</p>" } },
+    ];
+
+    const parsed = body(await rubrics(() => [{
+      ...grouped,
+      Assessment: { ...grouped.Assessment, Rubrics: [...grouped.Assessment.Rubrics, flat] },
+    }]));
+
+    expect(parsed.rubrics.map((rubric: any) =>
+      rubric.criteria[0].levels.map((level: any) => level.description)
+    )).toEqual([["**Clear** 🧪", "Grouped fallback"], ["**Clear** 🧪", "Flat fallback", "Distinct résumé"]]);
+  });
+
   it("flags a rubric listed without criteria instead of returning it as empty", async () => {
     const result = await rubrics(() => [{
       Id: FOLDER_ID,
