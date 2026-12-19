@@ -24,6 +24,17 @@ export function decodeEntities(value: string): string {
   });
 }
 
+function openingTags(html: string, tag: string) {
+  // A quote opens a value only right after '='; any other quote, or one never
+  // closed, fails the first form and leaves the second.
+  const pattern = `<${tag}\\b(?:=\\s*(?:"[^"]*"|'[^']*')|[^>"'])*>|<${tag}\\b[^>]*>`;
+  return html.matchAll(new RegExp(pattern, "gi"));
+}
+
+function quotedAttributes(element: string) {
+  return element.matchAll(/([\w-]+)\s*=\s*(["'])([\s\S]*?)\2/g);
+}
+
 /**
  * The attributes of every `<tag>` element in `html`, names lowercased and
  * values entity-decoded. A value ends only at its own closing quote, so an
@@ -33,16 +44,26 @@ export function decodeEntities(value: string): string {
  * quote ends at its first `>`, as it always has.
  */
 export function tagAttributes(html: string, tag: string): Map<string, string>[] {
-  // A quote opens a value only right after `=`; any other quote, or one never
-  // closed, fails the first form and leaves the second.
-  const pattern = `<${tag}\\b(?:=\\s*(?:"[^"]*"|'[^']*')|[^>"'])*>|<${tag}\\b[^>]*>`;
-  return [...html.matchAll(new RegExp(pattern, "gi"))].map(
+  return [...openingTags(html, tag)].map(
     element =>
       new Map(
-        [...element[0].matchAll(/([\w-]+)\s*=\s*(["'])([\s\S]*?)\2/g)].map(match => [
+        [...quotedAttributes(element[0])].map(match => [
           match[1].toLowerCase(),
           decodeEntities(match[3]),
         ])
       )
   );
+}
+
+/** One named value per matching tag, in page order. Absent values are omitted. */
+export function* tagAttributeValues(html: string, tag: string, attribute: string): Generator<string> {
+  const name = attribute.toLowerCase();
+  for (const element of openingTags(html, tag)) {
+    let raw: string | undefined;
+    for (const match of quotedAttributes(element[0])) {
+      // Match the Map's last-value rule for duplicate names.
+      if (match[1].toLowerCase() === name) raw = match[3];
+    }
+    if (raw !== undefined) yield decodeEntities(raw);
+  }
 }
