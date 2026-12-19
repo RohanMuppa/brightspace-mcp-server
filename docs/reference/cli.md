@@ -138,7 +138,7 @@ schedule --remove --course <id>
 - It checks `--dest` with the sync's destination rule before writing anything.
 - It loads the agent with `launchctl bootstrap gui/<uid>`, falling back to `load`, and replaces an existing schedule for that course.
 - The course id must be a positive integer. Values are XML-escaped. The plist is written atomically, mode 0600.
-- `--list` lists the schedules this tool created. `--remove --course <id>` stops one and deletes its plist.
+- `--list` lists the schedules this tool created. A missing schedule directory counts as empty; other directory read failures are reported on stderr and exit 1. `--remove --course <id>` stops one and deletes its plist.
 - Only files named `com.brightspace-mcp-server.sync.<id>.plist` are ever read, replaced or removed, and only when the file's own `Label` matches. A plist that is not ours is left alone and the command exits 1.
 - `--remove` and a replacement first stop the loaded agent and check with `launchctl print` that it is gone. If launchd still has it, nothing is changed and the command exits 1 and prints `launchctl bootout gui/<uid>/<label>`.
 - If `launchctl` cannot load a new schedule, the plist just written is removed again and the command exits 1.
