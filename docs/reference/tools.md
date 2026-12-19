@@ -255,7 +255,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX, plain text and [Jupyter notebooks](#download_file) (`kind: "ipynb"`).
   - `maxChars` (default 12000, max 100000). The response reports whether the text was truncated.
 - Assignment files currently truncate extracted text without continuation.
-- Each attachment carries `downloadArgs`. Pass these to `download_file` to save the original handout. See [download_file](#download_file).
+- Each attachment carries `downloadArgs`, including the `available` alternatives returned for an unknown `fileId`. Pass these to `download_file` to save the original handout. See [download_file](#download_file).
 
 ### get_rubrics_for_object
 

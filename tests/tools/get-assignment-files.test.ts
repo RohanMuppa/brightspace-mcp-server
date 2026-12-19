@@ -197,11 +197,18 @@ describe("get_assignment_files reading one file", () => {
   });
 
   it("names the available files when the fileId is wrong", async () => {
-    const { call } = setup([folder(1, "Lab 4", [attachment(11, "spec.pdf")])], Buffer.alloc(0));
+    const { call, rawRequested } = setup([folder(1, "Lab 4", [attachment(11, "spec.pdf")])], Buffer.alloc(0));
 
     const payload = parse(await call({ courseId: COURSE, folderId: 1, fileId: 999 }));
-    expect(payload.error).toMatch(/no attachment with id 999/i);
-    expect(payload.available[0].fileId).toBe(11);
+    expect(payload).toMatchObject({
+      courseId: COURSE, folderId: 1, fileId: 999,
+      error: 'No attachment with id 999 on assignment "Lab 4".',
+    });
+    expect(rawRequested).toEqual([]);
+    expect(payload.available).toEqual([{
+      fileId: 11, fileName: "spec.pdf", size: 1024, kind: "pdf",
+      downloadArgs: { courseId: COURSE, folderId: 1, fileId: 11, source: "assignmentAttachment" },
+    }]);
   });
 
   it("reports a missing assignment clearly", async () => {
