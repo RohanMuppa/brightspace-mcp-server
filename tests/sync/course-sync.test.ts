@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { ApiError, NetworkError } from "../../src/api/errors.js";
@@ -305,6 +305,56 @@ describe("syncCourse: existing files", () => {
 
 describe("syncCourse: failures and retries", () => {
   const toc = { Modules: [module_(1, "M", [fileTopic(10, url("A.pdf")), fileTopic(11, url("B.pdf"))])] };
+
+  it.each([
+    ["EACCES", "Permission denied"],
+    ["EPERM", "Permission denied"],
+    ["EBUSY", "The destination is busy"],
+    ["EIO", null],
+  ])("handles %s while checking the next keep_both name", async (code, reason) => {
+    const folder = path.join(await fs.realpath(disk.root), "M");
+    const original = path.join(folder, "A.pdf");
+    const next = path.join(folder, "A (1).pdf");
+    const mine = pdf("my annotations");
+    await fs.mkdir(folder);
+    await fs.writeFile(original, mine);
+    const realLstat = fs.lstat;
+    const failure = Object.assign(new Error("raw syscall detail"), { code, syscall: "lstat" });
+    const probe = vi.spyOn(fs, "lstat").mockImplementation(async (file, options) => {
+      if (file === next) throw failure;
+      return realLstat(file, options);
+    });
+    const topics = { 10: ok("new A", 200), 11: ok("new B", 300) };
+    try {
+      const sync = run(toc, topics, { existing: "keep_both" });
+      if (reason === null) {
+        await expect(sync).rejects.toBe(failure);
+        expect(fake.requests.size).toBe(0);
+      } else {
+        const result = await sync;
+        expect(result.failed).toEqual([{ path: "M/A.pdf", error: expect.stringContaining(reason) }]);
+        expect(result.failed[0].error).not.toContain(failure.message);
+        expect(result.downloaded.map(({ path: saved }) => saved)).toEqual(["M/B.pdf"]);
+        expect(result.notAttempted).toBe(0);
+        expect([...fake.requests.keys()]).toEqual([11]);
+        const manifest = JSON.parse(await fs.readFile(path.join(disk.root, ".brightspace-sync.json"), "utf8"));
+        expect(Object.keys(manifest.courses["42"])).toEqual(["11"]);
+      }
+      expect(probe.mock.calls.some(([file]) => file === next)).toBe(true);
+      expect(await fs.readFile(original)).toEqual(mine);
+      expect(await listTree(disk.root)).toEqual(reason === null ? ["M/", "M/A.pdf"] : ["M/", "M/A.pdf", "M/B.pdf"]);
+    } finally {
+      probe.mockRestore();
+    }
+
+    if (reason !== null) {
+      await fake.close();
+      const retry = await run(toc, topics, { existing: "keep_both" });
+      expect(retry.failed).toEqual([]);
+      expect(retry.downloaded.map(({ path: saved }) => saved)).toEqual(["M/A (1).pdf"]);
+      expect(await fs.readFile(original)).toEqual(mine);
+    }
+  });
 
   it.each([408, 425])("retries a transient %i with the 1.5 s then 4 s backoff", async (status) => {
     const result = await run(toc, { 10: [{ status }, { status }, ok("a")], 11: ok("b") });
