@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { decodeEntities, tagAttributes } from "../../src/utils/html-attributes.js";
+import { decodeEntities, tagAttributes, tagAttributeValues } from "../../src/utils/html-attributes.js";
 
 describe("decodeEntities", () => {
   it("decodes named, decimal and hex references", () => {
@@ -12,6 +12,22 @@ describe("decodeEntities", () => {
 
   it("decodes each reference once, so an encoded ampersand stays literal (#360)", () => {
     expect(decodeEntities("&#38;lt;b&#38;gt; &#x26;amp; &#38;quot; &amp;lt;")).toBe("&lt;b&gt; &amp; &quot; &lt;");
+  });
+});
+
+describe("tagAttributeValues", () => {
+  it("retains the existing quoting, duplicate, case, empty and single-decode rules", () => {
+    const html = [
+      '<A title="Week 1 > Notes" HREF="/first" HrEf="/last?q=&#38;quot;x&amp;y=1">x</A>',
+      `<a title=Bob's href="/apostrophe">Bob's</a>`,
+      '<a href="">Empty</a>',
+      '<a title="No link">None</a>',
+      '<a id="last" href="/unbalanced>Stop',
+    ].join("");
+    const values = ["/last?q=&quot;x&y=1", "/apostrophe", ""];
+    expect([...tagAttributeValues(html, "A", "HREF")]).toEqual(values);
+    expect(tagAttributes(html, "A").flatMap(anchor => anchor.has("href") ? [anchor.get("href")] : []))
+      .toEqual(values);
   });
 });
 

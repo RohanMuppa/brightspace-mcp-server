@@ -4,7 +4,7 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import { tagAttributes } from "./html-attributes.js";
+import { tagAttributeValues } from "./html-attributes.js";
 import { toBrightspacePath } from "./transcript/lti.js";
 
 export const QUICKLINK_PATH = "/d2l/common/dialogs/quickLink/quickLink.d2l";
@@ -118,9 +118,8 @@ function enforcedFilePath(input: string, courseId: number, origin?: string): str
  */
 export function extractCourseFilePaths(html: string, courseId: number, origin?: string): string[] {
   const found: string[] = [];
-  for (const anchor of tagAttributes(html, "a")) {
-    const href = anchor.get("href");
-    if (!href?.includes("quickLink.d2l")) continue;
+  for (const href of tagAttributeValues(html, "a", "href")) {
+    if (!href.includes("quickLink.d2l")) continue;
     const parsed = parseCoursePath(href, courseId, origin);
     if (typeof parsed === "string" && !found.includes(parsed)) found.push(parsed);
   }

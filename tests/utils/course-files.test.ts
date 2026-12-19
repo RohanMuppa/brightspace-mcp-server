@@ -1,7 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { parseCoursePath } from "../../src/utils/course-files.js";
+import { extractCourseFilePaths, parseCoursePath } from "../../src/utils/course-files.js";
 
 const ORIGIN = "https://brightspace.example";
+
+describe("course files linked from HTML", () => {
+  it("keeps first-seen file order, the final href, and course and origin checks", () => {
+    const quick = (file: string, course = 101) =>
+      `/d2l/common/dialogs/quickLink/quickLink.d2l?type=coursefile&amp;ou=${course}&amp;fileId=${encodeURIComponent(file)}`;
+    const a = quick("Notes/First (draft).pdf");
+    const b = quick("Notes/Second.pdf");
+    const html = [
+      `<A title="Week 1 > Notes" href="${quick("Unused.pdf")}" HREF="${a}">A</A>`,
+      `<a href="${quick("Other course.pdf", 202)}">Other course</a>`,
+      `<a href="https://elsewhere.example${b}">Other site</a>`,
+      `<a href="${a}">Duplicate</a>`,
+      `<a href="${b}">B</a>`,
+    ].join("");
+    expect(extractCourseFilePaths(html, 101, ORIGIN)).toEqual(["Notes/First (draft).pdf", "Notes/Second.pdf"]);
+  });
+});
 
 describe("enforced course-file raw authorities", () => {
   it.each([
