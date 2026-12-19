@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { PARTIAL_MAX_AGE_MS, removeStalePartials } from "../../src/sync/cleanup.js";
@@ -73,6 +73,34 @@ describe("removeStalePartials", () => {
     await age(file, PARTIAL_MAX_AGE_MS * 5);
     expect(await removeStalePartials(dir)).toBe(0);
     await fs.access(file);
+  });
+
+
+  it.each([0, 1])("reads a boundary directory only when %i entry of budget remains", async (remaining) => {
+    const nested = path.join(dir, "nested");
+    await fs.mkdir(nested);
+    const partial = path.join(nested, `.download-${UUID}.part`);
+    await fs.writeFile(partial, "half a file");
+    await age(partial, PARTIAL_MAX_AGE_MS + 60_000);
+
+    const ordinary = { name: "lecture.pdf", isDirectory: () => false, isFile: () => true };
+    const boundary = { name: "nested", isDirectory: () => true, isFile: () => false };
+    const read = vi.spyOn(fs, "readdir").mockResolvedValueOnce([
+      ...Array.from({ length: 49_999 - remaining }, () => ordinary),
+      boundary,
+    ] as never);
+    try {
+      expect(await removeStalePartials(dir)).toBe(remaining);
+      expect(read).toHaveBeenCalledTimes(1 + remaining);
+      if (remaining) {
+        expect(read).toHaveBeenNthCalledWith(2, nested, { withFileTypes: true });
+        await expect(fs.access(partial)).rejects.toThrow();
+      } else {
+        await fs.access(partial);
+      }
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it("copes with a missing destination and an unreadable folder", async () => {

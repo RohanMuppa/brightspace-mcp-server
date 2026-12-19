@@ -25,7 +25,7 @@ export async function removeStalePartials(root: string, now: number = Date.now()
   let removed = 0;
   let visited = 0;
   const walk = async (dir: string, depth: number): Promise<void> => {
-    if (depth > MAX_DEPTH || visited > MAX_VISITED) return;
+    if (depth > MAX_DEPTH || visited >= MAX_VISITED) return;
     let entries;
     try {
       entries = await fs.readdir(dir, { withFileTypes: true });
