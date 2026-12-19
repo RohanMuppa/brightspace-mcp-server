@@ -88,7 +88,10 @@ async function listCaptionAssets(
   const data = (await res.json()) as KalturaApiError & { objects?: KalturaCaptionAsset[] };
   const refusal = apiException(data);
   if (refusal) {
-    throw new TranscriptFetchError(`Kaltura rejected the caption list request: ${refusal}.`);
+    // Provider messages can contain details that do not belong in the tool response.
+    const code = data.error ? data.error.code : data.code;
+    const explanation = code === "ENTRY_ID_NOT_FOUND" ? ": Entry id not found" : "";
+    throw new TranscriptFetchError(`Kaltura rejected the caption list request${explanation}.`);
   }
   // A missing `objects` is a malformed answer, not an empty list. Only a real
   // empty array means the entry genuinely has no caption assets.
