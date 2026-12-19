@@ -22,7 +22,7 @@ import { readFolders, type D2LRubricFull, type D2LRubricCriterion, type D2LRubri
 import type { D2LApiClient } from "../api/index.js";
 import { GetRubricsForObjectSchema } from "./schemas.js";
 import { toolResponse, toolResponseWithNotice } from "./tool-helpers.js";
-import { feedbackText } from "../utils/feedback.js";
+import { feedbackText, type FeedbackText } from "../utils/feedback.js";
 import { log } from "../utils/logger.js";
 
 // Two rubric shapes are read, as in get-assignment-rubric.ts:
@@ -54,8 +54,13 @@ function levelIdOf(level: { Id?: number; LevelId?: number }): number | null {
   return typeof id === "number" ? id : null;
 }
 
+type Describe = (value?: FeedbackText | null) => string | null;
+
+const MAX_RUBRIC_HTML_CACHE_ENTRIES = 64;
+const MAX_RUBRIC_HTML_CACHE_KEY_LENGTH = 4096;
+
 /** One criterion's levels, joining Cells to the group's Levels or reading them flat. */
-function levelsOf(group: D2LRubricCriteriaGroup, criterion: D2LRubricCriterion): OutputLevel[] {
+function levelsOf(group: D2LRubricCriteriaGroup, criterion: D2LRubricCriterion, describe: Describe): OutputLevel[] {
   if (criterion.Cells?.length) {
     const groupLevels = group.Levels ?? [];
     const byId = new Map(groupLevels.map((l) => [levelIdOf(l), l]));
@@ -67,7 +72,7 @@ function levelsOf(group: D2LRubricCriteriaGroup, criterion: D2LRubricCriterion):
         levelId: cell.LevelId ?? (level ? levelIdOf(level) : null),
         name: level?.Name ?? null,
         points: cell.Points ?? level?.Points ?? null,
-        description: feedbackText(cell.Description),
+        description: describe(cell.Description),
       };
     });
   }
@@ -75,12 +80,12 @@ function levelsOf(group: D2LRubricCriteriaGroup, criterion: D2LRubricCriterion):
     levelId: levelIdOf(l),
     name: l.Name,
     points: l.Points ?? null,
-    description: feedbackText(l.Description),
+    description: describe(l.Description),
   }));
 }
 
 /** Every criterion of a rubric, across both shapes; null when it carries neither. */
-function criteriaOf(rubric: D2LRubricFull): OutputCriterion[] | null {
+function criteriaOf(rubric: D2LRubricFull, describe: Describe): OutputCriterion[] | null {
   const groups: D2LRubricCriteriaGroup[] | null = rubric.CriteriaGroups?.length
     ? rubric.CriteriaGroups
     : rubric.Criteria?.length
@@ -94,7 +99,7 @@ function criteriaOf(rubric: D2LRubricFull): OutputCriterion[] | null {
         criterionId: typeof id === "number" ? id : null,
         name: c.Name,
         ...(group.Name ? { group: group.Name } : {}),
-        levels: levelsOf(group, c),
+        levels: levelsOf(group, c, describe),
       };
     })
   );
@@ -142,8 +147,18 @@ export function registerGetRubricsForObject(server: McpServer, apiClient: D2LApi
     }
 
     diagnostic()?.step("criteria");
+    // Reuse Markdown for repeated level descriptions only within this call.
+    // The plain fallback still belongs to each individual level.
+    const renderedHtml = new Map<string, string>();
+    const describe: Describe = (value) => {
+      const html = value?.Html;
+      const cache = html && html.length <= MAX_RUBRIC_HTML_CACHE_KEY_LENGTH &&
+        (renderedHtml.size < MAX_RUBRIC_HTML_CACHE_ENTRIES || renderedHtml.has(html))
+        ? renderedHtml : undefined;
+      return feedbackText(value, cache);
+    };
     const formattedRubrics = rubrics.map((r) => {
-      const criteria = criteriaOf(r);
+      const criteria = criteriaOf(r, describe);
       return {
         rubricId: r.RubricId,
         name: r.Name,
