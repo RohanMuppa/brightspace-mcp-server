@@ -56,16 +56,18 @@ describe("get_server_info", () => {
     );
   });
 
-  it("reports the server's resolved local timezone", async () => {
-    expect((await payload(config())).localTimezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
-  });
-
-  it("reports the UTC offset in minutes, the inverse of Date#getTimezoneOffset", async () => {
+  it("reports this runtime, timezone, configured paths, and school origin", async () => {
+    const info = await payload(config());
+    expect([info.node, info.platform, info.arch]).toEqual([process.version, process.platform, process.arch]);
+    expect(info.localTimezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     // On a UTC runner, getTimezoneOffset() is 0 and negating it produces -0;
     // `|| 0` is the same normalization the source applies, since the
     // response has already been through a JSON round trip (which itself
     // turns -0 into 0) by the time it reaches this assertion.
-    expect((await payload(config())).utcOffsetMinutes).toBe(-new Date().getTimezoneOffset() || 0);
+    expect(info.utcOffsetMinutes).toBe(-new Date().getTimezoneOffset() || 0);
+    expect(info.configPath).toBe(path.join(os.homedir(), ".brightspace-mcp", "config.json"));
+    expect(info.sessionStatePath).toBe(SESSION_DIR);
+    expect(info.schoolUrl).toBe("https://purdue.brightspace.com");
   });
 
   it("carries the client's request counters under requests", async () => {
@@ -80,18 +82,6 @@ describe("get_server_info", () => {
     expect((await payload(config(), "9.8.7")).version).toBe("9.8.7");
   });
 
-  it("reports the running Node version, platform, and architecture", async () => {
-    const info = await payload(config());
-    expect([info.node, info.platform, info.arch]).toEqual([process.version, process.platform, process.arch]);
-  });
-
-  it.each([
-    ["reports the config file under ~/.brightspace-mcp", "configPath", path.join(os.homedir(), ".brightspace-mcp", "config.json")],
-    ["reports the resolved session state directory", "sessionStatePath", SESSION_DIR],
-    ["reports the configured school origin", "schoolUrl", "https://purdue.brightspace.com"],
-  ])("%s", async (_name, field, expected) => {
-    expect((await payload(config()))[field]).toBe(expected);
-  });
 
   it("reports a stored credential as true when one was found", async () => {
     expect((await payload(config())).hasStoredCredential).toBe(true);
