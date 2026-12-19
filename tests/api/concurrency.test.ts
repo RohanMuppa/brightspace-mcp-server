@@ -79,6 +79,42 @@ describe("ConcurrencyLimiter", () => {
     expect(limiter.inFlight).toBe(0);
   });
 
+  it("skips work cancelled during slot handoff and lets the next waiter run", async () => {
+    const limiter = new ConcurrencyLimiter(1);
+    const gate = deferred();
+    const holder = limiter.run(() => gate.promise);
+    const controller = new AbortController();
+    const reason = new Error("cancelled during handoff");
+    const cancelledJob = vi.fn(async () => "ran the cancelled job");
+    const nextJob = vi.fn(async () => "next");
+    const cancelled = limiter.run(cancelledJob, controller.signal);
+    const next = limiter.run(nextJob);
+    const settled = Promise.allSettled([holder, cancelled, next]);
+    expect(limiter.queued).toBe(2);
+
+    let queuedAtAbort: number | undefined;
+    let cancelledCallsAtAbort: number | undefined;
+    gate.resolve();
+    // The holder's continuation grants the slot first, queuing the cancelled
+    // job's continuation after this microtask.
+    queueMicrotask(() => {
+      queuedAtAbort = limiter.queued;
+      cancelledCallsAtAbort = cancelledJob.mock.calls.length;
+      controller.abort(reason);
+    });
+
+    const [holderResult, , nextResult] = await settled;
+    expect(queuedAtAbort).toBe(1);
+    expect(cancelledCallsAtAbort).toBe(0);
+    await expect(cancelled).rejects.toBe(reason);
+    expect(cancelledJob).not.toHaveBeenCalled();
+    expect(holderResult).toEqual({ status: "fulfilled", value: undefined });
+    expect(nextResult).toEqual({ status: "fulfilled", value: "next" });
+    expect(nextJob).toHaveBeenCalledOnce();
+    expect(limiter.queued).toBe(0);
+    expect(limiter.inFlight).toBe(0);
+  });
+
   it("does not start a job whose signal is already aborted", async () => {
     const limiter = new ConcurrencyLimiter(2);
     const job = vi.fn(async () => "ran");
