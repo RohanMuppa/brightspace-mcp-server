@@ -28,8 +28,8 @@
  * returned nothing fails the test instead of passing it.
  */
 
-import { describe, it, expect } from "vitest";
-import { authFailureKinds, registeredTools, read, listFiles, parse, sourceFiles, walk } from "./source.js";
+import { beforeAll, describe, it, expect } from "vitest";
+import { authFailureKinds, registeredToolName, read, listFiles, parsedSources, walk } from "./source.js";
 import ts from "typescript";
 import { SCHOOL_PRESETS } from "../../src/setup/presets.js";
 
@@ -51,15 +51,17 @@ function docsCorpus(): Record<string, string> {
   return corpus;
 }
 
-/** Env names the server reads: `process.env.X`, `env.X`, `deps.env.X`, or a name written as a string. */
-function envVarsRead(): Map<string, string> {
-  const found = new Map<string, string>();
+/** Collect source facts once without holding all source trees in memory. */
+function scanSourceCoverage() {
+  const envVars = new Map<string, string>();
+  const tools: { name: string; file: string }[] = [];
   const note = (name: string, file: string) => {
-    if (!found.has(name)) found.set(name, file);
+    if (!envVars.has(name)) envVars.set(name, file);
   };
-  for (const file of sourceFiles()) {
-    const source = parse(file);
+  for (const { file, source } of parsedSources()) {
     walk(source, (node) => {
+      const toolName = registeredToolName(node);
+      if (toolName !== undefined) tools.push({ name: toolName, file });
       if (ts.isPropertyAccessExpression(node) && ENV_NAME.test(node.name.text)) {
         if (/(^|\.)env$/.test(node.expression.getText(source))) note(node.name.text, file);
         return;
@@ -69,7 +71,7 @@ function envVarsRead(): Map<string, string> {
       }
     });
   }
-  return found;
+  return { envVars, tools };
 }
 
 function containsWord(text: string, word: string): boolean {
@@ -77,6 +79,10 @@ function containsWord(text: string, word: string): boolean {
 }
 
 describe("documentation covers the user-visible surface", () => {
+  let observed: ReturnType<typeof scanSourceCoverage> | undefined;
+  beforeAll(() => { observed = undefined; });
+  const sourceCoverage = () => (observed ??= scanSourceCoverage());
+
   it("documents every AuthFailureKind in sign-in.md or troubleshooting.md", () => {
     const kinds = authFailureKinds();
     expect(kinds.length, "AuthFailureKind parsed to no members").toBeGreaterThan(0);
@@ -91,7 +97,7 @@ describe("documentation covers the user-visible surface", () => {
   });
 
   it("documents every D2L_* or BRIGHTSPACE_* env var read in src/ in README.md, .env.example or docs/", () => {
-    const envVars = envVarsRead();
+    const { envVars } = sourceCoverage();
     expect(envVars.size, "no env vars found in src/").toBeGreaterThan(0);
 
     const corpus = docsCorpus();
@@ -139,7 +145,7 @@ describe("documentation covers the user-visible surface", () => {
   });
 
   it("documents every registered MCP tool in README.md and docs/reference/tools.md", () => {
-    const tools = registeredTools();
+    const { tools } = sourceCoverage();
     expect(tools.length, "no registerTool calls found under src/").toBeGreaterThan(0);
 
     const readme = read("README.md");
