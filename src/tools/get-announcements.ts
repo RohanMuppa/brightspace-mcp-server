@@ -14,7 +14,7 @@ import { toolResponse, toolResponseWithNotice, isAuthUnavailable, authPendingNot
 import { readCourses, pendingNotice, type UnreadCourse } from "./course-reads.js";
 import { log } from "../utils/logger.js";
 import { coursesHiddenBySettings } from "../utils/course-filter.js";
-import { matchesModifiedSince } from "../utils/modified-since.js";
+import { lastModifiedText, matchesModifiedSince } from "../utils/modified-since.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
 import type { AppConfig } from "../types/index.js";
 
@@ -160,7 +160,7 @@ export function mapNewsItem(item: NewsItem) {
     createdBy: item.CreatedBy?.DisplayName ?? "Unknown",
     date: effectiveDate(item),
     isPinned: item.IsPinned,
-    lastModified: item.LastModifiedDate ?? null,
+    lastModified: lastModifiedText(item.LastModifiedDate),
     ...(attachments.length > 0 ? { attachments } : {}),
   };
 }
