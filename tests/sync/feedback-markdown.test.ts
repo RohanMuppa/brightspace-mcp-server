@@ -384,7 +384,11 @@ describe("dates show the student's local time first and keep the exact instant",
     const a = withDates("2026-10-02T01:37:00.000Z", "2026-10-02T21:10:00Z", "Asia/Kolkata");
     expect(a).toContain("- Due: 2026-10-02 07:07 (Asia/Kolkata) · 2026-10-02T01:37:00.000Z");
     expect(a).toBe(withDates("2026-10-02T01:37:00.000Z", "2026-10-02T21:10:00Z", "Asia/Kolkata"));
-    expect(a).not.toBe(withDates("2026-10-02T01:37:00.000Z", "2026-10-02T21:10:00Z", "UTC"));
+    const utc = withDates("2026-10-02T01:37:00.000Z", "2026-10-02T21:10:00Z", "UTC");
+    expect(a).not.toBe(utc);
+    expect(withDates("2026-10-02T01:37:00.000Z", "2026-10-02T21:10:00Z", "Not/AZone")).toBe(utc);
+    expect(withDates("2026-10-02T01:37:00.000Z", "2026-10-02T21:10:00Z", "Not/AZone")).toBe(utc);
+    expect(withDates("2026-10-02T01:37:00.000Z", "2026-10-02T21:10:00Z", "Asia/Kolkata")).toBe(a);
   });
 
   it("follows daylight saving: spring forward and fall back in New York", () => {
