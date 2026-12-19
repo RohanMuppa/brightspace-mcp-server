@@ -124,10 +124,10 @@ function slug(heading: string): string {
     .replace(/ /g, "-");
 }
 
-function anchors(file: string): Set<string> {
+function anchors(text: string): Set<string> {
   const seen = new Map<string, number>();
   const out = new Set<string>();
-  for (const line of withoutFences(read(file)).split("\n")) {
+  for (const line of withoutFences(text).split("\n")) {
     const match = /^#{1,6}\s+(.+?)\s*#*$/.exec(line);
     if (!match) continue;
     const base = slug(match[1]);
@@ -136,6 +136,18 @@ function anchors(file: string): Set<string> {
     out.add(count === 0 ? base : `${base}-${count}`);
   }
   return out;
+}
+
+function makeAnchorLookup(readFile = read): (file: string) => Set<string> {
+  const cache = new Map<string, Set<string>>();
+  return (file) => {
+    let headings = cache.get(file);
+    if (!headings) {
+      headings = anchors(readFile(file));
+      cache.set(file, headings);
+    }
+    return headings;
+  };
 }
 
 describe("docs can be followed", () => {
@@ -148,7 +160,34 @@ describe("docs can be followed", () => {
     }
   });
 
+  it("scans each target once and reads changed content during the next scan", () => {
+    const contents = new Map([
+      ["guide.md", "# First\n~~~\n# Fenced\n~~~\n# First\n"],
+      ["empty.md", "No heading."],
+    ]);
+    const reads: string[] = [];
+    const readFixture = (file: string) => {
+      reads.push(file);
+      return contents.get(file)!;
+    };
+
+    const first = makeAnchorLookup(readFixture);
+    expect(first("guide.md").has("first")).toBe(true);
+    expect(first("guide.md").has("first-1")).toBe(true);
+    expect(first("guide.md").has("fenced")).toBe(false);
+    expect(first("empty.md").size).toBe(0);
+    expect(first("empty.md").size).toBe(0);
+    expect(reads).toEqual(["guide.md", "empty.md"]);
+
+    contents.set("guide.md", "# Renamed\n");
+    const next = makeAnchorLookup(readFixture);
+    expect(next("guide.md").has("renamed")).toBe(true);
+    expect(next("guide.md").has("first")).toBe(false);
+    expect(reads).toEqual(["guide.md", "empty.md", "guide.md"]);
+  });
+
   it("has no relative link or #anchor that points at nothing", () => {
+    const anchorsFor = makeAnchorLookup();
     const problems: string[] = [];
     let checked = 0;
     for (const file of files) {
@@ -165,7 +204,7 @@ describe("docs can be followed", () => {
           problems.push(`${file}: link to "${target}" but ${targetFile} does not exist`);
           continue;
         }
-        if (anchor && targetFile.endsWith(".md") && !anchors(targetFile).has(anchor.toLowerCase())) {
+        if (anchor && targetFile.endsWith(".md") && !anchorsFor(targetFile).has(anchor.toLowerCase())) {
           problems.push(`${file}: link to "${target}" but ${targetFile} has no heading with the anchor #${anchor}`);
         }
       }
@@ -244,6 +283,7 @@ describe("docs can be followed", () => {
   });
 
   it("has no link to this repository's own files on GitHub that points at nothing", () => {
+    const anchorsFor = makeAnchorLookup();
     const problems: string[] = [];
     let checked = 0;
     for (const file of [...files, "llms.txt"]) {
@@ -252,7 +292,7 @@ describe("docs can be followed", () => {
         checked += 1;
         if (!exists(target)) {
           problems.push(`${file}: ${url} names ${target}, which does not exist`);
-        } else if (anchor && target.endsWith(".md") && !anchors(target).has(anchor.toLowerCase())) {
+        } else if (anchor && target.endsWith(".md") && !anchorsFor(target).has(anchor.toLowerCase())) {
           problems.push(`${file}: ${url} names #${anchor}, but ${target} has no heading with that anchor`);
         }
       }
