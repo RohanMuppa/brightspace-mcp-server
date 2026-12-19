@@ -11,7 +11,7 @@ import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetCourseContentSchema } from "./schemas.js";
 import { toolResponse, isAuthUnavailable, FIND_NEW_FILES_GUIDANCE } from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
-import { matchesModifiedSince } from "../utils/modified-since.js";
+import { lastModifiedText, matchesModifiedSince } from "../utils/modified-since.js";
 import { log } from "../utils/logger.js";
 import { extractCourseFilePaths } from "../utils/course-files.js";
 import { contentAvailability, type ContentAvailability } from "./content-availability.js";
@@ -265,7 +265,7 @@ export async function buildContentTree(
           ...(item.IsHidden ? { isHidden: item.IsHidden } : {}),
           ...(item.IsLocked ? { isLocked: item.IsLocked } : {}),
           ...availabilityFields(availability),
-          lastModified: item.LastModifiedDate ?? null,
+          lastModified: lastModifiedText(item.LastModifiedDate),
           ...(childrenUnavailable ? { childrenUnavailable } : {}),
           ...(truncated ? { truncated: true } : {}),
           children: childrenUnavailable ? null : processedChildren,
@@ -295,7 +295,7 @@ export async function buildContentTree(
         ...(item.IsLocked ? { isLocked: item.IsLocked } : {}),
         ...availabilityFields(availability),
         ...(item.DueDate ? { dueDate: item.DueDate } : {}),
-        lastModified: item.LastModifiedDate ?? null,
+        lastModified: lastModifiedText(item.LastModifiedDate),
         isCompleted: progressMap === null ? null : topicProgress?.IsRead ?? false,
         ...(topicProgress?.DateCompleted ? { completedDate: topicProgress.DateCompleted } : {}),
       };

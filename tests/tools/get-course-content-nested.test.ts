@@ -77,6 +77,24 @@ describe("get_course_content modifiedSince names what it hid", () => {
     expect(body).not.toHaveProperty("notice");
   });
 
+  it("keeps unreadable timestamp types and lists only the real old file as filtered", async () => {
+    const body = await setup({
+      1: [
+        { ...topic(1, "Boolean timestamp", 1, null), LastModifiedDate: true },
+        { ...topic(2, "Number timestamp", 1, null), LastModifiedDate: 42 },
+        topic(3, "Null timestamp", 1, null),
+        topic(4, "Old file", 1, OLD),
+        topic(5, "New file", 1, NEW),
+      ],
+    }, [mod(1, "Module", OLD)]).read({ modifiedSince: BETWEEN });
+    const module = body.contentTree[0];
+
+    expect(module.children.map((t: any) => [t.id, t.lastModified])).toEqual([
+      [1, null], [2, null], [3, null], [5, NEW],
+    ]);
+    expect(module.hiddenByFilter).toEqual([{ id: 4, title: "Old file", type: "file", lastModified: OLD }]);
+  });
+
   it("still keeps a module with unreadable children, children null", async () => {
     const body = await setup({ 1: new ApiError(500, "/x", "boom") }, [mod(1, "M", OLD)]).read({ modifiedSince: BETWEEN });
 

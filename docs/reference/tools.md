@@ -840,7 +840,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 - Topics and modules in `get_course_content`, and items in `get_announcements`, carry a `lastModified` field. It is D2L's `LastModifiedDate`, or `null` when the tenant did not send one.
 - Both tools accept an optional `modifiedSince`. It is an ISO 8601 datetime, for example `2026-01-15T00:00:00Z`. Only items at or after that timestamp are returned. This is useful for "what is new since I last checked".
 - A malformed value is a validation error that names the expected format. It is never a silently empty result.
-- An item with no `lastModified` is always included, not excluded. Dropping it silently would look the same as data loss. The server treats a null due date the same way everywhere else.
+- An item with no readable `lastModified` is always included, not excluded. Non-string dates from Brightspace are reported as `null`, not interpreted as numbers of milliseconds. Dropping these items silently would look like data loss.
 - Passing `modifiedSince` adds `modifiedSince`, `returned` and `filteredOut` to the response. A caller can then tell "nothing changed" apart from "the filter was wrong".
 - Omitting `modifiedSince` leaves the response shape unchanged. For `get_announcements`, that means a bare array.
 

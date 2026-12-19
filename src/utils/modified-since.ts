@@ -4,6 +4,11 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
+/** LastModifiedDate is a string by contract; other JSON types are unknown. */
+export function lastModifiedText(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
 /**
  * Whether an item's last-modified timestamp is at or after a cutoff.
  *
@@ -17,11 +22,12 @@
  * against each other.
  */
 export function matchesModifiedSince(
-  lastModified: string | null | undefined,
+  lastModified: unknown,
   cutoff: Date
 ): boolean {
-  if (!lastModified) return true;
-  const time = new Date(lastModified).getTime();
+  const text = lastModifiedText(lastModified);
+  if (!text) return true;
+  const time = new Date(text).getTime();
   if (Number.isNaN(time)) return true;
   return time >= cutoff.getTime();
 }

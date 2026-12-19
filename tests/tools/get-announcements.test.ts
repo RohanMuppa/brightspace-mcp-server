@@ -330,6 +330,21 @@ describe("get_announcements", () => {
       expect(payload.filteredOut).toBe(0);
     });
 
+    it("keeps unreadable timestamp types alongside valid posts without counting them as old", async () => {
+      const payload = body(await single([
+        post(1, "Boolean timestamp", sept(1), { LastModifiedDate: true }),
+        post(2, "Number timestamp", sept(2), { LastModifiedDate: 42 }),
+        post(3, "Null timestamp", sept(3), { LastModifiedDate: null }),
+        post(4, "Old post", sept(4), { LastModifiedDate: sept(4) }),
+        post(5, "New post", sept(5), { LastModifiedDate: sept(20) }),
+      ]).call({ courseId: COURSE_A.Id, modifiedSince: CUTOFF }));
+
+      expect(payload.announcements.map((a: any) => [a.id, a.lastModified])).toEqual([
+        [5, sept(20)], [3, null], [2, null], [1, null],
+      ]);
+      expect(payload.filteredOut).toBe(1);
+    });
+
     it("rejects a malformed modifiedSince with a validation error naming the expected format", async () => {
       const { call } = single([]);
       const result = await call({ courseId: COURSE_A.Id, modifiedSince: "yesterday" });

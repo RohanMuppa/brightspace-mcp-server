@@ -15,6 +15,10 @@ describe("matchesModifiedSince", () => {
     expect(matchesModifiedSince(timestamp, cutoff)).toBe(expected);
   });
 
+  it.each([true, 42])("keeps a non-string timestamp (%s) rather than interpreting it as epoch time", (timestamp) => {
+    expect(matchesModifiedSince(timestamp, cutoff)).toBe(true);
+  });
+
   it("compares across timezone offsets correctly", () => {
     // 2026-09-15T02:00:00+02:00 is 2026-09-15T00:00:00Z — exactly the cutoff.
     expect(matchesModifiedSince("2026-09-15T02:00:00+02:00", cutoff)).toBe(true);
