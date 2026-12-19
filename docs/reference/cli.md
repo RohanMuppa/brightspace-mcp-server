@@ -151,6 +151,7 @@ schedule --remove --course <id>
 - Each check prints one ✓ or ✗ line with one plain-English next step.
 - One more line reports the 2FA shortcuts (remember this device, saved authenticator key). It is informational and never changes the exit code.
 - `--json` prints `{checks: [{id, ok, line}], allOk, notes}` instead.
+- If the local version is malformed, doctor flags the version check without contacting npm and still returns the rest of the report.
 
 ## repair
 

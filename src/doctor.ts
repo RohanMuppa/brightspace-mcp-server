@@ -49,7 +49,7 @@ import { nodeVersionSupported, readOnlyTokenManager, readSavedSessionToken, sess
 // Tests import this from doctor.ts.
 export { readOnlySessionStore } from "./utils/saved-session.js";
 
-function readInstalledVersion(): string {
+function readInstalledVersion(): unknown {
   try {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf-8"));
     return pkg.version ?? "0.0.0";
@@ -108,7 +108,8 @@ export interface DoctorDeps {
   /** Launches headless Chromium once to see whether it is installed. Never opens a window. */
   chromiumStatus: () => Promise<ChromiumStatus>;
   installKind: InstallKind;
-  installedVersion: string;
+  /** Local package metadata is untrusted until the version check validates it. */
+  installedVersion: unknown;
 }
 
 function defaultDoctorDeps(): DoctorDeps {
@@ -361,6 +362,15 @@ async function checkCourses(deps: DoctorDeps, config: ConfigCheckOk): Promise<Ch
 }
 
 async function checkVersion(deps: DoctorDeps): Promise<CheckResult> {
+  const installed = deps.installedVersion;
+  const from = typeof installed === "string" ? safeVersionLabel(installed) : "unknown";
+  if (typeof installed !== "string" || from === "unknown") {
+    const nextStep = deps.installKind === "source-checkout"
+      ? "check this checkout's package.json"
+      : "reinstall Brightspace MCP";
+    return problem("version", `Could not read the installed version — ${nextStep}, then run doctor again.`);
+  }
+
   let latest: string | null = null;
   try {
     latest = await deps.fetchLatestVersion();
@@ -368,7 +378,6 @@ async function checkVersion(deps: DoctorDeps): Promise<CheckResult> {
     latest = null;
   }
 
-  const from = safeVersionLabel(deps.installedVersion);
   const sourceNote = deps.installKind === "source-checkout" ? " (source checkout)" : "";
 
   // Offline, or the registry hiccuped: never treat "couldn't check" as a
@@ -380,7 +389,7 @@ async function checkVersion(deps: DoctorDeps): Promise<CheckResult> {
     );
   }
 
-  if (!isNewerVersion(latest, deps.installedVersion)) {
+  if (!isNewerVersion(latest, installed)) {
     return pass("version", `Running the latest version (v${from})${sourceNote}`);
   }
 
