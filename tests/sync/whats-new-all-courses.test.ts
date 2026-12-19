@@ -1,7 +1,9 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../src/api/errors.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
+import { MANIFEST_NAME } from "../../src/sync/manifest.js";
 import { useLedgerFile } from "../../src/sync/saved-topics.js";
 import { registerGetWhatsNew } from "../../src/tools/get-whats-new.js";
 import { registerMarkCourseFilesSaved } from "../../src/tools/mark-course-files-saved.js";
@@ -262,5 +264,100 @@ describe("mark_course_files_saved description", () => {
     const { meta } = tool(registerMarkCourseFilesSaved, {});
     expect(meta.description.startsWith("This does NOT pull or download anything")).toBe(true);
     expect(meta.description.slice(0, 160)).toMatch(/download_file/);
+  });
+});
+
+describe("one shared sync manifest in an all-courses request", () => {
+  const ids = [11, 7, 3, 8, 1, 95, 14, 2];
+  const topicId = 10;
+  const makeSchool = () => school(ids.map((id) => enrolled(id, `Course ${id}`)), Object.fromEntries(ids.map((id) => [id, tocOf(topicId)])));
+  const project = (item: any) => ({
+    id: item.courseId, complete: item.complete, saved: item.savedCount,
+    unsaved: item.unsaved.map((topic: any) => topic.topicId),
+    missing: item.savedFileMissing.map((topic: any) => topic.topicId),
+    unreadable: item.stateUnreadable ?? [],
+  });
+  const fileFor = (id: number) => `course-${id}.pdf`;
+
+  it("retains course attribution and observes edits on a later call, with one read per request", async () => {
+    const syncFolder = path.join(state, "shared");
+    await fs.mkdir(syncFolder);
+    const manifest = path.join(syncFolder, MANIFEST_NAME);
+    const saveFor = (id: number) => fs.writeFile(manifest, JSON.stringify({
+      courses: { [id]: { [topicId]: { path: fileFor(id), bytes: 1 } } },
+    }));
+    await Promise.all(ids.slice(0, 2).map(id => fs.writeFile(path.join(syncFolder, fileFor(id)), "x")));
+    await saveFor(ids[0]);
+    const { client } = makeSchool();
+    const get = tool(registerGetWhatsNew, client, config());
+    const spy = vi.spyOn(fs, "readFile");
+    const reads = () => spy.mock.calls.filter(([input]) => input === manifest).length;
+
+    const first = answer(await get.call({ syncFolder }));
+    expect(first).toMatchObject({ complete: true, courseCount: 8, unsavedTotal: 7 });
+    expect(first.courses.map((item: any) => item.courseId)).toEqual(ids);
+    expect(project(first.courses[0])).toMatchObject({ saved: 1, unsaved: [] });
+    expect(project(first.courses[1])).toMatchObject({ saved: 0, unsaved: [topicId] });
+    const firstReads = reads();
+    spy.mockClear();
+    const independent = await Promise.all(ids.map(async courseId => project(answer(await get.call({ courseId, syncFolder })))));
+    expect(first.courses.map(project)).toEqual(independent);
+    expect(reads()).toBe(8);
+    spy.mockClear();
+
+    await saveFor(ids[1]);
+    const second = answer(await get.call({ syncFolder }));
+    expect(second).toMatchObject({ complete: true, courseCount: 8, unsavedTotal: 7 });
+    expect(project(second.courses[0])).toMatchObject({ saved: 0, unsaved: [topicId] });
+    expect(project(second.courses[1])).toMatchObject({ saved: 1, unsaved: [] });
+    expect([firstReads, reads()]).toEqual([1, 1]);
+  });
+
+  it("does not turn an unreadable shared manifest into absent files, and sees its repair", async () => {
+    const syncFolder = path.join(state, "shared");
+    await fs.mkdir(syncFolder);
+    const manifest = path.join(syncFolder, MANIFEST_NAME);
+    await fs.writeFile(manifest, "invalid json");
+    const { client } = makeSchool();
+    const get = tool(registerGetWhatsNew, client, config());
+    const spy = vi.spyOn(fs, "readFile");
+    const reads = () => spy.mock.calls.filter(([input]) => input === manifest).length;
+    const broken = answer(await get.call({ syncFolder }));
+    expect(broken.complete).toBe(false);
+    expect(broken.courses.map(project)).toEqual(ids.map(id => ({
+      id, complete: false, saved: 0, unsaved: [topicId], missing: [],
+      unreadable: [{ source: "manifest", where: syncFolder, reason: "it is not valid JSON" }],
+    })));
+    const brokenReads = reads();
+    spy.mockClear();
+    await fs.writeFile(manifest, JSON.stringify({ courses: {} }));
+    const repaired = answer(await get.call({ syncFolder }));
+    expect(repaired).toMatchObject({ complete: true, courseCount: 8, unsavedTotal: 8 });
+    expect(repaired.courses.every((item: any) => item.stateUnreadable === undefined)).toBe(true);
+    expect([brokenReads, reads()]).toEqual([1, 1]);
+  });
+
+  it("does not take remembered records for an identical course and topic ID from another school", async () => {
+    const courseId = ids[0];
+    const rootA = path.join(state, "school-a");
+    const rootB = path.join(state, "school-b");
+    await fs.mkdir(rootA);
+    await fs.mkdir(rootB);
+    await fs.writeFile(path.join(rootA, fileFor(courseId)), "x");
+    await fs.writeFile(path.join(rootA, MANIFEST_NAME), JSON.stringify({
+      courses: { [courseId]: { [topicId]: { path: fileFor(courseId), bytes: 1 } } },
+    }));
+    await fs.writeFile(path.join(rootB, MANIFEST_NAME), JSON.stringify({ courses: {} }));
+    const originB = "https://other.brightspace.test";
+    await fs.writeFile(path.join(state, "saved-topics.json"), JSON.stringify({
+      version: 1, schools: {
+        [ORIGIN]: { courses: {}, syncRoots: { [courseId]: [rootA] } },
+        [originB]: { courses: {}, syncRoots: { [courseId]: [rootB] } },
+      },
+    }));
+    const a = tool(registerGetWhatsNew, makeSchool().client, config());
+    const b = tool(registerGetWhatsNew, { ...makeSchool().client, origin: originB }, config());
+    expect(project(answer(await a.call({})).courses[0])).toMatchObject({ id: courseId, complete: true, saved: 1, unsaved: [] });
+    expect(project(answer(await b.call({})).courses[0])).toMatchObject({ id: courseId, complete: true, saved: 0, unsaved: [topicId] });
   });
 });
