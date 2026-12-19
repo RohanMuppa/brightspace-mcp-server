@@ -11,7 +11,7 @@ import { D2LApiClient } from "../api/index.js";
 import { ApiError } from "../api/errors.js";
 import { GetMyGroupsSchema } from "./schemas.js";
 import { toolResponse, isAuthUnavailable } from "./tool-helpers.js";
-import { fetchClasslistUsers, type ClasslistUser } from "./get-roster.js";
+import { fetchClasslistUsers } from "./get-roster.js";
 import { log } from "../utils/logger.js";
 import { fetchMyGroupMemberships } from "./group-membership.js";
 import { decodeEntities } from "../utils/html-attributes.js";
@@ -115,12 +115,25 @@ export function registerGetMyGroups(server: McpServer, apiClient: D2LApiClient):
     // Identifier comes back from D2L as a string on real tenants, even
     // though it looks numeric, so it must be coerced before it can be
     // used as a key alongside the numeric Enrollments ids.
-    let classlistById = new Map<number, ClasslistUser>();
+    const classlistNamesById = new Map<number, string>();
     let namesUnavailable = false;
     try {
       diagnostic()?.step("classlist");
       const classlist = await fetchClasslistUsers(apiClient, courseId);
-      classlistById = new Map(classlist.map((u) => [Number(u.Identifier), u]));
+      const memberSlots = matches.reduce((total, { group }) => total + (group.Enrollments?.length ?? 0), 0);
+      let memberIds: Set<number> | undefined;
+      // In a large lecture, keep only the names used by the current user's
+      // groups. If those groups are as large as the roster, avoid a second index.
+      if (memberSlots < classlist.length) {
+        memberIds = new Set();
+        for (const { group } of matches) {
+          for (const id of group.Enrollments ?? []) memberIds.add(id);
+        }
+      }
+      for (const user of classlist) {
+        const id = Number(user.Identifier);
+        if (!memberIds || memberIds.has(id)) classlistNamesById.set(id, user.DisplayName);
+      }
     } catch (error) {
       if (isMissingOrForbidden(error)) {
         log("INFO", "get_my_groups: Classlist not accessible, member names will be null", { courseId });
@@ -154,7 +167,7 @@ export function registerGetMyGroups(server: McpServer, apiClient: D2LApiClient):
       const enrollments = group.Enrollments ?? [];
       const members: GroupMember[] = enrollments.map((userId) => ({
         userId,
-        name: classlistById.get(userId)?.DisplayName ?? null,
+        name: classlistNamesById.get(userId) ?? null,
       }));
 
       return {
