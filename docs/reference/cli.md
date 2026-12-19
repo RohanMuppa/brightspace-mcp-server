@@ -120,6 +120,8 @@ Downloads a whole course into folders named after its modules, using the saved s
 | 2 | Usage error. An unknown module, a refused destination, or a sync already running into the same folder all count |
 | 130 | Stopped by Ctrl-C or SIGTERM, with no partial file left behind |
 
+If access is denied or a saved file is busy during the tracking check, sync exits 1. The file still counts as downloaded, not failed, and JSON lists its path in `downloadMetadataUnverified` (omitted otherwise).
+
 The CLI has no time limit; the `download_course_files` tool does. The rules for where files may be saved and what `replace` may overwrite are in [docs/internals/downloads.md](../internals/downloads.md).
 
 ## schedule

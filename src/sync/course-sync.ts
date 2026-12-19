@@ -120,6 +120,8 @@ export interface SyncResult {
   existing: ExistingMode;
   dryRun: boolean;
   downloaded: Array<{ path: string; bytes: number }>;
+  /** Downloads whose local tracking metadata could not be recorded. Omitted when none. */
+  downloadMetadataUnverified?: string[];
   /** Dry run only: the files a real run would download. */
   planned?: string[];
   skippedExisting: number;
@@ -697,14 +699,22 @@ async function runSync(
           result.downloaded.push({ path: saved, bytes: outcome.bytes });
           totalBytes += outcome.bytes;
           // The file as left on disk, so a later edit by the user is noticed.
-          const written = await fs.lstat(path.join(root, ...segments, outcome.savedName), { bigint: true });
-          spec.onSaved({ path: saved, bytes: outcome.bytes, size: Number(written.size), mtimeMs: mtimeMs(written), fileId: fileId(written) });
-          // Written in batches (every 25 files or 2 s) and always when the run ends, however it ends.
-          unsaved++;
-          if (unsaved >= MANIFEST_BATCH_FILES || Date.now() - lastSaved >= MANIFEST_BATCH_MS) {
-            await manifest.save();
-            unsaved = 0;
-            lastSaved = Date.now();
+          const written = await fs.lstat(path.join(root, ...segments, outcome.savedName), { bigint: true }).catch((error: unknown) => {
+            const code = (error as NodeJS.ErrnoException | undefined)?.code;
+            if (code !== "EACCES" && code !== "EPERM" && code !== "EBUSY") throw error;
+            // The download was published, but the sync must not infer its tracking identity.
+            (result.downloadMetadataUnverified ??= []).push(saved);
+            return undefined;
+          });
+          if (written) {
+            spec.onSaved({ path: saved, bytes: outcome.bytes, size: Number(written.size), mtimeMs: mtimeMs(written), fileId: fileId(written) });
+            // Written in batches (every 25 files or 2 s) and always when the run ends, however it ends.
+            unsaved++;
+            if (unsaved >= MANIFEST_BATCH_FILES || Date.now() - lastSaved >= MANIFEST_BATCH_MS) {
+              await manifest.save();
+              unsaved = 0;
+              lastSaved = Date.now();
+            }
           }
           emit({ type: "downloaded", path: saved, bytes: outcome.bytes });
           if (totalBytes >= maxTotalBytes) result.stopped ??= "max_total_bytes";

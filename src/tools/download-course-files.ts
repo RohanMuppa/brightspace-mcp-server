@@ -57,6 +57,7 @@ export function registerDownloadCourseFiles(
     if (result.authError) trace?.fail("auth");
     else if (result.stopped) trace?.partial("sync", result.stopped);
     else if (result.failed.length) trace?.partial("sync", "fileFailed");
+    else if (result.downloadMetadataUnverified?.length) trace?.partial("sync");
     else if (result.notAttempted) trace?.partial("sync", "fileCap");
     else if (result.tocTruncated) trace?.partial("sync", "truncated");
     else if (result.assignments?.listUnreadable || result.assignments?.unknown.length || result.assignments?.notRun) trace?.partial("assignments");

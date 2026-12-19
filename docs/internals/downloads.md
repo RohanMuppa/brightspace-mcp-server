@@ -248,6 +248,7 @@ The manifest is `.brightspace-sync.json` in the destination root. It is written 
 
 - Shape: `version: 1`, then `courses`, then the course id, then the topic id. An optional `extras` key holds the assignment and announcement files (see [Beyond Content](#beyond-content-assignments-and-announcements)). Each entry has `path`, `bytes`, `size`, `mtimeMs` and an optional [`fileId`](#what-is-already-saved). `path` is relative to the destination, with `/` separators.
 - `size` and `mtimeMs` are recorded from the file as the sync left it.
+- If access is denied or the file is busy during this check after publication, the file counts as downloaded, but the answer names it separately because its tracking metadata was not recorded. The sync leaves any prior entry untouched and does not claim the published path based on its presence.
 - The manifest is written every 25 files or every 2 seconds. It is also written at the end of every run, however the run ends.
 - It is read at the start. A missing manifest is empty. A manifest that cannot be read is treated as empty, with a warning.
 - An entry is dropped if its path is absolute, has `\` or a NUL byte, has an empty, `.` or `..` part, or is over 4096 characters.
