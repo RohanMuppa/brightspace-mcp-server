@@ -263,15 +263,15 @@ async function getForumDetail(
   for (const topic of topics) {
     // A failed posts read is reported as null with a reason, never as an
     // empty thread, matching the single-topic view.
-    let formatted: ReturnType<typeof formatPosts> | null;
+    let posts: ReturnType<typeof formatPostList> | null;
     let postsUnavailable: SubListUnavailable | undefined;
     try {
       const postsPath = apiClient.le(
         courseId,
         `/discussions/forums/${forumId}/topics/${topic.TopicId}/posts/`
       );
-      formatted = formatPosts(
-        await apiClient.get<D2LPost[]>(postsPath, {
+      posts = formatPostList(
+        await apiClient.get<unknown>(postsPath, {
           ttl: DEFAULT_CACHE_TTLS.announcements,
         })
       );
@@ -279,7 +279,7 @@ async function getForumDetail(
       diagnostic()?.caught("posts", error);
       postsUnavailable = subListUnavailable(error, "listPosts", "posts");
       log("INFO", `get_discussions: Posts for topic ${topic.TopicId} unavailable`, error);
-      formatted = null;
+      posts = null;
     }
 
     topicsWithPosts.push({
@@ -290,8 +290,7 @@ async function getForumDetail(
       isLocked: topic.IsLocked,
       mustPostToParticipate: topic.MustPostToParticipate,
       scoreOutOf: topic.ScoreOutOf,
-      postCount: formatted?.length ?? null,
-      posts: formatted,
+      ...(posts ?? { postCount: null, posts: null }),
       ...(postsUnavailable ? { postsUnavailable } : {}),
     });
   }
@@ -365,12 +364,12 @@ async function getTopicPosts(
     courseId,
     `/discussions/forums/${forumId}/topics/${topicId}/posts/`
   );
-  let posts: D2LPost[];
+  let posts: ReturnType<typeof formatPostList>;
   try {
     diagnostic()?.step("posts");
-    posts = await apiClient.get<D2LPost[]>(postsPath, {
+    posts = formatPostList(await apiClient.get<unknown>(postsPath, {
       ttl: DEFAULT_CACHE_TTLS.announcements,
-    });
+    }));
   } catch (error: any) {
     if (error?.status !== 403) throw error;
     diagnostic()?.partial("posts", "permission");
@@ -391,20 +390,16 @@ async function getTopicPosts(
     });
   }
 
-  // Count what is returned: formatPosts drops deleted posts.
-  const formatted = formatPosts(posts);
-
   log(
     "INFO",
-    `get_discussions: Retrieved ${formatted.length} posts for topic ${topicId} in forum ${forumId}`
+    `get_discussions: Retrieved ${posts.postCount ?? "no readable"} posts for topic ${topicId} in forum ${forumId}`
   );
 
   return toolResponse({
     courseId,
     forumId,
     topic: formatTopic(topic),
-    postCount: formatted.length,
-    posts: formatted,
+    ...posts,
   });
 }
 
@@ -421,8 +416,33 @@ function formatTopic(topic: D2LTopic) {
 }
 
 /**
- * Format posts into a clean thread structure.
+ * Report how much of a posts response could be read, then format the identified rows.
  */
+function formatPostList(raw: unknown) {
+  const rows = Array.isArray(raw)
+    ? raw.filter((row): row is D2LPost => Number.isSafeInteger(row?.PostId) && row.PostId > 0)
+    : [];
+  const posts = formatPosts(rows);
+  if (Array.isArray(raw) && rows.length === raw.length) return { postCount: posts.length, posts };
+
+  // A bad row can hide a real post, but it must not hide its readable siblings.
+  if (posts.length) return {
+    postCount: posts.length,
+    posts,
+    postsIncomplete: true,
+    notice: "Some discussion posts could not be read. Only the readable posts are listed.",
+  };
+  return {
+    postCount: null,
+    posts: null,
+    postsUnavailable: {
+      operation: "listPosts",
+      status: null,
+      reason: "Brightspace did not return readable posts. Posts may exist; try again.",
+    } satisfies SubListUnavailable,
+  };
+}
+
 function formatPosts(posts: D2LPost[]): any[] {
   return posts
     .filter((p) => !p.IsDeleted)
