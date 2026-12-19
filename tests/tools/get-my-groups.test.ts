@@ -117,6 +117,32 @@ describe("get_my_groups happy path", () => {
     expect(payload.groups.some((g: any) => g.groupId === 11)).toBe(false);
   });
 
+  it("keeps the last matching name, exact member IDs, and missing names in a larger roster", async () => {
+    const { payload } = await groups({
+      categories: [project()],
+      groups: { 1: [{ ...groupA(), Enrollments: [MY_ID, 7, 7, 99, "8"] }] },
+      classlist: {
+        Objects: [
+          classlistUser("42", "Me"),
+          classlistUser("7", "Earlier Name"),
+          classlistUser(8, "Other Key Type"),
+          classlistUser(10, "Outside Group A"),
+          classlistUser(11, "Outside Group B"),
+          classlistUser(7, "Later Name"),
+        ],
+        Next: null,
+      },
+    });
+
+    expect(payload.groups[0].members).toEqual([
+      { userId: MY_ID, name: "Me" },
+      { userId: 7, name: "Later Name" },
+      { userId: 7, name: "Later Name" },
+      { userId: 99, name: null },
+      { userId: "8", name: null },
+    ]);
+  });
+
   it("resolves member names when D2L returns Identifier as a string", async () => {
     const { payload } = await groups({
       categories: [project()],
