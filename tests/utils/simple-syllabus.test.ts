@@ -205,6 +205,46 @@ describe("readSimpleSyllabus", () => {
     expect(result).toMatchObject({ status: "found", matchConfidence: "exact", source: { url: `${ORIGIN}/en-US/doc/hb82e6wjd` } });
   });
 
+  it("keeps the first exact document and the visible components' order", async () => {
+    const answer = {
+      items: [searchHit("a", "ECE (WL) 36200 001"), searchHit("b", "ECE (WL) 36200 001")],
+      pagination: { total: 2 },
+    };
+    const { fetchImpl, calls } = library({
+      search: answer,
+      docs: {
+        a: docAnswer("a", { ca_5: "1632370" }, [
+          { html: "<p>Later</p>", sort_order: 3 },
+          { html: "<p>First</p>", sort_order: 1, is_public: true },
+          { html: "<p>Private</p>", sort_order: { toString: null }, is_public: false },
+          null,
+          { html: 1, sort_order: 0 },
+          { html: "<p>Second</p>", sort_order: "1" },
+        ]),
+        b: docAnswer("b", { ca_5: "1632370" }),
+      },
+    });
+
+    const result = await readSimpleSyllabus(ORIGIN, ECE362, fetchImpl);
+    expect(result).toMatchObject({
+      status: "found",
+      matchConfidence: "exact",
+      source: { url: `${ORIGIN}/en-US/doc/a` },
+      markdown: "First\n\nSecond\n\nLater",
+    });
+    expect(calls.map(({ url }) => url.searchParams.get("code"))).toEqual([null, "a", "b"]);
+  });
+
+  it("does not turn a document read failure into an ambiguous match", async () => {
+    const result = await readDocument(document({ ca_6: "fw.202710.ECE.36200.001" }, [
+      { html: "<p>First</p>", sort_order: 1 },
+      { html: "<p>Second</p>", sort_order: { toString: null } },
+    ]));
+
+    expect(result).toMatchObject({ status: "unavailable", reason: "document-failed" });
+    expect(result).not.toHaveProperty("markdown");
+  });
+
   it("returns a lone match with likely confidence when the document carries no course identifier", async () => {
     const result = await readDocument(document({ ca_9: "LEC" }));
 

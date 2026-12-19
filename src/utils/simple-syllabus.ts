@@ -232,16 +232,33 @@ interface LibraryDocument {
   componentsHtml: string[];
 }
 
-/** Parse a document answer into the parts used here. Null when it is not the document asked for. */
-export function parseDocument(raw: unknown, docCode: string): LibraryDocument | null {
+function documentRecord(raw: unknown, docCode: string): Record<string, unknown> | null {
   if (!isRecord(raw) || !Array.isArray(raw.items) || !isRecord(raw.items[0])) return null;
   const doc = raw.items[0].doc_data;
-  if (!isRecord(doc) || doc.code !== docCode) return null;
-  const components = Array.isArray(doc.components) ? doc.components.filter(isRecord) : [];
-  const ordered = components
-    .filter((c) => c.is_public !== false && typeof c.html === "string")
+  return isRecord(doc) && doc.code === docCode ? doc : null;
+}
+
+function publicHtmlComponent(c: unknown): c is Record<string, unknown> & { html: string } {
+  return isRecord(c) && c.is_public !== false && typeof c.html === "string";
+}
+
+function orderedPublicHtml(doc: Record<string, unknown>, keep = true): string[] {
+  const components: unknown[] = Array.isArray(doc.components) ? doc.components : [];
+  // Number conversion of an object/array read from JSON can throw. Check
+  // unusual orders in the old sort even for a nonmatch, so a failed document
+  // read doesn't turn into an ambiguous answer.
+  if (!keep && !components.some((c) =>
+    publicHtmlComponent(c) && c.sort_order !== null && typeof c.sort_order === "object"
+  )) return [];
+  const ordered = components.filter(publicHtmlComponent)
     .sort((a, b) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0));
-  return { properties: doc.properties, componentsHtml: ordered.map((c) => c.html as string) };
+  return keep ? ordered.map((c) => c.html) : [];
+}
+
+/** Parse a document answer into the parts used here. Null when it is not the document asked for. */
+export function parseDocument(raw: unknown, docCode: string): LibraryDocument | null {
+  const doc = documentRecord(raw, docCode);
+  return doc ? { properties: doc.properties, componentsHtml: orderedPublicHtml(doc) } : null;
 }
 
 /**
@@ -311,11 +328,19 @@ async function searchLibrary(fetchImpl: FetchLike, origin: string, key: CourseKe
   return items;
 }
 
-async function fetchDocument(fetchImpl: FetchLike, origin: string, docCode: string): Promise<LibraryDocument> {
+async function fetchDocument(
+  fetchImpl: FetchLike,
+  origin: string,
+  docCode: string,
+  course: CourseIdentity,
+  allowLikely: boolean
+): Promise<{ match: "exact" | "likely" | null; componentsHtml: string[] }> {
   const answer = await getJson(fetchImpl, `${origin}/api2/doc-full-page-get?${new URLSearchParams({ code: docCode })}`);
-  const doc = parseDocument(answer, docCode);
+  const doc = documentRecord(answer, docCode);
   if (!doc) throw new LibraryRequestError("request");
-  return doc;
+  const match = identifiesCourse(doc.properties, course) ? "exact"
+    : allowLikely && !namesOtherCourse(doc.properties, course) ? "likely" : null;
+  return { match, componentsHtml: orderedPublicHtml(doc, match !== null) };
 }
 
 const hostOf = (origin: string): string => origin.replace(/^https:\/\//, "");
@@ -374,17 +399,15 @@ export async function readSimpleSyllabus(
   const documents = await Promise.all(
     candidates.map(async (item) => {
       try {
-        return { item, doc: await fetchDocument(fetchImpl, origin, item.docCode) };
+        return { item, doc: await fetchDocument(fetchImpl, origin, item.docCode, course, candidates.length === 1) };
       } catch (error) {
         return { item, error };
       }
     })
   );
 
-  const exact = documents.find((d) => d.doc !== undefined && identifiesCourse(d.doc.properties, course));
-  const unconfirmed = documents.filter((d) => d.doc !== undefined && !namesOtherCourse(d.doc.properties, course));
-  const chosen = exact ?? (documents.length === 1 && unconfirmed.length === 1 ? unconfirmed[0] : undefined);
-  if (chosen?.doc) {
+  const chosen = documents.find((d) => d.doc?.match != null);
+  if (chosen?.doc?.match) {
     const source = candidateOf(origin, chosen.item);
     const markdown = documentMarkdown(chosen.doc.componentsHtml);
     if (markdown === "") {
@@ -394,7 +417,7 @@ export async function readSimpleSyllabus(
         note: `${host} has a syllabus document for this course but it has no published text yet. Open the link to see it.`,
       };
     }
-    const isExact = chosen === exact;
+    const isExact = chosen.doc.match === "exact";
     return {
       status: "found",
       matchConfidence: isExact ? "exact" : "likely",
