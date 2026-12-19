@@ -404,6 +404,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 ### Dry run
 
 - `dryRun` reads the table of contents and the manifest, then lists the planned names. It writes nothing. It takes no lock, creates no folder and removes no partial file.
+- If the file cap cuts a preview short, raise the cap or preview a smaller module. Repeating the same preview starts from the beginning.
 - The tool needs the folder to exist. The CLI's dry run does not create the folder, so it can name one that does not exist yet.
 
 ### The `sync` command

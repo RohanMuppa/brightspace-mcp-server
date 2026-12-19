@@ -122,6 +122,8 @@ Some apps also offer skills. They are listed in [docs/reference/tools.md](docs/r
 
 ## Download a whole course
 
+[Preview downloads](docs/internals/downloads.md#dry-run).
+
 Ask your AI or run this command:
 
 ```bash

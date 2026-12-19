@@ -4,6 +4,7 @@ import path from "node:path";
 import { ApiError, NetworkError } from "../../src/api/errors.js";
 import { syncCourse, type SyncOptions } from "../../src/sync/course-sync.js";
 import { expectContains, fakeBrightspace, fileTopic, listTree, module_, ok, pdf, url, useDestination, type Fake, type Step } from "./harness.js";
+import { summarizeSync } from "../../src/sync/summary.js";
 
 const disk = useDestination();
 let fake: Fake;
@@ -461,6 +462,7 @@ describe("syncCourse: dry run and cap", () => {
     expect(result.downloaded).toHaveLength(3);
     expect(result.notAttempted).toBe(1);
     expect(fake.requests.has(21)).toBe(false);
+    expect(summarizeSync(result)).toContain("1 file not attempted because of the file cap. Run it again to continue: files already on disk are skipped.");
   });
 
   it("does not count files already on disk against maxFiles, so a rerun makes progress", async () => {
@@ -473,9 +475,18 @@ describe("syncCourse: dry run and cap", () => {
   });
 
   it("applies the cap to a dry run too", async () => {
-    const result = await run(toc, plan, { dryRun: true, maxFiles: 2 });
-    expect(result.planned).toHaveLength(2);
+    const options = { dryRun: true, maxFiles: 2 };
+    const result = await run(toc, plan, options);
+    expect(result.planned).toEqual(["Week 1/A.pdf", "Week 1/B.pdf"]);
     expect(result.notAttempted).toBe(2);
+    expect(fake.requests.size).toBe(0);
+    expect(await listTree(disk.root)).toEqual([]);
+    await fake.close();
+    const repeat = await run(toc, plan, options);
+    expect(repeat).toEqual(result);
+    expect(fake.requests.size).toBe(0);
+    expect(await listTree(disk.root)).toEqual([]);
+    expect(summarizeSync(result)).toContain("2 files not attempted because of the file cap. Raise the file cap or preview a smaller module to see more.");
   });
 
   it("defaults the cap to 300 files", async () => {
