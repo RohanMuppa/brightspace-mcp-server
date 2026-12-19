@@ -327,6 +327,8 @@ Each failed file gets one short reason, from `describeFailure`:
 
 Nothing from a response body or header is echoed into the message.
 
+With `keep_both`, an access-denied or busy error while checking the next numbered name fails only that file. The sync logs the error, leaves the existing file alone, and does not try a different name. Other errors checking that path keep their previous handling.
+
 ### A linked handout
 
 An explicit `download_file` request with `coursePath` can start one sign-in if the web session is missing or rejected. The origin check runs first. A page fetched as background context by a read-only tool still skips sign-in. A pasted API token alone cannot fetch a page that requires a cookie.

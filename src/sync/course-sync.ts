@@ -679,7 +679,20 @@ async function runSync(
 
       // keep_both saves beside the existing file; replace overwrites only what this sync wrote.
       const compare = present && existing === "keep_both";
-      const saveAs = compare ? await freeNumberedName(dir!, name, 1) : name;
+      let saveAs = name;
+      if (compare) {
+        try {
+          saveAs = await freeNumberedName(dir!, name, 1);
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException | undefined)?.code;
+          if (code !== "EACCES" && code !== "EPERM" && code !== "EBUSY") throw error;
+          if (halted()) return notAttempted(rel);
+          log("WARN", `Course sync: ${rel} failed`, error);
+          return fail(rel, code === "EBUSY"
+            ? "The destination is busy; could not check where to save the copy"
+            : "Permission denied while checking where to save the copy");
+        }
+      }
       attempted++;
       if (dryRun) return preview([...segments, saveAs].join("/"));
 
