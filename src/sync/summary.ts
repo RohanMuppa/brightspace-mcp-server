@@ -140,7 +140,10 @@ export function summarizeSync(result: SyncResult): string {
   } else if (result.stopped === "max_total_bytes") {
     lines.push(`Stopped at the download size limit with ${plural(result.notAttempted, "file")} not attempted. Call it again to continue, or raise the size limit.`);
   } else if (result.notAttempted > 0) {
-    lines.push(`${plural(result.notAttempted, "file")} not attempted because of the file cap. Run it again to continue: files already on disk are skipped.`);
+    const guidance = result.dryRun
+      ? "Raise the file cap or preview a smaller module to see more."
+      : "Run it again to continue: files already on disk are skipped.";
+    lines.push(`${plural(result.notAttempted, "file")} not attempted because of the file cap. ${guidance}`);
   }
 
   const skipped: string[] = [];
