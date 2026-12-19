@@ -206,6 +206,18 @@ function blockquote(text: string): string[] {
 /** An ISO instant with an explicit zone: Z or an offset. Anything else is not read as a date. */
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 
+// A sync renders many assignments in one zone. Keep only the last requested
+// zone, including an invalid zone's successful UTC fallback.
+let lastInstantFormatter:
+  { requestedZone: string; zone: string; formatter: Intl.DateTimeFormat } | undefined;
+
+function makeInstantFormatter(timeZone: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+}
+
 /**
  * "2026-10-01 21:37 (America/Indianapolis) \u00b7 2026-10-02T01:37:00.000Z": the local time first, then the exact
  * instant as Brightspace sent it. A date that cannot be read is written as received, neutralised like any text.
@@ -215,16 +227,19 @@ function formatInstant(value: string, timeZone: string): string {
   const raw = String(value);
   const when = ISO_INSTANT.test(raw.trim()) ? new Date(raw.trim()) : undefined;
   if (!when || Number.isNaN(when.getTime())) return inline(raw);
-  let zone = timeZone;
+  const cached = lastInstantFormatter?.requestedZone === timeZone ? lastInstantFormatter : undefined;
+  let zone = cached?.zone ?? timeZone;
+  let formatter: Intl.DateTimeFormat;
   let parts: Intl.DateTimeFormatPart[];
-  const format = (z: string) =>
-    new Intl.DateTimeFormat("en-CA", { timeZone: z, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(when);
   try {
-    parts = format(zone);
+    formatter = cached?.formatter ?? makeInstantFormatter(zone);
+    parts = formatter.formatToParts(when);
   } catch {
     zone = "UTC";
-    parts = format(zone);
+    formatter = makeInstantFormatter(zone);
+    parts = formatter.formatToParts(when);
   }
+  if (formatter !== cached?.formatter) lastInstantFormatter = { requestedZone: timeZone, zone, formatter };
   const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return `${part("year")}-${part("month")}-${part("day")} ${part("hour")}:${part("minute")} (${inline(zone)}) \u00b7 ${inline(raw.trim())}`;
 }
