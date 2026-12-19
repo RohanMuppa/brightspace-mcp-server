@@ -207,6 +207,27 @@ describe("get_available_groups", () => {
     expect(payload.note).toMatch(new RegExp(`course\\(s\\) ${OTHER.Id}`));
   });
 
+  it("does not mistake empty choices and a course read failure for confirmed no sign-ups", async () => {
+    const failedPath = categoriesPath(OTHER.Id);
+    const { payload: partial, requested } = await available({
+      [categoriesPath(COURSE.Id)]: [],
+      [failedPath]: new ApiError(500, failedPath, "Server Error"),
+    }, {});
+    expect(requested.filter((path) => path === categoriesPath(COURSE.Id) || path === failedPath).sort())
+      .toEqual([categoriesPath(COURSE.Id), failedPath].sort());
+    expect(partial).toMatchObject({ coursesChecked: 2, courses: [] });
+    expect(partial.note).toContain(`Couldn't read groups for course(s) ${OTHER.Id}`);
+    expect(partial.note).not.toMatch(/No group sign-ups are open/i);
+
+    const { payload: empty } = await available({
+      [categoriesPath(COURSE.Id)]: [],
+      [failedPath]: [],
+    }, {});
+    expect(empty).toMatchObject({ coursesChecked: 2, courses: [] });
+    expect(empty.note).toMatch(/No group sign-ups are open/i);
+    expect(empty.note).not.toMatch(/couldn't read groups/i);
+  });
+
   it("skips courses that started over a year ago or have no start date, and says how many", async () => {
     const { payload, requested } = await available({
       [categoriesPath(COURSE.Id)]: [category(1)],

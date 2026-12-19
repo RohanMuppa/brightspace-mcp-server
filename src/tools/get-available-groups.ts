@@ -213,7 +213,9 @@ export function registerGetAvailableGroups(
     log("INFO", `get_available_groups: ${openGroups} open groups across ${courses.length} course(s)`);
 
     const notes: string[] = [];
-    if (withChoices.length === 0) notes.push("No group sign-ups are open in these courses right now.");
+    if (withChoices.length === 0 && failedCourseIds.length === 0) {
+      notes.push("No group sign-ups are open in these courses right now.");
+    }
     if (olderSkipped > 0) {
       notes.push(`Checked the courses that started in the last 12 months; pass includeOlder: true to also check the other ${olderSkipped}.`);
     }

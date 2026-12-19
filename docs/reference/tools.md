@@ -667,6 +667,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Without `courseId`, `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their groups were not checked. `note` names the settings and tells the agent to call again with that `courseId`, which bypasses the settings.
   - `hiddenCourseIds` is present only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`. Courses skipped for being older than 12 months are counted separately in `note`.
   - **Why:** the agent never sees the settings, so a hidden course read as one with no open sign-ups (#499).
+- If an all-courses group read fails with a server error, the note names the unread courses. An empty list of choices in that response does not mean those courses have no open sign-ups.
 - If a course is still loading in the background, the response sets `authPending: true` and `unavailableCourseIds`. See [Background sign-in](#background-sign-in).
 
 ### get_classlist_emails
