@@ -13,7 +13,7 @@ import { toolResponse, isAuthUnavailable, FIND_NEW_FILES_GUIDANCE } from "./tool
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
 import { matchesModifiedSince } from "../utils/modified-since.js";
 import { log } from "../utils/logger.js";
-import { extractCourseFilePaths } from "../utils/course-files.js";
+import { extractCourseFilePaths, parseCoursePath } from "../utils/course-files.js";
 import { contentAvailability, type ContentAvailability } from "./content-availability.js";
 
 // D2L Content API response type
@@ -34,12 +34,40 @@ export interface ContentObject {
   // Topic-specific
   TopicType?: number; // 1=File, 2=Link/URL, 3=ExternalLink, etc.
   Url?: string;
+  IsBroken?: boolean;
   TypeIdentifier?: string;
   StartDateTime?: string | null;
   EndDateTime?: string | null;
   StartDate?: string | null;
   EndDate?: string | null;
   DueDate?: string | null;
+}
+
+// Search gets only a vetted basename. This metadata is never serialized in either tool.
+const contentSearchFileNames = new WeakMap<object, string>();
+
+export function contentSearchFileName(topic: object): string | undefined {
+  return contentSearchFileNames.get(topic);
+}
+
+function searchFileName(item: ContentObject, courseId: number, origin?: string): string | undefined {
+  const type = typeof item.TypeIdentifier === "string" ? item.TypeIdentifier.toLowerCase() : "";
+  if (item.IsBroken === true || type === "contentservice" || type === "link" ||
+      item.TopicType === 2 || item.TopicType === 3 ||
+      (type !== "file" && item.TopicType !== 1) || typeof item.Url !== "string") return;
+
+  // A literal '#' belongs to uploaded names; only the query is stripped.
+  const path = item.Url.trim().split("?", 1)[0];
+  if (!path || typeof parseCoursePath(path.replaceAll("#", "%23"), courseId, origin) !== "string") return;
+  const segment = path.split(/[/\\]/u).at(-1);
+  if (!segment) return;
+  const hasEscape = /%[a-f\d]{2}/i;
+  try {
+    const name = (hasEscape.test(segment) ? decodeURIComponent(segment) : segment).normalize("NFC").trim();
+    if (name && !/^\.+$/u.test(name) && !/[/\\:\u0000-\u001f\u007f]/u.test(name) && !hasEscape.test(name)) return name;
+  } catch {
+    // A malformed encoded name must not become a search match.
+  }
 }
 
 // Progress tracking
@@ -301,6 +329,8 @@ export async function buildContentTree(
       };
 
       // Add type-specific content
+      const filename = searchFileName(item, courseId, apiClient.origin);
+      if (filename) contentSearchFileNames.set(topic, filename);
       if (item.TopicType === 1) {
         // File topic — include description
         topic.description = item.Description?.Text ?? null;

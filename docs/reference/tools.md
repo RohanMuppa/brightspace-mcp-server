@@ -377,6 +377,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `query` (2 to 200 characters). For example, `midterm review slides`.
   - `limit` (default 10, max 50). Results are returned highest score first.
 - Searches modules, topics, file names, announcements, and discussion forums and topics, all in one call.
+- For file topics, search uses the uploaded basename from safe course-file paths. Folder names and URL query values are not searched.
 - Forum and topic descriptions are searched in the same form `get_discussions` returns them, so words that exist only in a description's HTML are found (#481).
 - It reuses the fetchers of `get_course_content`, `get_announcements` and `get_discussions`: `fetchRootContent`/`buildContentTree`, `fetchCourseNews`, and `fetchForums`/`fetchForumTopics`. Results share their cache, so the tool does not hit the API a second way.
 - Scoring uses in-memory term matches. Matching is case-insensitive and tokenised on non-alphanumeric characters.

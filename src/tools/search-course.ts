@@ -11,7 +11,7 @@ import { D2LApiClient, ApiError } from "../api/index.js";
 import { SearchCourseSchema } from "./schemas.js";
 import { toolResponse, isAuthUnavailable } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
-import { fetchRootContent, buildContentTree, summarizeContentTree } from "./get-course-content.js";
+import { fetchRootContent, buildContentTree, contentSearchFileName, summarizeContentTree } from "./get-course-content.js";
 import { fetchCourseNews, isPublishedNewsItem, mapNewsItem } from "./get-announcements.js";
 import { fetchForums, fetchForumTopics, richTextDescription } from "./get-discussions.js";
 
@@ -168,7 +168,7 @@ export function rankEntries(entries: SearchEntry[], query: string, limit: number
  * into search entries, carrying each topic's immediate parent module title
  * along for context.
  */
-export function flattenContentTree(tree: any[], moduleTitle?: string): SearchEntry[] {
+export function flattenContentTree(tree: any[], moduleTitle?: string, queryTerms: readonly string[] = []): SearchEntry[] {
   const entries: SearchEntry[] = [];
   for (const item of tree) {
     if (item.type === "module") {
@@ -179,9 +179,12 @@ export function flattenContentTree(tree: any[], moduleTitle?: string): SearchEnt
         body: item.description ?? "",
         ...(moduleTitle ? { moduleTitle } : {}),
       });
-      entries.push(...flattenContentTree(item.children ?? [], item.title));
+      entries.push(...flattenContentTree(item.children ?? [], item.title, queryTerms));
     } else if (item.type === "topic") {
-      const body = [item.description, item.content].filter(Boolean).join("\n\n");
+      const name = contentSearchFileName(item);
+      // Leave the usual snippet alone unless a file-name term contributes to this search.
+      const nameMatches = name && queryTerms.length > 0 && tokenize(name).some((word) => queryTerms.some((term) => word.includes(term)));
+      const body = [item.description, item.content, nameMatches ? name : undefined].filter(Boolean).join("\n\n");
       entries.push({
         kind: "topic",
         id: item.id,
@@ -223,7 +226,7 @@ export function registerSearchCourse(server: McpServer, apiClient: D2LApiClient)
     try {
       const rootModules = await fetchRootContent(apiClient, courseId);
       const tree = await buildContentTree(apiClient, courseId, rootModules, new Map(), "all");
-      entries.push(...flattenContentTree(tree));
+      entries.push(...flattenContentTree(tree, undefined, tokenize(query)));
       const { unreadable, truncated } = summarizeContentTree(tree);
       if (unreadable || truncated) diagnostic()?.partial("modules", unreadable ? "unreadable" : "truncated");
       if (truncated) notes.push("content beyond the module depth limit");
