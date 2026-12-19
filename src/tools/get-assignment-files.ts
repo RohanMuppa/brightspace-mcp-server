@@ -74,7 +74,10 @@ export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiC
           folderId,
           fileId,
           error: `No attachment with id ${fileId} on assignment "${folder.Name}".`,
-          available: (folder.Attachments ?? []).map(describeAttachment),
+          available: (folder.Attachments ?? []).map((attachment) => ({
+            ...describeAttachment(attachment),
+            downloadArgs: { courseId, folderId, fileId: attachment.FileId, source: "assignmentAttachment" },
+          })),
         });
       }
       const file = await readAttachment(
