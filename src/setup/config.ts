@@ -7,7 +7,7 @@
  */
 
 import { canonicalUsername } from "../auth/username.js";
-import { configStoreExists, loadConfigStore, type ConfigStoreData } from "../utils/config-store.js";
+import { configStoreExists, loadConfigStore, UNREADABLE_CONFIG, type ConfigStoreData } from "../utils/config-store.js";
 
 // ── URL validation ─────────────────────────────────────────────────
 
@@ -50,7 +50,7 @@ export function readExistingConfig(): ConfigStoreData | null {
     return configStoreExists() ? (loadConfigStore() ?? {}) : null;
   } catch {
     // A damaged file still belongs to an existing installation.
-    return {};
+    return { ...UNREADABLE_CONFIG };
   }
 }
 
@@ -111,6 +111,7 @@ export function buildConfigToSave(
   };
   if (!existing?.baseUrl) delete config.telemetryExtras;
   if (existing?.telemetryNotice !== undefined) config.telemetryNotice = existing.telemetryNotice;
+  if (existing?.telemetrySetupPending !== undefined) config.telemetrySetupPending = existing.telemetrySetupPending;
   if (existing?.telemetryConsent !== undefined) config.telemetryConsent = existing.telemetryConsent;
   if (answers.rememberMfa !== undefined) config.rememberMfa = answers.rememberMfa;
   // Setup no longer offers passwordless sign-in and always saves a password,

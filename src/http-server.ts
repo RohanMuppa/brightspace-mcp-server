@@ -276,7 +276,7 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
     const server = createMcpServer(runtime, {
       clientCapabilities: parseElicitationHeader(req.headers[CLIENT_ELICITATION_HEADER]),
       era: "legacy",
-      clientLabel: runtime.telemetry || runtime.config.telemetryPrompt ? clientLabel(req.headers[CLIENT_LABEL_HEADER]) : undefined,
+      clientLabel: runtime.telemetry ? clientLabel(req.headers[CLIENT_LABEL_HEADER]) : undefined,
     });
     const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     const detach = router.attach(transport);

@@ -28,9 +28,7 @@ An unknown command exits with an error that lists the valid ones (`src/index.ts`
 | `setup --prepare` | an AI agent | Everything that needs no person: checks, Chromium download, settings, registering AI apps. No prompts, no password, no sign-in (`src/setup/prepare.ts`) |
 | `setup --sign-in` | a person | The last install step: password, how they confirm sign-in, then the sign-in. Uses what `--prepare` saved |
 
-The wizard and `setup --sign-in` show the [usage reporting notice](../sign-in.md#usage-reports) before saving settings if it is still due. Existing installations get a yes/no question only if the app has not already asked. If `--prepare` creates the first settings file, it marks the installation as new and leaves reporting off until interactive setup shows the notice.
-
-When reporting is enabled and no extra choices are saved, setup offers [optional details](../sign-in.md#optional-details). Type `school`, `arch`, `stats`, `diagnostics` or a space-separated combination. Enter or an unrecognized word leaves all extras off. Preparation never answers this question.
+No mode asks about [usage reports](../sign-in.md#usage-reports) or prints anything about them. They are on by default. The wizard and `setup --sign-in` save the [default extras](../sign-in.md#optional-details) the first time either one finishes on a new installation. `--prepare` never saves extras, and no mode changes a saved choice, except that changing schools clears the extras.
 
 The step-by-step install an agent follows, including the `--prepare --json` result, is in [LLMs.md](../../LLMs.md).
 

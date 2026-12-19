@@ -59,7 +59,7 @@ For `download_file`, inline mode checks the listed size, Content-Length and the 
 
 ## Transport and storage
 
-The opt-in creates a separate in-memory buffer per runtime. Equal rows combine across apps. The client sends at most 40 rows per request after an independent 75 to 105 second delay. The buffer caps distinct rows at 1,000 and each count at 100,000. Reports can be lost on exit or transport failure. The client never retries them because there is no deduplication key.
+This extra creates a separate in-memory buffer per runtime. Equal rows combine across apps. The client sends at most 40 rows per request after an independent 75 to 105 second delay. The buffer caps distinct rows at 1,000 and each count at 100,000. Reports can be lost on exit or transport failure. The client never retries them because there is no deduplication key.
 
 `POST /v1/diagnostics` accepts only version 2, OS family, server version and fixed rows. Both ends check [the same vocabulary](../../src/utils/diagnostic-schema.ts). The Worker rejects malformed batches before storage and enforces the 16 KiB limit on the stream.
 

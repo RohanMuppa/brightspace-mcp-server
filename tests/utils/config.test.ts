@@ -4,11 +4,16 @@ import * as path from "node:path";
 const fake = vi.hoisted(() => ({
   dotenv: vi.fn(), password: vi.fn(), totp: vi.fn(), migrate: vi.fn(),
   store: null as Record<string, unknown> | null,
+  unreadable: false,
 }));
 vi.mock("dotenv", () => ({ default: { config: fake.dotenv } }));
-vi.mock("../../src/utils/config-store.js", () => ({
-  configStoreExists: () => fake.store !== null,
-  loadConfigStore: () => fake.store,
+vi.mock("../../src/utils/config-store.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../../src/utils/config-store.js")>(),
+  configStoreExists: () => fake.unreadable || fake.store !== null,
+  loadConfigStore: () => {
+    if (fake.unreadable) throw new SyntaxError("damaged");
+    return fake.store;
+  },
   getConfigStorePath: () => "/fake/config.json",
 }));
 vi.mock("../../src/utils/secure-config.js", () => ({ resolveStoredPassword: fake.password }));
@@ -23,43 +28,73 @@ describe("resolved authentication configuration", () => {
     vi.resetAllMocks();
     for (const key of Object.keys(process.env).filter(key => key.startsWith("D2L_"))) vi.stubEnv(key, undefined);
     fake.store = null;
+    fake.unreadable = false;
     fake.password.mockResolvedValue("native-password");
     fake.totp.mockResolvedValue(null);
     fake.migrate.mockResolvedValue({ tokenState: "absent", browserState: "encrypted" });
   });
   afterEach(() => vi.unstubAllEnvs());
 
-  it("requires an existing user’s yes or a new installation notice and respects opt-outs", async () => {
-    vi.stubEnv("DO_NOT_TRACK", undefined);
-    vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", "true");
-    const enabled = async () => (await loadConfig({ credentials: false })).telemetry;
-    expect(await enabled()).toBe(false);
-    fake.store = { telemetryNotice: "1" };
-    expect(await enabled()).toBe(false);
-    for (const store of [
+  describe("basic usage reporting", () => {
+    const reporting = async () => (await loadConfig({ credentials: false })).telemetry;
+    beforeEach(() => {
+      vi.stubEnv("DO_NOT_TRACK", undefined);
+      captureWarnings();
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("is on with no config.json", async () => {
+      expect(await reporting()).toBe(true);
+    });
+
+    it.each([
+      {},
       { telemetryNotice: 1 },
+      { telemetryNotice: "1" },
+      { telemetryInstallation: "existing" },
       { telemetryInstallation: "existing", telemetryNotice: 1 },
-      { telemetryInstallation: "existing", telemetryConsent: false },
-      { telemetryInstallation: "existing", telemetryConsent: "yes" },
+      { telemetryInstallation: "existing", telemetryNotice: 2 },
       { telemetryInstallation: "new" },
-      { telemetryInstallation: "new", telemetryNotice: 2, telemetryConsent: false },
-    ]) {
-      fake.store = store;
-      expect(await enabled()).toBe(false);
-    }
-    fake.store = { telemetryInstallation: "existing", telemetryNotice: 2, telemetryConsent: true };
-    expect(await enabled()).toBe(true);
-    fake.store = { telemetryInstallation: "new", telemetryNotice: 2 };
-    vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", undefined);
-    expect(await enabled()).toBe(true);
-    for (const value of ["false", "0", "No", "off"]) {
-      vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", value);
-      expect(await enabled()).toBe(false);
-    }
-    vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", "true");
-    expect(await enabled()).toBe(true);
-    vi.stubEnv("DO_NOT_TRACK", "1");
-    expect(await enabled()).toBe(false);
+      { telemetryInstallation: "new", telemetrySetupPending: true },
+      { telemetryInstallation: "new", telemetryNotice: 2 },
+      { telemetryInstallation: "existing", telemetryNotice: 2, telemetryConsent: true },
+    ])("is on, with no extras, when nobody said no: %j", async store => {
+      fake.store = { ...account, ...store };
+      const config = await loadConfig({ credentials: false });
+      expect(config.telemetry).toBe(true);
+      expect(config.telemetryExtras).toBeUndefined();
+    });
+
+    it.each([false, "yes", "true", "false", null, 0, 1, {}])("stays off for a saved answer that is not yes: %j", async telemetryConsent => {
+      for (const telemetryInstallation of ["new", "existing"]) {
+        fake.store = { ...account, telemetryInstallation, telemetryNotice: 2, telemetryConsent };
+        expect(await reporting()).toBe(false);
+        vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", "true");
+        expect(await reporting()).toBe(false);
+      }
+    });
+
+    it("stays off when config.json cannot be read, since it may hold a no", async () => {
+      fake.unreadable = true;
+      expect(await reporting()).toBe(false);
+      vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", "true");
+      expect(await reporting()).toBe(false);
+    });
+
+    it("is turned off by either environment variable, with or without config.json", async () => {
+      for (const store of [null, account, { ...account, telemetryConsent: true }]) {
+        fake.store = store;
+        for (const value of ["false", "0", "No", "off"]) {
+          vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", value);
+          expect(await reporting()).toBe(false);
+        }
+        vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", "true");
+        expect(await reporting()).toBe(true);
+        vi.stubEnv("DO_NOT_TRACK", "1");
+        expect(await reporting()).toBe(false);
+        vi.stubEnv("DO_NOT_TRACK", undefined);
+      }
+    });
   });
 
   it("loads .env before deriving the account path inherited by the auth child", async () => {
