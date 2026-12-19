@@ -22,8 +22,9 @@ vi.mock("node:fs", async (importOriginal) => {
 const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
 const {
   SCHOOL_PRESETS, buildConfigToSave, configureMcpClient, inspectMcpClient, planQuestions, presetForArgv, readPasswordInput,
-  registerWithClient,
+  readExistingConfig, registerWithClient,
 } = await import("../../src/setup.js");
+const { getConfigStorePath } = await import("../../src/utils/config-store.js");
 const { signInCommand, prepareCommand } = await import("../../src/utils/commands.js");
 const { createSSOFlow } = await import("../../src/auth/sso-flow.js");
 const { SunySSOFlow } = await import("../../src/auth/suny-sso.js");
@@ -200,6 +201,22 @@ describe("saved settings on a repeat run", () => {
   it("keeps an installation's reporting choice across school changes", () => {
     const settings = { telemetryInstallation: "existing", telemetryConsent: false, telemetryNotice: 2 } as const;
     expect(buildConfigToSave({ ...settings, baseUrl: "https://school.invalid" }, answers)).toMatchObject(settings);
+  });
+
+  it("keeps an unfinished first setup marked when the school changes before sign-in", () => {
+    const prepared = { telemetryInstallation: "new", telemetrySetupPending: true } as const;
+    expect(buildConfigToSave({ ...prepared, baseUrl: "https://school.invalid" }, answers)).toMatchObject(prepared);
+  });
+
+  it("keeps reporting off when setup replaces a settings file it could not read", () => {
+    const file = getConfigStorePath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "{");
+    try {
+      expect(buildConfigToSave(readExistingConfig(), answers)).toMatchObject({ telemetryInstallation: "existing", telemetryConsent: false });
+    } finally {
+      fs.rmSync(file);
+    }
   });
 
   it("marks a fresh setup as new", () => {

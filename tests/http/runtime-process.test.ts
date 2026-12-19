@@ -92,6 +92,7 @@ describe.skipIf(!existsSync(entry))("brightspace-mcp-server default command (rea
       D2L_BASE_URL: "https://fake-brightspace.test",
       D2L_ACCESS_TOKEN: "fake-upstream-token",
       D2L_NO_UPDATE_CHECK: "1",
+      D2L_ANONYMOUS_TELEMETRY: "false",
       D2L_RUNTIME_IDLE_SECONDS: "3",
     };
     if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;

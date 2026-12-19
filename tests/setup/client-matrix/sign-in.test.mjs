@@ -14,7 +14,7 @@ function replies(scenario) {
   }[scenario] ?? "synthetic-only\r";
   const prompts = [["Brightspace password?", password]];
   if (scenario !== "cancel") {
-    prompts.push(["Choose 1 or 2 [1]:", scenario === "visible" ? "2\r" : "1\r"], ["[1]:", "1\r"], ["Type school, arch, stats", "\r"]);
+    prompts.push(["Choose 1 or 2 [1]:", scenario === "visible" ? "2\r" : "1\r"], ["[1]:", "1\r"]);
   }
   return JSON.stringify({ prompts });
 }

@@ -53,6 +53,7 @@ describe.skipIf(!existsSync(entry))("brightspace-mcp-server http (real process)"
       D2L_BASE_URL: "https://fake-brightspace.test",
       D2L_ACCESS_TOKEN: "fake-upstream-token",
       D2L_NO_UPDATE_CHECK: "1",
+      D2L_ANONYMOUS_TELEMETRY: "false",
     };
     if (token) env.D2L_HTTP_TOKEN = token;
     const child = spawn(process.execPath, [entry, "http", "--port", String(port)], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });

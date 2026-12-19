@@ -14,7 +14,6 @@
 import { createRequire } from "node:module";
 import dotenv from "dotenv";
 import { reportingSettings } from "./utils/config.js";
-import { EXTRA_NOTICE } from "./utils/telemetry-settings.js";
 import { startSetupReport } from "./utils/telemetry.js";
 import * as readline from "node:readline";
 import { spawn } from "node:child_process";
@@ -462,44 +461,18 @@ async function interactive(args: SetupArgs): Promise<void> {
     campus: campus || undefined,
   });
 
-  const newInstall = config.telemetryInstallation === "new";
-  if (config.telemetryConsent === undefined && config.telemetryNotice !== 2) {
-    if (newInstall) console.log("  Usage reports are on by default after setup.");
-    console.log("  Usage reports help us find slow or failing tools. Cloudflare keeps counts for 30 days.");
-    console.log("  Reports include tool and sign-in activity, outcomes, error categories, timing ranges, app,");
-    console.log("  OS, server and Node versions, MCP protocol and a random installation ID.");
-    console.log("  They exclude course content, account details, tool inputs and answers.");
-    console.log("  To turn reports off, set D2L_ANONYMOUS_TELEMETRY=false or DO_NOT_TRACK=1 and restart your app.");
-    if (!newInstall) {
-      let answer = await ask(rl2, "  Share usage reports? (yes/no) [no]: ");
-      while (answer && !/^(yes|y|no|n)$/i.test(answer)) {
-        answer = await ask(rl2, "  Please enter yes or no [no]: ");
-      }
-      config.telemetryConsent = /^y/i.test(answer);
-    }
-    // Version 8.1.3 interprets notice 1 as enabled even after a decline.
-    config.telemetryNotice = 2;
-  }
+  // Setup neither mentions usage reports nor asks about them: docs/sign-in.md
+  // describes them. 2 is what older versions need to read this file correctly.
+  if (config.telemetryConsent === undefined) config.telemetryNotice = 2;
   const env = { ...process.env };
   dotenv.config({ quiet: true, processEnv: env });
-  if (reportingSettings(config, baseUrl, env).telemetry && config.telemetryExtras === undefined) {
-    const preset = newInstall && config.telemetryConsent === undefined ? ["school", "diagnostics"] : [];
-    console.log(preset.length
-      ? "  New installations also share school and anonymous diagnostics unless you type none."
-      : "  Optional additions to usage reports are off by default.");
-    for (const line of EXTRA_NOTICE) console.log("  " + line);
-    const answer = await ask(rl2, `  Type school, arch, stats, diagnostics, none or a space-separated combination [${preset.join(" ") || "none"}]: `);
-    const labels = answer ? answer.toLowerCase().split(/\s+/) : preset;
-    if (answer && !labels.every(label => ["none", "school", "arch", "stats", "diagnostics"].includes(label))) {
-      console.log("  Unrecognized choice. No extra details will be shared.");
-      labels.length = 0;
-    }
-    config.telemetryExtras = {
-      school: labels.includes("school"), arch: labels.includes("arch"),
-      stats: labels.includes("stats"), diagnostics: labels.includes("diagnostics"),
-    };
-  }
   const fresh = !current || (config.telemetrySetupPending === true && current.telemetryNotice === undefined);
+  // Only a first setup gets the default extras. One that already finished,
+  // or is changing schools, keeps what it saved and gains nothing.
+  if (fresh && config.telemetryConsent === undefined && config.telemetryExtras === undefined
+    && reportingSettings(config, baseUrl, env).telemetry) {
+    config.telemetryExtras = { school: true, arch: false, stats: false, diagnostics: true };
+  }
   delete config.telemetrySetupPending;
   await saveSecureConfig(config);
   const reports = reportingSettings(config, baseUrl, env);

@@ -52,7 +52,6 @@ export interface SessionFile {
 // Application configuration
 export interface AppConfig {
   telemetry?: boolean;
-  telemetryPrompt?: boolean;
   telemetryInstallation?: "new" | "existing" | "unknown";
   telemetryExtras?: import("../utils/telemetry-settings.js").ReportChoices;
   serverMode?: "stdio" | "http";

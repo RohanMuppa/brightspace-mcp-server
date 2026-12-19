@@ -2,7 +2,7 @@ import { diagnosticBuffer, type CallDiagnostic, type DiagnosticReport } from "./
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { AUTH_PHASES, type AuthPhase } from "../auth/auth-phases.js";
 import type { AuthFailureKind } from "../auth/auth-runner.js";
@@ -84,8 +84,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 
 async function installationId(): Promise<{ id: string; created: boolean } | undefined> {
   const file = join(dirname(getConfigStorePath()), "telemetry-id");
-  // Setup already created the directory. Concurrent runtimes must adopt the same id.
+  // Concurrent runtimes must adopt the same id.
   const id = randomUUID();
+  // An installation configured only by environment variables has no directory yet.
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   try {
     await writeFile(file, id, { flag: "wx", mode: 0o600 });
     return { id, created: true };
