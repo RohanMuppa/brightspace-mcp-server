@@ -47,19 +47,11 @@ const OPPORTUNITIES_TEXT =
 const opportunities = () => item({ Text: OPPORTUNITIES_TEXT, Html: OPPORTUNITIES_HTML });
 
 describe("mapNewsItem body", () => {
-  it("keeps link targets that D2L's plain Text drops", () => {
+  it("preserves links and layout without echoing session markers", () => {
     const { body } = mapNewsItem(opportunities());
     expect(body).toContain("(https://alliance.rice.edu/rbpc)");
     expect(body).toContain("[program page]");
-  });
-
-  it("does not echo a D2L session token from an in-body link", () => {
-    const { body } = mapNewsItem(opportunities());
     expect(body).not.toContain("SECRET123");
-  });
-
-  it("keeps every list item, nested items, line breaks, tables and content after a rule", () => {
-    const { body } = mapNewsItem(opportunities());
     for (const fragment of [
       "Rice Business Plan Competition",
       "Burton D. Morgan Competition",
