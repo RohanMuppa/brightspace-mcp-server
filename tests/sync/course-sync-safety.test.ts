@@ -192,7 +192,7 @@ describe("cancel, deadline and progress", () => {
   ])("classifies a failed destination probe (dryRun=$dryRun, cancel=$cancel)", async ({ dryRun, cancel }) => {
     const folder = path.join(disk.root, "M");
     await fs.mkdir(folder);
-    const target = path.join(folder, "A.pdf");
+    const target = path.join(await fs.realpath(disk.root), "M", "A.pdf");
     const controller = new AbortController();
     const originalLstat = fs.lstat;
     const probe = vi.spyOn(fs, "lstat").mockImplementation(async (file, options) => {
