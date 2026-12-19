@@ -296,6 +296,7 @@ The modes are `skip`, `replace` and `keep_both`. The CLI flag is `--existing`.
   - With no Content-Length, the stream itself stops at the bytes left.
 - `maxMinutes`: a wall-clock deadline for the call. When it passes, the run stops cleanly and the rest are not attempted. The tool has this limit. The CLI has no time limit.
 - A client cancel reaches the sync through the stdio relay. The relay aborts the request's POST when the client sends `notifications/cancelled`. The runtime then ends the tool's signal. The run stops cleanly, and the files saved are kept.
+  - If a file's destination metadata read errors after the caller cancels a dry run, that file counts as not attempted rather than failed.
 - The CLI stops cleanly on SIGINT or SIGTERM, with exit 130. A second signal exits at once.
 - The signal reaches the TOC read and every file request. It also ends a backoff wait at once, so a hung request does not hold the run.
 - Progress: when the client sends a progress token, each handled file sends a `notifications/progress`. `progress` is the files handled so far, and `total` is the files in the plan. The message is the event type and the quoted path.

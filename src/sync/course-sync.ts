@@ -632,7 +632,10 @@ async function runSync(
 
     // A deleted download falls back to its planned name. A deleted feedback file
     // stays at its recorded path, so an unrelated feedback.md never takes its place.
-    const destinationFor = async (spec: SaveSpec | TextSpec) => {
+    const destinationFor = async <T extends SaveOutcome>(
+      spec: SaveSpec | TextSpec,
+      onProbeError: (rel: string, message: string) => T,
+    ) => {
       const text = "content" in spec;
       const { segments } = spec;
       let { name } = spec;
@@ -663,13 +666,19 @@ async function runSync(
         }
         return { dir, segments, name, rel, present: !!found, owned: null };
       } catch (error) {
-        return fail(rel, error instanceof RefusedFolder ? error.message : "Could not open the destination folder");
+        return onProbeError(rel, error instanceof RefusedFolder ? error.message : "Could not open the destination folder");
       }
     };
 
     /** All downloads share attempts, byte limits, retries and manifest batches. */
     const saveOne = async (spec: SaveSpec): Promise<SaveOutcome> => {
-      const target = await destinationFor(spec);
+      const target = await destinationFor(spec, (rel, message) => {
+        if (dryRun && signal.aborted && signal.reason === "cancelled") {
+          halted();
+          return notAttempted(rel);
+        }
+        return fail(rel, message);
+      });
       if ("status" in target) return target;
       const { dir, segments, name, rel, present, owned } = target;
       if (overBudget(rel)) return tooLong(rel);
@@ -733,7 +742,7 @@ async function runSync(
 
     const saveText: PhaseContext["saveText"] = async (spec) => {
       const hash = createHash("sha256").update(spec.content).digest("hex");
-      const location = await destinationFor(spec);
+      const location = await destinationFor(spec, fail);
       if ("status" in location) return location;
       const { segments, name, rel, dir, owned } = location;
       let saveAs = name;
