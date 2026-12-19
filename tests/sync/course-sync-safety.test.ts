@@ -185,6 +185,41 @@ describe("cancel, deadline and progress", () => {
     expect(result.failed).toEqual([]);
   });
 
+  it.each([
+    { dryRun: true, cancel: true },
+    { dryRun: true, cancel: false },
+    { dryRun: false, cancel: true },
+  ])("classifies a failed destination probe (dryRun=$dryRun, cancel=$cancel)", async ({ dryRun, cancel }) => {
+    const folder = path.join(disk.root, "M");
+    await fs.mkdir(folder);
+    const target = path.join(folder, "A.pdf");
+    const controller = new AbortController();
+    const originalLstat = fs.lstat;
+    const probe = vi.spyOn(fs, "lstat").mockImplementation(async (file, options) => {
+      if (file !== target) return originalLstat(file, options);
+      if (cancel) controller.abort();
+      throw Object.assign(new Error("Cannot read file metadata"), { code: "EACCES" });
+    });
+    try {
+      const { result, fake } = await run(singleFile(), {}, { dryRun, signal: controller.signal });
+      expect(probe.mock.calls.filter(([file]) => file === target)).toHaveLength(1);
+      expect(fake.requests.size).toBe(0);
+      expect(result.downloaded).toEqual([]);
+      expect(await listTree(disk.root)).toEqual(["M/"]);
+      if (dryRun) expect(result.planned).toEqual([]);
+      if (dryRun && cancel) {
+        expect(result.stopped).toBe("cancelled");
+        expect(result.notAttempted).toBe(1);
+        expect(result.failed).toEqual([]);
+      } else {
+        expect(result.notAttempted).toBe(0);
+        expect(result.failed).toEqual([{ path: "M/A.pdf", error: "Could not open the destination folder" }]);
+      }
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
   it("does nothing when the signal is already aborted", async () => {
     const { result, fake: used } = await run(toc, all, { signal: AbortSignal.abort() });
     expect(result.downloaded).toEqual([]);
