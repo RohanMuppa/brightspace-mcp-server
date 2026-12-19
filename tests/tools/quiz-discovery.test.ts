@@ -283,6 +283,27 @@ describe("get_assignments quiz discovery: gradebook columns", () => {
     });
   });
 
+  it("uses tool ids from hidden and broken content topics without returning those topics", async () => {
+    const { result, requested } = await discover({
+      [TOC_ALL_DATES]: tocOf(
+        quizTopic({ IsHidden: true }),
+        quizTopic({ TopicId: 5002, ToolId: 3000, ToolItemId: 1408601, IsBroken: true })
+      ),
+      [GRADES]: [
+        column(),
+        column({ Id: 901, Name: "Quiz 4", AssociatedTool: { ToolId: 3000, ToolItemId: 1408551 } }),
+        column({ Id: 902, Name: "Project grade", AssociatedTool: { ToolId: 4000, ToolItemId: 1408552 } }),
+      ],
+      [QUIZ_2]: quiz2(),
+      [`${LE}/quizzes/1408551`]: { QuizId: 1408551, Name: "Quiz 4", GradeItemId: 901, IsActive: true },
+      [`${LE}/quizzes/1408552`]: { QuizId: 1408552, Name: "Project grade", GradeItemId: 902, IsActive: true },
+    });
+
+    expect(typesOf(result)).toEqual([["quiz", "Quiz 2"], ["quiz", "Quiz 4"], ["gradeOnly", "Project grade"]]);
+    expect(requested.filter(p => /\/quizzes\/\d+$/.test(p))).toEqual([QUIZ_2, `${LE}/quizzes/1408551`]);
+    expect(requested.some(p => p.includes("/content/topics/"))).toBe(false);
+  });
+
   it.each([
     ["does not attach a readable quiz that belongs to a different grade item",
       { QuizId: 1408550, Name: "Unrelated", IsActive: true, GradeItemId: 12345 }],

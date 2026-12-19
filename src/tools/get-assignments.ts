@@ -275,9 +275,9 @@ function quizTopicsOf(raw: unknown): ContentQuizTopic[] {
  * The quiz tool's id as content quiz topics report it (ToolId, documented on
  * every ToC topic). Tells the gradebook probe which columns belong to quizzes.
  */
-function contentQuizToolIds(raw: unknown): Set<number> {
+function contentQuizToolIds(topics: readonly ContentQuizTopic[]): Set<number> {
   return new Set(
-    quizTopicsOf(raw)
+    topics
       .map((topic) => topic.ToolId)
       .filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0)
   );
@@ -310,13 +310,13 @@ function quizIdFromGradeColumn(
  * once, recognized by its title and link.
  */
 function missingContentQuizTopics(
-  raw: unknown,
+  topics: readonly ContentQuizTopic[],
   listedIds: Set<number>,
   listedTitles: Set<string>,
   columnsById: Map<number, GradeObject>
 ): Array<{ topic: ContentQuizTopic; quizId: number | null }> {
   const found = new Map<string, { topic: ContentQuizTopic; quizId: number | null }>();
-  for (const topic of quizTopicsOf(raw)) {
+  for (const topic of topics) {
     // A hidden or broken topic is not something the student can open. An
     // exempt one (IsExempt: the user is exempt from the topic, per the
     // content docs) is still listed, and flagged as exempt on its row.
@@ -346,12 +346,12 @@ function missingContentQuizTopics(
 async function recoverContentQuizzes(
   apiClient: D2LApiClient,
   courseId: number,
-  toc: unknown,
+  quizTopics: readonly ContentQuizTopic[],
   listedIds: Set<number>,
   listedTitles: Set<string>,
   columnsById: Map<number, GradeObject>
 ): Promise<{ found: FoundQuiz[]; considered: number; read: number }> {
-  const topics = missingContentQuizTopics(toc, listedIds, listedTitles, columnsById);
+  const topics = missingContentQuizTopics(quizTopics, listedIds, listedTitles, columnsById);
   // Only the first topics are asked for their details; the rest are listed
   // from the table of contents alone, so a huge course costs a bounded number
   // of requests and no quiz is dropped.
@@ -881,17 +881,22 @@ async function fetchCourseInventory(
     : [];
 
   let contentRecovery: { considered: number; read: number } | undefined;
+  let contentQuizTools: Set<number> | undefined;
   if (contentResult.status === "fulfilled") {
+    const topics = quizTopicsOf(contentResult.value.toc);
     const recovered = await recoverContentQuizzes(
       apiClient,
       courseId,
-      contentResult.value.toc,
+      topics,
       knownQuizIds(),
       knownQuizTitles(),
       new Map(gradebookColumns.map((column) => [column.Id, column]))
     );
     quizzes.push(...recovered.found);
     contentRecovery = { considered: recovered.considered, read: recovered.read };
+    if (gradebookResult.status === "fulfilled") {
+      contentQuizTools = contentQuizToolIds(topics);
+    }
   } else {
     diagnostic()?.caught("quizzes", contentResult.reason);
     log("DEBUG", `Failed to fetch course content for quiz discovery in course ${courseId}`, contentResult.reason);
@@ -908,7 +913,7 @@ async function fetchCourseInventory(
       gradebookColumns,
       folderIds,
       knownQuizIds(),
-      contentResult.status === "fulfilled" ? contentQuizToolIds(contentResult.value.toc) : new Set<number>(),
+      contentQuizTools ?? new Set<number>(),
       new Set(
         quizzes.filter((found) => found.quiz.QuizId === null).map((found) => normalizedTitle(found.quiz.Name))
       )
