@@ -185,6 +185,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - If the page lists a submission ID, the row says `"submitted"` with `submissionSource: "feedbackPage"`. `submission` stays `null`, because the page gives no file details.
   - Otherwise the status stays `"unknown"`.
 - Quiz rows carry `attemptStatus` (`"known"` or `"unknown"`). `attemptStatusNote` is set only when it is `"unknown"`.
+- A successful attempts request without a readable list is `"unknown"`. A readable empty list is `"known"` with zero attempts.
 - On the Purdue tenant, students cannot read quiz attempt counts. `/quizzes/{id}/attempts/` answers 403. Those quizzes carry `attemptsAvailable: false` and null counts, not a fabricated zero.
 - A 404 from the attempts route counts as zero attempts only for a quiz that the course's quiz list returned.
 - Quizzes found without the quiz API carry no attempt data (`attemptStatus: "unknown"`). Their attempt count is never inferred as zero.
