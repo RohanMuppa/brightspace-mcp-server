@@ -25,9 +25,13 @@ export function mtimeMs(stat: BigIntStats): number {
   return Number(stat.mtimeNs / 1_000_000_000n) * 1000 + Number(stat.mtimeNs % 1_000_000_000n) / 1e6;
 }
 
-function legacyKey(file: string, size: number, modified?: number): string {
+function legacyPath(file: string): string {
   const name = path.basename(file).replace(/[ _-]+/g, "-");
-  return `legacy:${size}:${modified}:${path.join(path.dirname(file), name)}`;
+  return path.join(path.dirname(file), name);
+}
+
+function legacyKey(normalizedPath: string, size: number, modified?: number): string {
+  return `legacy:${size}:${modified}:${normalizedPath}`;
 }
 
 type Index = Map<string, string | null>;
@@ -47,7 +51,7 @@ export class SavedFileChecks {
     if (!entry.path) return;
     this.recordedPaths.add(entry.path);
     if (entry.fileId || entry.size === undefined || entry.mtimeMs === undefined) return;
-    const key = legacyKey(entry.path, entry.size, entry.mtimeMs);
+    const key = legacyKey(legacyPath(entry.path), entry.size, entry.mtimeMs);
     this.legacyRecords.set(key, (this.legacyRecords.get(key) ?? 0) + 1);
   }
 
@@ -88,7 +92,7 @@ export class SavedFileChecks {
     if (stat?.isSymbolicLink()) throw new SavedFileError("the recorded path is a symbolic link");
     if (stat?.isFile()) return file;
 
-    const key = entry.fileId ?? (entry.size !== undefined ? legacyKey(file, entry.size, entry.mtimeMs) : undefined);
+    const key = entry.fileId ?? (entry.size !== undefined ? legacyKey(legacyPath(file), entry.size, entry.mtimeMs) : undefined);
     if (!key || folder === path.dirname(folder)) return undefined;
     let index = this.indexes.get(folder);
     if (!index) {
@@ -117,8 +121,10 @@ export class SavedFileChecks {
       if (!stat.isFile()) continue;
       const id = fileId(stat);
       if (id) index.set(id, file);
-      index.set(legacyKey(file, Number(stat.size)), file);
-      const key = legacyKey(file, Number(stat.size), mtimeMs(stat));
+      const normalized = legacyPath(file);
+      const size = Number(stat.size);
+      index.set(legacyKey(normalized, size), file);
+      const key = legacyKey(normalized, size, mtimeMs(stat));
       index.set(key, index.has(key) ? null : file);
     }
     return index;
