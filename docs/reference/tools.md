@@ -698,7 +698,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `activeOnly` (default `false`). When true, skips submissions that already have feedback published with a score.
   - `ignoreFeedback` (default `false`). When true, omits the feedback status from each entry, to make the response smaller.
   - `limit` (default 100, max 1000).
-- Returns every student's or group's submission to a folder. Each entry has the submitter, the submitted date, the late status, the files, and the feedback or grading status.
+- Returns every student's or group's submission to a folder. Each entry has the submitter, the submitted date, the late status, the files, and the feedback or grading status. `files` lists `{ fileId, name, size }` metadata, not file contents, and is empty if no files are listed for that submission. To download a file, pass the entry's `submissionId` and the file's `fileId` to [`download_dropbox_submission_file`](#download_dropbox_submission_file).
 - The response reports the true total and whether the result was truncated.
 - Feedback is fetched only for the returned slice.
 - Staff-only.
