@@ -200,7 +200,7 @@ export function fetchCalendarEventsByCourse(
   for (let i = 0; i < courses.length; i += COURSES_PER_CALENDAR_REQUEST) {
     const batch = courses.slice(i, i + COURSES_PER_CALENDAR_REQUEST);
     const asked = new Set(batch.map((course) => course.id));
-    const grouped: Promise<Map<number, EventDataInfo[]> | null> = fetchAllObjects<EventDataInfo>(
+    const grouped: Promise<Map<number, EventDataInfo[]> | null> = fetchAllObjects<EventDataInfo | null>(
       apiClient,
       apiClient.leGlobal(`/calendar/events/myEvents/?orgUnitIdsCSV=${[...asked].join(",")}&${query}`),
       { ttl: DEFAULT_CACHE_TTLS.calendar }
@@ -209,8 +209,8 @@ export function fetchCalendarEventsByCourse(
         if (raw.length === 0) return null;
         const filed = new Map<number, EventDataInfo[]>();
         for (const event of raw) {
+          if (!event || typeof event.OrgUnitId !== "number") return null;
           const orgUnitId = event.OrgUnitId;
-          if (typeof orgUnitId !== "number") return null;
           // An event of a course nobody asked about is not this batch's to report.
           if (!asked.has(orgUnitId)) continue;
           const list = filed.get(orgUnitId);
