@@ -151,6 +151,55 @@ describe("get_my_grades while sign-in is pending", () => {
     expect(parsed.notice).toContain(message);
   });
 
+  it("reports pending automatic sign-in on serial grade reads, then returns fresh grades", async () => {
+    const { AuthProcessError } = await import("../../src/auth/auth-runner.js");
+    let attempts = 0;
+    const { call } = setup(path => {
+      if (path.includes("/enrollments/")) return enrollments(COURSE_A, COURSE_B);
+      if (path.includes("/" + COURSE_A.Id + "/grades/")) return [grade("Available throughout")];
+      if (path.includes("/" + COURSE_B.Id + "/grades/")) {
+        attempts += 1;
+        // These outcomes come from the fake responder, not a real sign-in or timer.
+        if (attempts <= 2) throw new AuthProcessError("automaticPending", "synthetic status", undefined, attempts === 1);
+        return [grade("Available after sign-in")];
+      }
+      return [];
+    });
+
+    // #674 coverage: start with the abbreviated batch response, then retry
+    // this same tool without batching. This does not reproduce a live wait.
+    for (const guidance of [/don't ask the user to approve anything/i, /no phone approval is being requested/i]) {
+      const result = await call({});
+      expect(result.isError).toBeUndefined();
+      const payload = body(result);
+      expect(payload).toMatchObject({
+        authPending: true, unavailableCourseIds: [COURSE_B.Id], restrictedCourses: [],
+        courses: [
+          { courseId: COURSE_A.Id, grades: [{ name: "Available throughout" }] },
+          { courseId: COURSE_B.Id, grades: [], authPending: true },
+        ],
+      });
+      expect(payload.notice).toMatch(guidance);
+      expect(payload.notice).toMatch(/call get_my_grades again/i);
+    }
+
+    const result = await call({});
+    expect(result.isError).toBeUndefined();
+    const recovered = body(result);
+    expect(recovered).toMatchObject({
+      gradeCoverage: "apiOnly", restrictedCourses: [],
+      courses: [
+        { courseId: COURSE_A.Id, grades: [{ name: "Available throughout" }] },
+        { courseId: COURSE_B.Id, grades: [{ name: "Available after sign-in" }] },
+      ],
+    });
+    expect(recovered).not.toHaveProperty("authPending");
+    expect(recovered).not.toHaveProperty("unavailableCourseIds");
+    expect(recovered).not.toHaveProperty("notice");
+    expect(recovered.courses[1]).not.toHaveProperty("authPending");
+    expect(attempts).toBe(3);
+  });
+
   const failB = (failure: (path: string) => Error) => setup(path => {
     if (path.includes("/enrollments/")) {
       return { Items: [COURSE_A, COURSE_B].map(OrgUnit => ({ OrgUnit, Access: { IsActive: true } })) };
