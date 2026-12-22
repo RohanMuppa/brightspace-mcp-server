@@ -104,7 +104,7 @@ Downloads a whole course into folders named after its modules, using the saved s
 | Flag | Meaning |
 |------|---------|
 | `--course <id>` | Course (org unit) id. Required |
-| `--dest <dir>` | Folder to save into. Created if it does not exist. Required |
+| `--dest <dir>` | Folder to save into. Created if it does not exist, except in a dry run. Required |
 | `--existing <mode>` | `skip` (default), `replace` or `keep_both` |
 | `--module <id>` | Only this module and the modules inside it |
 | `--dry-run` | List what would be downloaded and download nothing |
