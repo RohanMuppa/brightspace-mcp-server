@@ -51,18 +51,15 @@ async function connect(mode: "modern" | "legacy"): Promise<Client> {
 }
 
 describe("skills over 2026-07-28", () => {
-  it("declares the skills extension and resources", async () => {
+  it("declares the skills extension and lists all six skills with their metadata", async () => {
     const client = await connect("modern");
     expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
     const capabilities = client.getServerCapabilities();
     expect(capabilities?.extensions).toHaveProperty("io.modelcontextprotocol/skills");
     expect(capabilities).toHaveProperty("resources");
-    expect(new SkillsClient(client).supported).toBe(true);
-  });
-
-  it("lists all six skills with a name, a description and digests", async () => {
-    const client = await connect("modern");
-    const { skills } = await new SkillsClient(client).list();
+    const skillsClient = new SkillsClient(client);
+    expect(skillsClient.supported).toBe(true);
+    const { skills } = await skillsClient.list();
     expect(skills.map((skill) => skill.frontmatter.name).sort()).toEqual(NAMES);
     for (const skill of skills) {
       expect(skill.frontmatter.description.length).toBeGreaterThan(40);
@@ -72,15 +69,19 @@ describe("skills over 2026-07-28", () => {
     }
   });
 
-  it.each(NAMES)("gets %s and reads its SKILL.md, verified against the digest", async (name) => {
-    const client = await connect("modern");
-    const skillsClient = new SkillsClient(client);
-    const { skill } = await skillsClient.get(`skill://${name}/SKILL.md`);
-    expect(skill.frontmatter.name).toBe(name);
-    const file = await skillsClient.read(skill);
-    expect(file.verified).toBe(true);
-    expect(file.text).toBe(readFileSync(join(BUNDLED_SKILLS_DIR, name, "SKILL.md"), "utf-8"));
-    expect(file.frontmatter).toEqual(skill.frontmatter);
+  it("gets and verifies all six SKILL.md files in fresh client sessions", async () => {
+    for (const name of NAMES) {
+      const client = await connect("modern");
+      const skillsClient = new SkillsClient(client);
+      const { skill } = await skillsClient.get(`skill://${name}/SKILL.md`);
+      expect(skill.frontmatter.name, name).toBe(name);
+      const file = await skillsClient.read(skill);
+      expect(file.verified, name).toBe(true);
+      expect(file.text, name).toBe(readFileSync(join(BUNDLED_SKILLS_DIR, name, "SKILL.md"), "utf-8"));
+      expect(file.frontmatter, name).toEqual(skill.frontmatter);
+      await client.close();
+      clients.pop();
+    }
   });
 
   it("reads SKILL.md through resources/read", async () => {
@@ -97,16 +98,12 @@ describe("skills over 2026-07-28", () => {
 });
 
 describe("older protocols see no skills", () => {
-  it("answers initialize with exactly the capabilities the snapshot holds", async () => {
+  it("keeps the snapshotted capabilities and serves no skills to legacy clients", async () => {
     const client = await connect("legacy");
     expect(client.getNegotiatedProtocolVersion()).toBe("2025-11-25");
     const frozen = JSON.parse(readFileSync(join(SNAPSHOTS, "initialize-2025-11-25.json"), "utf-8"));
     expect(client.getServerCapabilities()).toEqual(frozen.capabilities);
     expect(new SkillsClient(client).supported).toBe(false);
-  });
-
-  it("does not serve skills/list or the skill resources to them", async () => {
-    const client = await connect("legacy");
     await expect(client.request({ method: "skills/list", params: {} }, z.object({ skills: z.array(z.unknown()) }))).rejects.toThrow();
     await expect(client.readResource({ uri: "skill://sign-in-help/SKILL.md" })).rejects.toThrow();
   });
