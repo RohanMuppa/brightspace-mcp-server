@@ -281,6 +281,7 @@ The modes are `skip`, `replace` and `keep_both`. The CLI flag is `--existing`.
 - A lock is stale when its process is gone, when it is older than 1 hour without a renewal, when it cannot be read, when it has no start time, or when its start time is in the future.
 - Only one process may remove a stale lock. It does so through a guard file, `.brightspace-sync.lock.takeover`, which is created exclusively. A guard older than 30 seconds is treated as stale. The lock is read again before it is removed. There are up to 60 attempts.
   **Why:** "two running together would plan the same names and race each other's writes and manifest."
+- Lock recovery treats saved JSON that is not an object as unreadable. It still uses the takeover guard and checks the lock again before removing it.
 
 ### Partial files
 

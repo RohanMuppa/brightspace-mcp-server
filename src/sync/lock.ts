@@ -10,7 +10,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { LOCK_NAME } from "./manifest.js";
+import { isRecord, LOCK_NAME } from "./manifest.js";
 import { SyncInputError } from "./errors.js";
 import { writeFileAtomic } from "../utils/atomic-write.js";
 
@@ -58,12 +58,14 @@ const alreadyRunning = (pid?: unknown): SyncInputError =>
 
 /** Whether a lock file's content is a dead or too old owner's (an unreadable one counts as dead), and its pid. */
 function judge(content: string, now: number): { stale: boolean; pid?: unknown } {
-  let held: { pid?: unknown; startedAt?: unknown } = {};
+  let held: unknown;
   try {
     held = JSON.parse(content);
   } catch {
     // Unreadable or half-written: judged like a dead owner's.
+    return { stale: true };
   }
+  if (!isRecord(held)) return { stale: true };
   const age = typeof held.startedAt === "number" ? now - held.startedAt : Infinity;
   // A start time in the future is a damaged or planted lock, not a fresh one: never stale-proof.
   return { stale: !(alive(held.pid) && age >= 0 && age < STALE_LOCK_MS), pid: held.pid };
