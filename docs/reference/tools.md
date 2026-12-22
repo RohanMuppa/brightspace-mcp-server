@@ -724,6 +724,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `entityId` (optional). The user or group whose feedback to read.
 - Omit both `entityType` and `entityId` to read your own feedback.
 - Returns the saved feedback for a folder: the score, the graded state, the feedback text, and the rubric assessment.
+- Rubric criterion comments keep their plain text when present. If only HTML is present, the tool returns those comments as Markdown.
 - Own feedback comes from `feedback/user/{whoami id}`. D2L documents it as visible to the learner once it is released.
 - A 403 on your own read returns an error. Its text says Brightspace refused the read. It says the feedback has not been released yet, or that this course does not expose it through the API. It asks you to check the assignment in Brightspace.
 - A 404 on your own read returns `feedback: null`. The note says the submission has not been graded yet, or its feedback has not been released.
