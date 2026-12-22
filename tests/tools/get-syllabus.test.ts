@@ -446,7 +446,7 @@ describe("get_syllabus reads a Simple Syllabus course from the school's public l
   }
 
   it("adds the syllabus text, its source and the match confidence, and keeps the existing fields", async () => {
-    library();
+    const requested = library();
     const result = await course();
 
     expect(result.simpleSyllabus).toMatchObject({
@@ -462,11 +462,6 @@ describe("get_syllabus reads a Simple Syllabus course from the school's public l
     ]);
     expect(result.externalSyllabusNote).toMatch(/cannot launch LTI tools/);
     expect(result.externalSyllabusNote).toMatch(/simpleSyllabus says what it found/);
-  });
-
-  it("asks the site named by the LTI link, and sends nothing about the student", async () => {
-    const requested = library();
-    await course();
 
     expect(requested).toEqual([
       "https://purdue.simplesyllabus.com/api2/doc-library-search?search=ECE+36200+001&page=0&size=50",
