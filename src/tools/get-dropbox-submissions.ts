@@ -141,8 +141,9 @@ export function registerGetDropboxSubmissions(server: McpServer, apiClient: D2LA
 
     const submissions = kept.map((sub) => {
       const userId = sub.SubmittedBy.Identifier;
-      const submittedAt = new Date(sub.SubmissionDate);
-      const isLate = dueDate !== null && submittedAt > dueDate;
+      const submittedAt = dueDate === null && typeof sub.SubmissionDate === "string"
+        ? null : new Date(sub.SubmissionDate);
+      const isLate = dueDate !== null && submittedAt !== null && submittedAt > dueDate;
       const feedback = feedbackMap.get(userId) ?? null;
 
       const entry = submissionDetails(sub, isLate);
