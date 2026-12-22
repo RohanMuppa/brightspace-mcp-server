@@ -64,6 +64,36 @@ describe("readMySubmissions", () => {
     expect(out.embeddedFeedback).toEqual({ Score: 3 });
   });
 
+  it("keeps submission order and picks the first latest released feedback", async () => {
+    const winner = { IsGraded: true, Score: 8 };
+    const client = fakeClient({
+      "/mysubmissions/": { Objects: [
+        { Id: 1, SubmissionDate: "2026-10-02T00:00:00Z", Feedback: { Score: 4 } },
+        { Feedback: winner, Submissions: [
+          { Id: 2, SubmissionDate: "2026-10-01T00:00:00Z" },
+          { Id: 3, SubmissionDate: "2026-10-04T00:00:00Z" },
+        ] },
+        { Id: 4, SubmissionDate: "2026-10-03T20:00:00-04:00", Feedback: { Score: 5 } },
+        { Id: 5, SubmissionDate: "2026-10-05T00:00:00Z", Feedback: { IsGraded: false, Score: 10 } },
+      ] },
+    });
+    const out = await readMySubmissions(client, 7, 5, { ttl: 123 });
+    expect(out.known).toBe(true);
+    expect(out.submissions.map(s => s.Id)).toEqual([1, 2, 3, 4, 5]);
+    expect(out.embeddedFeedback).toBe(winner);
+    expect(client.calls).toEqual([["/le/7/dropbox/folders/5/submissions/mysubmissions/", { ttl: 123 }]]);
+  });
+
+  it("keeps the first released record when all submission dates have the zero fallback", async () => {
+    const winner = { Score: 1 };
+    const client = fakeClient({ "/mysubmissions/": [
+      { Feedback: winner, Submissions: [] },
+      { Id: 1, SubmissionDate: "unreadable", Feedback: { Score: 2 } },
+      { Id: 2, SubmissionDate: "1969-12-31T23:00:00Z", Feedback: { Score: 3 } },
+    ] });
+    expect((await readMySubmissions(client, 7, 5)).embeddedFeedback).toBe(winner);
+  });
+
   it("reads an { Objects } wrapper", async () => {
     const client = fakeClient({ "/mysubmissions/": { Objects: [{ Id: 4 }] } });
     expect((await readMySubmissions(client, 7, 5)).submissions).toEqual([{ Id: 4 }]);
