@@ -84,6 +84,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - Calendar events: `type: "event"`. `dueDate` is the event start. `endDate` and `location` are added when set. All-day events follow the [calendar window rules](#get_calendar_events).
 - Brightspace makes a calendar event for every dated assignment, quiz and discussion. An event made from an item already in the list is dropped, so each deadline appears once. Hand-made events (exams, labs) always stay.
 - The tool makes no submission, feedback or attempt requests.
+- If Brightspace answers without a readable assignment deadline list, the assignments are not counted as empty. The other deadlines still come back, and a notice in `content[1]` names the unread assignment source.
 - Each due date has `dueIn` ([Shared behaviour](#duein)). Each item has `url` ([Links into Brightspace](#links-into-brightspace)).
 - Without `courseId`, enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed are named by id in a notice in `content[1]`, which tells the agent to call again with that `courseId`, which bypasses the settings. The response stays a bare array.
   - The notice appears only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`.

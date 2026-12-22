@@ -440,6 +440,27 @@ describe("export_due_dates_calendar: submission shapes", () => {
 });
 
 describe("export_due_dates_calendar: never complete when something was left unread", () => {
+  it("marks an unread assignment list incomplete without writing a calendar", async () => {
+    const { result, answer } = await exportWeek({
+      folders: {},
+      quizzes: { Objects: [quiz(4, "Completed quiz", 2)] },
+      attempts: { 4: { Objects: [{ AttemptId: 1, AttemptNumber: 1, IsCompleted: true }] } },
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(answer).toMatchObject({
+      exported: false,
+      eventCount: 0,
+      complete: false,
+      unreadCourses: [{ courseId: COURSE_A.Id, sources: ["assignments"] }],
+      skippedAlreadyDone: [{ type: "quiz", title: "Completed quiz" }],
+    });
+    expect(text(result)).toMatch(/do not tell the student they have nothing due/i);
+    expect(requested.filter(p => p.includes("/dropbox/folders/"))).toEqual([le(COURSE_A.Id, "/dropbox/folders/")]);
+    expect(requested).toContain(le(COURSE_A.Id, "/quizzes/4/attempts/"));
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
+
   it("does not say nothing is due when course settings hid courses", async () => {
     const result = await exportExcludingB(() => []);
     expect(body(result)).toMatchObject({ exported: false, complete: false, hiddenCourseIds: [202] });
