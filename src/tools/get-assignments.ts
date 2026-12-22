@@ -957,24 +957,21 @@ async function fetchCourseInventory(
         }
       }
 
-      // Calculate remaining attempts
+      // The attempt count and the quiz's allowance are separate measurements.
       const completedAttempts = attempts?.filter((a) => a.IsCompleted) ?? null;
-      let attemptsRemaining: number | string | null = null;
+      const limit = quiz.AttemptsAllowed?.NumberOfAttemptsAllowed;
+      const attemptsAllowed = quiz.AttemptsAllowed?.IsUnlimited === true
+        ? "Unlimited"
+        : typeof limit === "number" ? limit : null;
+      const attemptsRemaining = completedAttempts === null || attemptsAllowed === null
+        ? null
+        : attemptsAllowed === "Unlimited" ? attemptsAllowed : attemptsAllowed - completedAttempts.length;
       let attemptWarning: string | null = null;
-
-      if (completedAttempts) {
-        attemptsRemaining = "Unlimited";
-
-        if (quiz.AttemptsAllowed && !quiz.AttemptsAllowed.IsUnlimited) {
-          const allowed = quiz.AttemptsAllowed.NumberOfAttemptsAllowed ?? 0;
-          attemptsRemaining = allowed - completedAttempts.length;
-
-          // Generate warning for low attempts
-          if (attemptsRemaining <= 0) {
-            attemptWarning = "WARNING: No attempts remaining";
-          } else if (attemptsRemaining === 1) {
-            attemptWarning = "WARNING: Only 1 attempt remaining";
-          }
+      if (typeof attemptsRemaining === "number") {
+        if (attemptsRemaining <= 0) {
+          attemptWarning = "WARNING: No attempts remaining";
+        } else if (attemptsRemaining === 1) {
+          attemptWarning = "WARNING: Only 1 attempt remaining";
         }
       }
 
@@ -1004,9 +1001,7 @@ async function fetchCourseInventory(
         startDate: quiz.StartDate,
         endDate: quiz.EndDate,
         timeLimit: timeLimit?.IsEnforced ? timeLimit.TimeLimitValue : null,
-        attemptsAllowed: quiz.AttemptsAllowed?.IsUnlimited
-          ? "Unlimited"
-          : quiz.AttemptsAllowed?.NumberOfAttemptsAllowed ?? null,
+        attemptsAllowed,
         // False when the tenant refused the attempts endpoint, in which case
         // every count below is null rather than a guess of zero.
         attemptsAvailable: completedAttempts !== null,
