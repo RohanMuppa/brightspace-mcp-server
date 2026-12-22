@@ -83,6 +83,7 @@ describe("acquireSyncLock", () => {
     ["takes over a lock older than an hour even if the pid is alive", () => lock(process.pid, -STALE_LOCK_MS - 1000)],
     ["treats a lock that claims to start in the future as stale, even for a live pid", () => lock(process.pid, 10 * 24 * 3600_000)],
     ["takes over an unreadable lock file", () => "garbage"],
+    ["takes over a lock with non-object metadata", () => "null"],
   ])("%s", async (_, contents) => {
     await fs.writeFile(path.join(dir, LOCK_NAME), contents());
     const release = await acquireSyncLock(dir);
