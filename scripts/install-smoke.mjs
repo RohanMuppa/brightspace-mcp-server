@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 
 const root = await mkdtemp(join(tmpdir(), "brightspace-install-smoke-"));
-const env = { ...process.env, HOME: root, USERPROFILE: root, PLAYWRIGHT_BROWSERS_PATH: join(root, "browsers"), D2L_NO_UPDATE_CHECK: "true" };
+const env = { ...process.env, HOME: root, USERPROFILE: root, PLAYWRIGHT_BROWSERS_PATH: join(root, "browsers"), D2L_NO_UPDATE_CHECK: "true", D2L_ANONYMOUS_TELEMETRY: "false" };
 function run(args, options = {}) {
   const result = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: 600_000, ...options });
   assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stderr}\n${result.stdout}`);

@@ -177,7 +177,7 @@ function runBuilt(args: string[], files: string[] = []) {
     return spawnSync(process.execPath, [indexJs, "auth", ...args], {
       input: "",
       encoding: "utf-8",
-      env: { ...env, HOME: home, USERPROFILE: home, D2L_SESSION_DIR: sessionDir, D2L_NO_UPDATE_CHECK: "1" },
+      env: { ...env, HOME: home, USERPROFILE: home, D2L_SESSION_DIR: sessionDir, D2L_NO_UPDATE_CHECK: "1", D2L_ANONYMOUS_TELEMETRY: "false" },
       timeout: 20_000,
     });
   } finally {

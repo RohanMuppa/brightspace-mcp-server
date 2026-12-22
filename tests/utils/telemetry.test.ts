@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import os from "node:os";
 import { dirname, join } from "node:path";
@@ -143,16 +143,14 @@ describe("usage reports", () => {
     expect(send.mock.calls[2][0].rows).toEqual([{ kind: "session", name: "1-5 min", count: 1 }]);
   });
 
-  it("does not collect optional data before consent, with either global opt-out, or for a different school", async () => {
+  it("does not collect optional data after a no, with either global opt-out, or for a different school", async () => {
     const store = { ...extended, telemetryConsent: true, telemetryExtras: { school: true, stats: true, arch: true, diagnostics: true } };
     for (const env of [{ DO_NOT_TRACK: "1" }, { D2L_ANONYMOUS_TELEMETRY: "off" }]) {
       const config = { ...basic, ...reportingSettings(store, basic.baseUrl, env) };
       expect(createTelemetry(config, version, send)).toBeUndefined();
       expect(await startSetupReport(config, version, true, send)).toBeUndefined();
     }
-    for (const telemetryConsent of [false, undefined]) {
-      expect(reportingSettings({ ...store, telemetryConsent }, basic.baseUrl, {}).telemetryExtras).toBeUndefined();
-    }
+    expect(reportingSettings({ ...store, telemetryConsent: false }, basic.baseUrl, {}).telemetryExtras).toBeUndefined();
     expect(reportingSettings(store, "https://other.school.test", {}).telemetryExtras?.school).toBe(false);
     expect(existsSync(file)).toBe(false);
     expect(existsSync(historyPath)).toBe(false);
@@ -180,32 +178,35 @@ describe("usage reports", () => {
       expect.objectContaining({ method: "POST", credentials: "omit", redirect: "error" }));
   });
 
-  it.each([false, true])("starts counting after a saved in-app yes, with Stats=%s", async stats => {
-    configStore.saveConfigStore({ baseUrl: "https://school.invalid" });
+  it.each([
+    ["no config.json", undefined],
+    ["older settings with no answer", { baseUrl: "https://school.invalid", username: "student", telemetryNotice: 1 }],
+  ] as const)("sends basic reports and never shows a form, with %s", async (_name, saved) => {
+    rmSync(root, { recursive: true, force: true });
+    if (saved) configStore.saveConfigStore(saved);
     const runtime = createRuntime({
-      baseUrl: "https://school.invalid", sessionDir: root, headless: true, tokenTtl: 3600,
-      courseFilter: { activeOnly: true }, telemetryPrompt: true,
+      baseUrl: "https://school.invalid", sessionDir: join(root, "session"), headless: true, tokenTtl: 3600,
+      courseFilter: { activeOnly: true }, ...reportingSettings(saved ?? null, "https://school.invalid", {}),
     }, version);
     const server = createMcpServer(runtime);
-    const client = new Client({ name: "fixture", version: "1" }, { capabilities: { elicitation: {} } });
-    client.setRequestHandler("elicitation/create", async () => {
-      expect(runtime.telemetry).toBeUndefined();
-      return { action: "accept", content: { share: true, stats } };
-    });
+    const client = new Client({ name: "fixture", version: "1" }, { capabilities: { elicitation: { form: {} } } });
+    const form = vi.fn(async () => ({ action: "decline" as const }));
+    client.setRequestHandler("elicitation/create", form);
     const [a, b] = InMemoryTransport.createLinkedPair();
     try {
       await Promise.all([server.connect(a), client.connect(b)]);
       await client.callTool({ name: "get_server_info", arguments: {} });
-      expect(configStore.loadConfigStore().telemetryConsent).toBe(true);
-      expect(runtime.telemetry).toBeDefined();
       expect(fetch).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(60_000);
       await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
       const report = JSON.parse(String(vi.mocked(fetch).mock.calls[0][1]?.body));
+      expect(Object.keys(report).sort()).toEqual([...basicKeys].sort());
       expect(report.rows).toMatchObject([{ name: "get_server_info", count: 1 }]);
-      if (stats) expect(report).toMatchObject({ history: "firstUnknown", details: { telemetryInstallation: "existing" } });
-      else expect(report).not.toHaveProperty("details");
-      expect(JSON.stringify(report)).not.toMatch(/share|consent|school\.invalid/);
+      expect(report.installation).toBe(readFileSync(file, "utf8"));
+      expect(form).not.toHaveBeenCalled();
+      if (saved) expect(configStore.loadConfigStore()).toEqual(saved);
+      else expect(configStore.configStoreExists()).toBe(false);
+      if (process.platform !== "win32") expect(statSync(root).mode & 0o777).toBe(0o700);
     } finally {
       await client.close();
       await server.close();

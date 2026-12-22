@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { sameSchool } from "../setup/config.js";
 import dotenv from "dotenv";
 import type { AppConfig } from "../types/index.js";
-import { configStoreExists, getConfigStorePath, loadConfigStore } from "./config-store.js";
+import { configStoreExists, getConfigStorePath, loadConfigStore, UNREADABLE_CONFIG } from "./config-store.js";
 import type { ConfigStoreData } from "./config-store.js";
 import { resolveStoredPassword } from "./secure-config.js";
 import { getStoredTotpUri } from "../auth/credential-store.js";
@@ -21,7 +21,7 @@ import { migrateLegacyState } from "../auth/legacy-state.js";
 import { startupPhase } from "./startup-phase.js";
 
 /**
- * The saved settings, or null when there are none to use. A corrupt or
+ * The saved settings, or null when there is no config.json. A corrupt or
  * permission-denied config.json must not take the whole server down at
  * startup: env vars alone are a complete, if less convenient, configuration.
  * The failure is still surfaced loudly (never silent) so a broken file doesn't
@@ -48,6 +48,7 @@ function readConfigStore(): ConfigStoreData | null {
       }); ` +
       "continuing with environment variables only."
     );
+    return UNREADABLE_CONFIG;
   } else {
     console.error("[config] No config.json found, using environment variables");
   }
@@ -95,13 +96,14 @@ export function resolveSessionLocation(): { sessionDir: string; sessionRoot: str
   return { sessionDir, sessionRoot, baseUrl };
 }
 
+/**
+ * Basic usage reports are on unless an environment variable or a saved answer
+ * turns them off. A saved answer that is not a boolean counts as a no.
+ */
 export function reportingSettings(store: ConfigStoreData | null, baseUrl: string, env = process.env) {
   const allowed = env.DO_NOT_TRACK !== "1"
     && envBoolean(env.D2L_ANONYMOUS_TELEMETRY, "D2L_ANONYMOUS_TELEMETRY") !== false;
-  const telemetry = allowed && (store?.telemetryConsent === true
-    || (store?.telemetryInstallation === "new" && store.telemetryNotice === 2 && store.telemetryConsent === undefined));
-  const telemetryPrompt = allowed && !!store && store.telemetryInstallation !== "new"
-    && store.telemetryNotice !== 2 && store.telemetryConsent === undefined;
+  const telemetry = allowed && (store?.telemetryConsent === undefined || store.telemetryConsent === true);
   const choices = store?.telemetryExtras;
   const telemetryExtras = telemetry && choices ? {
     school: choices.school === true && !!store.baseUrl && sameSchool(store.baseUrl, baseUrl),
@@ -112,7 +114,7 @@ export function reportingSettings(store: ConfigStoreData | null, baseUrl: string
   const label = store?.telemetryInstallation;
   const telemetryInstallation = telemetryExtras?.stats
     ? label === "new" || label === "existing" ? label : "unknown" : undefined;
-  return { telemetry, telemetryPrompt, telemetryExtras, telemetryInstallation } as const;
+  return { telemetry, telemetryExtras, telemetryInstallation } as const;
 }
 
 export interface LoadConfigOptions {

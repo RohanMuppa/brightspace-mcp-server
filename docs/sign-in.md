@@ -169,17 +169,26 @@ Your password is saved in your operating system's native credential store (macOS
 
 ### Usage reports
 
-**Basic reporting is on by default for new installations** after [interactive setup](reference/cli.md#setup) shows a notice and saves your settings. For a new installation, setup also turns on `school` and `diagnostics` unless you type `none`. The other extras are off by default. Installations set up before 8.2.0 share no extras until you choose them.
+**Basic reporting is on by default for everyone.** That includes installations set up before 8.3.6 that were off because nobody had answered the question, and servers configured only by environment variables, such as Docker. Setup and your AI app no longer ask about it or mention it. This page is where it is described.
 
-If you already had settings before reporting was introduced, basic reporting stays off unless you agree. A supporting app asks once when you use a tool. Check **Share usage reports** and submit to agree. Declining, dismissing or leaving it unchecked keeps everything off. If no app has asked, interactive setup offers the same choice.
+**To turn all reporting off**, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` in your AI app's Brightspace server environment and restart the app. You can instead set [`telemetryConsent` to `false`](reference/settings.md#files-on-disk) in `config.json`. For a shared HTTP server, do it there and restart that server. This stops future reporting. Existing reports expire on their normal schedule.
 
-**To turn all reporting off**, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` in your AI app's Brightspace server environment and restart the app. For a shared HTTP server, set it there and restart that server. This stops future reporting. Existing reports expire on their normal schedule.
+**If you already said no, reporting stays off.** A no you gave in setup or in your app is still saved and still counts, and so do both environment variables. Reporting also stays off while `config.json` exists but cannot be read, because it may hold a no.
+
+Reports go to a collector on Cloudflare run by the maintainer of this project. The collector keeps them for 30 days.
 
 Basic reports count tool calls and background sign-in stages by UTC day, outcome, error category and duration range. They include the app family when known, operating system family, server version, Node.js major version, MCP protocol generation and a random batch ID. A random [installation ID](reference/settings.md#files-on-disk) is shared across accounts on the same installation. Cloudflare stores its hash with each active day, separately from basic reports.
 
+Reports exclude location, account details, course content, file names, prompts, tool inputs and answers, exact timestamps, error messages, credentials and approval numbers. Cloudflare sees the connecting IP address. The collector neither saves it nor derives location from it. The [dev activity log](dev-mode.md) stays on your computer.
+
 #### Optional details
 
-In the app, select any extra boxes you want along with **Share usage reports**. In setup, enter the words you want separated by spaces, or `none`. Enter keeps the default shown in brackets. If you already use basic reports, setup offers the extras next time you run it. You can [change your choices](reference/settings.md#files-on-disk) later.
+Four extras can be shared on top of basic reports:
+
+- **A new installation** shares `school` and `diagnostics` once interactive setup finishes. `arch` and `stats` are off.
+- **Any other installation** shares no extras unless you chose them earlier. Your saved choices are kept.
+
+To turn an extra on or off, edit [`telemetryExtras`](reference/settings.md#files-on-disk) in `config.json` and restart the app. Turning reporting off stops the extras too.
 
 | Choice | What the maintainer can see |
 |---|---|
@@ -192,6 +201,4 @@ Diagnostics sends no installation or batch ID, even with Stats. The collector ad
 
 Only Stats links reports to the installation. It cannot link earlier basic reports. This history is pseudonymous. Someone who knows your school and usage patterns might recognize you.
 
-With Stats, your computer remembers the first tool day after you opt in and whether you opted in during a fresh setup. Older installations have unknown prior history. A return on a later UTC day still counts after a long break. Daily cleanup keeps 30 UTC days of reports and activity. Only return cohorts without installation IDs last 60 days, so the maintainer can measure returns on days 1, 7 and 30. Reports can be lost when the server exits.
-
-Reports exclude location, account details, course content, file names, prompts, tool inputs and answers, exact timestamps, error messages, credentials and approval numbers. Cloudflare sees the connecting IP address. The collector neither saves it nor derives location from it. The [dev activity log](dev-mode.md) stays on your computer.
+With Stats, your computer remembers the first tool day after you turn it on and whether that was during a fresh setup. Older installations have unknown prior history. A return on a later UTC day still counts after a long break. Daily cleanup keeps 30 UTC days of reports and activity. Only return cohorts without installation IDs last 60 days, so the maintainer can measure returns on days 1, 7 and 30. Reports can be lost when the server exits.

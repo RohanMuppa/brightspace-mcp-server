@@ -6,6 +6,11 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.6 (2026-12-19)
+
+- feat: **Changed behaviour** basic [usage reports](docs/sign-in.md#usage-reports) are now on by default for everyone. That includes installations that were off because nobody had answered the question, and servers with no `config.json`, such as Docker. To turn them off, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` and restart your app. If you already said no, or already set either variable, reporting stays off.
+- Setup and your AI app no longer ask about usage reports or print anything about them. A new installation still shares its school and anonymous diagnostics. An existing one shares no extras it had not already chosen. Change them in [`telemetryExtras`](docs/reference/settings.md#files-on-disk).
+
 ## 8.3.5 (2026-12-15)
 
 - fix: asking your AI app to sign in now sends a new prompt right after a missed one. `sign_in` was refused for 5 minutes and told you to open a terminal. Other tools still wait out the pause, and their answer now says `sign_in` can send a new prompt.

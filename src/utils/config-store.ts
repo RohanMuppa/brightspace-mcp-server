@@ -45,14 +45,25 @@ export interface ConfigStoreData {
    * D2L_CURRENT_ONLY.
    */
   currentOnly?: boolean;
-  /** Saved by interactive setup only, after showing the usage notice. */
+  /**
+   * Not read for reporting any more. Setup still saves 2 for older versions:
+   * 8.1.3 reads 1 as enabled, and 8.2.0 to 8.3.5 report on a new installation
+   * only with 2 and stop asking an existing one.
+   */
   telemetryNotice?: number;
   telemetryInstallation?: "new" | "existing";
-  /** An explicit answer only. The default for new installations is not consent. */
+  /** An explicit answer only. Absent means the default, which is on. */
   telemetryConsent?: boolean;
   telemetrySetupPending?: boolean;
   telemetryExtras?: import("./telemetry-settings.js").ReportChoices;
 }
+
+/**
+ * What a config.json that exists but cannot be read counts as. It may hold a
+ * saved no to usage reports, so reporting stays off instead of taking the
+ * default that applies when there is no file.
+ */
+export const UNREADABLE_CONFIG: Readonly<ConfigStoreData> = { telemetryConsent: false };
 
 const CONFIG_DIR = path.join(os.homedir(), ".brightspace-mcp");
 const CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
