@@ -196,7 +196,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - `exempt: true` marks a quiz the user is exempt from.
 - `quizCoverage` is `"complete"` or `"incomplete"` for each course. `quizCoverageNote` is set when it is `"incomplete"`.
   - `incomplete` means a source could not be read. This includes the content table of contents falling back to the default date-restricted view.
-  - A 404 on the quiz list (a course without the quiz tool) counts as answered and empty.
+  - A 404 on the first quiz list page (a course without the quiz tool) counts as answered and empty. If a later page returns 404, the earlier quizzes still appear and quiz coverage is incomplete.
   - `complete` means every source answered. It does not mean every quiz is listed. A quiz absent from all three routes is invisible to this tool. An absent quiz must never be reported as missed or not taken.
 
 #### Quiz discovery
