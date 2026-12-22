@@ -71,8 +71,14 @@ export function registerGetCalendarEvents(server: McpServer, apiClient: D2LApiCl
         log("DEBUG", `get_calendar_events: calendar unavailable for course ${courses[i].id}`, result.reason);
         return [];
       })
-      .filter((event) => includeGenerated || !event.generatedFrom)
-      .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime());
+      .filter((event) => includeGenerated || !event.generatedFrom);
+
+    if (events.length > 1) {
+      const ordered = events
+        .map((event) => ({ event, start: new Date(event.start).getTime() }))
+        .sort((a, b) => a.start - b.start);
+      for (let i = 0; i < ordered.length; i++) events[i] = ordered[i].event;
+    }
 
     log(
       "INFO",

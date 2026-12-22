@@ -121,14 +121,21 @@ describe("get_calendar_events", () => {
     expect(events.map((e: any) => e.title)).toEqual(["Final"]);
   });
 
-  it("merges every course's events sorted by start", async () => {
+  it("merges every course's events by start and preserves the original order and text for equal instants", async () => {
+    const utcStart = "2026-09-04T23:30:00.000Z";
+    const offsetStart = "2026-09-04T19:30:00.000-04:00";
     const { call } = sources({
-      [`/${COURSE_A.Id}/calendar/`]: page(event(1, "A day 5", daysFromNow(5)), event(2, "A day 1", daysFromNow(1))),
-      [`/${COURSE_B.Id}/calendar/`]: page(event(3, "B day 3", daysFromNow(3))),
+      [`/${COURSE_A.Id}/calendar/`]: page(
+        event(1, "A day 5", daysFromNow(5)),
+        event(2, "A day 1", daysFromNow(1)),
+        event(4, "A tie", utcStart)
+      ),
+      [`/${COURSE_B.Id}/calendar/`]: page(event(3, "B day 3", daysFromNow(3)), event(5, "B tie", offsetStart)),
     }, [COURSE_A, COURSE_B]);
 
     const events = body(await call({}));
-    expect(events.map((e: any) => e.title)).toEqual(["A day 1", "B day 3", "A day 5"]);
+    expect(events.map((e: any) => e.title)).toEqual(["A day 1", "A tie", "B tie", "B day 3", "A day 5"]);
+    expect(events.slice(1, 3).map((e: any) => e.start)).toEqual([utcStart, offsetStart]);
   });
 
   it("keeps the other courses when one course's calendar fails", async () => {
