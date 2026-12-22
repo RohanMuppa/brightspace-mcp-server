@@ -191,6 +191,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 **Quiz rows: extra fields**
 
+- If Brightspace omits a quiz's attempt allowance or gives no numeric count for a limited quiz, its allowance, remaining attempts, and warning are null. A readable attempt list still provides the used count and any score. Only an explicitly unlimited allowance is shown as unlimited.
 - `availability` is `notYetOpen`, `open` or `closed`. It comes from the quiz's own start and end dates. It is omitted when the quiz has neither.
 - `detailsStatus: "unavailable"` and `detailsStatusNote` mean the row was built from course-content metadata alone. Brightspace would not return the quiz's details. This happens for closed, not-yet-open or special-access quizzes. It also happens for content quizzes past the cap in [Quiz discovery](#quiz-discovery).
 - `exempt: true` marks a quiz the user is exempt from.
