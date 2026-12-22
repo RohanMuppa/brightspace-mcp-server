@@ -97,8 +97,9 @@ export const NO_FILE_LIST = "Brightspace's answer had no file list";
 const ODD_FILE_LIST = "Brightspace listed a file in a shape the sync does not read";
 
 export const positiveId = (value: unknown): number | null => {
+  if (typeof value !== "number" && typeof value !== "string") return null;
   const id = Number(value);
-  return typeof value !== "boolean" && value !== null && value !== "" && Number.isSafeInteger(id) && id > 0 ? id : null;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 };
 
 /** One short reason, from a fixed vocabulary: nothing from a response body is echoed. */
