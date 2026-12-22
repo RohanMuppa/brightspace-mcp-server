@@ -351,7 +351,7 @@ The answer is text. If sign-in blocks the file list, both the preview and downlo
 
 ### Beyond Content: assignments and announcements
 
-Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#download_course_files). The `sync` command has no flag for them.
+Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#download_course_files). The `sync` command has no flag for them. The sync lists the destination to choose a root only if an enabled extra does not already have a recorded root.
 
 - The phases run inside the same `runSync` call as the Content loop, after it, in `src/sync/submissions-sync.ts` and `src/sync/announcements-sync.ts`.
 - Every file goes through one `saveOne` closure in `course-sync.ts`, which the Content loop also uses. It owns the checks: existing file, ownership, the path budget, the file and byte caps, dry run, duplicate, empty, retries and the sign-in stop. `downloadOne` takes an `open` function, so a topic, a submission file and an attachment share what happens after the request.
