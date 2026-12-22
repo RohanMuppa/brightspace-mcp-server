@@ -76,9 +76,23 @@ export function newestFirst<T extends Partial<DropboxSubmission>>(submissions: T
 /** The released feedback of the entry with the latest submission. */
 function latestReleasedFeedback(entries: DropboxSubmission[]): DropboxFeedback | null {
   const latest = (entry: DropboxSubmission) => Math.max(0, ...flattenDropboxSubmissions([entry]).map(submittedAt));
-  return entries
-    .filter((e) => e?.Feedback && e.Feedback.IsGraded !== false)
-    .sort((a, b) => latest(b) - latest(a))[0]?.Feedback ?? null;
+  let selected: DropboxSubmission | undefined;
+  let selectedTime: number | undefined;
+  for (const entry of entries) {
+    if (!entry?.Feedback || entry.Feedback.IsGraded === false) continue;
+    if (!selected) {
+      selected = entry;
+      continue;
+    }
+    // Score only when there is a choice, and keep the first entry on a tie.
+    selectedTime ??= latest(selected);
+    const time = latest(entry);
+    if (time > selectedTime) {
+      selected = entry;
+      selectedTime = time;
+    }
+  }
+  return selected?.Feedback ?? null;
 }
 
 export interface MySubmissionsRead {
