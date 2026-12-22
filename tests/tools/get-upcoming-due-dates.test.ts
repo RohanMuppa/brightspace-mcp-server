@@ -155,14 +155,16 @@ describe("get_upcoming_due_dates", () => {
     expect(items[0]).toMatchObject({ courseId: 101, courseName: "CS 180", title: "HW 1" });
   });
 
-  it("sorts ascending by dueDate across courses and item types", async () => {
+  it("sorts by instant across courses and keeps input order on ties", async () => {
+    const offsetDate = "2026-09-03T21:00:00.000+09:00";
     const items = await due({
-      [`/${COURSE_A.Id}/dropbox/`]: [folder(1, "Due day 5", 5)],
+      [`/${COURSE_A.Id}/dropbox/`]: [folder(1, "Due day 5", 5), folder(5, "Same instant", 1, { DueDate: offsetDate })],
       [`/${COURSE_A.Id}/quizzes/`]: [dueQuiz(2, "Due day 1", 1)],
       [`/${COURSE_B.Id}/dropbox/`]: [folder(3, "Due day 3", 3)],
       [`/${COURSE_B.Id}/quizzes/`]: [dueQuiz(4, "Due day 9", 9)],
     }, [COURSE_A, COURSE_B]);
-    expect(items.map((i) => i.title)).toEqual(["Due day 1", "Due day 3", "Due day 5"]);
+    expect(items.map((i) => i.title)).toEqual(["Same instant", "Due day 1", "Due day 3", "Due day 5"]);
+    expect(items[0].dueDate).toBe(offsetDate);
   });
 
   it("excludes items already past due", async () => {

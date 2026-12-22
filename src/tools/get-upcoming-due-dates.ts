@@ -82,6 +82,23 @@ export interface UnreadableDueDate {
 
 const unparseable = (date: string): boolean => !Number.isFinite(new Date(date).getTime());
 
+/** Keep the original rows and reuse their numeric keys across the final sort. */
+function upcomingInOrder(items: UpcomingItem[], now: number, windowEnd: number): UpcomingItem[] {
+  const ranked: Array<{ item: UpcomingItem; due: number | null }> = [];
+  for (const item of items) {
+    // The calendar already checked the window, including local dates for all-day events.
+    const due = item.type === "event" ? null : new Date(item.dueDate).getTime();
+    if (due === null || (Number.isFinite(due) && due >= now && due <= windowEnd)) ranked.push({ item, due });
+  }
+  if (ranked.length > 1) {
+    for (const row of ranked) {
+      if (row.due === null) row.due = new Date(row.item.dueDate).getTime();
+    }
+    ranked.sort((a, b) => a.due! - b.due!);
+  }
+  return ranked.map(({ item }) => item);
+}
+
 /** One course's upcoming items, and the sources that could not be read. */
 interface CourseDueItems {
   items: UpcomingItem[];
@@ -440,16 +457,7 @@ export async function readUpcomingItems(
     return [];
   });
 
-  const upcoming = items
-    .filter((item) => {
-      // The calendar already checked the window, including local dates for all-day events.
-      if (item.type === "event") return true;
-      const due = new Date(item.dueDate).getTime();
-      return Number.isFinite(due) && due >= now && due <= windowEnd;
-    })
-    .sort(
-      (a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()
-    );
+  const upcoming = upcomingInOrder(items, now, windowEnd);
 
   if (refusedCourseIds.length) diagnostic()?.partial("deadlines", "permission");
   if (failedCourses.length) diagnostic()?.partial("deadlines");
