@@ -712,6 +712,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `userId` (required). A Brightspace user ID, or a group ID for a group folder.
   - `ignoreFeedback` (default `false`). When true, omits the feedback status from the response.
 - Returns every submission made by one student or group in a dropbox folder.
+- If Brightspace returns no readable submissions list, `submissionsUnavailable: true` and a note distinguish that from a confirmed empty list. No feedback is fetched on that result.
 - Staff-only.
 
 ### get_dropbox_feedback

@@ -35,8 +35,19 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
 
     let rawSubmissions: DropboxSubmission[];
     try {
-      const raw = await apiClient.get<Submissions>(submissionsPath);
-      rawSubmissions = flattenDropboxSubmissions(raw);
+      const raw = await apiClient.get<Submissions | null>(submissionsPath);
+      const rows = Array.isArray(raw) ? raw : raw?.Objects;
+      if (!Array.isArray(rows)) {
+        return toolResponse({
+          courseId,
+          folderId,
+          userId,
+          submissions: [],
+          submissionsUnavailable: true,
+          note: "Brightspace did not return a readable submission list. Do not report that nothing was submitted.",
+        });
+      }
+      rawSubmissions = flattenDropboxSubmissions(rows);
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) {
         return errorResponse(
