@@ -791,6 +791,11 @@ async function runSync(
        * assignments go to "Assignments (2)". The choice is recorded, so it is the same on every later run.
        */
       const extraRoots = async (): Promise<PhaseContext["roots"]> => {
+        const assignmentsRoot = manifest.extrasRoot(courseId, "assignments");
+        const announcementsRoot = manifest.extrasRoot(courseId, "announcements");
+        if (assignmentsRoot !== undefined && announcementsRoot !== undefined) {
+          return { assignments: assignmentsRoot, announcements: announcementsRoot };
+        }
         const taken = new Set<string>();
         for (const file of plan.files) taken.add(foldKey(file.segments[0] ?? file.name));
         for (const [, entry] of manifest.entries(courseId)) taken.add(foldKey(entry.path.split("/")[0]));

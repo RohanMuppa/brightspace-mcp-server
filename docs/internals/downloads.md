@@ -377,6 +377,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
   - A module that was on disk as `Assignments` before the extras were used keeps that name, because the extras chose `Assignments (2)`.
   - A module a 5.2.21 sync saved as `Assignments (2)` keeps getting new topics there, even with the options off.
   **Why:** renaming or splitting a Content module on the day an option is turned on would move a student's existing files, and two runs must never disagree about where a topic goes (review of #470).
+- When both extra roots are already recorded, the sync reuses them without rebuilding the collision list. A missing root still follows the normal collision checks.
 - Manifest: an `extras` key beside `courses`, `extras[courseId] = { assignmentsRoot, announcementsRoot, assignments: { [folderId]: { dir, feedback?: { path, size, mtimeMs, hash }, files } }, announcements: { [newsId]: { dir, files } } }`.
   - `files` keys are `sub:<submissionId>:<fileId>`, `asg:<fileId>`, `fb:<fileId>`, and the attachment id for an announcement.
   - On load, a root must be one folder name, a record's `dir` must be exactly `<root>/<one folder>` for its kind, and every file and feedback path must sit inside that `dir`. Anything else is dropped as not ours, with the other validation of ids, keys and relative paths.
