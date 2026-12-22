@@ -49,20 +49,22 @@ export interface Fake {
  * insists on https, so this reproduces what it hands a tool: a Response for a
  * served file and an ApiError / RateLimitError for a refusal.
  */
-export async function fakeBrightspace(toc: unknown, topics: Record<number, Step | Step[]>, extra: Record<string, unknown> = {}): Promise<Fake> {
+export async function fakeBrightspace(toc: unknown, topics: Record<number, Step | Step[]>, extra: Record<string, unknown> = {}, memoryOnly = false): Promise<Fake> {
   const requests = new Map<number, number>();
   let tocReads = 0;
-  const server = http.createServer((req, res) => {
+  const server = memoryOnly ? undefined : http.createServer((req, res) => {
     const body = (shortBodies.get(req.url ?? "") ?? Buffer.alloc(0));
     res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": String(body.length * 2) });
     res.write(body, () => res.socket?.destroy());
   });
   const shortBodies = new Map<string, Buffer>();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const close = () => new Promise<void>((resolve) => server.close(() => resolve()));
-  // A test can start more than one fake, including when a previous run failed.
-  onTestFinished(() => server.listening ? close() : undefined);
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const close = () => server ? new Promise<void>((resolve) => server.close(() => resolve())) : Promise.resolve();
+  if (server) {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    // A test can start more than one fake, including when a previous run failed.
+    onTestFinished(() => server.listening ? close() : undefined);
+  }
+  const base = server ? `http://127.0.0.1:${(server.address() as AddressInfo).port}` : undefined;
 
   const client = {
     origin: "https://school.brightspace.test",
@@ -91,6 +93,7 @@ export async function fakeBrightspace(toc: unknown, topics: Record<number, Step 
         throw new ApiError(step.status, p, "refused");
       }
       if ("short" in step) {
+        if (!base) throw new Error("A short response needs the fixture HTTP listener");
         const route = `/short/${id}/${n}`;
         shortBodies.set(route, step.body);
         return fetch(`${base}${route}`);
