@@ -129,6 +129,18 @@ describe("fetchCalendarEventsByCourse", () => {
       expect(byCourse[202].events!.map((e) => e.title)).toEqual(["Exam"]);
     });
 
+    it("reads each course on its own when the batch contains a null row", async () => {
+      const { byCourse, requested } = await calendar((path) => {
+        if (!perCourse(path)) return page(raw(1, 101, "Batch-only event"), null);
+        return courseOf(path) === 101 ? page(raw(2, undefined, "Recovered lab")) : page();
+      });
+
+      expect(requested).toHaveLength(3);
+      expect(requested.filter(perCourse).map(courseOf).sort()).toEqual([101, 202]);
+      expect(byCourse[101].events!.map((e) => e.title)).toEqual(["Recovered lab"]);
+      expect(byCourse[202].events).toEqual([]);
+    });
+
     it("reads each course on its own when an event has no course to be filed under", async () => {
       const { byCourse, requested } = await calendar((path) =>
         perCourse(path) ? page() : page(raw(1, 101, "Midterm"), raw(2, undefined, "Orphan"))
