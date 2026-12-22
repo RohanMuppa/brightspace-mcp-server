@@ -210,7 +210,11 @@ async function fetchCourseDueItems(
     apiClient.get<{ Objects: DropboxFolder[] } | DropboxFolder[]>(
       apiClient.le(course.id, "/dropbox/folders/"),
       { ttl: DEFAULT_CACHE_TTLS.assignments }
-    ),
+    ).then((folders) => {
+      if (Array.isArray(folders)) return folders;
+      if (Array.isArray(folders?.Objects)) return folders.Objects;
+      throw new Error("Brightspace returned assignment deadlines without a list");
+    }),
     // Quizzes are paged; a course with many of them spills past page one.
     fetchAllObjects<QuizReadData>(apiClient, apiClient.le(course.id, "/quizzes/"), {
       ttl: DEFAULT_CACHE_TTLS.assignments,
@@ -237,7 +241,7 @@ async function fetchCourseDueItems(
 
   if (dropboxResult.status === "fulfilled") {
     const dated: Array<{ folder: DropboxFolder; dueDate: string; endDate: string | null }> = [];
-    for (const folder of unwrapList<DropboxFolder>(dropboxResult.value)) {
+    for (const folder of dropboxResult.value) {
       if (folder.IsHidden === true) continue;
       // An instructor who sets only an availability end date still has a
       // deadline: the folder stops taking submissions then. Quizzes get the

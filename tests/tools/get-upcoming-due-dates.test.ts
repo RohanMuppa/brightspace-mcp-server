@@ -529,6 +529,35 @@ describe("get_upcoming_due_dates when a source fails to load", () => {
     expect(notice(result)).toContain("Do not report these as having nothing due");
   });
 
+  it.each([
+    { label: "a missing Objects array", response: {}, assignmentTitles: [], unreadable: true },
+    { label: "a non-array Objects value", response: { Objects: {} }, assignmentTitles: [], unreadable: true },
+    { label: "an empty Objects array", response: { Objects: [], Next: null }, assignmentTitles: [], unreadable: false },
+    {
+      label: "a readable Objects array",
+      response: { Objects: [folder(9, "Readable assignment", 2)], Next: null },
+      assignmentTitles: ["Readable assignment"],
+      unreadable: false,
+    },
+  ])("reports the assignment source accurately for $label", async ({ response, assignmentTitles, unreadable }) => {
+    const { call, requested } = sources({
+      "/dropbox/folders/": response,
+      "/quizzes/": [dueQuiz(7, "Readable quiz", 1)],
+    });
+
+    const result = await call({ daysAhead: 7 });
+
+    expect(body(result).map((item: any) => item.title)).toEqual(["Readable quiz", ...assignmentTitles]);
+    expect(requested.filter(path => path.includes("/dropbox/folders/"))).toHaveLength(1);
+    if (unreadable) {
+      expect(result.isError).toBeUndefined();
+      expect(result.content[1]?.text).toContain(`${COURSE_A.Id} (assignments)`);
+      expect(result.content[1]?.text).toContain("Do not report these as having nothing due");
+    } else {
+      expect(result.content).toHaveLength(1);
+    }
+  });
+
   it("names every source that failed over the network in one course", async () => {
     const result = await week({
       "/quizzes/": new Error("network error"), "/calendar/": new Error("network error"),
