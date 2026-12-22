@@ -417,7 +417,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Code: `src/tools/get-video-transcript.ts`.
 - Arguments:
   - `courseId` (optional). Required with `topicId` unless `videoUrl` is given.
-  - `topicId` (optional, requires `courseId`). The content topic id from `get_course_content`.
+  - `topicId` (optional, requires `courseId`). The content topic id from `get_course_content`. Use `typeFilter: "video"` for recognizable video links, or `"all"` for embedded topics the video filter missed.
   - `videoUrl` (optional). A direct video URL, for example the `url` field that `get_course_content` returned.
   - `offset` (default 0). A character offset to resume from. Pass back `nextOffset` as `offset`.
   - `maxChars` (default 12000, max 100000).

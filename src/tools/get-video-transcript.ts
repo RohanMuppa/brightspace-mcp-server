@@ -193,7 +193,7 @@ export function registerGetVideoTranscript(
     inputSchema: GetVideoTranscriptSchema,
     description:
       "Read the transcript of a video embedded in course content, such as a recorded lecture or explainer clip. " +
-      "Call it with courseId and topicId from get_course_content (typeFilter: 'video' or 'other'), or with videoUrl " +
+      "Call it with courseId and topicId from get_course_content (typeFilter: 'video' or 'all' for embedded videos not found with 'video'), or with videoUrl " +
       "directly if you already have the link. Returns transcript text with timestamps, plus title and duration when " +
       "available. Currently supports Kaltura (e.g. BoilerCast, including its Brightspace LTI links) and YouTube; other platforms return a clear message " +
       "naming what isn't supported yet. A failure returns its message plus a JSON block with reason (e.g. sign_in_required " +
