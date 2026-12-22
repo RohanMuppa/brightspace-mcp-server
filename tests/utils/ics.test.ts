@@ -38,6 +38,16 @@ describe("foldIcsLine", () => {
     expect(foldIcsLine("SUMMARY:short")).toBe("SUMMARY:short");
   });
 
+  it("keeps exact fold positions and UTF-8 bytes across mixed text and lone surrogates", () => {
+    const first = `SUMMARY:${"x".repeat(61)}é中`; // 74 bytes; the next emoji needs four.
+    const middle = `😀${"y".repeat(67)}`;
+    const folded = foldIcsLine(`${first}${middle}\ud800z\udc00 tail`);
+    expect(folded).toBe(`${first}\r\n ${middle}\ud800\r\n z\udc00 tail`);
+    expect(Buffer.from(folded, "utf8")).toEqual(
+      Buffer.from(`${first}\r\n ${middle}\ufffd\r\n z\ufffd tail`, "utf8")
+    );
+  });
+
   it("folds at 75 octets, continuing each line with one space", () => {
     const folded = foldIcsLine(`SUMMARY:${"x".repeat(200)}`);
     const lines = folded.split("\r\n");

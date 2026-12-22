@@ -57,20 +57,23 @@ export function escapeIcsText(value: string): string {
 export function foldIcsLine(line: string): string {
   if (Buffer.byteLength(line, "utf8") <= MAX_LINE_OCTETS) return line;
   const lines: string[] = [];
-  let current = "";
+  let start = 0;
   let octets = 0;
-  for (const character of line) {
-    const size = Buffer.byteLength(character, "utf8");
+  for (let index = 0; index < line.length; ) {
+    const cp = line.codePointAt(index)!;
+    // A lone surrogate counts as three bytes, like Node's UTF-8 replacement
+    // character, but the slice still keeps the original string unchanged.
+    const size = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
     if (octets + size > MAX_LINE_OCTETS) {
-      lines.push(current);
-      current = " ";
-      octets = 1;
+      lines.push(line.slice(start, index));
+      start = index;
+      octets = 1; // The continuation space uses one byte.
     }
-    current += character;
     octets += size;
+    index += size === 4 ? 2 : 1;
   }
-  lines.push(current);
-  return lines.join(CRLF);
+  lines.push(line.slice(start));
+  return lines.join(CRLF + " ");
 }
 
 /**
