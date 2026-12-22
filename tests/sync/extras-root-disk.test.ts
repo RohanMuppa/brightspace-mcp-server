@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { summarizeSync } from "../../src/sync/summary.js";
@@ -82,6 +82,52 @@ describe("the extras folders avoid anything already in the destination", () => {
     const result = await run();
     expect(result.assignments?.folder).toBe("Assignments");
     expect((await listTree(disk.root)).some((e) => e.endsWith("Essay 2/feedback.md"))).toBe(true);
+  });
+
+  it.each([
+    ["assignments", "Assignments", "Announcements", { includeSubmissions: true, includeAnnouncementFiles: false }],
+    ["announcements", "Announcements", "Assignments", { includeSubmissions: false, includeAnnouncementFiles: true }],
+  ] as const)("lists the destination only for an unresolved enabled root (%s only)", async (kind, root, otherRoot, options) => {
+    await fs.mkdir(path.join(disk.root, root));
+    await fs.mkdir(path.join(disk.root, otherRoot));
+    const destination = await fs.realpath(disk.root);
+    const listing = vi.spyOn(fs, "readdir");
+    const listings = () => listing.mock.calls.filter(([first]) => first === destination).length;
+    try {
+      const first = await run({ ...options, dryRun: true });
+      expect(first[kind]?.folder).toBe(`${root} (2)`);
+      expect(listings()).toBe(1);
+
+      expect((await again(options))[kind]?.folder).toBe(`${root} (2)`);
+      const manifest = await manifestOf();
+      listing.mockClear();
+      const repeat = await again({ ...options, dryRun: true });
+      expect(repeat[kind]?.folder).toBe(`${root} (2)`);
+      expect(repeat.planned).toEqual([]);
+      expect(listings()).toBe(0);
+
+      const both = await again({ dryRun: true });
+      expect(both[kind]?.folder).toBe(`${root} (2)`);
+      const other = kind === "assignments" ? both.announcements : both.assignments;
+      expect(other?.folder).toBe(`${otherRoot} (2)`);
+      expect(listings()).toBe(1);
+      expect(await manifestOf()).toEqual(manifest);
+    } finally {
+      listing.mockRestore();
+    }
+  });
+
+  it("still falls back to the planned root if the necessary destination listing fails", async () => {
+    const destination = await fs.realpath(disk.root);
+    const listing = vi.spyOn(fs, "readdir").mockRejectedValueOnce(Object.assign(new Error("synthetic read failure"), { code: "EIO" }));
+    try {
+      const result = await run({ includeAnnouncementFiles: false, dryRun: true });
+      expect(listing).toHaveBeenCalledWith(destination);
+      expect(result.assignments?.folder).toBe("Assignments");
+      expect(result.failed).toEqual([]);
+    } finally {
+      listing.mockRestore();
+    }
   });
 
   it("a dry run reports the name it would use and creates nothing", async () => {

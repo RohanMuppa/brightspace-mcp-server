@@ -799,7 +799,10 @@ async function runSync(
         // synced on Linux may be opened on macOS or Windows later, where "assignments" and "Assignments" are one folder.
         // A recorded root is reused as it is. A destination that cannot be listed (or is not there yet) adds nothing:
         // the Content path reports a destination it cannot use.
-        if (manifest.extrasRoot(courseId, "assignments") === undefined || manifest.extrasRoot(courseId, "announcements") === undefined) {
+        const needsRootListing =
+          (assignments && manifest.extrasRoot(courseId, "assignments") === undefined) ||
+          (announcements && manifest.extrasRoot(courseId, "announcements") === undefined);
+        if (needsRootListing) {
           try {
             for (const entry of await fs.readdir(root)) taken.add(foldKey(entry));
           } catch {
