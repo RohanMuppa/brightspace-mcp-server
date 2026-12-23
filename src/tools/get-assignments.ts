@@ -920,6 +920,25 @@ async function fetchCourseInventory(
     // the answer would be the same 403, at one wasted request each.
     let attemptsForbidden = false;
 
+    // Recurring quizzes can share instructions. Keep only one small result in this course read.
+    let lastDescriptionHtml: string | undefined;
+    let lastDescriptionMarkdown = "";
+    const renderQuizInstructions = (html: string | null): string => {
+      if (!html) return "";
+      if (html === lastDescriptionHtml) return lastDescriptionMarkdown;
+      const markdown = convertHtmlToMarkdown(html).markdown;
+      // Unchanged output can be the converter's raw fallback; never reuse it.
+      if (typeof html === "string" && html.length <= 4_096 &&
+          markdown && markdown !== html && markdown.length <= 8_192) {
+        lastDescriptionHtml = html;
+        lastDescriptionMarkdown = markdown;
+      } else {
+        lastDescriptionHtml = undefined;
+        lastDescriptionMarkdown = "";
+      }
+      return markdown;
+    };
+
     for (const { quiz, source, topicId, exempt } of quizzes) {
       // Skip quizzes the instructor marked inactive. A row that does not say
       // is not inactive: only an explicit false hides a quiz.
@@ -996,9 +1015,7 @@ async function fetchCourseInventory(
         // Which route found this quiz: the course's quiz list, a quiz topic
         // in the course content, or a gradebook column linked to it.
         source,
-        instructions: descriptionHtml
-          ? convertHtmlToMarkdown(descriptionHtml).markdown
-          : "",
+        instructions: renderQuizInstructions(descriptionHtml),
         dueDate: quiz.DueDate,
         dueIn: dueIn(quiz.DueDate),
         startDate: quiz.StartDate,
