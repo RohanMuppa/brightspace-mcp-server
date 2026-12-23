@@ -274,6 +274,15 @@ describe("validateFileTypeOfFile: text fallback", () => {
     await expect(validateFileTypeOfFile(svg)).resolves.toEqual({ mime: "image/svg+xml", ext: "svg" });
   });
 
+  it("uses the same metadata for a formatted HTML document on disk and in memory", async () => {
+    const document = Buffer.from("\n  ".repeat(40) + "<!DOCTYPE html><html><body><p>Fictional course notes</p></body></html>\n");
+    const file = await write("formatted-notes.html", document);
+    const expected = { mime: "text/html", ext: "html" };
+    await expect(validateFileType(document)).resolves.toEqual(expected);
+    await expect(validateFileTypeOfFile(file)).resolves.toEqual(expected);
+    expect(await fs.readFile(file)).toEqual(document);
+  });
+
   it("refuses text when text/plain is not allowed", async () => {
     const file = await write("notes.txt", Buffer.from("hello"));
     await expect(validateFileTypeOfFile(file, ["application/pdf"])).rejects.toMatchObject({

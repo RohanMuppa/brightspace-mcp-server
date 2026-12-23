@@ -169,7 +169,7 @@ Special cases:
   - HTML starts with `<!doctype html` or `<html`.
   - SVG without a prolog starts with `<svg` or `<!doctype svg`.
   - Other valid UTF-8 text, including notebook JSON, defaults to `text/plain`. Invalid UTF-8 or a NUL byte gives `undetectableType`.
-  - On disk, the file is streamed through the same checks. Only the first 64 characters are kept for the sniff.
+  - On disk, the file is streamed through the same checks. The sniff keeps only a short prefix after leading whitespace, matching the in-memory check.
 - **Empty bodies.** The in-memory and on-disk checks refuse a 0-byte body with `empty`. `get_syllabus` then says the attachment is empty on Brightspace.
   **Why:** the UTF-8 fallback would otherwise accept an empty body as `text/plain` and write a zero-byte file. The in-memory check used to say `undetectableType`, so a 0-byte syllabus read as "format could not be identified" (#436).
 - **Legacy names.** A legacy Office file saved under the wrong extension gets its real extension. For example, a `.xls` requested as `Grades.xlsx` is saved as `Grades.xls`. The response then carries a note.
