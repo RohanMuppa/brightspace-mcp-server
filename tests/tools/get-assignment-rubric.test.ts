@@ -82,7 +82,7 @@ describe("get_assignment_rubric: folder with inline rubrics", () => {
     const [r] = payload.rubrics;
     expect(r.rubricId).toBe(8001);
     expect(r.name).toBe("Lab 4 rubric");
-    expect(r.scoringMethod).toBe(3);
+    expect(r).toMatchObject({ scoringMethod: 3, scoringMethodName: "CustomPoints" });
     expect(r.criteriaGroups).toEqual([{
       name: "Analysis",
       criteria: [{
@@ -260,12 +260,11 @@ describe("get_assignment_rubric: student's own outcome", () => {
 });
 
 describe("get_assignment_rubric: scoringMethodName", () => {
-  it("names the known D2L SCORING_M values", async () => {
+  it("names the other known D2L SCORING_M values", async () => {
     const cases: [number, string][] = [
       [0, "TextOnly"],
       [1, "Points"],
       [2, "TextAndNumeric"],
-      [3, "CustomPoints"],
     ];
 
     for (const [value, name] of cases) {
