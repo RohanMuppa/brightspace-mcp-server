@@ -216,7 +216,7 @@ export async function runSync(argv: string[], io: SyncCliIO, deps: SyncCliDeps):
   };
 
   const { json, notify: notifyRequested, ...options } = args;
-  const tell = notifyRequested ? (deps.notify ?? notify) : undefined;
+  const tell = notifyRequested && !args.dryRun ? (deps.notify ?? notify) : undefined;
   const signInNeeded = async (): Promise<void> => {
     await tell?.({ title: "Brightspace", message: "Brightspace sign-in needed" }).catch(() => {});
   };

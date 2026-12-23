@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.90 (2026-12-23)
+
+- fix: `sync --dry-run --notify` reports a setup sign-in failure in the command output without sending a desktop notification. Normal sync notifications are unchanged.
+
 ## 8.3.6 (2026-12-19)
 
 - feat: **Changed behaviour** basic [usage reports](docs/sign-in.md#usage-reports) are now on by default for everyone. That includes installations that were off because nobody had answered the question, and servers with no `config.json`, such as Docker. To turn them off, set `D2L_ANONYMOUS_TELEMETRY=false` or `DO_NOT_TRACK=1` and restart your app. If you already said no, or already set either variable, reporting stays off.
