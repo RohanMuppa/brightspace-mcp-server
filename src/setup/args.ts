@@ -80,7 +80,7 @@ export function parseSetupArgs(argv: string[] = process.argv): ParsedSetupArgs {
 
     if (name === "url" || name === "username" || name === "campus") {
       const value = inline ?? tokens[++i];
-      if (value === undefined || value.startsWith("--") || !value.trim()) {
+      if (value === undefined || value.startsWith("--") || (inline === undefined && value === "-h") || !value.trim()) {
         return { ok: false, error: `--${name} needs a value.` };
       }
       args[name] = value.trim();

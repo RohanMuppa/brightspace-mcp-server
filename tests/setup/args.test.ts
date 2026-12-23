@@ -66,6 +66,31 @@ describe("parseSetupArgs", () => {
     expect(parse(...flags)).toEqual({ ok: false, error });
   });
 
+  it.each(["url", "username", "campus"])("does not consume a separated -h as the %s flag value", name => {
+    expect(parse("--prepare", "--" + name, "-h")).toEqual({
+      ok: false, error: "--" + name + " needs a value.",
+    });
+  });
+
+  it.each(["url", "username", "campus"])("keeps the missing %s value error before long help", name => {
+    expect(parse("--prepare", "--" + name, "--help")).toEqual({
+      ok: false, error: "--" + name + " needs a value.",
+    });
+  });
+
+  it("preserves legitimate hyphen values and an explicitly assigned literal -h", () => {
+    expect(ok("--prepare", "--username=-h")).toMatchObject({ mode: "prepare", username: "-h", help: false });
+    expect(ok("--prepare", "--username", "-fixture")).toMatchObject({ mode: "prepare", username: "-fixture", help: false });
+    expect(ok("--prepare", "--campus=-fixture")).toMatchObject({ mode: "prepare", campus: "-fixture", help: false });
+  });
+
+  it("preserves help on either side of a valid mode", () => {
+    for (const help of ["-h", "--help"]) {
+      expect(ok("--prepare", help)).toMatchObject({ mode: "prepare", help: true });
+      expect(ok(help, "--prepare")).toMatchObject({ mode: "prepare", help: true });
+    }
+  });
+
   it("accepts --help and -h", () => {
     expect(ok("--help").help).toBe(true);
     expect(ok("-h").help).toBe(true);
