@@ -53,7 +53,7 @@ function incidentMachine() {
 }
 
 describe("scanInstallSites", () => {
-  it("finds a stale copy under a different Node version, with a minimal PATH", async () => {
+  it("finds stale copies with a minimal PATH and classifies the running and cached copies", async () => {
     const sites = await scanInstallSites(incidentMachine());
     const stale = sites.find((s) => s.dir === resolve(nvmPkg("v24.11.0")));
 
@@ -61,19 +61,13 @@ describe("scanInstallSites", () => {
     expect(stale!.version).toBe("1.2.6");
     expect(stale!.kind).toBe("global");
     expect(stale!.isSelf).toBe(false);
-  });
 
-  it("marks the running copy as self so it is not reported against itself", async () => {
-    const sites = await scanInstallSites(incidentMachine());
     const self = sites.filter((s) => s.isSelf);
 
     expect(self).toHaveLength(1);
     expect(self[0].kind).toBe("self");
     expect(self[0].dir).toBe(resolve(npxPkg("e022c579")));
-  });
 
-  it("classifies npx cache entries", async () => {
-    const sites = await scanInstallSites(incidentMachine());
     const cached = sites.filter((s) => s.kind === "npx-cache");
 
     expect(cached.map((s) => s.version)).toEqual(["1.2.6"]);
