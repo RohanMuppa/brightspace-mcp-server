@@ -242,7 +242,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - The rubric comes from the folder's embedded `Assessment.Rubrics`. If the tenant omits them there, the tool falls back to the `/rubrics?objectType=Dropbox&objectId=` listing.
 - The student's own graded outcome comes from the same `myFeedback` route that `get_assignments` calls. It is never read from the per-assessment rubric route, which is unstable.
 - The outcome is merged in per criterion when the tenant exposes it.
-- A folder that answers 403 or 404, or has no rubric at all, returns `{ rubrics: [], note }`. It is not an error.
+- A folder that answers 403 or 404, or has no rubric at all, returns `{ rubrics: [], note }`. It is not an error. If the fallback rubric listing fails with a server or network error, the response also sets `rubricsUnreadable: true`: the empty list does not establish that the assignment has no rubric.
 
 ### get_assignment_files
 
