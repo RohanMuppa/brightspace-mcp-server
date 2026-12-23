@@ -109,6 +109,8 @@ function escapeText(text: string): string {
  * Linear: the look-ahead tables are built once, so no position is looked at twice.
  */
 function neutralise(text: string): string {
+  // A link or image cannot start without a bracket; keep the same text escaping.
+  if (!text.includes("[")) return escapeText(text);
   const n = text.length;
   const nextClose = new Int32Array(n + 2);
   const nextParen = new Int32Array(n + 2);
