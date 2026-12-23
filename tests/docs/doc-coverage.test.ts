@@ -153,4 +153,11 @@ describe("documentation covers the user-visible surface", () => {
     ]);
     expect(problems).toEqual([]);
   });
+
+  it("states the registered tool count in README.md", () => {
+    const count = new Set(registeredTools().map(({ name }) => name)).size;
+    const stated = read("README.md").match(/^## Tools\s+[^\n]*?(\d+) tools/m)?.[1];
+    expect(stated, 'the first line under "## Tools" in README.md should say "N tools"').toBeDefined();
+    expect(Number(stated), "README.md states the wrong number of tools").toBe(count);
+  });
 });
