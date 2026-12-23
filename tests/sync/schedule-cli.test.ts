@@ -78,6 +78,30 @@ describe("plist", () => {
     expect(plist).not.toContain("npx");
     expect(parsePlist(plist, 42)).toEqual({ courseId: 42, time: "08:05", destination: `/home/u/A&B <x> "q" 'z'` });
   });
+
+  it.each([
+    { name: "midnight", hour: 0, minute: 0, time: "00:00" },
+    { name: "last minute", hour: 23, minute: 59, time: "23:59" },
+    { name: "out-of-range saved hour", hour: 24, minute: 0, time: null },
+    { name: "out-of-range saved minute", hour: 9, minute: 60, time: null },
+  ])("lists $name without calling launchctl or writing files", async ({ hour, minute, time }) => {
+    const destination = "/home/u/A&B <course>";
+    const file = plistPath(7);
+    const plist = buildPlist({ courseId: 7, destination, existing: "skip", hour, minute, nodePath: "/n", scriptPath: "/s", logFile: "/l" });
+    const t = setup({}, { [file]: plist });
+
+    expect(await runSchedule(["--list"], t.io, t.deps)).toBe(0);
+    expect(t.err()).toBe("");
+    expect(t.fs.readdir.mock.calls).toEqual([[AGENTS]]);
+    expect(t.fs.readFile.mock.calls).toEqual([[file]]);
+    expect(t.launchctl).not.toHaveBeenCalled();
+    for (const fn of [t.fs.mkdir, t.fs.chmod, t.fs.writeFileAtomic, t.fs.rm, t.fs.exists, t.deps.checkDestination]) {
+      expect(fn).not.toHaveBeenCalled();
+    }
+    expect(t.files.get(file)).toBe(plist);
+    expect(t.out()).toBe(time === null ? "course 7  daily at ?  (unreadable)\n" : "course 7  daily at " + time + "  " + destination + "\n");
+  });
+
 });
 
 describe("runSchedule add", () => {
