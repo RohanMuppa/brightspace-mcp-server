@@ -23,7 +23,7 @@ A PR needs the bump when it changes what ships in the npm package: anything unde
   1. `npm publish --tag staged`. The version is on npm, but `latest` still points at the previous one, so `npx -y brightspace-mcp-server@latest` keeps serving the previous version.
   2. `.github/scripts/wait-for-npm.sh` polls npm every 20 seconds, up to 15 minutes, until the metadata for the exact version exists and the `dist.tarball` URL in it answers 200.
   3. `npm dist-tag add brightspace-mcp-server@<version> latest`. The script then reads `dist-tags.latest` back, for up to 5 minutes, until it shows the version. `staged` is left where it is.
-- A prerelease (a version containing `-`) is published with `--tag next` and stops there.
+- A prerelease (a version containing `-`) is published to npm with `--tag next`; `latest` stays unchanged. The GitHub release and MCP Registry jobs for that prerelease are enabled only if its npm publish succeeds and sets `published=true`.
 - Once npm is done, the `github-release` job tags that run's commit `v<version>` and creates the GitHub release with generated notes, and the `registry` job publishes `server.json` to the MCP Registry. Both run only when the `publish` job's `published` output is `true`.
 
 ## How the publish job signs in to npm
