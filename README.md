@@ -161,7 +161,7 @@ Run this first. It checks your setup and tells you what to fix:
 npx -y brightspace-mcp-server@latest doctor
 ```
 
-Still stuck? Read [docs/troubleshooting.md](docs/troubleshooting.md), or [open an issue](https://github.com/RohanMuppa/brightspace-mcp-server/issues) and paste what the terminal printed.
+Still stuck? See [troubleshooting](docs/troubleshooting.md). [Report bugs](docs/troubleshooting.md#logs-and-bug-reports) with the version and relevant error, omitting private details.
 
 ## More
 
