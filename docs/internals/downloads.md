@@ -303,7 +303,7 @@ The modes are `skip`, `replace` and `keep_both`. The CLI flag is `--existing`.
   - Its signal is the task's own `AbortController`, not the request's, because the request has ended by then. `tasks/cancel` and a runtime shutdown abort it.
   - Progress becomes the task's `statusMessage` ("14 of 37 files"), with no file names.
   - The final text is built by the same code as the synchronous answer, so the two cannot drift.
-- With `--json`, the CLI prints only the result object on stdout. Progress and the summary go to stderr.
+- See [Sync CLI output](../reference/cli.md#sync) for the `--json` response and output streams.
 
 ### Retries
 
