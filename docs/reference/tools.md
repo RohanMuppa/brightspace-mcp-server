@@ -287,7 +287,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Response shape:
   - Without `modifiedSince`, `content[0]` is the announcement array. A separate JSON text block holds `pagination`.
   - With `modifiedSince`, `pagination` is a field in the response object.
-- `pagination` has `returned`, `total` (matching posts fetched), `truncated`, `coverageComplete` and `unavailableCourseIds`. It also has `offset`, `count` and `nextOffset`.
+- `pagination` has `returned`, `total` (matching posts fetched, or `null` when a single-course read is still waiting for sign-in), `truncated`, `coverageComplete` and `unavailableCourseIds`. It also has `offset`, `count` and `nextOffset`.
 - If a course could not be read, `coverageComplete` is false, even when `nextOffset` is null. Recover access, then restart from offset 0.
 - Without `courseId`, a course whose announcements could not be read (a 403, a server error, a network error) is named in `unreadCourses: [{ courseId, courseName, status }]`, with a sentence in the notice. Both are omitted when every course answered.
   - Without `modifiedSince`, `unreadCourses` sits next to `pagination` in the JSON block, and the notice is its own text block.
