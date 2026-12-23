@@ -312,6 +312,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX, plain text and [Jupyter notebooks](#download_file) (`kind: "ipynb"`).
   - `maxChars` (default 12000, max 100000).
 - Read-only.
+- In discovery responses, an omitted, null or non-list attachment value is reported in `unreadAttachmentLists` (IDs and titles for announcements that can be identified), with a note. If an unread list cannot be tied to an announcement, the note still appears without naming it. Announcements with readable files are still listed; an unread list does not mean no files.
 - To download an attachment, use `download_file` with `newsId` and `fileId`.
 
 ### get_discussions
