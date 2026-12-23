@@ -59,6 +59,13 @@ function exists(relative: string): boolean {
   return fs.existsSync(path.join(ROOT, relative));
 }
 
+/** Root-only contributor notes intentionally ignored by .gitignore, not project docs. */
+const LOCAL_ROOT_NOTES = new Set(["FINGERPRINTS.md", "notes.md", "GEMINI.md", "TODO.md"]);
+
+function isProjectRootDoc(name: string): boolean {
+  return name.endsWith(".md") && !LOCAL_ROOT_NOTES.has(name);
+}
+
 /** Every Markdown file a reader is sent to: the root pages, docs/ and .github/. */
 function docFiles(): string[] {
   const out: string[] = [];
@@ -70,7 +77,7 @@ function docFiles(): string[] {
     }
   };
   for (const entry of fs.readdirSync(ROOT, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.endsWith(".md")) out.push(entry.name);
+    if (entry.isFile() && isProjectRootDoc(entry.name)) out.push(entry.name);
   }
   visit("docs");
   visit(".github");
@@ -188,6 +195,11 @@ describe("docs can be followed", () => {
     }
     expect(checked, "no paths found: the path scan is broken").toBeGreaterThan(20);
     expect(problems, "update the doc to the file's new name, or remove the mention").toEqual([]);
+  });
+
+  it("scans new public root docs without treating ignored local notes as docs", () => {
+    expect(["README.md", "new-guide.md", "TODO.md", "notes.md", "GEMINI.md", "FINGERPRINTS.md", "image.svg"]
+      .filter(isProjectRootDoc)).toEqual(["README.md", "new-guide.md"]);
   });
 
   it("keeps the pages that are read in full every time short", () => {
