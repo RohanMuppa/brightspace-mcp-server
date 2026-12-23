@@ -48,11 +48,26 @@ export function fetchAllItems<T>(apiClient: D2LApiClient, firstPath: string, opt
   }));
 }
 
-export function fetchAllObjects<T>(apiClient: D2LApiClient, firstPath: string, options?: PaginateOptions) {
-  return fetchPages<T, PagedObjects<T> | T[]>(apiClient, firstPath, options, "next page", (page) =>
+export function fetchAllObjects<T>(
+  apiClient: D2LApiClient,
+  firstPath: string,
+  options?: PaginateOptions,
+  onPageCoverage?: (page: { readable: boolean; terminal: boolean }) => void,
+) {
+  return fetchPages<T, PagedObjects<T> | T[]>(apiClient, firstPath, options, "next page", (page) => {
     // Some tenants return a bare array containing the entire list.
-    Array.isArray(page) ? { rows: page } : { rows: page?.Objects ?? [], next: page?.Next }
-  );
+    if (Array.isArray(page)) {
+      onPageCoverage?.({ readable: true, terminal: true });
+      return { rows: page };
+    }
+    const rows = page?.Objects;
+    const next = page?.Next;
+    if (onPageCoverage) {
+      const readable = Array.isArray(rows);
+      onPageCoverage({ readable, terminal: readable && (next === undefined || next === null || next === "") });
+    }
+    return { rows: rows ?? [], next };
+  });
 }
 
 async function fetchPages<T, Page>(

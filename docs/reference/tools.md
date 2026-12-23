@@ -641,7 +641,8 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `limit` (default 100, max 1000).
 - Default staff-only view (`includeStudents=false`): the tool first tries Purdue's own instructor and TA role IDs.
 - If that returns nobody, the tool falls back. It matches `ClasslistRoleDisplayName` case-insensitively against instructor, professor, lecturer, teaching assistant, coordinator, grader, or TA. The response's `roleFilter` field reports that the fallback was used. 
-- The response reports the true total and whether the result was truncated.
+- The response reports the total and whether the result was truncated.
+- A successful but incomplete roster response has `unreadRoster: true` and a notice that the total counts only confirmed users. An explicitly empty list stays a confirmed empty result. In the staff view, `unavailable` names missing roles unless a readable fallback finishes its list.
 - If a course's data is still loading in the background, see [Background sign-in](#background-sign-in).
 
 ### get_my_groups
