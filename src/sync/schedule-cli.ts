@@ -227,6 +227,7 @@ export function parsePlist(text: string, courseId: number): ListedSchedule | nul
   const hour = /<key>Hour<\/key>\s*<integer>(\d+)<\/integer>/.exec(text)?.[1];
   const minute = /<key>Minute<\/key>\s*<integer>(\d+)<\/integer>/.exec(text)?.[1];
   if (array === undefined || hour === undefined || minute === undefined) return null;
+  if (Number(hour) > 23 || Number(minute) > 59) return null;
   const args = [...array.matchAll(/<string>([\s\S]*?)<\/string>/g)].map((m) => xmlUnescape(m[1]));
   const dest = args[args.indexOf("--dest") + 1];
   if (args.indexOf("--dest") < 0 || dest === undefined) return null;
