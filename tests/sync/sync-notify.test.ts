@@ -78,6 +78,24 @@ describe("sync --notify", () => {
     expect(notify).toHaveBeenCalledWith({ title: "Brightspace", message: "Brightspace sign-in needed" });
   });
 
+  it("reports a sign-in failure without notifying during a dry run", async () => {
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const createClient = vi.fn(async () => { throw new AuthError("expired"); });
+    const code = await runSync(
+      ["--course", "42", "--dest", disk.root, "--dry-run", "--notify", "--json"],
+      { stdout: (text) => { stdout.push(text); }, stderr: (text) => { stderr.push(text); } },
+      { createClient, notify },
+    );
+    expect(code).toBe(1);
+    expect(createClient).toHaveBeenCalledTimes(1);
+    expect(stdout).toHaveLength(1);
+    const response = JSON.parse(stdout[0]!);
+    expect(response).toEqual({ error: expect.stringMatching(/^Could not sync the course: /) });
+    expect(stderr).toEqual([`${response.error}\n`]);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it("stays quiet when nothing changed", async () => {
     await go(["--notify"], files);
     notify.mockClear();

@@ -108,7 +108,7 @@ Downloads a whole course into folders named after its modules, using the saved s
 | `--dry-run` | List what would be downloaded and download nothing |
 | `--json` | Print only the result object on stdout. Progress and the summary go to stderr |
 | `--max-files <n>` | Most files to download in one run (default 300) |
-| `--notify` | macOS notification when new files arrive or the sign-in has expired; says it could not check (never "0 new files") when a run failed or left files unchecked; quiet when nothing changed |
+| `--notify` | macOS notification when new files arrive or the sign-in has expired; says it could not check (never "0 new files") when a run failed or left files unchecked; quiet when nothing changed. A dry run sends no notification |
 | `--help` | Print the flags |
 
 | Exit | Meaning |
