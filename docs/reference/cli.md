@@ -43,9 +43,10 @@ The step-by-step install an agent follows, including the `--prepare --json` resu
 | `--json` | Print the prepare result as one JSON object on stdout. Only with `--prepare` |
 | `--replace` | Replace a `brightspace` entry in an AI app that runs something else |
 | `--no-browser-install` | Do not download Chromium during prepare |
-| `--help` | Print every flag |
+| `--help` / `-h` | Print every flag |
 
 - Both `--url x` and `--url=x` work.
+- When a flag requires a value, a following `-h` does not fill in the missing value. Setup reports that the value is missing; use the equals form to supply a literal value of `-h`.
 - An unknown flag is an error (exit 2), not ignored, so a mistyped `--prepare` can never fall through to the wizard.
 - `--prepare` and `--sign-in` together is an error.
 - The wizard and `--sign-in` need terminal input and output. If either is redirected, they exit 2 and print the corresponding `--prepare` command. Cancelling a prompt with Ctrl+C or closing its input exits 130. Settings saved before cancellation remain on disk. If you choose to sign in and that attempt fails, both modes exit 1 and print a retry command. Choosing to sign in later still completes the wizard.
