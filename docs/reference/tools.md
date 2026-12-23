@@ -175,7 +175,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 **Submissions and attempts**
 
-- `submissionStatus` is `"submitted"`, `"not_submitted"` or `"unknown"`. `submissionStatusNote` is set only when it is `"unknown"`.
+- `submissionStatus` is `"submitted"`, `"not_submitted"` or `"unknown"`. `submissionStatusNote` explains an unknown status, or explains why a submission confirmed by the feedback page still has no submission details.
 - `submission` is the latest submission by submission date, or `null`. **Why:** Brightspace promises no order, so a resubmitted assignment could show an old attempt.
 - `submissions` lists every submission, newest first, each with `submittedDate`, `files` (`name`, `size`, `fileId`), `comment` and `submittedBy` (the submitter's name, or `null` when Brightspace gives none; in a group folder it tells members apart). `submissionCount` is its length.
 - `submissions: []` and `submissionCount: 0` mean Brightspace answered that there are none. Both are `null` when the list was not read, including an entry with no submission date and no files.
