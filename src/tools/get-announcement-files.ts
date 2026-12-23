@@ -78,15 +78,25 @@ export function registerGetAnnouncementFiles(server: McpServer, apiClient: D2LAp
       return toolResponse({ courseId, newsId, title: item.Title, file });
     }
 
-    // Discovery: which announcements have files, without downloading any.
-    const withFiles = items
-      .filter((item) => (item.Attachments ?? []).length > 0)
-      .map((item) => ({
+    // Discovery: only a supplied empty list proves there are no files.
+    const unreadAttachmentLists: Array<{ newsId: number; title: string }> = [];
+    let hasUnreadAttachmentLists = false;
+    const withFiles = items.flatMap((item) => {
+      if (!Array.isArray(item.Attachments)) {
+        hasUnreadAttachmentLists = true;
+        if (Number.isSafeInteger(item.Id) && item.Id > 0 && typeof item.Title === "string" && item.Title.trim()) {
+          unreadAttachmentLists.push({ newsId: item.Id, title: item.Title });
+        }
+        return [];
+      }
+      if (item.Attachments.length === 0) return [];
+      return [{
         newsId: item.Id,
         title: item.Title,
         date: effectiveDate(item),
-        attachments: (item.Attachments ?? []).map(describeAttachment),
-      }));
+        attachments: item.Attachments.map(describeAttachment),
+      }];
+    });
 
     log(
       "INFO",
@@ -95,9 +105,12 @@ export function registerGetAnnouncementFiles(server: McpServer, apiClient: D2LAp
     return toolResponse({
       courseId,
       announcements: withFiles,
-      ...(withFiles.length === 0
-        ? { note: "No announcement in this course has an attached file." }
-        : {}),
+      ...(unreadAttachmentLists.length > 0 ? { unreadAttachmentLists } : {}),
+      ...(hasUnreadAttachmentLists
+        ? { note: "Brightspace did not provide readable attachment lists for some announcements. Do not report them as having no files." }
+        : withFiles.length === 0
+          ? { note: "No announcement in this course has an attached file." }
+          : {}),
     });
   });
 }
