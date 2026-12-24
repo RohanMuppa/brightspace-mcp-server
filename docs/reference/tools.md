@@ -251,7 +251,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Arguments:
   - `courseId` (required).
   - `folderId` (optional). Omit it to list every assignment in the course that has attachments.
-  - `fileId` (optional, requires `folderId`). Omit it to list files without reading them.
+  - `fileId` (optional, requires `folderId`). Omit it to list files without reading them. If `fileId` is given without `folderId`, the tool returns the argument error without reading the assignment list.
   - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX, plain text and [Jupyter notebooks](#download_file) (`kind: "ipynb"`).
   - `maxChars` (default 12000, max 100000). The response reports whether the text was truncated.
 - Assignment files currently truncate extracted text without continuation.
