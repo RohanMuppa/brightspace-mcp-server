@@ -40,16 +40,11 @@ describe("the saved API versions", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("reads back what it saved, for the same host", async () => {
-    await cache().save({ lp: "1.64", le: "1.100" });
-
-    expect(await cache().load()).toEqual({ lp: "1.64", le: "1.100" });
-  });
-
-  it("saves only the host, the two versions and the time", async () => {
+  it("saves only the host, the two versions and the time and reads them back for the same host", async () => {
     await cache().save({ lp: "1.64", le: "1.100" });
 
     expect(JSON.parse(readFileSync(file(), "utf-8"))).toEqual({ origin: BASE_URL, lp: "1.64", le: "1.100", savedAt: NOW });
+    expect(await cache().load()).toEqual({ lp: "1.64", le: "1.100" });
   });
 
   it("keeps each school in its own file, so two schools sharing a folder never overwrite each other", async () => {
