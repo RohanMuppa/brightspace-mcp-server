@@ -106,18 +106,32 @@ function stripCaptionTags(text: string): string {
 }
 
 /**
+ * A strict gap between two known positive-duration intervals is evidence
+ * that the same words were captioned separately. Missing duration is also
+ * represented by a zero-length interval; do not infer a gap from that,
+ * inverted ranges or unreadable times.
+ */
+function separatedCueTimes(a: TranscriptCue, b: TranscriptCue): boolean {
+  return Number.isFinite(a.startMs) && Number.isFinite(a.endMs) && a.startMs < a.endMs &&
+    Number.isFinite(b.startMs) && Number.isFinite(b.endMs) && b.startMs < b.endMs &&
+    (b.startMs > a.endMs || b.endMs < a.startMs);
+}
+
+/**
  * YouTube's auto-generated tracks roll: each cue repeats the tail of the one
- * before it, so a naive join says every line two or three times. Drop a cue
- * whose text the previous cue already ended with.
+ * before it, so a naive join says every line two or three times. Collapse
+ * repeats or extensions unless their cue windows are known to be separate.
  */
 function dropRollingRepeats(cues: TranscriptCue[]): TranscriptCue[] {
   const out: TranscriptCue[] = [];
   for (const cue of cues) {
     const previous = out[out.length - 1];
-    if (previous?.text.endsWith(cue.text)) continue;
-    if (previous && cue.text.startsWith(previous.text)) {
-      out[out.length - 1] = { ...previous, endMs: cue.endMs, text: cue.text };
-      continue;
+    if (previous && !separatedCueTimes(previous, cue)) {
+      if (previous.text.endsWith(cue.text)) continue;
+      if (cue.text.startsWith(previous.text)) {
+        out[out.length - 1] = { ...previous, endMs: cue.endMs, text: cue.text };
+        continue;
+      }
     }
     out.push(cue);
   }

@@ -421,7 +421,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `videoUrl` (optional). A direct video URL, for example the `url` field that `get_course_content` returned.
   - `offset` (default 0). A character offset to resume from. Pass back `nextOffset` as `offset`.
   - `maxChars` (default 12000, max 100000).
-- Returns a transcript of a video embedded in course content, with timestamps.
+- Returns a transcript of a video embedded in course content, with timestamps. Repeated words in separate positive-duration cue windows stay at their own timestamps; contiguous or overlapping rolling captions can still be collapsed.
 - Maximum per call: `maxChars` is capped at 100000 per call. Pass back `nextOffset` as `offset` until `truncated` is false to read the whole transcript.
 - Supported platforms:
   - Kaltura, for example Purdue's BoilerCast. The tool uses an anonymous widget session against the Kaltura API. No Brightspace session is needed or used for the transcript itself.
