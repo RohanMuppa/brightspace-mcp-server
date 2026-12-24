@@ -402,7 +402,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
     - `unmatched`: the course's code and name do not name a subject, number and section.
     - `unavailable`: a request failed. `reason` is `course-info`, `search-failed`, `document-failed` or `response-too-large`, and `httpStatus` is set when the site answered.
     - Every status carries a `note`. None of the statuses besides `found` is proof the course has no syllabus.
-  - `download`: set when `downloadPath` was given.
+  - `download`: set in a non-error tool result when `downloadPath` was given. It reports `success: false` if nothing was saved. A missing course overview (404) means the attachment was not checked; it is not proof that the attachment does not exist.
 - The Simple Syllabus lookup (`src/utils/simple-syllabus.ts`):
   - The site comes from the Simple Syllabus link itself, so any school on Simple Syllabus works. It is used only when the link's host is `simplesyllabus.com` or a subdomain over https, because an instructor can edit that link.
   - It reads the school's public library without a sign-in: `GET /api2/doc-library-search?search=<SUBJECT number section>` for candidates, then `GET /api2/doc-full-page-get?code=<code>` for each one that fits. Nothing else leaves the machine: no course id, no name of the student, no cookies. It follows no redirects and gives up after 15 seconds per request.
