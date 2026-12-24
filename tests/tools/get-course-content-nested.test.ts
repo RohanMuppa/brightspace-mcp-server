@@ -87,14 +87,19 @@ describe("get_course_content modifiedSince names what it hid", () => {
 });
 
 describe("get_course_content moduleTitle at any depth", () => {
-  it("finds a nested module and returns its full subtree with a path", async () => {
-    const body = await hw12Course().read({ moduleTitle: "HW12" });
+  it("finds a nested module and returns its full subtree with a path, reading each structure once", async () => {
+    const { read, requested } = hw12Course();
+    const body = await read({ moduleTitle: "HW12" });
 
     expect(body.contentTree).toHaveLength(1);
     expect(body.contentTree[0].id).toBe(2);
     expect(body.contentTree[0].path).toBe("Homeworks > HW12");
     expect(body.contentTree[0].children.map((t: any) => t.id)).toEqual([10, 11]);
     expect(body).not.toHaveProperty("notice");
+
+    const structureCalls = requested.filter((p) => p.includes("/structure/"));
+    expect(new Set(structureCalls).size).toBe(structureCalls.length);
+    expect(structureCalls).toHaveLength(4);
   });
 
   it("matches a top-level module as before, once, with its descendants inside it", async () => {
@@ -139,21 +144,14 @@ describe("get_course_content moduleTitle at any depth", () => {
     expect(requested.some((p) => p.includes("/modules/2/structure/"))).toBe(false);
   });
 
-  it("fetches each module's structure once, no more than the full tree costs", async () => {
-    const { read, requested } = hw12Course();
-    await read({ moduleTitle: "HW12" });
-
-    const structureCalls = requested.filter((p) => p.includes("/structure/"));
-    expect(new Set(structureCalls).size).toBe(structureCalls.length);
-    expect(structureCalls).toHaveLength(4);
-  });
-
-  it("keeps an unreadable matching module with childrenUnavailable", async () => {
+  it("keeps an unreadable matching module with childrenUnavailable and counts it once", async () => {
     const body = await setup({ 1: [mod(2, "HW12")], 2: new ApiError(403, "/x", "no") }, [mod(1, "Homeworks")]).read({ moduleTitle: "HW12" });
 
     expect(body.contentTree[0].children).toBeNull();
     expect(body.contentTree[0].childrenUnavailable.status).toBe(403);
     expect(body.notice).toMatch(/couldn't be read/);
+    expect(body.notice).toMatch(/1 module\(s\) couldn't be read/);
+    expect(body.notice).not.toMatch(/match may be inside/i);
   });
 });
 
@@ -179,16 +177,6 @@ describe("get_course_content moduleTitle notices stay honest", () => {
     expect(body.contentTree.map((m: any) => m.path)).toEqual(["Labs > HW12"]);
     expect(body.notice).toMatch(/1 module\(s\) couldn't be read/);
     expect(body.notice).toMatch(/match may be inside/i);
-  });
-
-  it("counts an unreadable module inside a match once", async () => {
-    const body = await setup(
-      { 1: [mod(2, "HW12")], 2: new ApiError(403, "/x", "no") },
-      [mod(1, "Homeworks")]
-    ).read({ moduleTitle: "HW12" });
-
-    expect(body.notice).toMatch(/1 module\(s\) couldn't be read/);
-    expect(body.notice).not.toMatch(/match may be inside/i);
   });
 
   it("says only the first N levels were checked when maxDepth is set and nothing matched", async () => {
