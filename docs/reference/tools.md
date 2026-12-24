@@ -362,7 +362,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 #### moduleTitle at any depth
 
-- Each module whose title matches is returned in `contentTree` with its subtree up to the depth limit and a `path` such as `Homeworks > HW12`. A top-level match has `path` equal to its title and is returned as before.
+- Titles are matched in the tree after `typeFilter` is applied. A non-`all` type filter removes a fully read module with no remaining children before its title is tested; unreadable or truncated modules stay eligible. Each match is selected with its subtree up to the depth limit and a `path` such as `Homeworks > HW12`, before the separate `modifiedSince` filtering. A top-level match has `path` equal to its title.
 - The walk does not descend into a match, so a matching module inside another match is listed once, within its parent.
 - Matching needs the tree below the root modules, so the call builds the full tree (the same fetches and cache entries as a call without `moduleTitle`) and then picks matches. A `moduleTitle` call therefore costs what the full tree costs, not less.
 - When nothing matches, `contentTree` is `[]` and a `notice` says no module title matched at any level, that the module is not empty or missing because of that, and to try `search_course`. If the depth limit stopped the search, the notice explains how to check deeper modules.
