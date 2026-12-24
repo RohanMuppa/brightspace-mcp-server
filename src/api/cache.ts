@@ -10,8 +10,8 @@
 interface CacheEntry<T> {
   data: T;
   timerId: NodeJS.Timeout;
-  /** When this entry was written, so a caller can judge it against its own
-   * freshness requirement rather than the TTL whoever wrote it chose. */
+  /** Monotonic time when this entry was written, so a caller can judge its own
+   * freshness requirement without a change to the system clock altering its age. */
   storedAt: number;
 }
 
@@ -37,7 +37,7 @@ export class TTLCache<T = unknown> {
     }
 
     // Store entry
-    this.cache.set(key, { data: value, timerId, storedAt: Date.now() });
+    this.cache.set(key, { data: value, timerId, storedAt: performance.now() });
   }
 
   get(key: string): T | undefined {
@@ -56,7 +56,7 @@ export class TTLCache<T = unknown> {
    */
   ageOf(key: string): number | undefined {
     const entry = this.cache.get(key);
-    return entry ? Date.now() - entry.storedAt : undefined;
+    return entry ? performance.now() - entry.storedAt : undefined;
   }
 
   has(key: string): boolean {
