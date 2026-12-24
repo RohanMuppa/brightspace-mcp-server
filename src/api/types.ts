@@ -15,6 +15,11 @@ export interface ApiVersions {
   le: string; // Learning Environment version (e.g., "1.91")
 }
 
+/** The version shape accepted from both discovery and the saved version cache. */
+export function isApiVersion(value: unknown): value is string {
+  return typeof value === "string" && /^\d{1,4}\.\d{1,4}$/.test(value);
+}
+
 // Cache TTL configuration in milliseconds
 export interface CacheTTLs {
   enrollments: number; // ms - 1 hour (3_600_000) per user decision

@@ -4,14 +4,14 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-import type { ApiVersions } from "./types.js";
+import { isApiVersion, type ApiVersions } from "./types.js";
 import { NetworkError } from "./errors.js";
 import { log } from "../utils/logger.js";
 import { viaBrightspacePool } from "./http-agent.js";
 
 interface D2LVersionEntry {
   ProductCode: string;
-  LatestVersion: string;
+  LatestVersion: unknown;
 }
 
 /**
@@ -61,6 +61,17 @@ export async function discoverVersions(
     if (!leEntry) {
       throw new NetworkError(
         "LE (Learning Environment) version not found in /d2l/api/versions/ response",
+      );
+    }
+
+    if (!isApiVersion(lpEntry.LatestVersion)) {
+      throw new NetworkError(
+        "LP (Learning Platform) version is invalid in /d2l/api/versions/ response",
+      );
+    }
+    if (!isApiVersion(leEntry.LatestVersion)) {
+      throw new NetworkError(
+        "LE (Learning Environment) version is invalid in /d2l/api/versions/ response",
       );
     }
 
