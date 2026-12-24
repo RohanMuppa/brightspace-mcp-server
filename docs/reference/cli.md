@@ -148,7 +148,8 @@ schedule --remove --course <id>
 
 - Each check prints one ✓ or ✗ line with one plain-English next step.
 - One more line reports the 2FA shortcuts (remember this device, saved authenticator key). It is informational and never changes the exit code.
-- `--json` prints `{checks: [{id, ok, line}], allOk, notes}` instead.
+- `--json` prints `{checks: [{id, ok, line}], allOk, notes}` instead. A completed check exits 0 if all checks passed, or 1 if any failed.
+- `--help` prints plain usage and exits 0 without running checks (including with `--json`). An unknown flag or unexpected argument prints usage on stderr and exits 2 before any checks.
 
 ## repair
 
