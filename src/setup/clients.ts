@@ -163,15 +163,20 @@ export function inspectMcpClient(configPath: string): Registration {
 export function configureMcpClient(configPath: string, warn: (line: string) => void = console.log): boolean {
   const dir = path.dirname(configPath);
   const parsed = fs.existsSync(configPath) ? readMcpConfig(configPath) : {};
-  let config: Record<string, unknown>;
-  if (isJsonObject(parsed)) {
-    config = parsed;
-  } else {
+  const backupConfig = (reason: string) => {
     const backupDir = fs.mkdtempSync(path.join(dir, ".brightspace-mcp-backup-"));
     const backupPath = path.join(backupDir, path.basename(configPath));
     fs.copyFileSync(configPath, backupPath);
-    const reason = parsed === undefined ? "invalid" : "not a JSON object";
     warn(yellow(`  Warning: existing config was ${reason}. Saved a copy at ${backupPath}.`));
+  };
+  let config: Record<string, unknown>;
+  if (isJsonObject(parsed)) {
+    config = parsed;
+    if (Object.hasOwn(config, "mcpServers") && !isJsonObject(config.mcpServers)) {
+      backupConfig("invalid: mcpServers was not a JSON object");
+    }
+  } else {
+    backupConfig(parsed === undefined ? "invalid" : "not a JSON object");
     config = {};
   }
 
