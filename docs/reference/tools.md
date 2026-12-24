@@ -898,7 +898,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 ### Update notice
 
 - Applies to: every tool.
-- An available-update notice, when there is one, rides along as a second text block on the first successful result.
+- An available-update notice, when due, is an additional, throttled text block on a tool result, including some sign-in errors. Its block index is not fixed: for example, inline file output can already have metadata and file-content blocks before the notice.
 
 ## Skills
 
