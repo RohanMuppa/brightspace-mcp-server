@@ -742,7 +742,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `customFilename` (optional, max 255 characters). The default is the original submission filename.
 - Always saves to disk.
 - It streams through `secureStreamDownload` (`src/utils/download-helpers.ts`).
-- The 2GB cap is `DISK_MAX_FILE_SIZE` (`src/utils/file-validator.ts`). The cap is checked against three values: the listed size, the `Content-Length`, and the bytes actually received.
+- The 2GB cap is `DISK_MAX_FILE_SIZE` (`src/utils/file-validator.ts`). The cap is checked against three values: the listed size, the `Content-Length`, and the bytes actually received. When the header exceeds the cap, the server attempts to cancel the response body and does not call the file writer.
 - Staff-only.
 
 ## Account and sign-in
