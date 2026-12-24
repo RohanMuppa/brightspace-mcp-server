@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.98 (2026-12-24)
+
+- fix: when you ask to save a syllabus attachment but the course overview is missing, the result says the attachment was not checked and nothing was saved, rather than omitting the download status.
+
 ## 8.3.7 (2026-12-23)
 
 - docs: the README now says how many tools there are (32).

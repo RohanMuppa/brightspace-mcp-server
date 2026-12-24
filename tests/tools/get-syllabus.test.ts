@@ -329,6 +329,28 @@ function attachmentDirectory() {
   return () => dir;
 }
 
+describe("get_syllabus requested save without a course overview", () => {
+  const dir = attachmentDirectory();
+
+  it.each([
+    ["without an external source", []],
+    ["with an external source", simpleLinks()],
+  ] as const)("reports that no attachment was checked or saved %s", async (_label, ltiLinks) => {
+    const attachment = vi.fn(() => new Response("unused fictional attachment"));
+    const routes = { overview: undefined, ltiLinks, attachment };
+    const inline = await syllabus(routes);
+    const { download, ...disk } = await syllabus(routes, { downloadPath: dir() });
+    expect(inline.download).toBeUndefined();
+    expect(disk).toEqual(inline);
+    expect(attachment).not.toHaveBeenCalled();
+    expect(await fs.readdir(dir())).toEqual([]);
+    expect(download).toEqual({
+      success: false,
+      error: "The course overview was not found in Brightspace, so the syllabus attachment was not checked and nothing was saved. Check the course in Brightspace.",
+    });
+  });
+});
+
 describe("get_syllabus attachment filename (#247)", () => {
   const dir = attachmentDirectory();
 

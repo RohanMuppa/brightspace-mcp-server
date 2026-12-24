@@ -336,6 +336,9 @@ export function registerGetSyllabus(
                   ? "No syllabus/overview found for this course."
                   : "No course overview found, but external syllabus discovery was incomplete (the course navbar, for one, cannot be checked), so the course may still have a syllabus elsewhere.",
               ...discovery.fields,
+              ...(downloadPath ? {
+                download: { success: false, error: "The course overview was not found in Brightspace, so the syllabus attachment was not checked and nothing was saved. Check the course in Brightspace." },
+              } : {}),
             });
           }
           throw error;
