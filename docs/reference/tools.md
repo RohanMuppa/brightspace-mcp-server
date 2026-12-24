@@ -475,7 +475,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - Excel worksheets include cell addresses and stored values. Sheet numbers follow the workbook's internal filenames. Dates may appear as Excel serial numbers. The reader uses cached formula results when available and never evaluates formulas.
   - Jupyter notebooks (`.ipynb`) return Markdown, code and raw source cells in order. The server never runs the code and omits stored outputs and metadata. If it cannot read any cells, it returns `representation: "notebook_text_extraction_failed"` and a note. The attachment tools return `text: null` and a note in that case.
   - Other text files, including JSON, return their original text.
-  - `jpeg`, `png`, `gif` and `webp` images return an image block.
+  - `jpeg`, `png`, `gif` and `webp` images up to 3.5 MiB return an image block. A larger image that still fits the 10 MiB inline file limit returns `representation: "binary_description_only"` with a note to use `downloadPath` instead.
   - Anything else returns a short description. The description points back to disk mode.
   - It never sends an MCP `EmbeddedResource`.
   - Limits: 10MB of file and 400,000 characters of extracted text. Each limit has an explicit truncation or oversize message. Ask where to save the file and retry with an absolute `downloadPath`. If the reported size exceeds 2 GB, open it in Brightspace in a browser instead.
