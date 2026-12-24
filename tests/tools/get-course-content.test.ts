@@ -83,49 +83,29 @@ describe("get_course_content modifiedSince (#34)", () => {
     });
   }
 
-  it("emits lastModified on modules and topics", async () => {
+  it("emits lastModified on modules and topics without a filter summary by default", async () => {
     const body = await tree().read();
 
     const moduleA = body.contentTree.find((m: any) => m.id === 10);
     expect(moduleA.lastModified).toBe(OLD);
     expect(moduleA.children.find((t: any) => t.id === 1).lastModified).toBe(NEW);
+    expect(body).not.toHaveProperty("modifiedSince");
+    expect(body).not.toHaveProperty("filteredOut");
   });
 
-  it("keeps only topics at or after modifiedSince, dropping the rest", async () => {
+  it("filters old topics, keeps new modules and unknown timestamps, and reports the counts", async () => {
     const body = await tree().read({ modifiedSince: CUTOFF });
 
     const moduleA = body.contentTree.find((m: any) => m.id === 10);
     expect(moduleA.children.map((t: any) => t.id)).toEqual([1]);
-  });
-
-  it("retains a module whose own timestamp matches even if no child matched on its own merits", async () => {
-    const body = await tree().read({ modifiedSince: CUTOFF });
-
     const moduleB = body.contentTree.find((m: any) => m.id === 20);
     expect(moduleB).toBeDefined();
-  });
-
-  it("includes a topic with a null timestamp rather than silently dropping it", async () => {
-    const body = await tree().read({ modifiedSince: CUTOFF });
-
-    const moduleB = body.contentTree.find((m: any) => m.id === 20);
     expect(moduleB.children.map((t: any) => t.id)).toEqual([3]);
-  });
-
-  it("reports returned and filteredOut counts alongside the echoed modifiedSince", async () => {
-    const body = await tree().read({ modifiedSince: CUTOFF });
 
     // Topic 2 (old, under module A) is the only one filtered out.
     expect(body.modifiedSince).toBe(CUTOFF);
     expect(body.returned).toBe(2);
     expect(body.filteredOut).toBe(1);
-  });
-
-  it("omits the filter summary entirely when modifiedSince is not passed", async () => {
-    const body = await tree().read();
-
-    expect(body).not.toHaveProperty("modifiedSince");
-    expect(body).not.toHaveProperty("filteredOut");
   });
 
   it("rejects a malformed modifiedSince with a validation error naming the expected format", async () => {
