@@ -2,6 +2,7 @@ import { buildZip, minimalPdf } from "../file-fixtures.js";
 import { cfbBuffer, fileResponse, largePdfStream, pdfBuffer } from "../download-fixtures.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { toolHandler, le, parse, textOf } from "./tool-fixtures.js";
+import { resultErrorKind } from "../../src/utils/error-kind.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -917,6 +918,59 @@ describe("download_file: course file links (coursePath)", () => {
 
   it("cannot be combined with topicId", async () => {
     await expectRejected("Notes/x.pdf", { topicId: 5 });
+  });
+});
+
+describe("download_file: explicit no-content responses", () => {
+  it("reports a genuinely empty response without mistaking unknown or contradictory metadata for empty", async () => {
+    const emptyText = "Could not save the file. The file is empty (0 bytes) on Brightspace, so nothing was saved.";
+    const unknownText = "Could not save the file. The file's format could not be identified, so it was not saved. This usually means Brightspace returned an error page instead of the file.";
+    const error = (text: string, kind: string) => ({
+      wire: { content: [{ type: "text", text }], isError: true }, kind,
+    });
+    const empty = error(emptyText, "rejectedFile");
+    const unknown = error(unknownText, "unsupportedFormat");
+    async function read(status: number, length?: string, encoding?: string, body: Uint8Array<ArrayBuffer> | null = null, disk = true) {
+      const headers: Record<string, string> = { "Content-Disposition": lecture };
+      if (length !== undefined) headers["Content-Length"] = length;
+      if (encoding !== undefined) headers["Content-Encoding"] = encoding;
+      const response = new Response(body, { status, headers });
+      if (body === null) expect(response.body).toBeNull();
+      else expect(response.body).not.toBeNull();
+      const api = { origin: "https://brightspace.example.edu", le, get: vi.fn(), getRaw: vi.fn(async () => response) };
+      const wire = await toolHandler(registerDownloadFile, api)({ ...topic, ...(disk ? { downloadPath: targetDir } : {}) });
+      expect(api.getRaw.mock.calls).toEqual([[le(COURSE, "/content/topics/7/file"), undefined]]);
+      expect(api.get).not.toHaveBeenCalled();
+      expect(await walk(root)).toEqual([]);
+      return { wire, kind: resultErrorKind(wire) };
+    }
+    const states: string[] = [];
+    for (const status of [204, 205]) {
+      for (const length of [undefined, "0"]) {
+        const observed = JSON.stringify(await read(status, length));
+        states.push(observed === JSON.stringify(empty) ? "empty" : observed === JSON.stringify(unknown) ? "unknown" : "unexpected");
+      }
+    }
+    // No-payload status, not a bare missing stream or contradictory byte/encoding metadata.
+    expect(await read(200)).toEqual(unknown);
+    expect(await read(204, "1")).toEqual(unknown);
+    expect(await read(205, "unknown")).toEqual(unknown);
+    expect(await read(204, "0", "gzip")).toEqual(unknown);
+    expect(await read(204, String(2 * 1024 ** 3 + 1))).toEqual(error(
+      "File too large to save to disk (maximum 2 GB). Open it in Brightspace in a browser instead.", "rejectedFile"));
+    // Inline no-content and an actual zero-byte stream still follow the existing empty validator.
+    expect(await read(204, undefined, undefined, null, false)).toEqual(empty);
+    expect(await read(200, "0", undefined, new Uint8Array(0))).toEqual(empty);
+
+    const api = { le, get: vi.fn(), getRaw: vi.fn(async () => new Response(null, { status: 204 })) };
+    const missing = path.join(targetDir, "missing");
+    const result = await toolHandler(registerDownloadFile, api)({ ...topic, downloadPath: missing });
+    expect({ wire: result, kind: resultErrorKind(result) }).toEqual(error(
+      "Download directory does not exist: " + missing + ". Create it, then retry, or choose an existing directory.", "destination"));
+    expect(api.get).not.toHaveBeenCalled();
+    expect(api.getRaw).not.toHaveBeenCalled();
+    expect(await walk(root)).toEqual([]);
+    expect(states.join("|")).toBe("empty|empty|empty|empty");
   });
 });
 
