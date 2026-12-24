@@ -9,7 +9,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { writeFileAtomic } from "../utils/atomic-write.js";
 import { log } from "../utils/logger.js";
-import type { ApiVersions } from "./types.js";
+import { isApiVersion, type ApiVersions } from "./types.js";
 
 /**
  * The file that keeps one host's discovered versions. The folder it sits in is
@@ -25,7 +25,6 @@ export function versionCacheFileName(baseUrl: string): string {
 export const VERSION_CACHE_TTL_MS = 24 * 60 * 60_000;
 /** A saved time this far ahead of now is a clock that moved, not a fresh answer. */
 const CLOCK_SKEW_MS = 60_000;
-const VERSION_PATTERN = /^\d{1,4}\.\d{1,4}$/;
 
 /** The last versions this computer discovered for one Brightspace host. */
 export interface VersionCache {
@@ -61,8 +60,8 @@ export function fileVersionCache(dir: string, baseUrl: string, now: () => number
         if (saved === null || typeof saved !== "object") return undefined;
         const { origin: savedOrigin, lp, le, savedAt } = saved;
         if (savedOrigin !== origin) return undefined;
-        if (typeof lp !== "string" || !VERSION_PATTERN.test(lp)) return undefined;
-        if (typeof le !== "string" || !VERSION_PATTERN.test(le)) return undefined;
+        if (!isApiVersion(lp)) return undefined;
+        if (!isApiVersion(le)) return undefined;
         if (typeof savedAt !== "number" || !Number.isFinite(savedAt)) return undefined;
         const age = now() - savedAt;
         if (age > VERSION_CACHE_TTL_MS || age < -CLOCK_SKEW_MS) return undefined;
