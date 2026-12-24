@@ -69,7 +69,7 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 
 **Where it is enforced:**
 
-- `folderProblem` in `src/tools/download-folder.ts` checks absolute paths, folder existence and the destination policy for single-file downloads and calendar exports. Only the default calendar folder can be created during export.
+- `folderProblem` in `src/tools/download-folder.ts` checks absolute paths, folder existence and the destination policy for single-file downloads and calendar exports. Only the default calendar folder can be created during export. An existing-folder check that cannot proceed because access is refused or a parent is not a directory returns a `destination` error with recovery guidance, without repeating the filesystem error.
 - `assertAllowedDestination` in `src/utils/download-helpers.ts` runs first in `secureDownload` and in `secureStreamDownload`.
   **Why:** every write to disk starts there, so the rule is enforced once for all tools.
 - `export_due_dates_calendar` (the `.ics` file) does not go through these helpers. It calls `folderProblem` before it reads Brightspace and again before it writes with `writeFileAtomic`. Its text is not a course file, but its folder is chosen through the AI client, so the same rule applies.

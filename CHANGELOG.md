@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.102 (2026-12-24)
+
+- fix: when access to an existing download folder is refused or part of its path is not a directory, get a destination error with recovery guidance instead of an unexpected filesystem error.
+
 ## 8.3.7 (2026-12-23)
 
 - docs: the README now says how many tools there are (32).
