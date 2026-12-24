@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.97 (2026-12-24)
+
+- fix: legacy asctime Retry-After dates now use UTC, so a rate-limited request waits for the intended time rather than interpreting it in the computer's local timezone.
+
 ## 8.3.7 (2026-12-23)
 
 - docs: the README now says how many tools there are (32).
