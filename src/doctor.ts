@@ -438,12 +438,28 @@ export async function runDoctorChecks(overrides: Partial<DoctorDeps> = {}): Prom
 
 // ── CLI entry point ──────────────────────────────────────────────────
 
+const DOCTOR_USAGE = "Usage: brightspace-mcp-server doctor [--json] [--help]";
+
 async function main(): Promise<void> {
+  // Like setup, accept the dispatcher subcommand or the direct script's flags.
+  // Refuse typos before checking the browser, setup, credentials or network.
+  const args = process.argv.slice(process.argv[2] === "doctor" ? 3 : 2);
+  if (args.some(arg => arg !== "--json" && arg !== "--help")) {
+    console.error(DOCTOR_USAGE);
+    process.exitCode = 2;
+    return;
+  }
+  if (args.includes("--help")) {
+    console.log(DOCTOR_USAGE);
+    process.exitCode = 0;
+    return;
+  }
+
   const result = await runDoctorChecks();
 
   // For agents finishing an install: the same result, machine-readable, and
   // nothing else on stdout.
-  if (process.argv.includes("--json")) {
+  if (args.includes("--json")) {
     console.log(JSON.stringify(result, null, 2));
     process.exitCode = result.allOk ? 0 : 1;
     return;
