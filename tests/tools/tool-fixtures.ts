@@ -5,16 +5,19 @@ import { vi } from "vitest";
 type Handler = (args: unknown) => Promise<any>;
 type Register<T extends unknown[] = []> = (server: McpServer, client: D2LApiClient, ...options: T) => void;
 
-/** Each registration captures its own handler, even when a test creates several clients. */
+/** Capture exactly one tool handler; separate calls keep separate clients. */
 export function captureTool(register: (server: McpServer) => void) {
   let call!: Handler;
   let meta: any;
+  let registrations = 0;
   register({
     registerTool(_name: string, metadata: unknown, handler: Handler) {
+      registrations += 1;
       call = handler;
       meta = metadata;
     },
   } as unknown as McpServer);
+  if (registrations !== 1) throw new Error(`Expected exactly one tool registration, got ${registrations}`);
   return { call, meta };
 }
 
