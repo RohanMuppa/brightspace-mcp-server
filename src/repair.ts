@@ -28,7 +28,9 @@ export async function main(): Promise<void> {
     console.log(args.includes("--json") ? JSON.stringify(result) : result.message);
     process.exitCode = result.ok ? 0 : 1;
   } catch {
-    console.error(`Browser repair failed. Run: ${BROWSER_REPAIR_COMMAND}`);
+    const message = `Browser repair failed. Run: ${BROWSER_REPAIR_COMMAND}`;
+    console.error(message);
+    if (args.includes("--json")) console.log(JSON.stringify({ ok: false, message }));
     process.exitCode = 1;
   }
 }

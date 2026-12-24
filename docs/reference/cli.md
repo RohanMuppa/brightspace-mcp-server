@@ -154,7 +154,7 @@ schedule --remove --course <id>
 
 `src/repair.ts`. Restores and verifies this installation's Chromium: a full browser executable plus a real headless launch. It signs in to nothing and changes no AI app's config. For a global install, run `brightspace-mcp-server repair`.
 
-Progress goes to stderr. Stdout contains the result message, or `{ok, message}` with `--json`. Exit codes are 0 for a verified browser, 1 for a failed repair and 2 for invalid arguments.
+Progress goes to stderr. Stdout contains the result message, or `{ok, message}` with `--json`. Exit codes are 0 for a verified browser, 1 for a failed repair and 2 for invalid arguments. An unexpected repair error prints the retry message to stderr and also returns `{ok: false, message}` on stdout in JSON mode. Invalid arguments print usage on stderr only.
 
 The installer checks for download activity after two minutes without output. If an archive is growing or Playwright has moved on to the next download, it waits another two minutes and checks again. A timeout stops the installer and its worker. The result includes the reason and the command to retry this installation.
 
