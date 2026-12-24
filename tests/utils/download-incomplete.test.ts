@@ -22,13 +22,9 @@ let base: string;
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "download-incomplete-"));
-  server = pdfServer(PDF);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 
 afterEach(async () => {
-  await new Promise((resolve) => server.close(resolve));
   await fs.rm(dir, { recursive: true, force: true });
 });
 
@@ -46,14 +42,6 @@ async function save(route: string, expectedBytes?: number) {
 }
 
 describe("secureStreamDownload: incomplete bodies", () => {
-  it("fails with a download-incomplete error and leaves no file when the connection closes early", async () => {
-    const error = await save("/short").catch((e) => e);
-    expect(error).toBeInstanceOf(DownloadError);
-    expect((error as DownloadError).kind).toBe("incomplete");
-    expect((error as Error).message).toMatch(/download incomplete/i);
-    expect(await fs.readdir(dir)).toEqual([]);
-  });
-
   it("fails when a stream ends cleanly but short of the stated length", async () => {
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -68,14 +56,34 @@ describe("secureStreamDownload: incomplete bodies", () => {
     expect(await fs.readdir(dir)).toEqual([]);
   });
 
-  it("saves a body that matches its Content-Length", async () => {
-    const result = await save("/whole");
-    expect(result.size).toBe(PDF.length);
-    expect(await fs.readdir(dir)).toEqual(["Notes.pdf"]);
-  });
+  describe("HTTP response bodies", () => {
+    beforeEach(async () => {
+      server = pdfServer(PDF);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    });
 
-  it("saves a body with no Content-Length", async () => {
-    const result = await save("/chunked");
-    expect(result.size).toBe(PDF.length);
+    afterEach(async () => {
+      await new Promise((resolve) => server.close(resolve));
+    });
+
+    it("fails with a download-incomplete error and leaves no file when the connection closes early", async () => {
+      const error = await save("/short").catch((e) => e);
+      expect(error).toBeInstanceOf(DownloadError);
+      expect((error as DownloadError).kind).toBe("incomplete");
+      expect((error as Error).message).toMatch(/download incomplete/i);
+      expect(await fs.readdir(dir)).toEqual([]);
+    });
+
+    it("saves a body that matches its Content-Length", async () => {
+      const result = await save("/whole");
+      expect(result.size).toBe(PDF.length);
+      expect(await fs.readdir(dir)).toEqual(["Notes.pdf"]);
+    });
+
+    it("saves a body with no Content-Length", async () => {
+      const result = await save("/chunked");
+      expect(result.size).toBe(PDF.length);
+    });
   });
 });
