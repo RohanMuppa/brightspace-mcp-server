@@ -303,7 +303,12 @@ async function finishDownload(
   const nameDecoded = !customFilename && header?.decoded === true && header.name === originalFilename;
 
   if (!response.body) {
-    throw new DownloadError("undetectableType", "File is empty (0 bytes)");
+    const declared = response.headers.get("Content-Length");
+    const encoding = (response.headers.get("Content-Encoding") ?? "").trim().toLowerCase();
+    const noContent = (response.status === 204 || response.status === 205)
+      && (declared === null || /^0+$/.test(declared.trim()))
+      && (!encoding || encoding === "identity");
+    throw new DownloadError(noContent ? "empty" : "undetectableType", "File is empty (0 bytes)");
   }
 
   // Streams to disk with path traversal prevention, file type validation,

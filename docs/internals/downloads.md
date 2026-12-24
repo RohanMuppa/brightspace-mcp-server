@@ -170,7 +170,7 @@ Special cases:
   - SVG without a prolog starts with `<svg` or `<!doctype svg`.
   - Other valid UTF-8 text, including notebook JSON, defaults to `text/plain`. Invalid UTF-8 or a NUL byte gives `undetectableType`.
   - On disk, the file is streamed through the same checks. Only the first 64 characters are kept for the sniff.
-- **Empty bodies.** The in-memory and on-disk checks refuse a 0-byte body with `empty`. `get_syllabus` then says the attachment is empty on Brightspace.
+- **Empty bodies.** The in-memory and on-disk checks refuse a 0-byte body with `empty`. `get_syllabus` then says the attachment is empty on Brightspace. In `download_file` disk mode, a null body on an explicit HTTP 204 or 205 no-content response with absent or zero Content-Length and no non-identity Content-Encoding gets the same empty-file guidance. Other missing streams, including contradictory headers, retain the existing format refusal.
   **Why:** the UTF-8 fallback would otherwise accept an empty body as `text/plain` and write a zero-byte file. The in-memory check used to say `undetectableType`, so a 0-byte syllabus read as "format could not be identified" (#436).
 - **Legacy names.** A legacy Office file saved under the wrong extension gets its real extension. For example, a `.xls` requested as `Grades.xlsx` is saved as `Grades.xls`. The response then carries a note.
 
