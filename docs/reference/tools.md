@@ -510,7 +510,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `dryRun` (default `false`). Lists the planned files. Nothing is downloaded or created. Use it first on a large course.
   - `maxFiles` (default 300, 1 to 5000). Files already on disk do not count.
   - `maxMinutes` (default 8, 1 to 120). A wall-clock deadline. When it passes, the call stops cleanly. Call again to continue.
-  - `maxTotalMB` (default 5120, 1 to 1048576). Counts `Content-Length` before any write.
+  - `maxTotalMB` (default 5120, 1 to 1048576). Limits the downloaded file bytes saved in the run, in MiB (1 MiB = 1,048,576 bytes), even when `Content-Length` is absent. See [byte limits](../internals/downloads.md#limits-deadlines-and-cancel).
   - `includeSubmissions` (default `false`). Also saves the student's own submitted files, a `feedback.md` per assignment and the feedback attachments Brightspace lists.
   - `includeAssignmentFiles` (default `false`). Also saves the instructor's attachments on each assignment.
   - `includeAnnouncementFiles` (default `false`). Also saves the files attached to published announcements.
