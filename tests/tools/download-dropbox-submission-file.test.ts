@@ -8,6 +8,7 @@ import { registerDownloadDropboxSubmissionFile } from "../../src/tools/download-
 import { ApiError } from "../../src/api/errors.js";
 import { MAX_FILE_SIZE, DISK_MAX_FILE_SIZE } from "../../src/utils/file-validator.js";
 import { secureStreamDownload } from "../../src/utils/download-helpers.js";
+import { resultErrorKind } from "../../src/utils/error-kind.js";
 
 // Wrap the real helper so tests can see which cap the tool hands it.
 vi.mock("../../src/utils/download-helpers.js", async (importOriginal) => {
@@ -59,6 +60,26 @@ async function download(
   return { result, apiClient };
 }
 
+function trackedBody(rejectCancellation = false) {
+  const bytes = pdfBuffer();
+  const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
+    controller.enqueue(bytes);
+    controller.close();
+  });
+  const cancel = vi.fn(async () => {
+    if (rejectCancellation) throw new Error("synthetic cancellation rejection");
+  });
+  // Do not prefetch; a pull measures a reader actually asking for bytes.
+  const body = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 });
+  return { bytes, pull, cancel, body };
+}
+
+function expectDownloadRequests(apiClient: Awaited<ReturnType<typeof download>>["apiClient"]) {
+  expect(apiClient.get.mock.calls).toEqual([[le(COURSE_ID, `/dropbox/folders/${FOLDER_ID}/submissions/`)]]);
+  expect(apiClient.getRaw.mock.calls).toEqual([[le(COURSE_ID, `/dropbox/folders/${FOLDER_ID}/submissions/${SUBMISSION_ID}/files/${FILE_ID}`)]]);
+  expect(apiClient.get.mock.invocationCallOrder[0]).toBeLessThan(apiClient.getRaw.mock.invocationCallOrder[0]);
+}
+
 let root: string;
 let targetDir: string;
 
@@ -75,16 +96,22 @@ afterEach(async () => {
 
 describe("download_dropbox_submission_file", () => {
   it("streams the file to disk through secureStreamDownload with the disk size cap", async () => {
-    const { result } = await download();
+    const { bytes, pull, cancel, body } = trackedBody();
+    const { result, apiClient } = await download({ body, contentLength: bytes.byteLength });
 
     expect(result.isError).toBeUndefined();
     const parsed = parse(result);
     expect(parsed.success).toBe(true);
     expect(parsed.mimeType).toBe("application/pdf");
-    expect(await fs.readFile(parsed.filePath)).toHaveLength(pdfBuffer().byteLength);
+    const saved = await fs.readFile(parsed.filePath);
+    expect(saved).toHaveLength(bytes.byteLength);
+    expect(saved).toEqual(bytes);
     expect(vi.mocked(secureStreamDownload)).toHaveBeenCalledWith(
-      expect.objectContaining({ targetDir, filename: "hw1.pdf", maxBytes: DISK_MAX_FILE_SIZE })
+      expect.objectContaining({ targetDir, filename: "hw1.pdf", maxBytes: DISK_MAX_FILE_SIZE, expectedBytes: bytes.byteLength })
     );
+    expectDownloadRequests(apiClient);
+    expect(pull).toHaveBeenCalledTimes(1);
+    expect(cancel).not.toHaveBeenCalled();
   });
 
   // #185: the staff download tool still buffered submissions under a 50 MB cap
@@ -130,14 +157,42 @@ describe("download_dropbox_submission_file", () => {
     expect(await fs.readdir(targetDir)).toEqual([]);
   });
 
-  it("refuses a download whose Content-Length exceeds the disk cap without writing anything", async () => {
-    const { result } = await download({ contentLength: 3 * 1024 * 1024 * 1024 });
+  it("passes a header exactly at the disk cap to the reader, and discards a short body", async () => {
+    const { pull, cancel, body } = trackedBody();
+    const { result, apiClient } = await download({ body, contentLength: DISK_MAX_FILE_SIZE });
 
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain("too large");
-    expect(vi.mocked(secureStreamDownload)).not.toHaveBeenCalled();
+    expect(textOf(result)).toContain("Download incomplete");
+    expect(vi.mocked(secureStreamDownload)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(secureStreamDownload)).toHaveBeenCalledWith(
+      expect.objectContaining({ maxBytes: DISK_MAX_FILE_SIZE, expectedBytes: DISK_MAX_FILE_SIZE })
+    );
+    expectDownloadRequests(apiClient);
+    expect(pull).toHaveBeenCalledTimes(1);
+    expect(cancel).not.toHaveBeenCalled();
     expect(await fs.readdir(targetDir)).toEqual([]);
   });
+
+  it.each([["successful cancellation", false], ["rejected cancellation", true]] as const)(
+    "refuses a download whose Content-Length exceeds the disk cap without writing anything (%s)",
+    async (_label, rejects) => {
+      const { pull, cancel, body } = trackedBody(rejects);
+      const { result, apiClient } = await download({ body, contentLength: 3 * 1024 * 1024 * 1024 });
+
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain("too large");
+      expect(JSON.stringify(result)).toBe(JSON.stringify({
+        content: [{ type: "text", text: "File too large (3072MB). Maximum allowed: 2048MB" }],
+        isError: true,
+      }));
+      expect(resultErrorKind(result)).toBe("rejectedFile");
+      expect(vi.mocked(secureStreamDownload)).not.toHaveBeenCalled();
+      expectDownloadRequests(apiClient);
+      expect(await fs.readdir(targetDir)).toEqual([]);
+      expect(pull).not.toHaveBeenCalled();
+      expect(cancel).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it("returns the instructor/TA note when Brightspace refuses the download itself with 403", async () => {
     const { result } = await download({

@@ -137,6 +137,7 @@ export function registerDownloadDropboxSubmissionFile(
         const contentLength = parseInt(response.headers.get("Content-Length") ?? "0", 10);
         if (contentLength > DISK_MAX_FILE_SIZE) {
           diagnostic()?.fail("tooLarge");
+          await response.body?.cancel().catch(() => {});
           return tooLargeResponse(contentLength);
         }
 
