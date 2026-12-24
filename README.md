@@ -81,7 +81,7 @@ If Brightspace hides something, the answer says "unknown", not "none".
 
 ## Tools
 
-Your AI picks the right tool. You never call them yourself. Every argument is in [docs/reference/tools.md](docs/reference/tools.md).
+Your AI picks from 32 tools. You never call them yourself. Every argument is in [docs/reference/tools.md](docs/reference/tools.md).
 
 | Tool | What it does |
 |------|--------------|
