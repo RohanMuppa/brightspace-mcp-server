@@ -89,6 +89,24 @@ export function isRetryableFailure(error: unknown): boolean {
   return error instanceof NetworkError;
 }
 
+// RFC 9110 §5.6.7: the case-sensitive asctime HTTP-date has no GMT suffix,
+// but its time is UTC. Match the exact padding, then use IMF-fixdate to give
+// Date.parse an explicit zone. Keep its existing fallback for other forms.
+const ASCTIME_HTTP_DATE = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (0[1-9]|[12]\d|3[01]| [1-9]) ((?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d|60)) (\d{4})$/;
+
+function parseHttpDate(value: string): number {
+  const asctime = ASCTIME_HTTP_DATE.exec(value);
+  if (asctime) {
+    const [, weekday, month, day, time, year] = asctime;
+    const canonical = `${weekday}, ${day.trim().padStart(2, "0")} ${month} ${year} ${time} GMT`;
+    const utc = Date.parse(canonical);
+    // Date.parse can normalize an invalid date or ignore a wrong weekday.
+    // Only a valid asctime date receives the UTC interpretation.
+    if (new Date(utc).toUTCString() === canonical) return utc;
+  }
+  return Date.parse(value);
+}
+
 /**
  * Read a Retry-After header as whole seconds, or undefined when it asks for
  * no wait. RFC 9110 allows delta-seconds ("120") or an HTTP-date; a date is
@@ -102,7 +120,7 @@ export function parseRetryAfter(value: string | null, now: number = Date.now()):
   if (/^\d+$/.test(trimmed)) {
     seconds = Number(trimmed);
   } else {
-    const at = Date.parse(trimmed);
+    const at = parseHttpDate(trimmed);
     if (Number.isNaN(at)) return undefined;
     seconds = Math.ceil((at - now) / 1000);
   }

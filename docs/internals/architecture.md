@@ -203,7 +203,7 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/api/version-cache.ts` | `api-versions-<hash>.json`: the discovered versions kept on disk for 24 hours, checked before use |
 | `src/api/paginate.ts` | Bookmark pagination, bounded by a page ceiling |
 | `src/api/enrollments.ts` | `readEnrollments` follows every bookmark. The tools and warm-up share the first page, grade and news paths so their cache keys match |
-| `src/api/retry.ts` | Retry with backoff, jitter and Retry-After |
+| `src/api/retry.ts` | Retry with backoff, jitter and Retry-After; legacy asctime HTTP dates are UTC even without a zone suffix |
 | `src/api/cache.ts` | In-memory response cache |
 | `src/api/rate-limiter.ts` | Token-bucket limiter, a wide backstop for long jobs |
 | `src/api/http-agent.ts` | The shared `undici` connection pool: long keep-alive |
