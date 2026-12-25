@@ -249,7 +249,7 @@ export async function runSchedule(argv: string[], io: ScheduleIO, deps: Schedule
     return 0;
   }
   if ("error" in args) {
-    io.stderr(`${args.error}\n\n${SCHEDULE_USAGE}`);
+    io.stderr(`${cleanLine(args.error)}\n\n${SCHEDULE_USAGE}`);
     return 2;
   }
   if (deps.platform !== "darwin") {

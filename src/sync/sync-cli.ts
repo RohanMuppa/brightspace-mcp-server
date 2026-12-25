@@ -203,9 +203,11 @@ export async function runSync(argv: string[], io: SyncCliIO, deps: SyncCliDeps):
     return 0;
   }
   if ("error" in args) {
+    // Use the same printable, bounded error on both channels.
+    const message = cleanLine(args.error);
     // Under --json stdout carries the error as JSON as well, so a script parses one thing.
-    if (argv.includes("--json")) io.stdout(`${JSON.stringify({ error: cleanLine(args.error) })}\n`);
-    io.stderr(`${args.error}\n\n${SYNC_USAGE}`);
+    if (argv.includes("--json")) io.stdout(`${JSON.stringify({ error: message })}\n`);
+    io.stderr(`${message}\n\n${SYNC_USAGE}`);
     return 2;
   }
 

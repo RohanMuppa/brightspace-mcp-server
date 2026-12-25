@@ -118,6 +118,8 @@ Downloads a whole course into folders named after its modules, using the saved s
 | 2 | Usage error. An unknown module, a refused destination, or a sync already running into the same folder all count |
 | 130 | Stopped by Ctrl-C or SIGTERM, with no partial file left behind |
 
+When `sync` or `schedule` rejects command arguments, stderr prints one printable error line (at most 300 characters) before the usage text. With `sync --json`, the JSON error on stdout uses the same error text.
+
 The CLI has no time limit; the `download_course_files` tool does. The rules for where files may be saved and what `replace` may overwrite are in [docs/internals/downloads.md](../internals/downloads.md).
 
 ## schedule
