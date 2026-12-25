@@ -73,6 +73,6 @@ Every fact has one home, and everywhere else links to it. Do not paste a fact in
 - a name the code defines is missing from its doc: an `AuthFailureKind` (`docs/sign-in.md` or `docs/troubleshooting.md`), a `D2L_*` variable (`docs/reference/settings.md` and `.env.example`), a school preset (`README.md` and `LLMs.md`), or a tool (`README.md` and `docs/reference/tools.md`);
 - a rule above has no entry in `.github/contributing-rules.json`, or its text changed and its entry did not (an entry names the check, or why only a reviewer can).
 
-`pr-rules.yml` checks each PR: conventional title and commits, no AI attribution, a version bump for anything that ships, and a warning when a table area changed with no doc (answer it with `Not user-visible: <why>` in the PR text).
+`pr-rules.yml` checks each PR: conventional title and commits, no AI attribution, no committed secrets, a version bump for anything that ships, and a warning when a table area changed with no doc (answer it with `Not user-visible: <why>` in the PR text).
 
 These check names and links, not wording. Whether the text is right is still a review job.

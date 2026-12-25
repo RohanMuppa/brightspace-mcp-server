@@ -1,8 +1,28 @@
 name: CI
 
+# Tests what a pull request can affect, on Linux. ci-windows-macos.yml does the
+# same on the other two systems, and publish.yml runs every test before a
+# release. docs/internals/releasing.md says what runs where, and why.
 on:
   pull_request:
+  # The check before a release, on any branch: gh workflow run ci.yml --ref <branch>
+  workflow_dispatch:
   workflow_call:
+    inputs:
+      os:
+        description: Runner images, as a JSON list
+        type: string
+      node:
+        description: Node versions, as a JSON list
+        type: string
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run for the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -12,47 +32,106 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        node: [22, 24]
-
+        # What ci-windows-macos.yml asks for, or a pull request's Linux, or everything before a release.
+        os: ${{ fromJSON(inputs.os || github.event_name == 'pull_request' && '["ubuntu-24.04-arm"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        node: ${{ fromJSON(inputs.node || github.event_name == 'pull_request' && '[22]' || '[22, 24]') }}
     runs-on: ${{ matrix.os }}
-
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v7
+      # Plain git: on Windows actions/checkout takes 6 seconds, and 2 more to clean up
+      # after the job. This takes 4. Two commits deep, because affected-tests.mjs
+      # compares with the base branch.
+      - name: Check out the code
+        id: code
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          # Windows images also keep other Node versions ready. setup-node takes 4 to 9 seconds there.
+          node=$(echo "$RUNNER_TOOL_CACHE/node"/${{ matrix.node }}.*/x64/node.exe)
+          if [ -f "$node" ]; then dirname "$node" >> "$GITHUB_PATH"; else node=node; fi
+          # The first start of Node takes 2 seconds on Windows. It fits in while git downloads.
+          "$node" -p process.version > "$RUNNER_TEMP/node" &
+          git init -q .
+          fetch() {
+            git -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
+              fetch -q --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          }
+          fetch || { sleep 5; fetch; }
+          git checkout -q FETCH_HEAD
+          wait
+          echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
+          # Without the package's own version, so a version bump still finds the cached packages.
+          echo "dependencies=$(sed '1,9{/"version":/d;}' package-lock.json | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          # Every test file loads the same packages in a process of its own: compile them once.
+          echo "NODE_COMPILE_CACHE=$RUNNER_TEMP/compile-cache" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-node@v7
+      # Only Linux and macOS with Node 22 need this, before a release. The others have their version ready.
+      - if: ${{ !startsWith(steps.code.outputs.node, format('v{0}.', matrix.node)) }}
+        uses: ./.github/actions/setup-node
         with:
-          node-version: ${{ matrix.node }}
-          cache: npm
+          version: ${{ matrix.node }}
+
+      # Installing takes about 12 seconds on Windows and 4 on Linux, and this takes 3
+      # and 1.5. On macOS it saves nothing, and only installing notices a lockfile that
+      # does not fit package.json.
+      - name: Restore node_modules
+        id: cache
+        if: runner.os != 'macOS'
+        uses: actions/cache/restore@v6
+        with:
+          path: node_modules
+          key: node_modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.code.outputs.dependencies }}
 
       # Skips the postinstall Playwright chromium download. Nothing in the
       # default test suite launches a browser. Real-browser fixtures run opt-in.
-      - run: npm ci --ignore-scripts
+      - if: steps.cache.outputs.cache-hit != 'true'
+        id: install
+        run: npm ci --ignore-scripts
 
       # rule:build-and-tests
       # rule:browser-tests-opt-in: no Chromium here, and the browser opt-in is never switched on
+      # `node --run` because npm itself takes 4 seconds to start on Windows.
       - name: Type check
-        run: npm run build
+        run: node --run build
 
-      - name: Test
-        run: npm run test:run
+      - name: Test what the pull request can affect
+        id: affected
+        if: github.event_name == 'pull_request'
+        run: node .github/scripts/affected-tests.mjs
 
-  install-recovery:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - name: Test everything
+        if: github.event_name != 'pull_request'
+        run: node --run test:run
+
+      # Only main saves. Every pull request can read that copy, and a copy for
+      # each of them would push it out of the repository's 10 GB. Only after the
+      # tests passed: installing also succeeds when it could not download an
+      # optional package, and vitest needs some. vitest leaves in it how long each
+      # file took, and starts the next runs with the longest. security.yml saves
+      # the copy for Linux, because main runs these tests on another kind of Linux.
+      - name: Save node_modules
+        if: runner.os == 'Windows' && steps.install.outcome == 'success' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm run build
-      - name: Linux browser system dependencies
-        if: runner.os == 'Linux'
-        run: node node_modules/playwright/cli.js install-deps chromium
+          path: node_modules
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      # Gate only on what ships to users. Dev-only advisories (test tooling,
+      # the build pipeline) are not a supply-chain risk for an installed copy.
+      # security.yml repeats this on main and once a week.
+      - name: Audit production dependencies (fail on high/critical)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && runner.os == 'Linux' }}
+        run: npm audit --package-lock-only --omit=dev --audit-level=high
+
+      # GitHub's Linux images come with the libraries that Chromium needs. Playwright's
+      # install-deps took 19 seconds here, only to add fonts.
       - name: Published-package install and cleanup recovery (no sign-in)
+        if: steps.affected.outputs.install || github.event_name != 'pull_request' && matrix.node == 24
+        env:
+          # It installs into a temporary folder. The usual one is on a slow drive on
+          # Windows, where this then takes 75 seconds. Here it takes 45.
+          TEMP: ${{ runner.temp }}
         run: npm run test:install

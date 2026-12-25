@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -14,6 +14,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
  */
 
 const entry = resolve(__dirname, "..", "..", "build", "index.js");
+const POWERSHELL = ["-NoProfile", "-NonInteractive", "-Command"];
 
 function alive(pid: number): boolean {
   try {
@@ -31,7 +32,7 @@ function alive(pid: number): boolean {
 function processesUsing(home: string): string[] {
   const script = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like $env:BS_HOME_PATTERN } | " +
     "ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }";
-  const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+  const out = execFileSync("powershell.exe", [...POWERSHELL, script], {
     encoding: "utf8", env: { ...process.env, BS_HOME_PATTERN: `*${home}*` }, windowsHide: true,
   });
   return out.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.includes("Get-CimInstance"));
@@ -112,6 +113,10 @@ describe.skipIf(!existsSync(entry))("brightspace-mcp-server default command (rea
     const { pid } = states[0];
     pids.push(pid);
     expect(alive(pid)).toBe(true);
+
+    // PowerShell takes 3 seconds to start for the first time on a fresh machine, and the check
+    // after this test needs it. Do that while the test waits anyway.
+    if (process.platform === "win32") execFile("powershell.exe", [...POWERSHELL, "Get-CimInstance Win32_Process | Out-Null"], { windowsHide: true }, () => {});
 
     // Idle: the runtime goes away by itself while the chats stay connected.
     await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 30_000, interval: 200 });
