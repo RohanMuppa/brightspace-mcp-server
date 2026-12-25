@@ -250,7 +250,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Reads the files attached to an assignment, such as the spec, rubric or starter workbook, and returns their text.
 - Arguments:
   - `courseId` (required).
-  - `folderId` (optional). Omit it to list every assignment in the course that has attachments.
+  - `folderId` (optional). Omit it to list assignments in the course that have attachments and are not marked hidden.
   - `fileId` (optional, requires `folderId`). Omit it to list files without reading them.
   - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX, plain text and [Jupyter notebooks](#download_file) (`kind: "ipynb"`).
   - `maxChars` (default 12000, max 100000). The response reports whether the text was truncated.
