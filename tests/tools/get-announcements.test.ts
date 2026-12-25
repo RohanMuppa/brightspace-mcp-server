@@ -108,13 +108,6 @@ describe("announcement continuation", () => {
     }
   );
 
-  it("uses an unknown total when the sole course has not answered", async () => {
-    const { call } = setup(() => { throw mfaPending(); });
-    const result = await call({ courseId: COURSE_A.Id });
-    expect(result.content[1].text).toContain("Approve the sign-in request");
-    expect(pagination(result)).toMatchObject({ total: null, coverageComplete: false, unavailableCourseIds: [COURSE_A.Id] });
-  });
-
   it.each([-1, 0.5])("rejects invalid offset %s", async (offset) => {
     const { call, requested } = single(posts);
     expect((await call({ courseId: COURSE_A.Id, offset })).isError).toBe(true);
@@ -392,6 +385,9 @@ describe("get_announcements while sign-in is pending", () => {
     expect(Array.isArray(body(result))).toBe(true);
     expect(body(result)).toEqual([]);
     expect(notice(result)).toContain(message);
+    if (failure === mfaPending) {
+      expect(pagination(result)).toMatchObject({ total: null, coverageComplete: false, unavailableCourseIds: [COURSE_A.Id] });
+    }
   });
 
   it("keeps the courses that answered when only one course's sign-in is pending", async () => {
