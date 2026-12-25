@@ -160,7 +160,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 **Dropbox assignments**
 
-- `linkAttachments: [{ name, url }]` is added when the instructor attached URL links to the folder (D2L's `LinkAttachments`). The values come from `Title` and `Href`. A link with no `Href` is dropped.
+- `linkAttachments: [{ name, url }]` is added when the instructor attached URL links to the folder (D2L's `LinkAttachments`). The `url` comes from `Href`. The `name` uses `LinkName`, then `Title`, then the URL when neither name is supplied. A link with no `Href` is dropped.
 - The field is left out entirely, not sent as an empty array, when a folder has no link attachments.
 - `feedback.score` and `feedback.feedback` are kept.
 - `feedback.rubricAssessments` holds the rubric id, the overall score and comment, and the criterion outcomes when supplied.
