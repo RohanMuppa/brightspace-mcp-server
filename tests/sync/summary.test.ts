@@ -48,9 +48,17 @@ describe("summarizeSync stop reasons", () => {
 describe("summarizeSync scope", () => {
   const tools = ["get_assignments", "download_file", "get_assignment_files", "get_announcement_files", "get_syllabus"];
 
-  it("always says it covers the Content area only and names what it did not look at", () => {
-    for (const result of [base, { ...base, dryRun: true }, { ...base, notAttempted: 0 }]) {
-      const text = summarizeSync(result);
+  it("keeps the legacy no-option text and explains the Content-only scope", () => {
+    const defaultSummary = summarizeSync(base);
+    expect(defaultSummary).toBe(
+      [
+        "Course 1 saved to /d: 0 downloaded, 0 already on disk, 0 failed, 3 not attempted.",
+        "3 files not attempted because of the file cap. Run it again to continue: files already on disk are skipped.",
+        CONTENT_ONLY_SCOPE,
+      ].join("\n")
+    );
+
+    for (const text of [defaultSummary, summarizeSync({ ...base, dryRun: true }), summarizeSync({ ...base, notAttempted: 0 })]) {
       expect(text).toMatch(/Content area only, not the whole course/);
       expect(text).toMatch(/own assignment submissions and instructor feedback/);
       for (const tool of tools) expect(text).toContain(tool);
@@ -65,16 +73,6 @@ describe("summarizeSync scope", () => {
 });
 
 describe("summarizeSync with the extra phases", () => {
-  it("with no option on, is exactly what 5.2.19 said", () => {
-    expect(summarizeSync(base)).toBe(
-      [
-        "Course 1 saved to /d: 0 downloaded, 0 already on disk, 0 failed, 3 not attempted.",
-        "3 files not attempted because of the file cap. Run it again to continue: files already on disk are skipped.",
-        CONTENT_ONLY_SCOPE,
-      ].join("\n")
-    );
-  });
-
   const assignments = {
     ...emptyAssignmentsOutcome(), folders: 2, hiddenFoldersSkipped: 1, groupFolders: 1,
     submissionFilesDownloaded: 3, assignmentFilesDownloaded: 1, feedbackWritten: 2,
