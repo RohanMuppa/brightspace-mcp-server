@@ -52,11 +52,12 @@ async function expectCheck(id: CheckId, overrides: Partial<DoctorDeps>, ok: bool
 }
 
 describe("doctor: all-pass path", () => {
-  it("passes every check and reports a clean exit", async () => {
+  it("passes every check, reports a clean exit and names the configured account and school", async () => {
     const result = await doctor();
     expect(result.allOk).toBe(true);
     expect(result.checks.every((c) => c.ok)).toBe(true);
     expect(result.checks.map((c) => c.id)).toEqual(checkIds);
+    expect(idOf(result, "config").line).toBe("✓ Setup found — signed in as student42 at https://purdue.brightspace.com");
   });
 
   it.each([
@@ -66,11 +67,6 @@ describe("doctor: all-pass path", () => {
   ])("%s", async (_, count, hasMore, expected) => {
     const result = await doctor({ countCourses: async () => ({ count, hasMore }) });
     expect(idOf(result, "courses").line).toBe(expected);
-  });
-
-  it("reports the config line with the account and school", async () => {
-    const result = await doctor();
-    expect(idOf(result, "config").line).toBe("✓ Setup found — signed in as student42 at https://purdue.brightspace.com");
   });
 });
 
@@ -86,10 +82,6 @@ describe("doctor: (a) Node version", () => {
 });
 
 describe("doctor: (b) config file", () => {
-  it("fails with 'run setup' when no config file exists", async () => {
-    await expectCheck("config", { configStoreExists: () => false }, false, SETUP_COMMAND);
-  });
-
   it.each([
     ["username", { baseUrl: STORE.baseUrl }],
     ["baseUrl", { username: STORE.username }],
@@ -105,8 +97,11 @@ describe("doctor: (b) config file", () => {
     }, false, SETUP_COMMAND);
   });
 
-  it("skips every downstream check with a clear reason when config fails", async () => {
+  it("reports setup missing and skips downstream checks with a clear reason", async () => {
     const result = await doctor({ configStoreExists: () => false });
+    const config = idOf(result, "config");
+    expect(config.ok).toBe(false);
+    expect(config.line).toContain(SETUP_COMMAND);
     const expectedNames: Record<string, string> = {
       credential: "Credential store",
       network: "Brightspace reachability",
