@@ -223,4 +223,4 @@ Two entry points are internal and not for people to run. Both are routed in `src
 | `npm run build` | Compile TypeScript to `build/` |
 | `npm run dev` | Compile in watch mode |
 | `npm run test` | Run Vitest in watch mode |
-| `npm run test:run` | Run Vitest once. This is what CI runs |
+| `npm run test:run` | Run every test once. CI does this before a release, and runs the tests a change can affect on a pull request |
