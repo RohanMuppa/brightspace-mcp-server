@@ -205,7 +205,7 @@ const STUDENT_SCORED = new Set([1, 2, 3, 4]);
 
 function isStudentScored(column: GradeObject | null | undefined): column is GradeObject {
   if (!column || typeof column !== "object") return false;
-  if (typeof column.GradeType === "string" && STUDENT_SCORED_TYPES.has(column.GradeType.toLowerCase())) return true;
+  if (typeof column.GradeType === "string" && column.GradeType.trim()) return STUDENT_SCORED_TYPES.has(column.GradeType.toLowerCase());
   return STUDENT_SCORED.has(column.GradeObjectTypeId as number);
 }
 
