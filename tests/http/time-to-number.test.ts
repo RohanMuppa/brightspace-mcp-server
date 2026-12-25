@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { performance } from "node:perf_hooks";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -31,7 +32,7 @@ import { school, stubVersions } from "./school.js";
 
 const TOKEN = "t".repeat(48);
 const NUMBER = "62";
-/** When the fake sign-in prints its number, after the calls are sent. */
+/** Give parallel calls time to arrive before the fake child prints its number. */
 const NUMBER_AFTER_MS = 300;
 /** An answer counts as fast when it carries the number within this long of the number existing. */
 const FAST_MS = 2_000;
@@ -43,17 +44,23 @@ describe("time from the approval number existing to the number in a tool answer"
   const clients: Client[] = [];
   const children: EventEmitter[] = [];
   let sessionDir: string;
+  let numberPrintedAt: number | undefined;
   /** Lets every ignored approval prompt go once the test is over. */
   let dismiss: Array<() => void> = [];
 
   beforeEach(() => {
+    numberPrintedAt = undefined;
     sessionDir = fs.mkdtempSync(path.join(os.tmpdir(), "bs-ttn-"));
     vi.mocked(spawn).mockImplementation((() => {
       const child = Object.assign(new EventEmitter(), {
         pid: 424242, stderr: new PassThrough(), stdout: new PassThrough(), kill: vi.fn(),
       });
       children.push(child);
-      setTimeout(() => child.stdout.write(`MFA_NUMBER:${NUMBER}\n`), NUMBER_AFTER_MS);
+      const printNumber = setTimeout(() => {
+        numberPrintedAt ??= performance.now();
+        child.stdout.write(`MFA_NUMBER:${NUMBER}\n`);
+      }, NUMBER_AFTER_MS);
+      child.once("close", () => clearTimeout(printNumber));
       return child;
     }) as never);
     vi.mocked(execFileSync).mockReturnValue("" as never);
@@ -91,7 +98,7 @@ describe("time from the approval number existing to the number in a tool answer"
     const prompted: number[] = [];
     if (elicitation) {
       client.setRequestHandler("elicitation/create", async () => {
-        prompted.push(Date.now());
+        prompted.push(performance.now());
         return new Promise((resolve) => dismiss.push(() => resolve({ action: "cancel" })));
       });
     }
@@ -110,17 +117,25 @@ describe("time from the approval number existing to the number in a tool answer"
   async function batch(kind: Kind, calls: Array<{ name: string; arguments: Record<string, unknown> }>) {
     const url = await listen();
     const { client, prompted } = await connect(url, kind);
-    const sentAt = Date.now();
-    const numberAt = sentAt + NUMBER_AFTER_MS;
     const answers = await Promise.all(calls.map(async (call) => {
-      const answer = await Promise.race([
-        client.callTool(call).then((result) => ({ at: Date.now(), text: JSON.stringify(result.content) })),
-        new Promise<{ at: number; text: string }>((resolve) => setTimeout(() => resolve({ at: Infinity, text: "" }), 60_000)),
-      ]);
-      return answer.text.includes(`enter ${NUMBER}`) ? answer.at - numberAt : Infinity;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const answer = await Promise.race([
+          client.callTool(call).then((result) => ({ at: performance.now(), text: JSON.stringify(result.content) })),
+          new Promise<undefined>((resolve) => {
+            deadline = setTimeout(() => resolve(undefined), 60_000);
+          }),
+        ]);
+        if (!answer || numberPrintedAt === undefined || answer.at < numberPrintedAt || !answer.text.includes(`enter ${NUMBER}`)) {
+          return Infinity;
+        }
+        return answer.at - numberPrintedAt;
+      } finally {
+        clearTimeout(deadline);
+      }
     }));
-    const promptMs = prompted.length ? prompted[0] - numberAt : undefined;
-    console.log(`[time-to-number] ${kind}, ${calls.map((c) => c.name).join(" + ")}: answers ${answers.map((ms) => `${ms}ms`).join(", ")}${promptMs === undefined ? "" : `, prompt shown ${promptMs}ms`}`);
+    const promptMs = numberPrintedAt !== undefined && prompted.length ? prompted[0] - numberPrintedAt : undefined;
+    console.log(`[time-to-number] ${kind}, ${calls.map((c) => c.name).join(" + ")}: answers ${answers.map((ms) => `${ms.toFixed(1)}ms`).join(", ")}${promptMs === undefined ? "" : `, prompt shown ${promptMs.toFixed(1)}ms`}`);
     return answers;
   }
 
@@ -148,11 +163,11 @@ describe("time from the approval number existing to the number in a tool answer"
 
     // A retry comes after the agent has written to the user, past SIBLING_GRACE_MS.
     await new Promise((resolve) => setTimeout(resolve, 1_600));
-    const retriedAt = Date.now();
+    const retriedAt = performance.now();
     let ended = false;
     const retry = client.callTool(unsaved).finally(() => { ended = true; });
     await vi.waitFor(() => expect(prompted).toHaveLength(1), { timeout: 2_000 });
-    console.log(`[time-to-number] ${kind}, retry: prompt shown ${prompted[0] - retriedAt}ms after the retry`);
+    console.log(`[time-to-number] ${kind}, retry: prompt shown ${(prompted[0] - retriedAt).toFixed(1)}ms after the retry`);
     expect(prompted[0] - retriedAt).toBeLessThan(FAST_MS);
     expect(ended).toBe(false);
 
@@ -161,6 +176,6 @@ describe("time from the approval number existing to the number in a tool answer"
     // round ends when the user closes it, as it did before.
     if (kind === "2026-07-28+elicitation") dismiss.splice(0).forEach((done) => done());
     await retry;
-    expect(Date.now() - retriedAt).toBeLessThan(10_000);
+    expect(performance.now() - retriedAt).toBeLessThan(10_000);
   });
 });
