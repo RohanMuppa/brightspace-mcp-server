@@ -53,31 +53,27 @@ const run = (failing: Partial<Record<Route, () => Error>> = {}) =>
   setupTool(failing).call({ courseId: COURSE_A.Id });
 
 describe("get_assignments quiz coverage", () => {
-  it("reports complete coverage when every quiz source answered", async () => {
-    expect((await run()).quizCoverage).toBe("complete");
+  it("reports complete coverage without a warning when every quiz source answered", async () => {
+    const result = await run();
+    expect(result.quizCoverage).toBe("complete");
+    expect(result).not.toHaveProperty("quizCoverageNote");
   });
 
-  it("carries no coverage note when coverage is complete", async () => {
-    expect(await run()).not.toHaveProperty("quizCoverageNote");
-  });
-
-  it("reports incomplete coverage when the quiz list could not be read", async () => {
-    expect((await run({ quizzes: serverError })).quizCoverage).toBe("incomplete");
-  });
-
-  it("names only the quiz list when only the quiz list failed", async () => {
+  it("reports incomplete coverage and names only the quiz list on a 403", async () => {
     const result = await run({ quizzes: forbidden });
 
+    expect(result.quizCoverage).toBe("incomplete");
     expect(result.quizCoverageNote).toMatch(/^Brightspace did not return the course's quiz list, so /);
     expect(namedSources(result.quizCoverageNote)).not.toMatch(/gradebook|course content|date/i);
   });
 
-  it("names only the gradebook when only the gradebook failed", async () => {
+  it("names only the failed gradebook and keeps the quiz that was found", async () => {
     const result = await run({ grades: forbidden });
 
     expect(result.quizCoverage).toBe("incomplete");
     expect(result.quizCoverageNote).toMatch(/^Brightspace did not return the gradebook \(/);
     expect(namedSources(result.quizCoverageNote)).not.toMatch(/quiz list|course content|date/i);
+    expect(result.assignments.map((a: any) => a.name)).toEqual(["Quiz 1"]);
   });
 
   it("names only the course content when the date-inclusive table of contents failed hard", async () => {
@@ -111,16 +107,11 @@ describe("get_assignments quiz coverage", () => {
     expect(namedSources(result.quizCoverageNote)).not.toMatch(/course content/);
   });
 
-  it("tells the caller not to treat an unlisted quiz as missing or not taken", async () => {
+  it("reports incomplete coverage on a 500 and warns against treating unlisted quizzes as missing", async () => {
     const result = await run({ quizzes: serverError });
 
+    expect(result.quizCoverage).toBe("incomplete");
     expect(result.quizCoverageNote).toMatch(/do not report an unlisted quiz as missing or not taken/i);
-  });
-
-  it("keeps the quizzes that were found when coverage is incomplete", async () => {
-    const result = await run({ grades: forbidden });
-
-    expect(result.assignments.map((a: any) => a.name)).toEqual(["Quiz 1"]);
   });
 
   it("reports coverage per course when listing every course", async () => {
@@ -139,12 +130,8 @@ describe("get_assignments quiz coverage: a course without the quiz tool", () => 
     expect(result.assignments).toEqual([]);
   });
 
-  it.each([
-    ["403", forbidden],
-    ["500", serverError],
-    ["a network failure", networkDown],
-  ])("keeps coverage incomplete when the quiz list fails with %s", async (_what, error) => {
-    expect((await run({ quizzes: error })).quizCoverage).toBe("incomplete");
+  it("keeps coverage incomplete when a network failure prevents reading the quiz list", async () => {
+    expect((await run({ quizzes: networkDown })).quizCoverage).toBe("incomplete");
   });
 });
 
