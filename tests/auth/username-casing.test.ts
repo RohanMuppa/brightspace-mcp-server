@@ -46,14 +46,9 @@ describe("Email usernames identify one account whatever their casing", () => {
 });
 
 describe("Credentials saved by earlier releases stay usable", () => {
-  it("still reads a password saved under the exact mixed-case username", async () => {
+  it("returns the legacy mixed-case password and moves it to the shared key", async () => {
     backend.values.set(legacyKey("password", "Student@purdue.edu"), "dummy-password");
     expect(await getStoredPassword(SCHOOL, "Student@purdue.edu", backend)).toBe("dummy-password");
-  });
-
-  it("moves a legacy exact-case password to the shared key, so any casing finds it afterwards", async () => {
-    backend.values.set(legacyKey("password", "Student@purdue.edu"), "dummy-password");
-    await getStoredPassword(SCHOOL, "Student@purdue.edu", backend);
     expect([...backend.values.keys()]).toEqual([legacyKey("password", "student@purdue.edu")]);
   });
 
@@ -62,16 +57,10 @@ describe("Credentials saved by earlier releases stay usable", () => {
     expect(await getStoredPassword(SCHOOL, " Student@purdue.edu ", backend)).toBe("dummy-password");
   });
 
-  it("still returns a legacy password when the store refuses the migration write", async () => {
+  it("returns and keeps the legacy password when the store refuses the migration write", async () => {
     backend.values.set(legacyKey("password", "Student@purdue.edu"), "dummy-password");
     backend.setPassword = async () => { throw new Error("locked"); };
     expect(await getStoredPassword(SCHOOL, "Student@purdue.edu", backend)).toBe("dummy-password");
-  });
-
-  it("keeps the legacy password when the store refuses the migration write", async () => {
-    backend.values.set(legacyKey("password", "Student@purdue.edu"), "dummy-password");
-    backend.setPassword = async () => { throw new Error("locked"); };
-    await getStoredPassword(SCHOOL, "Student@purdue.edu", backend);
     expect(backend.values.get(legacyKey("password", "Student@purdue.edu"))).toBe("dummy-password");
   });
 
