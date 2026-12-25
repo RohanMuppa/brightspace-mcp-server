@@ -207,7 +207,9 @@ describe("publish workflow", () => {
   });
 
   it("does not move the publish triggers or the release rule", () => {
-    expect(workflow).toMatch(/^on:\n {2}push:\n {4}branches: \[main\]$/m);
+    const lines = workflow.split("\n").filter((line) => line.trim() && !line.trimStart().startsWith("#"));
+    const events = lines.join("\n").match(/^on:\n(?:[ \t].*(?:\n|$))*/m)?.[0].trimEnd();
+    expect(events, "publishing must be triggered only by a push to main").toBe("on:\n  push:\n    branches: [main]");
     expect(workflow).toMatch(/github-release:\n {4}needs: publish\n {4}if: needs\.publish\.outputs\.published == 'true'/);
     expect(workflow).toMatch(/registry:\n {4}needs: publish\n {4}if: needs\.publish\.outputs\.published == 'true'/);
   });
