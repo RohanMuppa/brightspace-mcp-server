@@ -34,7 +34,7 @@ export const versions = (lp = "1.62", le = "1.96") => [
 export const versionsResponse = () => ({ ok: true, status: 200, json: async () => versions("1.56", "1.91") });
 
 export const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) => ({
-  ok: status < 400, status, headers: new Headers(headers),
+  ok: status >= 200 && status < 300, status, headers: new Headers(headers),
   text: async () => JSON.stringify(body),
   json: async () => body,
 });
