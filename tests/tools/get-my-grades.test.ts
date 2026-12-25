@@ -220,11 +220,13 @@ describe("get_my_grades grade-restricted courses", () => {
     ]);
   });
 
-  it("emits an empty restrictedCourses array, not an omitted field, when nothing 403'd", async () => {
+  it("keeps only the empty restricted list when every course answered", async () => {
     const payload = await examGrades();
 
     expect(payload).toHaveProperty("restrictedCourses");
     expect(payload.restrictedCourses).toEqual([]);
+    expect(payload).not.toHaveProperty("failedCourses");
+    expect(payload).not.toHaveProperty("notice");
   });
 
   it("names the gradebook URL in the single-course 403 error without changing the error shape", async () => {
@@ -286,13 +288,6 @@ describe("get_my_grades courses whose grades fail to load", () => {
     expect(payload.failedCourses.map((c: any) => c.courseId)).toEqual([COURSE_B.Id]);
   });
 
-  it("leaves failedCourses and notice out when every course answered", async () => {
-    const payload = await examGrades();
-
-    expect(payload).not.toHaveProperty("failedCourses");
-    expect(payload).not.toHaveProperty("notice");
-  });
-
   it("carries both notices when one course is pending sign-in and another failed", async () => {
     const COURSE_C = { Id: 303, Name: "PHYS 172", Code: "phys172" };
     const { call } = setup((path) => {
@@ -340,15 +335,10 @@ describe("get_my_grades quiz feedback source", () => {
   const singleGrade = async (row: object) =>
     body(await setup(respond([row])).call({ courseId: COURSE_A.Id })).grades[0];
 
-  it("links a quiz grade to its quiz page", async () => {
+  it("links a quiz grade and notes possible feedback when the gradebook has no comment", async () => {
     const row = await singleGrade(quizGrade);
 
     expect(row.feedbackUrl).toBe(quizUrl);
-  });
-
-  it("notes that feedback may exist on the quiz when the gradebook has no comment", async () => {
-    const row = await singleGrade(quizGrade);
-
     expect(row.comments).toBeNull();
     expect(row.feedbackNote).toMatch(/LockDown Browser/);
   });
@@ -478,23 +468,16 @@ describe("get_my_grades request order", () => {
     return [grade("Exam 1")];
   };
 
-  it("starts every course's grade read before any quiz list, the slower reads first", async () => {
+  it("starts every grade read before quiz lists and answers in course order", async () => {
     const { call, requested } = setup(answer);
 
-    await call({});
+    const payload = body(await call({}));
 
     const reads = requested.filter((p) => !p.includes("/enrollments/"));
     expect(reads).toHaveLength(COURSES.length * 2);
     const firstQuiz = reads.findIndex((p) => p.includes("/quizzes/"));
     expect(firstQuiz).toBe(COURSES.length);
     expect(reads.slice(0, firstQuiz).every((p) => p.includes("/grades/values/myGradeValues/"))).toBe(true);
-  });
-
-  it("answers in course order", async () => {
-    const { call } = setup(answer);
-
-    const payload = body(await call({}));
-
     expect(payload.courses.map((c: { courseId: number }) => c.courseId)).toEqual(COURSES.map((c) => c.Id));
   });
 
