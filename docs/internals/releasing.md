@@ -130,7 +130,7 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 
 ## CI
 
-`.github/workflows/ci.yml` runs the build and `npm run test:run` on macOS, Ubuntu and Windows with Node 22 and 24. It installs with `npm ci --ignore-scripts`, so no Chromium is downloaded and no test in the default suite may need a browser. Browser tests run only with `BRIGHTSPACE_TEST_BROWSER=1`.
+`.github/workflows/ci.yml` runs the build and `npm run test:run` on macOS, Ubuntu and Windows with Node 22 and 24. It installs with `npm ci --ignore-scripts`, so no Chromium is downloaded and no test in the default suite may need a browser. Browser tests run only with `BRIGHTSPACE_TEST_BROWSER=1`. `tests/release/browser-tests-opt-in.test.ts` checks the opt-in on both direct launches and fixtures that bind the browser launcher.
 
 ## Pull request checks
 
