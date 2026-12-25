@@ -70,7 +70,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - When the gradebook `comments` is null, the row also has `feedbackNote`. It says feedback may still exist on the quiz's submissions page. The student API cannot read that page, and it can need a restricted viewer such as Respondus LockDown Browser.
 - A null `comments` with no `feedbackNote` means no comment was returned and no quiz was linked. It never proves that published feedback is absent.
 - Rows not linked to a quiz keep their gradebook source and retrieval status.
-- A refused quiz list loses only the quiz link. Grades and gradebook links still come back.
+- When grades were read but the quiz list could not be read, `quizzesUnavailable: true` is set at the top level for a single course, or on the affected `courses` entry for all courses. The response includes a `notice`. Grades and gradebook links still come back. A successful quiz list, even when empty, omits the flag.
 - Grade rows also carry the feedback fields in [Feedback fields](#feedback-fields).
 
 ### get_upcoming_due_dates
