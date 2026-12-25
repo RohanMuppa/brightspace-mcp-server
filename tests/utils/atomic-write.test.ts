@@ -36,6 +36,32 @@ describe("writeFileAtomic", () => {
     expect(await fs.readFile(target, "utf-8")).toBe("short");
   });
 
+  it("removes the old file before the rename when asked to discard it", async () => {
+    const target = await targetFile("address.json");
+    await writeFileAtomic(target, "old");
+    const seen: Array<string | null> = [];
+    const renameImpl = async (from: string, to: string) => {
+      seen.push(await fs.readFile(to, "utf-8").catch(() => null));
+      await fs.rename(from, to);
+    };
+    await writeFileAtomic(target, "new", { discardExisting: true, renameImpl });
+    expect(seen).toEqual([null]);
+    expect(await fs.readFile(target, "utf-8")).toBe("new");
+    await expectNoStaging(target);
+  });
+
+  it("keeps the old file when it is not asked to discard it", async () => {
+    const target = await targetFile("keeps.json");
+    await writeFileAtomic(target, "old");
+    const seen: Array<string | null> = [];
+    const renameImpl = async (from: string, to: string) => {
+      seen.push(await fs.readFile(to, "utf-8").catch(() => null));
+      await fs.rename(from, to);
+    };
+    await writeFileAtomic(target, "new", { renameImpl });
+    expect(seen).toEqual(["old"]);
+  });
+
   it.skipIf(isWindows)("applies the requested mode", async () => {
     const target = await targetFile("secret");
     await writeFileAtomic(target, "x", { mode: 0o600 });

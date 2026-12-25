@@ -13,7 +13,8 @@ import type { Transport } from "@modelcontextprotocol/server";
 // Types only: the SDK's runtime schemas cost every chat's relay about 16 MB,
 // and the runtime validates every message itself.
 import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/server";
-import { CLIENT_ELICITATION_HEADER, readRuntimeAddress, type RuntimeAddress } from "./shared-runtime.js";
+import { readRuntimeAddress, type RuntimeAddress } from "./runtime-address.js";
+import { CLIENT_ELICITATION_HEADER } from "./shared-runtime.js";
 import { log } from "./utils/logger.js";
 import { startupPhase } from "./utils/startup-phase.js";
 import { clientLabel, CLIENT_LABEL_HEADER } from "./utils/telemetry-settings.js";

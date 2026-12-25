@@ -18,7 +18,7 @@ export const LITERAL_HEADER_SECRET = "Bearer made-up-literal-token-123";
 
 export const DESKTOP_ENTRY = { command: "npx", args: ["-y", "brightspace-mcp-server@latest"] };
 export const CLAUDE_USER_ENTRY = { type: "stdio", command: "npx", args: ["-y", "brightspace-mcp-server@latest"], env: { D2L_USERNAME: "${D2L_USERNAME}" } };
-export const CLAUDE_LOCAL_ENTRY = { type: "stdio", command: "node", args: ["/opt/dev/brightspace/build/index.js"], env: {} };
+export const CLAUDE_LOCAL_ENTRY = { type: "stdio", command: "node", args: ["/opt/dev/brightspace/server.js"], env: {} };
 
 let harness: Harness | undefined;
 afterEach(() => {

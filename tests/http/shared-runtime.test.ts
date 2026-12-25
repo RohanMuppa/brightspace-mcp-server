@@ -11,7 +11,8 @@ import { createRuntime, type ServerRuntime } from "../../src/server.js";
 import { D2LApiClient } from "../../src/api/client.js";
 import { currentMfaAnnouncer } from "../../src/tools/mfa-relay.js";
 import type { TokenManager } from "../../src/auth/token-manager.js";
-import { readRuntimeAddress, runtimeDirectory, serveSharedRuntime, type SharedRuntime } from "../../src/shared-runtime.js";
+import { readRuntimeAddress } from "../../src/runtime-address.js";
+import { runtimeDirectory, serveSharedRuntime, type SharedRuntime } from "../../src/shared-runtime.js";
 import { relaySharedRuntime, startupFailure, type RuntimeExit } from "../../src/runtime-relay.js";
 import { BASE_URL, baseConfig, stubSchool } from "./school.js";
 
@@ -388,6 +389,20 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
       expect(await courseNames(client)).toContain("Course 1");
       expect(calls.count).toBe(3);
       expect(served).toHaveLength(1);
+      expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf-8")).pid).toBe(process.pid);
+    });
+
+    // Windows refuses to replace a file while a chat has it open, and with
+    // several chats polling, some chat always does.
+    it("replaces a dead runtime's state.json that can never be renamed over", async () => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "state.json"), JSON.stringify({ pid: 2 ** 22 + 7, url: "http://127.0.0.1:9/mcp", token: "x".repeat(64) }));
+      const renameImpl = async (from: string, to: string) => {
+        if (existsSync(to)) throw transient("EPERM");
+        renameSync(from, to);
+      };
+      publishSeams = { renameImpl, sleep: noWait };
+      expect(await courseNames(await chat())).toContain("Course 1");
       expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf-8")).pid).toBe(process.pid);
     });
 
