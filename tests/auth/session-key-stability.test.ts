@@ -4,7 +4,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { transpileModule, ModuleKind, ScriptTarget } from "typescript";
+import { API, ModuleKind, ScriptTarget } from "typescript/sync";
 import { fileURLToPath } from "node:url";
 import { MemoryCredentialBackend, testToken } from "./secure-store-fixtures.js";
 
@@ -76,11 +76,13 @@ describe("native session key stability", () => {
     const sessionDir = path.join(dir, "session");
     await fs.mkdir(codeDir);
     await fs.writeFile(path.join(codeDir, "package.json"), JSON.stringify({ type: "module" }));
+    const typescript = new API();
     for (const name of ["credential-store", "auth-lock", "username"]) {
       const source = await fs.readFile(fileURLToPath(new URL(`../../src/auth/${name}.ts`, import.meta.url)), "utf8");
-      const { outputText } = transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ES2022 } });
+      const { outputText } = typescript.transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ES2022 } });
       await fs.writeFile(path.join(codeDir, `${name}.js`), outputText);
     }
+    typescript.close();
     const worker = `
       import { getSessionEncryptionKey } from './credential-store.js';
       import * as fs from 'node:fs/promises';
