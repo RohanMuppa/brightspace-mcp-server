@@ -51,7 +51,7 @@ afterAll(() => {
 });
 
 describe("MCP surface on 2026-07-28", () => {
-  it("negotiates 2026-07-28 and describes the server as the older initialize does", async () => {
+  it("negotiates 2026-07-28 and preserves legacy discovery and tool-list contracts", async () => {
     const client = await connectModern();
     expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
     const discovered = client.getDiscoverResult();
@@ -61,10 +61,7 @@ describe("MCP surface on 2026-07-28", () => {
     expect(Object.keys(client.getServerCapabilities() ?? {}).sort()).toEqual(Object.keys(initialize.capabilities).sort());
     await expect(render({ supportedVersions: discovered?.supportedVersions, capabilities: discovered?.capabilities, instructions: discovered?.instructions ?? null }))
       .toMatchFileSnapshot(join(SNAPSHOTS, "discover-2026-07-28.json"));
-  });
 
-  it("lists exactly the tools an older client is listed", async () => {
-    const client = await connectModern();
     const { tools } = await client.listTools();
     // The one thing 2026-07-28 leaves off a listed tool is `execution`: its
     // only value here, `{ taskSupport: "forbidden" }`, says "no task", which
