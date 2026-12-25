@@ -20,7 +20,6 @@ describe("dueIn", () => {
   });
 
   it("returns null for an unparseable due date instead of throwing", () => {
-    expect(() => dueIn("not-a-date")).not.toThrow();
     expect(dueIn("not-a-date")).toBeNull();
   });
 
