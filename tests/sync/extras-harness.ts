@@ -55,9 +55,9 @@ export interface Extras {
  * The content fake plus assignment and announcement routes. The route table is
  * live: a test can change `extras.routes` or `extras.files` between two runs.
  */
-export async function fakeCourse(toc: unknown, topics: Record<number, Step | Step[]>, extras: Extras): Promise<Fake & { rawRequests: string[] }> {
+export async function fakeCourse(toc: unknown, topics: Record<number, Step | Step[]>, extras: Extras, memoryOnlyContent = false): Promise<Fake & { rawRequests: string[] }> {
   const routes = extras.routes;
-  const base = await fakeBrightspace(toc, topics, {});
+  const base = await fakeBrightspace(toc, topics, {}, memoryOnlyContent);
   const contentGet = base.client.get;
   base.client.lp = (p: string) => `/d2l/api/lp/1.99${p}`;
   // Like the real client, a request made after the signal aborted throws before anything is sent.
@@ -107,6 +107,7 @@ export const subFile = (folder: number, sub: number, file: number) => route(`/dr
 export const mdPath = "Assignments/Essay 2/feedback.md";
 
 interface Setup extends Partial<Extras> {
+  memoryOnlyContent?: boolean;
   toc?: unknown;
   topics?: Record<number, Step | Step[]>;
 }
@@ -129,7 +130,7 @@ export function useCourse(defaults: Partial<SyncOptions>) {
     extras.routes = { ...setup.routes };
     extras.files = { ...setup.files };
     extras.contentDelayMs = setup.contentDelayMs;
-    fake = await fakeCourse(setup.toc ?? { Modules: [], Topics: [] }, setup.topics ?? {}, extras);
+    fake = await fakeCourse(setup.toc ?? { Modules: [], Topics: [] }, setup.topics ?? {}, extras, setup.memoryOnlyContent === true);
   }
   const sync = (options: Partial<SyncOptions> = {}) => syncCourse(fake.client, {
     courseId: 42, destination: disk.root, sleep: async () => {}, retryDelaysMs: [], ...defaults, ...options,

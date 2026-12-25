@@ -48,7 +48,7 @@ describe("H1: a stop before the extras phases is 'not run', never zero", () => {
   };
 
   it.each([
-    { name: "a cancel", why: "cancelled", options: cancelAfterDownload },
+    { name: "a cancel", why: "cancelled", options: cancelAfterDownload, setup: { memoryOnlyContent: true } },
     { name: "the time limit", why: "deadline", options: () => ({ deadlineMs: 25 }), setup: { contentDelayMs: 60 }, summary: "time limit" },
     { name: "the byte limit", why: "max_total_bytes", options: () => ({ maxTotalBytes: 1 }) },
     { name: "the file cap", why: "max_files", options: () => ({ maxFiles: 1 }), summary: "file cap" },
