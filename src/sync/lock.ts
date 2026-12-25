@@ -269,5 +269,3 @@ export async function acquireSyncLock(
   }
   throw alreadyRunning();
 }
-
-// A line for trying the new checks. It is never merged.
