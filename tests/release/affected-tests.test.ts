@@ -1,0 +1,254 @@
+import { describe, expect, it, onTestFinished } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+// @ts-expect-error plain JavaScript shared with the workflow, no type declarations
+import { EVERY_TEST, TOOL_LIST, affectedTests, references } from "../../.github/scripts/affected-tests.mjs";
+
+/**
+ * .github/scripts/affected-tests.mjs picks the tests CI runs on a pull request.
+ * A test it leaves out by mistake lets a broken change through until the full
+ * run before the release, so each way a test can depend on a file is here.
+ */
+
+const root = process.cwd();
+const read = (file: string) => fs.readFileSync(path.join(root, file), "utf8").replace(/\r\n/g, "\n");
+
+const REPO: Record<string, string> = {
+  "src/index.ts": `import { a } from "./a.js";\nawait import("./cli.js");`,
+  "src/a.ts": `import { b } from "./b.js";`,
+  "src/b.ts": `export const b = 1; const [skills, manifest] = ["../skills", "../package.json"].map(read);`,
+  "src/cli.ts": `const entry = "./unrelated.js"; export { c } from './c.js';`,
+  "src/c.ts": `import type { T } from "./types.js";\nimport type {\n  U,\n} from "./types.js";`,
+  "src/types.ts": "",
+  "src/repair.ts": `import "./browser.js";`,
+  "src/browser.ts": "",
+  "src/unrelated.ts": "",
+  "src/lazy.ts": "",
+  "telemetry/schema.sql": "",
+  "src/server.ts": `import * as tools from "./tools/index.js";`,
+  "src/tools/index.ts": `export { registerOne } from "./one.js";\nexport { registerTwo, LIMIT } from "./two.js";\nexport { reply } from "./reply.js";`,
+  "src/tools/one.ts": "",
+  "src/tools/two.ts": `import "../sync.js";`,
+  "src/sync.ts": "",
+  "src/tools/reply.ts": "",
+  "scripts/install-smoke.mjs": `import "./smoke-server.mjs";`,
+  "scripts/smoke-server.mjs": "",
+  "skills/help/SKILL.md": "",
+  "docs/guide.md": "",
+  "package.json": "{}",
+  "package-lock.json": "{}",
+  "tests/helper.ts": `import { a } from "../src/a.js";`,
+  "tests/fixtures/page.html": "",
+  "tests/imports.test.ts": `import { c } from "../src/c.js";`,
+  "tests/through-helper.test.ts": `import { it } from "./helper.js";`,
+  "tests/mock.test.ts": `vi.mock("../src/c.js", () => ({}));`,
+  "tests/launch.test.ts": `spawn("node", [path.join(root, "build", "index.js")]);`,
+  "tests/launch-path.test.ts": "spawn('node', [`${root}/build/cli.js`]);",
+  "tests/fixture.test.ts": `read(path.join(__dirname, "fixtures", "page.html"));`,
+  "tests/parts.test.ts": `read(path.join(__dirname, "..", "telemetry", "schema.sql"));`,
+  "tests/apostrophe.test.ts": `it("isn't lazy", async () => { await import("../src/lazy.js"); });`,
+  "tests/snapshot.test.ts": `expect(x).toMatchSnapshot();`,
+  "tests/__snapshots__/snapshot.test.ts.snap": "",
+  "tests/scan.test.ts": `for (const file of fs.readdirSync(path.join(root, "src"))) check(file);`,
+  "tests/version.test.ts": `JSON.parse(read("package.json"));`,
+  "tests/server.test.ts": `import { start } from "../src/server.js";`,
+  "tests/one.test.ts": `import { registerOne } from "../src/tools/one.js";`,
+  "tests/docs/pages.test.ts": `read("docs/guide.md"); read("package.json"); fs.readdirSync("tests");`,
+  "tests/release/script.test.ts": `spawn("bash", [path.join(root, ".github/scripts/release.sh")]);`,
+  ".github/scripts/release.sh": "",
+};
+
+function plan(changed: string[], { versionOnly = false, files = REPO, linux = false } = {}) {
+  const result = affectedTests({ files: Object.keys(files), read: (file: string) => files[file], changed, versionOnly, linux });
+  return { ...result, tests: result.tests?.map((test: string) => /^tests\/(.+)\.test\.ts$/.exec(test)![1]) };
+}
+
+describe("the tests a change can affect", () => {
+  it.each([
+    ["an import, a mock, and a build that is launched", "src/c.ts", ["imports", "mock", "launch", "launch-path", "scan"]],
+    ["an import several files away", "src/b.ts", ["through-helper", "launch", "scan"]],
+    ["a helper", "tests/helper.ts", ["through-helper"]],
+    ["the test itself", "tests/imports.test.ts", ["imports"]],
+    ["a fixture", "tests/fixtures/page.html", ["fixture"]],
+    ["a new fixture in the same folder", "tests/fixtures/new.html", ["fixture"]],
+    ["a path in parts that starts with \"..\"", "telemetry/schema.sql", ["parts"]],
+    ["an import after an apostrophe on the same line", "src/lazy.ts", ["apostrophe", "scan"]],
+    ["the test's own snapshot", "tests/__snapshots__/snapshot.test.ts.snap", ["snapshot"]],
+    ["a file the source reads from another folder", "skills/help/SKILL.md", ["through-helper", "launch"]],
+    ["a new file in a folder a test scans", "src/new.ts", ["scan"]],
+    ["a path the source only prints", "src/unrelated.ts", ["scan"]],
+    ["an import of types, which is gone once compiled", "src/types.ts", ["scan"]],
+    ["the list of tools", "src/tools/index.ts", ["server", "scan"]],
+    ["what else the list exports", "src/tools/reply.ts", ["server", "scan"]],
+    ["what a tool uses, through the list", "src/sync.ts", ["server", "scan"]],
+    ["a doc nothing else reads", "docs/guide.md", []],
+  ])("follows %s", (_what, changed, expected) => {
+    expect(plan([changed]).tests).toEqual(expect.arrayContaining(expected));
+    expect(plan([changed]).tests).toHaveLength(expected.length);
+  });
+
+  it("still finds the tests of a file that was deleted", () => {
+    const { "src/c.ts": _gone, ...files } = REPO;
+    expect(plan(["src/c.ts"], { files }).tests).toEqual(expect.arrayContaining(["imports", "mock", "launch"]));
+  });
+
+  it("always runs the tests that read the repository's own files on Linux, and elsewhere only when their code changed", () => {
+    expect(plan(["docs/guide.md", "package.json"], { versionOnly: true, linux: true }).tests).toEqual(["version", "docs/pages", "release/script"]);
+    expect(plan(["docs/guide.md", "package.json"], { versionOnly: true }).tests).toEqual(["version"]);
+    expect(plan([".github/scripts/release.sh"]).tests).toEqual(["release/script"]);
+    expect(plan(["tests/docs/pages.test.ts"]).tests).toEqual(["docs/pages"]);
+  });
+
+  it("counts a changed tool through the list of tools on Linux only", () => {
+    expect(plan(["src/tools/one.ts"]).tests).toEqual(["scan", "one"]);
+    expect(plan(["src/tools/two.ts"]).tests).toEqual(["scan"]);
+    for (const tool of ["one", "two"]) expect(plan([`src/tools/${tool}.ts`], { linux: true }).tests).toContain("server");
+  });
+
+  it("runs everything for a dependency change, and only the tests that read the version for a version bump", () => {
+    expect(plan(["package.json"]).all).toMatch(/more than the version/);
+    expect(plan(["package-lock.json"]).all).toMatch(/more than the version/);
+    expect(plan(["package.json", "package-lock.json"], { versionOnly: true }).tests).toEqual(["version"]);
+  });
+
+  it("runs everything when the change is not understood", () => {
+    expect(plan([]).all).toBeTruthy();
+    for (const file of EVERY_TEST) expect(plan([file, "docs/guide.md"]).all, file).toBe(`${file} changed`);
+  });
+
+  it("asks for the install test only when installing or repairing can change", () => {
+    expect(plan(["scripts/smoke-server.mjs"]).install).toBe(true);
+    expect(plan(["src/browser.ts"]).install).toBe(true);
+    expect(plan(["src/c.ts"]).install).toBe(false);
+    // Some of what can change every test can change the package too, but not the settings of the tests.
+    for (const file of ["package-lock.json", "tsconfig.json", ".github/workflows/ci.yml"]) expect(plan([file]).install, file).toBe(true);
+    for (const file of ["vitest.config.ts", "tests/setup/no-usage-reports.ts"]) expect(plan([file]).install, file).toBe(false);
+    expect(plan(["vitest.config.ts", "src/browser.ts"]).install).toBe(true);
+    expect(plan(["vitest.config.ts", "package-lock.json"]).install).toBe(true);
+    expect(plan([]).install).toBe(true);
+  });
+});
+
+describe("the command, on the merge commit GitHub makes for a pull request", () => {
+  /** A change to the given files, or whatever `edit` does to the branch. */
+  function pullRequest(changes: Record<string, string>, edit?: (git: (...args: string[]) => unknown) => void) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "affected-"));
+    onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, stdio: "pipe" });
+    const commit = (files: Record<string, string>) => {
+      for (const [file, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+        fs.writeFileSync(path.join(dir, file), text);
+      }
+      git("add", ".");
+      git("commit", "-qm", "x");
+    };
+    git("init", "-q", "-b", "main");
+    commit({
+      ".gitignore": "node_modules",
+      ".github/scripts/affected-tests.mjs": read(".github/scripts/affected-tests.mjs"),
+      "node_modules/vitest/vitest.mjs": "console.log('vitest', ...process.argv.slice(2)); process.exit(3);",
+      "package.json": manifest("1.0.0"),
+      "package-lock.json": manifest("1.0.0"),
+      "src/a.ts": "",
+      "src/repair.ts": "",
+      "tests/a.test.ts": `import "../src/a.js";`,
+      "tests/b.test.ts": "",
+      "tests/docs/pages.test.ts": "",
+    });
+    git("switch", "-qc", "change");
+    edit?.(git);
+    commit(changes);
+    git("switch", "-q", "main");
+    commit({ "tests/b.test.ts": "// main moved on" });
+    git("merge", "-q", "--no-ff", "-m", "merge", "change");
+    const output = path.join(dir, "output");
+    const { stdout, status } = spawnSync(process.execPath, [".github/scripts/affected-tests.mjs"], { cwd: dir, encoding: "utf8", env: { ...process.env, CI: "true", GITHUB_OUTPUT: output } });
+    return { ran: /^vitest run ?(.*)$/m.exec(stdout)?.[1].split(" "), status, output: fs.existsSync(output) ? fs.readFileSync(output, "utf8") : "" };
+  }
+  const manifest = (version: string, dependency = "1") => JSON.stringify({ name: "x", version, packages: { "": { version }, "node_modules/y": { version: dependency } } });
+  const docs = process.platform === "linux" ? ["tests/docs/pages.test.ts"] : [];
+
+  it("runs what the pull request can affect, not what main changed since, and fails when a test does", () => {
+    expect(pullRequest({ "src/a.ts": "export {};", "package.json": manifest("1.0.1"), "package-lock.json": manifest("1.0.1") })).toEqual({ ran: ["tests/a.test.ts", ...docs], status: 3, output: "" });
+  });
+
+  it("runs the tests of a file that was renamed", () => {
+    expect(pullRequest({}, (git) => git("mv", "src/a.ts", "src/moved.ts"))).toMatchObject({ ran: ["tests/a.test.ts", ...docs] });
+  });
+
+  const install = "install=true\n";
+
+  it("runs everything for a new dependency, and asks ci.yml for the install test", () => {
+    expect(pullRequest({ "package-lock.json": manifest("1.0.0", "2") })).toEqual({ ran: [""], status: 3, output: install });
+    expect(read(".github/workflows/ci.yml")).toContain("steps.affected.outputs.install");
+  });
+
+  it("does not run everything when nothing is affected", () => {
+    const nothing = docs.length ? { ran: docs, status: 3 } : { ran: undefined, status: 0 };
+    expect(pullRequest({ "notes.txt": "x" })).toEqual({ ...nothing, output: "" });
+    expect(pullRequest({ "src/repair.ts": "export {};" })).toEqual({ ...nothing, output: install });
+  });
+
+  it("does not pass without looking when it is started through a link", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "affected-"));
+    onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(dir, "real"));
+    fs.copyFileSync(path.join(root, ".github/scripts/affected-tests.mjs"), path.join(dir, "real", "affected-tests.mjs"));
+    fs.symlinkSync(path.join(dir, "real"), path.join(dir, "link"), "junction");
+    // There is no git repository here, so it fails as soon as it looks.
+    expect(spawnSync(process.execPath, [path.join(dir, "link", "affected-tests.mjs")], { cwd: dir }).status).not.toBe(0);
+  });
+});
+
+describe("this repository", () => {
+  const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean);
+
+  it("runs everything when the test setup changes", () => {
+    const setup = /setupFiles: \[([^\]]+)\]/.exec(read("vitest.config.ts"))![1].match(/tests\/[\w/.-]+/g)!;
+    expect(setup.length).toBeGreaterThan(0);
+    expect(EVERY_TEST).toEqual(expect.arrayContaining(setup));
+    for (const file of EVERY_TEST) expect(fs.existsSync(path.join(root, file)), file).toBe(true);
+  });
+
+  it("reads real imports", () => {
+    // A pattern that stopped matching would quietly leave almost every test out.
+    const tracked = new Set(files);
+    const blind = files.filter((file) => /^tests\/(?!docs\/|release\/).+\.test\.ts$/.test(file)).filter((file) => references(file, read(file), tracked).size === 0);
+    expect(blind).toEqual([]);
+  });
+
+  describe("has a test that names", () => {
+    const tracked = new Set(files);
+    const named = new Set(files.filter((file) => /^tests\/.+\.test\.ts$/.test(file)).flatMap((file) => [...references(file, read(file), tracked)]));
+
+    it("each tool, because on Windows and macOS the list of them does not count", () => {
+      const tools = [...references(TOOL_LIST, read(TOOL_LIST), tracked)];
+      expect(tools.length).toBeGreaterThan(30);
+      expect(tools.filter((tool) => !named.has(tool))).toEqual([]);
+    });
+
+    it("each script of the workflows, because there a folder does not count in these tests", () => {
+      const scripts = files.filter((file) => file.startsWith(".github/scripts/"));
+      expect(scripts.length).toBeGreaterThan(3);
+      expect(scripts.filter((script) => !named.has(script))).toEqual([]);
+    });
+  });
+
+  const workflow = (file: string) => read(`.github/workflows/${file}`);
+
+  it("runs every test on every system with both Node versions before anything is published", () => {
+    expect(workflow("ci.yml")).toContain(`|| '["ubuntu-latest", "macos-latest", "windows-latest"]') }}\n`);
+    expect(workflow("ci.yml")).toContain(`|| '[22, 24]') }}\n`);
+    // Without systems of its own, which would replace those.
+    expect(workflow("publish.yml")).toMatch(/^  verify:\n    uses: \.\/\.github\/workflows\/ci\.yml\n\n  publish:\n    needs: verify\n/m);
+  });
+
+  it("saves node_modules on main for the Linux of pull requests, under the name they look for", () => {
+    const linux = /'pull_request' && '\["(ubuntu[^"]*)"\]'/.exec(workflow("ci.yml"))![1];
+    const same = [/echo "dependencies=.+/, /path: node_modules\n/, /key: node_modules-.+/].map((part) => part.exec(workflow("ci.yml"))![0]);
+    for (const line of [`runs-on: ${linux}\n`, ...same]) expect(workflow("security.yml")).toContain(line);
+  });
+});

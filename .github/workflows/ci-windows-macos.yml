@@ -1,0 +1,18 @@
+name: CI on Windows and macOS
+
+# Runs ci.yml on Windows and macOS, unless a pull request changes only docs: they
+# read the same on every system, and ci.yml checks them on Linux. It is a file of
+# its own because GitHub can skip a workflow by path, but not one of its jobs.
+on:
+  pull_request:
+    paths-ignore: ["docs/**", "*.md", "llms.txt"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+    with:
+      os: '["windows-latest", "macos-latest"]'
+      node: '[24]'

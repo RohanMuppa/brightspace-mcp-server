@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 # An edit to the title or description starts a new run: only the newest counts.
 concurrency:
@@ -21,7 +22,7 @@ concurrency:
 
 jobs:
   pr-rules:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -30,7 +31,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # First, so it is done before any of the PR's own code runs. It runs again
+      # when only the title changes: the newest run is the one that counts, so a
+      # run without the scan would turn a leaked secret green.
+      - name: Scan for committed secrets
+        uses: gitleaks/gitleaks-action@v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_ENABLE_SUMMARY: true
+          GITLEAKS_ENABLE_COMMENTS: false
+
       - name: Check the PR against AGENTS.md
+        if: ${{ !cancelled() }}
         run: node .github/scripts/check-pr.mjs
         env:
           BASE_REF: origin/${{ github.event.pull_request.base.ref }}
