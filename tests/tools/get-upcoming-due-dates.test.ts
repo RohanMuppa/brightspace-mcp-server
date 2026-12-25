@@ -1,9 +1,10 @@
+import { enrollmentReadCases } from "./enrollment-read-cases.js";
 import { event, page, dueQuiz, folder, calendarSources, courseFilterCases, singleCourseAuthCases } from "./calendar-fixtures.js";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { ApiError } from "../../src/api/errors.js";
 import { registerGetUpcomingDueDates } from "../../src/tools/get-upcoming-due-dates.js";
 import {
-  BASE, COURSE_A, COURSE_B, NOW, daysFromNow, useCourseClock, enrollmentItem, enrollments, enrollmentPage,
+  BASE, COURSE_A, COURSE_B, NOW, daysFromNow, useCourseClock, enrollmentItem, enrollments,
   withFilter, mfaPending, forbidden, body, notice, courseTool,
 } from "./course-tool-fixtures.js";
 
@@ -420,37 +421,13 @@ describe("get_upcoming_due_dates calendar events", () => {
  * every course after it, and every deadline in those courses with it.
  */
 describe("get_upcoming_due_dates course resolution", () => {
-  it("walks every page of enrollments", async () => {
-    const { call } = setup((path) => {
-      if (path.includes("/enrollments/")) {
-        return path.includes("bookmark=b1")
-          ? enrollmentPage(COURSE_B, true)
-          : enrollmentPage(COURSE_A, true, "b1");
-      }
-      return path.includes(`/${COURSE_B.Id}/dropbox/`) ? [folder(9, "HW from the second page", 1)] : [];
-    });
-
-    const items = parse(await call({ daysAhead: 7 }));
-    expect(items.map((i) => i.title)).toEqual(["HW from the second page"]);
-  });
-
-  it("honours a configured activeOnly:false instead of forcing isActive=true", async () => {
-    const config = withFilter({ activeOnly: false });
-
-    // Stand in for the server: isActive=true in the query really does withhold
-    // the archived course, so a hardcoded filter loses it before any client
-    // side filter can be asked about it.
-    const { call, requested } = setup((path) => {
-      if (path.includes("/enrollments/")) {
-        if (path.includes("isActive=true")) return { Items: [] };
-        return { Items: [enrollmentItem(COURSE_B, false)] };
-      }
-      return path.includes("/dropbox/folders/") ? [folder(1, "Incomplete from last term", 1)] : [];
-    }, config);
-
-    const items = parse(await call({ daysAhead: 7 }));
-    expect(requested[0]).not.toContain("isActive=true");
-    expect(items.map((i) => i.title)).toEqual(["Incomplete from last term"]);
+  enrollmentReadCases(setup, {
+    names: ["walks every page of enrollments", "honours a configured activeOnly:false instead of forcing isActive=true"],
+    args: { daysAhead: 7 },
+    values: data => data.map((item: { title: string }) => item.title),
+    paged: [path => path.includes(`/${COURSE_B.Id}/dropbox/`) ? [folder(9, "HW from the second page", 1)] : [], ["HW from the second page"]],
+    archived: [path => path.includes("/dropbox/folders/") ? [folder(1, "Incomplete from last term", 1)] : [], ["Incomplete from last term"]],
+    archivedPage: path => path.includes("isActive=true") ? { Items: [] } : { Items: [enrollmentItem(COURSE_B, false)] },
   });
 });
 
