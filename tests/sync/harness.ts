@@ -118,6 +118,77 @@ export async function tempRoot(prefix = "course-sync-"): Promise<string> {
   return dir;
 }
 
+/**
+ * Holds the first exclusive create of `lock` between its two steps: the file exists, and nothing is in
+ * it yet. `created` resolves then. `retried` resolves once another process has looked at the empty file
+ * and tried to create its own again. `finish` lets the owner write its content.
+ */
+export function holdLockWrite(lock: string) {
+  const real = fs.writeFile.bind(fs) as (...args: unknown[]) => Promise<void>;
+  const created = Promise.withResolvers<void>();
+  const retried = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let creates = 0;
+  const spy = vi.spyOn(fs, "writeFile").mockImplementation((async (file: unknown, body: string, options: { mode?: number }) => {
+    if (String(file) !== lock) return real(file, body, options);
+    creates++;
+    if (creates === 1) {
+      const handle = await fs.open(lock, "wx", options.mode);
+      try {
+        created.resolve();
+        await finish.promise;
+        await handle.writeFile(body);
+      } finally {
+        await handle.close();
+      }
+      return;
+    }
+    const again = creates >= 3;
+    try {
+      await real(file, body, options);
+    } finally {
+      if (again) retried.resolve();
+    }
+  }) as never);
+  onTestFinished(() => spy.mockRestore());
+  return { created: created.promise, retried: retried.promise, finish: finish.resolve };
+}
+
+/**
+ * Fails the first call of `method` on each path that `of` picks, the way Windows does for a file another process
+ * has just removed or still has open. `meanwhile` is what that other process does before the next try.
+ */
+export function refuseFirst(method: "readFile" | "writeFile" | "rm", of: (file: string) => boolean, meanwhile?: () => Promise<unknown>): Set<string> {
+  const refused = new Set<string>();
+  const real = fs[method].bind(fs) as (...args: unknown[]) => Promise<unknown>;
+  const spy = vi.spyOn(fs, method).mockImplementation((async (file: unknown, ...rest: unknown[]) => {
+    if (of(String(file)) && !refused.has(String(file))) {
+      refused.add(String(file));
+      await meanwhile?.();
+      const syscall = method === "rm" ? "unlink" : "open";
+      throw Object.assign(new Error(`EPERM: operation not permitted, ${syscall} '${file}'`), { code: "EPERM", syscall });
+    }
+    return real(file, ...rest);
+  }) as never);
+  onTestFinished(() => spy.mockRestore());
+  return refused;
+}
+
+/**
+ * Makes the disk full for `path`: the file is created, and only `fits` characters of its text go in. Some network
+ * drives say so only when the file is closed (`syscall`). `meanwhile` is what another process does before the error.
+ */
+export function fillDisk(path: string, { fits = 0, syscall = "write", meanwhile }: { fits?: number; syscall?: string; meanwhile?: () => Promise<unknown> } = {}): void {
+  const real = fs.writeFile.bind(fs) as (...args: unknown[]) => Promise<void>;
+  const spy = vi.spyOn(fs, "writeFile").mockImplementation((async (file: unknown, body: string, options: unknown) => {
+    if (String(file) !== path) return real(file, body, options);
+    await real(file, body.slice(0, fits), options);
+    await meanwhile?.();
+    throw Object.assign(new Error(`ENOSPC: no space left on device, ${syscall}`), { code: "ENOSPC", syscall });
+  }) as never);
+  onTestFinished(() => spy.mockRestore());
+}
+
 /** A private parent makes any write escaping the destination visible. */
 export function useDestination() {
   const disk = { parent: "", root: "" };
