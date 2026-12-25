@@ -5,7 +5,7 @@
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   CLIENT_CAPABILITIES_META_KEY,
@@ -297,7 +297,11 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
   const reportActive = (): void => onActiveChange?.(active + (runtime.tasks?.active ?? 0));
   const unwatchTasks = runtime.tasks?.onActivityChange(reportActive);
 
+  /** Connections that have carried no request yet. */
+  const unused = new Set<Socket>();
+
   const httpServer = createServer((req, res) => {
+    unused.delete(req.socket);
     active += 1;
     reportActive();
     res.once("close", () => {
@@ -311,6 +315,11 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
       log("ERROR", "Shared HTTP server failed to handle a request", error);
       sendError(res, 500, "Internal server error");
     });
+  });
+
+  httpServer.on("connection", (socket) => {
+    unused.add(socket);
+    socket.once("close", () => unused.delete(socket));
   });
 
   return new Promise((resolve, reject) => {
@@ -341,6 +350,11 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
           await new Promise<void>((done) => {
             httpServer.close(() => done());
             httpServer.closeIdleConnections();
+            // On Node 22 and 24 that leaves out a connection that never
+            // carried a request. fetch opens such a spare after a cancelled
+            // call and keeps it for 4 s, which closing then waited out. One
+            // whose request has begun to arrive is left to finish.
+            for (const socket of unused) if (socket.bytesRead === 0) socket.destroy();
           });
           await tasksStopped;
           unwatchTasks?.();

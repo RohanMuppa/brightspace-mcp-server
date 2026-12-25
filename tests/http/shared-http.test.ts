@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { request } from "node:http";
+import { connect as openSocket, type Socket } from "node:net";
 import { Client } from "@modelcontextprotocol/client";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
@@ -256,6 +257,48 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
     expect(result.isError).not.toBe(true);
     await closing;
     expect(closed).toBe(true);
+  });
+
+  /** A client connection that has sent nothing yet, with the server's own end of it. */
+  async function openConnection(server: RunningHttpServer): Promise<{ client: Socket; accepted: Socket }> {
+    const accepting = new Promise<Socket>((resolve) => server.server.once("connection", resolve));
+    const client = openSocket(server.port, "127.0.0.1");
+    client.on("error", () => {});
+    return { client, accepted: await accepting };
+  }
+
+  // fetch opens a spare connection after a call is cancelled and keeps it 4 s.
+  // Node 22 and 24 do not count one that never carried a request as idle, so
+  // closing waited for it (measured 2026-12-25). Node 26 passes either way.
+  it("does not wait for a connection that never sent a request", async () => {
+    const server = await listen();
+    const { client } = await openConnection(server);
+    try {
+      const outcome = await Promise.race([
+        server.close().then(() => "closed"),
+        new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting after 1 s")),
+      ]);
+      expect(outcome).toBe("closed");
+    } finally {
+      client.destroy();
+    }
+  });
+
+  it("still answers a request that was only partly sent when it began to close", async () => {
+    const server = await listen();
+    const { client, accepted } = await openConnection(server);
+    let answer = "";
+    client.setEncoding("utf8").on("data", (chunk) => { answer += chunk; });
+    const ended = new Promise((resolve) => client.once("close", resolve));
+    client.write(`POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\n`);
+    await vi.waitFor(() => expect(accepted.bytesRead).toBeGreaterThan(0));
+
+    const closing = server.close();
+    client.write(`Authorization: Bearer ${TOKEN}\r\nContent-Length: 0\r\n\r\n`);
+    await ended;
+    // The relay reads a 503 as "start a fresh runtime".
+    expect(answer).toMatch(/^HTTP\/1\.1 503 /);
+    await closing;
   });
 });
 
