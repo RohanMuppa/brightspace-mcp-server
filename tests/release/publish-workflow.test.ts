@@ -1,15 +1,15 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
+import { afterAll, describe, expect, it } from "vitest";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { text } from "node:stream/consumers";
 
 const root = process.cwd();
 const read = (...parts: string[]) => fs.readFileSync(path.join(root, ...parts), "utf8").replace(/\r\n/g, "\n");
-const scripts = path.join(root, ".github", "scripts");
 const workflow = read(".github", "workflows", "publish.yml");
-const release = read(".github", "scripts", "npm-release.sh");
-const wait = read(".github", "scripts", "wait-for-npm.sh");
+const release = read(".github/scripts/npm-release.sh");
+const wait = read(".github/scripts/wait-for-npm.sh");
 
 const posix = process.platform !== "win32";
 // The scripts run on ubuntu-latest, which has jq. Elsewhere the runs that need it are skipped.
@@ -102,8 +102,8 @@ interface Registry {
 }
 
 const made: string[] = [];
-afterEach(() => {
-  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+afterAll(() => {
+  for (const dir of made) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 function fakeRegistry(registry: Registry) {
@@ -130,16 +130,16 @@ function fakeRegistry(registry: Registry) {
   };
 
   /** Runs npm-release.sh as the workflow run of `sha` for `version`. */
-  const run = (version: string, sha = SHA) => {
+  const run = async (version: string, sha = SHA) => {
     const repo = fs.mkdtempSync(path.join(dir, "repo-"));
     fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ name: NAME, version }));
     put("package-version", version);
     const output = path.join(repo, "github-output");
     const logFile = path.join(state, "log");
     fs.rmSync(logFile, { force: true });
-    const result = spawnSync("bash", [path.join(scripts, "npm-release.sh")], {
+    const child = spawn("bash", [path.join(root, ".github/scripts/npm-release.sh")], {
       cwd: repo,
-      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
@@ -152,13 +152,14 @@ function fakeRegistry(registry: Registry) {
         NPM_VERIFY_INTERVAL: "0",
       },
     });
+    const [stdout, stderr, status] = await Promise.all([text(child.stdout), text(child.stderr), new Promise<number | null>((done) => child.once("close", done))]);
     const outputs = Object.fromEntries(
       (fs.existsSync(output) ? fs.readFileSync(output, "utf8") : "").split("\n").filter(Boolean).map((line) => line.split("=")),
     );
     const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "";
     return {
-      status: result.status,
-      text: result.stdout + result.stderr,
+      status,
+      text: stdout + stderr,
       published: outputs.published as string | undefined,
       version: outputs.version as string | undefined,
       /** Every npm command that changes the registry, in order. */
@@ -234,15 +235,15 @@ describe("npm-release.sh", () => {
     for (const line of errors) expect(line).toContain("$PROMOTE_BY_HAND");
   });
 
-  it.runIf(posix).each(["npm-release.sh", "wait-for-npm.sh"])("%s is valid bash", (file) => {
-    const result = spawnSync("bash", ["-n", path.join(scripts, file)], { encoding: "utf8" });
+  it.runIf(posix).each([".github/scripts/npm-release.sh", ".github/scripts/wait-for-npm.sh"])("%s is valid bash", (file) => {
+    const result = spawnSync("bash", ["-n", path.join(root, file)], { encoding: "utf8" });
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
   });
 
   describe("version comparison", () => {
     const newer = (a: string, b: string) =>
-      execFileSync("node", [path.join(scripts, "semver-newer.mjs"), a, b], { encoding: "utf8" }).trim() === "true";
+      execFileSync("node", [path.join(root, ".github/scripts/semver-newer.mjs"), a, b], { encoding: "utf8" }).trim() === "true";
 
     it.each([
       ["5.1.43", "5.1.42", true],
@@ -310,16 +311,17 @@ describe("npm-release.sh", () => {
     });
   });
 
-  // Each case runs the real script against a fake registry: no network.
-  describe.runIf(canRun)("what it does to npm", () => {
+  // Each case runs the real script against a fake registry: no network. A run is many
+  // small processes, so the cases go side by side.
+  describe.runIf(canRun).concurrent("what it does to npm", () => {
     const released = { versions: ["5.2.18"], latest: "5.2.18", staged: "5.2.18", gitTags: ["v5.2.18"] };
     /** 5.2.19 is on npm, published from `gitHead`, and no run has created its tag yet. */
     const untagged = (latest: string, gitHead: string, extra: string[] = []) =>
       ({ versions: ["5.2.18", "5.2.19", ...extra], latest, staged: extra.at(-1) ?? "5.2.19", gitHead, gitTags: ["v5.2.18"] });
 
-    it("publishes a new stable version as staged, waits for the tarball, then moves latest and leaves staged on it", () => {
+    it("publishes a new stable version as staged, waits for the tarball, then moves latest and leaves staged on it", async () => {
       const npm = fakeRegistry(released);
-      const result = npm.run("5.2.19");
+      const result = await npm.run("5.2.19");
       expect(result.status).toBe(0);
       expect(result.writes).toEqual([PUBLISH_STAGED, PROMOTE("5.2.19")]);
       expect(result.text).toContain("npm serves some-pkg@5.2.19 and its tarball");
@@ -329,9 +331,9 @@ describe("npm-release.sh", () => {
       expect(npm.tag("staged")).toBe("5.2.19");
     });
 
-    it("leaves latest alone and fails, naming the state and the command, when the tarball never downloads", () => {
+    it("leaves latest alone and fails, naming the state and the command, when the tarball never downloads", async () => {
       const npm = fakeRegistry({ ...released, knobs: { "tarball-code": "404" } });
-      const result = npm.run("5.2.19");
+      const result = await npm.run("5.2.19");
       expect(result.status).toBe(1);
       expect(result.writes).toEqual([PUBLISH_STAGED]);
       expect(result.published).toBeUndefined();
@@ -343,20 +345,20 @@ describe("npm-release.sh", () => {
       expect(result.text).toContain(PROMOTE("5.2.19"));
     });
 
-    it("promotes on a re-run a version that is on npm but never became latest, without publishing again", () => {
+    it("promotes on a re-run a version that is on npm but never became latest, without publishing again", async () => {
       const npm = fakeRegistry({ ...released, knobs: { "tarball-code": "404" } });
-      expect(npm.run("5.2.19").status).toBe(1);
+      expect((await npm.run("5.2.19")).status).toBe(1);
       npm.knob("tarball-code", "200");
-      const rerun = npm.run("5.2.19");
+      const rerun = await npm.run("5.2.19");
       expect(rerun.status).toBe(0);
       expect(rerun.writes).toEqual([PROMOTE("5.2.19")]);
       expect(rerun.published).toBe("true");
       expect(npm.tag("latest")).toBe("5.2.19");
     });
 
-    it("fails, naming the state and the command, when npm refuses to move latest", () => {
+    it("fails, naming the state and the command, when npm refuses to move latest", async () => {
       const npm = fakeRegistry({ ...released, knobs: { "refuse-dist-tag": "1" } });
-      const result = npm.run("5.2.19");
+      const result = await npm.run("5.2.19");
       expect(result.status).toBe(1);
       expect(result.writes).toEqual([PUBLISH_STAGED, PROMOTE("5.2.19")]);
       expect(result.published).toBeUndefined();
@@ -367,21 +369,21 @@ describe("npm-release.sh", () => {
       expect(result.text).toContain(PROMOTE("5.2.19"));
     });
 
-    it("finishes the release on a re-run when the version is latest but its tag does not exist yet", () => {
+    it("finishes the release on a re-run when the version is latest but its tag does not exist yet", async () => {
       // `latest` was moved by hand, or an earlier run stopped right after moving it.
       const npm = fakeRegistry(untagged("5.2.19", SHA));
-      const result = npm.run("5.2.19");
+      const result = await npm.run("5.2.19");
       expect(result.status).toBe(0);
       expect(result.writes).toEqual([]);
       expect(result.published).toBe("true");
       expect(result.text).toContain("has no tag v5.2.19: finishing its release");
     });
 
-    it("skips a version that is latest and tagged, wherever staged sits", () => {
+    it("skips a version that is latest and tagged, wherever staged sits", async () => {
       // After every release `staged` stays on the released version: it is not a marker.
       for (const staged of ["5.2.18", undefined]) {
         const npm = fakeRegistry({ ...released, staged, gitHead: SHA });
-        const result = npm.run("5.2.18");
+        const result = await npm.run("5.2.18");
         expect(result.status).toBe(0);
         expect(result.writes).toEqual([]);
         expect(result.published).toBe("false");
@@ -389,28 +391,28 @@ describe("npm-release.sh", () => {
       }
     });
 
-    it("skips, without a warning, a later push that did not change a released version", () => {
+    it("skips, without a warning, a later push that did not change a released version", async () => {
       const npm = fakeRegistry({ ...released, gitHead: OTHER_SHA });
-      const result = npm.run("5.2.18");
+      const result = await npm.run("5.2.18");
       expect(result.status).toBe(0);
       expect(result.published).toBe("false");
       expect(result.text).not.toContain("::warning::");
     });
 
-    it("skips a full re-run of a release it already finished", () => {
+    it("skips a full re-run of a release it already finished", async () => {
       const npm = fakeRegistry(released);
-      expect(npm.run("5.2.19").published).toBe("true");
+      expect((await npm.run("5.2.19")).published).toBe("true");
       npm.createReleaseTag("5.2.19");
-      const rerun = npm.run("5.2.19");
+      const rerun = await npm.run("5.2.19");
       expect(rerun.status).toBe(0);
       expect(rerun.writes).toEqual([]);
       expect(rerun.published).toBe("false");
     });
 
-    it("fails, and does not read it as no tag, when the repository cannot be asked for the tag", () => {
+    it("fails, and does not read it as no tag, when the repository cannot be asked for the tag", async () => {
       for (const registry of [untagged("5.2.19", SHA), { ...released, versions: ["5.2.18", "5.2.19"], latest: "5.2.19", gitTags: ["v5.2.18", "v5.2.19"] }]) {
         const npm = fakeRegistry({ ...registry, knobs: { "git-broken": "1" } });
-        const result = npm.run("5.2.19");
+        const result = await npm.run("5.2.19");
         expect(result.status).toBe(1);
         expect(result.writes).toEqual([]);
         expect(result.published).toBeUndefined();
@@ -418,10 +420,10 @@ describe("npm-release.sh", () => {
       }
     });
 
-    it("neither publishes nor promotes a version older than latest", () => {
+    it("neither publishes nor promotes a version older than latest", async () => {
       for (const versions of [["5.2.18", "5.2.19"], ["5.2.19"]]) {
         const npm = fakeRegistry({ versions, latest: "5.2.19", staged: "5.2.19", gitHead: OTHER_SHA, gitTags: ["v5.2.18", "v5.2.19"] });
-        const result = npm.run("5.2.18");
+        const result = await npm.run("5.2.18");
         expect(result.status).toBe(0);
         expect(result.writes).toEqual([]);
         expect(result.published).toBe("false");
@@ -430,9 +432,9 @@ describe("npm-release.sh", () => {
       }
     });
 
-    it("warns, and changes nothing, when its unfinished release was overtaken by a newer latest", () => {
+    it("warns, and changes nothing, when its unfinished release was overtaken by a newer latest", async () => {
       const npm = fakeRegistry(untagged("5.2.20", SHA, ["5.2.20"]));
-      const result = npm.run("5.2.19");
+      const result = await npm.run("5.2.19");
       expect(result.status).toBe(0);
       expect(result.writes).toEqual([]);
       expect(result.published).toBe("false");
@@ -440,9 +442,9 @@ describe("npm-release.sh", () => {
       expect(result.text).toContain("`latest` is now 5.2.20");
     });
 
-    it("does not move latest backwards when a newer version became latest during the wait", () => {
+    it("does not move latest backwards when a newer version became latest during the wait", async () => {
       const npm = fakeRegistry({ ...released, knobs: { "latest-after-wait": "5.2.20" } });
-      const result = npm.run("5.2.19");
+      const result = await npm.run("5.2.19");
       expect(result.status).toBe(0);
       expect(result.writes).toEqual([PUBLISH_STAGED]);
       expect(result.published).toBe("false");
@@ -450,22 +452,22 @@ describe("npm-release.sh", () => {
       expect(result.text).toContain("::warning::some-pkg@5.2.19 was not promoted");
     });
 
-    it("fails when npm accepts the move but never shows it, and a re-run recovers", () => {
+    it("fails when npm accepts the move but never shows it, and a re-run recovers", async () => {
       const npm = fakeRegistry({ ...released, knobs: { "swallow-dist-tag": "1" } });
-      const result = npm.run("5.2.19");
+      const result = await npm.run("5.2.19");
       expect(result.status).toBe(1);
       expect(result.writes).toEqual([PUBLISH_STAGED, PROMOTE("5.2.19")]);
       expect(result.published).toBeUndefined();
       expect(result.text).toContain("::error::npm accepted the move");
       npm.unknob("swallow-dist-tag");
-      const rerun = npm.run("5.2.19");
+      const rerun = await npm.run("5.2.19");
       expect(rerun.writes).toEqual([PROMOTE("5.2.19")]);
       expect(rerun.published).toBe("true");
     });
 
-    it("leaves an unfinished release to the run of the commit it was published from", () => {
+    it("leaves an unfinished release to the run of the commit it was published from", async () => {
       for (const npm of [fakeRegistry(untagged("5.2.18", OTHER_SHA)), fakeRegistry(untagged("5.2.19", OTHER_SHA))]) {
-        const result = npm.run("5.2.19");
+        const result = await npm.run("5.2.19");
         expect(result.status).toBe(0);
         expect(result.writes).toEqual([]);
         expect(result.published).toBe("false");
@@ -474,21 +476,21 @@ describe("npm-release.sh", () => {
       }
     });
 
-    it("publishes a prerelease under next and never touches latest", () => {
+    it("publishes a prerelease under next and never touches latest", async () => {
       const npm = fakeRegistry(released);
-      const result = npm.run("5.3.0-beta.1");
+      const result = await npm.run("5.3.0-beta.1");
       expect(result.status).toBe(0);
       expect(result.writes).toEqual(["npm publish --provenance --access public --tag next"]);
       expect(result.published).toBe("true");
       expect(npm.tag("latest")).toBe("5.2.18");
-      const rerun = npm.run("5.3.0-beta.1");
+      const rerun = await npm.run("5.3.0-beta.1");
       expect(rerun.writes).toEqual([]);
       expect(rerun.published).toBe("false");
     });
 
-    it("stops before publishing when npm cannot be read", () => {
+    it("stops before publishing when npm cannot be read", async () => {
       const npm = fakeRegistry({ ...released, knobs: { "view-broken": "1" } });
-      const result = npm.run("5.2.19");
+      const result = await npm.run("5.2.19");
       expect(result.status).toBe(1);
       expect(result.writes).toEqual([]);
       expect(result.text).toContain("::error::npm view some-pkg version failed");
