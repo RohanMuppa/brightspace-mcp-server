@@ -3,6 +3,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+// @ts-expect-error plain JavaScript shared with the workflow, no type declarations
+import { isNewerVersion } from "../../.github/scripts/is-newer-version.mjs";
 
 const root = process.cwd();
 const read = (...parts: string[]) => fs.readFileSync(path.join(root, ...parts), "utf8").replace(/\r\n/g, "\n");
@@ -241,8 +243,12 @@ describe("npm-release.sh", () => {
   });
 
   describe("version comparison", () => {
-    const newer = (a: string, b: string) =>
-      execFileSync("node", [path.join(scripts, "semver-newer.mjs"), a, b], { encoding: "utf8" }).trim() === "true";
+    it("keeps the exact boolean output the release script reads", () => {
+      const cli = path.join(scripts, "semver-newer.mjs");
+      const run = (a: string, b: string) => execFileSync(process.execPath, [cli, a, b], { encoding: "utf8" });
+      expect(run("5.10.0", "5.9.9")).toBe("true\n");
+      expect(run("5.9.9", "5.10.0")).toBe("false\n");
+    });
 
     it.each([
       ["5.1.43", "5.1.42", true],
@@ -252,7 +258,7 @@ describe("npm-release.sh", () => {
       ["5.2.0", "5.1.43", true],
       ["6.0.0", "5.99.99", true],
       ["5.1.43", "0.0.0", true],
-    ])("compares %s with %s numerically: %s", (a, b, expected) => expect(newer(a, b)).toBe(expected));
+    ])("compares %s with %s numerically: %s", (a, b, expected) => expect(isNewerVersion(a, b)).toBe(expected));
 
     it.each([
       ["1.0.0", "1.0.0-rc.1", true],
@@ -267,7 +273,7 @@ describe("npm-release.sh", () => {
       ["1.0.0-rc.1", "1.0.0-rc.1", false],
       ["5.3.0-beta.1", "5.2.0", true],
       ["1.0.0+build.5", "1.0.0", false],
-    ])("follows semver precedence for prereleases: %s vs %s", (a, b, expected) => expect(newer(a, b)).toBe(expected));
+    ])("follows semver precedence for prereleases: %s vs %s", (a, b, expected) => expect(isNewerVersion(a, b)).toBe(expected));
   });
 
   describe.runIf(posix)("reading npm's answer", () => {

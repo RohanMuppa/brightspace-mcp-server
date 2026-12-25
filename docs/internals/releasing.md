@@ -67,7 +67,7 @@ To confirm a release:
 
 - **Publishing is serialized.** The workflow uses `concurrency: publish-npm` with no cancelling.
 - **`latest` moves only to a version that can be downloaded.** A stable version is never published as `latest`. The tag is moved afterwards, and only once the tarball answers 200.
-- **Only a newer version is published.** `npm publish` runs only when `package.json`'s version is semver-greater than npm's `latest`. The comparison is full semver precedence (`.github/scripts/semver-newer.mjs`).
+- **Only a newer version is published.** `npm publish` runs only when `package.json`'s version is semver-greater than npm's `latest`. The release script's CLI (`.github/scripts/semver-newer.mjs`) and PR checks share one full semver comparison (`.github/scripts/is-newer-version.mjs`).
 - **`latest` never moves backwards.** The script reads `latest` again after the tarball wait, right before moving it. If a newer version took `latest` in the meantime, it leaves the tag alone and ends with a warning and `published=false`.
 - **A lookup failure stops the job.** An `npm view` failure other than E404 fails the job. It never falls back to `0.0.0`.
 - **`npm view` stdout and stderr are read separately**, so an `npm warn` line cannot corrupt the version that was read.
