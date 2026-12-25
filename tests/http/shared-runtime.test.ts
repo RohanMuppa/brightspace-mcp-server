@@ -66,6 +66,7 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
   let idleMs: number;
   /** Every runtime start that won and is serving. */
   let served: SharedRuntime[];
+  let startResults: Promise<RuntimeExit>[];
   let starts: number;
   let makeRuntime: () => ServerRuntime;
   /** Test seams for how the runtime publishes its address. */
@@ -74,6 +75,7 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
 
   beforeEach(() => {
     served = [];
+    startResults = [];
     starts = 0;
     publishSeams = {};
     idleMs = 60_000;
@@ -85,6 +87,9 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close().catch(() => {})));
+    // Let competing starts observe the winner before releasing its lock. Otherwise a late
+    // start can acquire it during cleanup and recreate the session directory.
+    await Promise.all(startResults);
     await Promise.all(served.splice(0).map((runtime) => runtime.stop()));
     vi.unstubAllGlobals();
     rmSync(sessionDir, { recursive: true, force: true });
@@ -93,26 +98,19 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
   /** What spawning `brightspace-mcp-server runtime` does, in this process. */
   function startRuntime(): Promise<RuntimeExit> {
     starts += 1;
-    // A start that lost the race keeps waiting for the owner lock, so it can
-    // win only after its own test has ended and released it. It belongs to
-    // that test, not to whichever one is running by then: on a slow runner it
-    // landed in the next test's list with the default idle time, and that test
-    // waited 60 s for it to idle out.
-    const owner = served;
     // Like the spawned process, it reports how it exited. A start that throws
     // must reach the relay as a failed start (exit code 1, with the reason),
     // as spawnSharedRuntime reports it, not as an unhandled rejection that
     // leaves the chat waiting out its whole start timeout.
-    return serveSharedRuntime(makeRuntime(), { dir, idleMs, ...publishSeams }).then(
+    const result = serveSharedRuntime(makeRuntime(), { dir, idleMs, ...publishSeams }).then(
       (runtime) => {
-        if (runtime) {
-          if (owner === served) served.push(runtime);
-          else void runtime.stop();
-        }
+        if (runtime) served.push(runtime);
         return { code: 0 };
       },
       (error: unknown) => ({ code: 1, reason: error instanceof Error ? `${error.name}: ${error.message}` : String(error) }),
     );
+    startResults.push(result);
+    return result;
   }
 
   /** One chat: an SDK client talking to its own relay, as over stdio. */
