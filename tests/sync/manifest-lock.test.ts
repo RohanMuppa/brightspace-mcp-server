@@ -70,8 +70,9 @@ describe("SyncManifest", () => {
 describe("acquireSyncLock", () => {
   it("refuses a second sync while the first runs, then allows one after release", async () => {
     const release = await acquireSyncLock(dir);
-    await expect(acquireSyncLock(dir)).rejects.toThrow(SyncInputError);
-    await expect(acquireSyncLock(dir)).rejects.toThrow(/already running/);
+    const blocked = acquireSyncLock(dir);
+    await expect(blocked).rejects.toThrow(SyncInputError);
+    await expect(blocked).rejects.toThrow(/already running/);
     await release();
     expect(await fs.readdir(dir)).toEqual([]);
     await (await acquireSyncLock(dir))();
@@ -79,7 +80,6 @@ describe("acquireSyncLock", () => {
 
   const lock = (pid: number, offset = 0) => JSON.stringify({ pid, startedAt: Date.now() + offset });
   it.each<[string, () => string]>([
-    ["takes over a lock whose process is dead", () => lock(2 ** 31 - 2)],
     ["takes over a lock older than an hour even if the pid is alive", () => lock(process.pid, -STALE_LOCK_MS - 1000)],
     ["treats a lock that claims to start in the future as stale, even for a live pid", () => lock(process.pid, 10 * 24 * 3600_000)],
     ["takes over an unreadable lock file", () => "garbage"],
@@ -94,7 +94,7 @@ describe("acquireSyncLock", () => {
     await expect(acquireSyncLock(dir)).rejects.toThrow(/already running/);
   });
 
-  it("leaves nothing behind after taking over a stale lock", async () => {
+  it("reclaims a dead owner's lock and leaves nothing behind after release", async () => {
     await fs.writeFile(path.join(dir, LOCK_NAME), lock(2 ** 31 - 2));
     const release = await acquireSyncLock(dir);
     expect((await fs.readdir(dir)).sort()).toEqual([LOCK_NAME]);
