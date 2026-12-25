@@ -11,7 +11,8 @@ import { createRuntime, type ServerRuntime } from "../../src/server.js";
 import { D2LApiClient } from "../../src/api/client.js";
 import { currentMfaAnnouncer } from "../../src/tools/mfa-relay.js";
 import type { TokenManager } from "../../src/auth/token-manager.js";
-import { readRuntimeAddress, runtimeDirectory, serveSharedRuntime, type SharedRuntime } from "../../src/shared-runtime.js";
+import { readRuntimeAddress } from "../../src/runtime-address.js";
+import { runtimeDirectory, serveSharedRuntime, type SharedRuntime } from "../../src/shared-runtime.js";
 import { relaySharedRuntime, startupFailure, type RuntimeExit } from "../../src/runtime-relay.js";
 import { BASE_URL, baseConfig, stubSchool } from "./school.js";
 
@@ -66,7 +67,8 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
   let idleMs: number;
   /** Every runtime start that won and is serving. */
   let served: SharedRuntime[];
-  let starts: number;
+  /** Every runtime start, including those that lost the race. */
+  let starts: Promise<RuntimeExit>[];
   let makeRuntime: () => ServerRuntime;
   /** Test seams for how the runtime publishes its address. */
   let publishSeams: { renameImpl?: (from: string, to: string) => Promise<void>; sleep?: (ms: number) => Promise<void> };
@@ -74,7 +76,7 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
 
   beforeEach(() => {
     served = [];
-    starts = 0;
+    starts = [];
     publishSeams = {};
     idleMs = 60_000;
     makeRuntime = () => createRuntime(baseConfig(sessionDir), "test");
@@ -85,34 +87,30 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close().catch(() => {})));
+    // A start that lost the race waits for the owner lock until it sees the winner's address, or for 10
+    // seconds. Let it finish: once the winner stops, it would take the lock and write into the folder
+    // that is deleted below.
+    await Promise.all(starts);
     await Promise.all(served.splice(0).map((runtime) => runtime.stop()));
     vi.unstubAllGlobals();
     rmSync(sessionDir, { recursive: true, force: true });
-  });
+  }, 20_000);
 
   /** What spawning `brightspace-mcp-server runtime` does, in this process. */
   function startRuntime(): Promise<RuntimeExit> {
-    starts += 1;
-    // A start that lost the race keeps waiting for the owner lock, so it can
-    // win only after its own test has ended and released it. It belongs to
-    // that test, not to whichever one is running by then: on a slow runner it
-    // landed in the next test's list with the default idle time, and that test
-    // waited 60 s for it to idle out.
-    const owner = served;
     // Like the spawned process, it reports how it exited. A start that throws
     // must reach the relay as a failed start (exit code 1, with the reason),
     // as spawnSharedRuntime reports it, not as an unhandled rejection that
     // leaves the chat waiting out its whole start timeout.
-    return serveSharedRuntime(makeRuntime(), { dir, idleMs, ...publishSeams }).then(
+    const start = serveSharedRuntime(makeRuntime(), { dir, idleMs, ...publishSeams }).then(
       (runtime) => {
-        if (runtime) {
-          if (owner === served) served.push(runtime);
-          else void runtime.stop();
-        }
+        if (runtime) served.push(runtime);
         return { code: 0 };
       },
       (error: unknown) => ({ code: 1, reason: error instanceof Error ? `${error.name}: ${error.message}` : String(error) }),
     );
+    starts.push(start);
+    return start;
   }
 
   /** One chat: an SDK client talking to its own relay, as over stdio. */
@@ -148,7 +146,7 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
     const [, relaySide] = InMemoryTransport.createLinkedPair();
     await relaySharedRuntime(relaySide, { dir, startRuntime });
     await new Promise((done) => setTimeout(done, 100));
-    expect(starts).toBe(0);
+    expect(starts).toHaveLength(0);
     expect(existsSync(join(dir, "state.json"))).toBe(false);
   });
 
@@ -180,7 +178,7 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
 
   // A failure prints a timeline of each awaited step and the runtime's own log
   // lines. That is how a runtime left over from the previous test was found
-  // here (see startRuntime).
+  // here (see afterEach).
   it("stops after it has been idle, and starts again on a later request", { timeout: 60_000 }, async ({ onTestFailed }) => {
     const timeline: string[] = [];
     const started = Date.now();
@@ -388,6 +386,20 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
       expect(await courseNames(client)).toContain("Course 1");
       expect(calls.count).toBe(3);
       expect(served).toHaveLength(1);
+      expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf-8")).pid).toBe(process.pid);
+    });
+
+    // Windows refuses to replace a file while a chat has it open, and with
+    // several chats polling, some chat always does.
+    it("replaces a dead runtime's state.json that can never be renamed over", async () => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "state.json"), JSON.stringify({ pid: 2 ** 22 + 7, url: "http://127.0.0.1:9/mcp", token: "x".repeat(64) }));
+      const renameImpl = async (from: string, to: string) => {
+        if (existsSync(to)) throw transient("EPERM");
+        renameSync(from, to);
+      };
+      publishSeams = { renameImpl, sleep: noWait };
+      expect(await courseNames(await chat())).toContain("Course 1");
       expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf-8")).pid).toBe(process.pid);
     });
 

@@ -11,7 +11,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { inspectLockOwner } from "../auth/auth-lock.js";
-import { readRuntimeAddress } from "../shared-runtime.js";
+import { readRuntimeAddress } from "../runtime-address.js";
 import type { FreshUserDeps } from "./context.js";
 
 const nonEmpty = (value: string) => value !== "";

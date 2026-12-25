@@ -6,6 +6,11 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.11 (2026-12-25)
+
+- fix: on Windows, the shared server could fail to start with `EPERM` when several chats were waiting for it after the last one had died without cleaning up. It now starts.
+- fix: on Node 22 and 24, the shared server could take 4 seconds to stop after a cancelled question. It now stops as soon as the questions in progress are answered.
+
 ## 8.3.10 (2026-12-25)
 
 - fix: when two of your AI apps saved course files at the same moment, one file was now and then forgotten without a word, and `get_whats_new` listed it as not saved. That no longer happens.
