@@ -81,7 +81,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - Assignments: `DueDate ?? Availability.EndDate`. An instructor may set only an end date, and the folder stops taking submissions then. `endDate` is `Availability.EndDate`. **Why:** #460.
   - Quizzes: `DueDate ?? EndDate`.
   - Discussion topics: `DueDate`, with `type: "discussion"`. A topic with no `DueDate` is an ungraded forum and is left out.
-  - Calendar events: `type: "event"`. `dueDate` is the event start. `endDate` and `location` are added when set. All-day events follow the [calendar window rules](#get_calendar_events).
+  - Calendar events: `type: "event"`. `dueDate` is the event start. `endDate` is the event end or `null` if no end is set; `location` is added when set. All-day events follow the [calendar window rules](#get_calendar_events).
 - Brightspace makes a calendar event for every dated assignment, quiz and discussion. An event made from an item already in the list is dropped, so each deadline appears once. Hand-made events (exams, labs) always stay.
 - The tool makes no submission, feedback or attempt requests.
 - Each due date has `dueIn` ([Shared behaviour](#duein)). Each item has `url` ([Links into Brightspace](#links-into-brightspace)).
