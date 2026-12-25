@@ -138,7 +138,7 @@ describe("documentation covers the user-visible surface", () => {
     expect(problems).toEqual([]);
   });
 
-  it("documents every registered MCP tool in README.md and docs/reference/tools.md", () => {
+  it("documents every registered MCP tool in README.md and docs/reference/tools.md and states the count", () => {
     const tools = registeredTools();
     expect(tools.length, "no registerTool calls found under src/").toBeGreaterThan(0);
 
@@ -152,11 +152,9 @@ describe("documentation covers the user-visible surface", () => {
         : [`MCP tool \`${name}\` (registered in ${file}) has no "### ${name}" section in docs/reference/tools.md`]),
     ]);
     expect(problems).toEqual([]);
-  });
 
-  it("states the registered tool count in README.md", () => {
-    const count = new Set(registeredTools().map(({ name }) => name)).size;
-    const stated = read("README.md").match(/^## Tools\s+[^\n]*?(\d+) tools/m)?.[1];
+    const count = new Set(tools.map(({ name }) => name)).size;
+    const stated = readme.match(/^## Tools\s+[^\n]*?(\d+) tools/m)?.[1];
     expect(stated, 'the first line under "## Tools" in README.md should say "N tools"').toBeDefined();
     expect(Number(stated), "README.md states the wrong number of tools").toBe(count);
   });
