@@ -107,6 +107,7 @@ To confirm a release:
 
 `@modelcontextprotocol/server` and `@modelcontextprotocol/node` are pinned to exact versions in `package.json`, with no `^`.
 
+- `tests/release/sdk-pins.test.ts` checks both dependency specs against the exact versions in the lockfile that CI installs.
 - **Bump them deliberately,** in a PR of their own, with `tests/contract/` as the gate. Never let a range pick a new version.
 - **Why:** `src/tools/legacy-wire.ts` depends on the SDK's exact error texts and on `_requestHandlers`, and the package ships no lockfile, so a range would take a new version on the next install. A bump must leave every snapshot in `tests/contract/__snapshots__/` unchanged.
 - **Also check** that `tests/http/protocol-versions.test.ts` still passes: the served revisions are listed in `src/server.ts`, so a newer SDK cannot add one by itself, and an older client must still be offered exactly the five older ones.
