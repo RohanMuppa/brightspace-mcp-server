@@ -673,7 +673,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Code: `src/tools/get-classlist-emails.ts`.
 - Argument: `courseId` (required).
-- Returns the emails of classmates and instructors.
+- Returns the email addresses Brightspace makes visible to you for classmates and instructors. Entries without a visible email are omitted from the array; when any are omitted, a separate text notice reports their count. An empty array with this notice is not proof the classlist is empty.
 - Read-only.
 
 ## Dropbox (instructors and TAs)
