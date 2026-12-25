@@ -212,7 +212,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - Hidden grade columns (`GradeObject.IsHidden`).
   - The columns of hidden assignment folders.
   - The columns of quizzes with `IsActive: false`.
-- A column counts as student-scored when its string `GradeType` is `Numeric`, `PassFail`, `SelectBox` or `Text`. A numeric `GradeObjectTypeId` of 1 to 4 is still accepted as a fallback. Calculated, formula and category columns are ignored.
+- A column counts as student-scored when its non-blank string `GradeType` is `Numeric`, `PassFail`, `SelectBox` or `Text` (case-insensitive). The numeric `GradeObjectTypeId` of 1 to 4 is accepted only when no non-blank string type is supplied. Calculated, formula, category and other unrecognised string types are ignored even when the numeric field disagrees.
 - A column whose quiz cannot be read stays a `gradeOnly` row. A `gradeOnly` row named like a quiz should be treated as a quiz whose details could not be read.
 - At most 30 content quizzes per course have their own record or topic read. The rest are listed from the table of contents alone, with `detailsStatus: "unavailable"`. `quizCoverage` is then `incomplete`, with a note that says so.
 - The table of contents is requested with `ignoreDateRestrictions=true`. D2L documents that students may use it, and it is supported from LE 1.67. D2L's default view hides every module or topic outside its date window, and a closed or not-yet-open quiz lives there.

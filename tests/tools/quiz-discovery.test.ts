@@ -312,6 +312,25 @@ describe("get_assignments quiz discovery: gradebook columns", () => {
     expect(requested.filter((p) => p.includes("/quizzes/1408550"))).toEqual([]);
   });
 
+  it("uses a non-blank GradeType before a contradictory numeric fallback", async () => {
+    const linked = { ToolId: 2000, ToolItemId: 7777 };
+    const { result, requested } = await discover({
+      [GRADES]: [
+        { Id: 901, Name: "Calculated", GradeType: "Calculated", GradeObjectTypeId: 1, AssociatedTool: linked },
+        { Id: 902, Name: "Formula", GradeType: "Formula", GradeObjectTypeId: 2, AssociatedTool: null },
+        { Id: 903, Name: "Category", GradeType: "Category", GradeObjectTypeId: 3, AssociatedTool: null },
+        { Id: 904, Name: "Future type", GradeType: "Unrecognised", GradeObjectTypeId: 4, AssociatedTool: null },
+        { Id: 905, Name: "Explicit numeric", GradeType: "nUmErIc", GradeObjectTypeId: 9, AssociatedTool: null },
+        { Id: 906, Name: "Legacy fallback", GradeObjectTypeId: 2, AssociatedTool: null },
+        { Id: 907, Name: "Blank fallback", GradeType: " ", GradeObjectTypeId: 3, AssociatedTool: null },
+      ],
+    });
+    expect(result.assignments.map((item: any) => item.id).join(",")).toBe("905,906,907");
+    expect(result.assignments.every((item: any) => item.type === "gradeOnly")).toBe(true);
+    expect(requested).toEqual([`${LE}/dropbox/folders/`, `${LE}/quizzes/`, GRADES, TOC_ALL_DATES]);
+    expect(result.quizCoverage).toBe("complete");
+  });
+
   it("does not repeat a gradebook-linked quiz the content already recovered", async () => {
     const { result } = await discover({
       [GRADES]: [column({ AssociatedTool: { ToolId: 2000, ToolItemId: 1408600 } })],

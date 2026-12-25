@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.108 (2026-12-25)
+
+- fix: `get_assignments` no longer treats calculated, formula, category or other explicitly unsupported grade column types as student-scored when a numeric fallback disagrees.
+
 ## 8.3.7 (2026-12-23)
 
 - docs: the README now says how many tools there are (32).
