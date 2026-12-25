@@ -59,36 +59,32 @@ describe("bundled skills", () => {
     for (const file of files) expect(path.extname(file), file).toBe(".md");
   });
 
-  it.each(skillFolders)("%s has a name equal to its folder and a description", (folder) => {
+  it.each(skillFolders)("%s has valid frontmatter and names only documented tools, arguments, sign-in kinds and settings", (folder) => {
     const text = read(`skills/${folder}/SKILL.md`);
     const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? "";
     expect(frontmatter).toMatch(new RegExp(`^name: ${folder}$`, "m"));
     expect(/^description: (.{40,})$/m.exec(frontmatter), "description").not.toBeNull();
-  });
 
-  it.each(skillFolders)("%s names only tools, arguments and sign-in kinds that exist", (folder) => {
     const kinds = failureKinds();
     // A kind the answers carry but the union does not name.
     kinds.add("inProgress");
     const toolsDoc = read("docs/reference/tools.md");
     expect(tools.size).toBeGreaterThan(20);
     expect(kinds.size).toBeGreaterThan(10);
-    const unknown = identifiers(read(`skills/${folder}/SKILL.md`)).filter((token) => {
+    const unknown = identifiers(text).filter((token) => {
       if (tools.has(token) || kinds.has(token)) return false;
       return !toolsDoc.includes(`\`${token}\``);
     });
     expect(unknown, `not a tool, a sign-in kind or an argument in docs/reference/tools.md: ${unknown.join(", ")}`).toEqual([]);
+
+    const settings = read("docs/reference/settings.md");
+    const named = [...new Set(text.match(/\b(?:D2L|BRIGHTSPACE)_[A-Z][A-Z0-9_]*\b/g) ?? [])];
+    expect(named.filter((name) => !settings.includes(name))).toEqual([]);
   });
 
   it("the sign-in skill covers every sign-in kind a student can be shown", () => {
     const text = read("skills/sign-in-help/SKILL.md");
     const missing = [...failureKinds()].filter((kind) => !text.includes(`\`${kind}\``));
     expect(missing).toEqual([]);
-  });
-
-  it.each(skillFolders)("%s names only settings that are documented", (folder) => {
-    const settings = read("docs/reference/settings.md");
-    const named = [...new Set(read(`skills/${folder}/SKILL.md`).match(/\b(?:D2L|BRIGHTSPACE)_[A-Z][A-Z0-9_]*\b/g) ?? [])];
-    expect(named.filter((name) => !settings.includes(name))).toEqual([]);
   });
 });
