@@ -111,6 +111,8 @@ Downloads a whole course into folders named after its modules, using the saved s
 | `--notify` | macOS notification when new files arrive or the sign-in has expired; says it could not check (never "0 new files") when a run failed or left files unchecked; quiet when nothing changed |
 | `--help` | Print the flags |
 
+With `--json`, stdout contains one JSON object: the sync result if one is available (even if some files failed), or `{"error":"…"}` if the command could not return a result. Progress, summaries, and error messages go to stderr. `--help` still prints the usage text to stdout.
+
 | Exit | Meaning |
 |------|---------|
 | 0 | Everything was done |
