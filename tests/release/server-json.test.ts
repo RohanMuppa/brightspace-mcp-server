@@ -72,6 +72,7 @@ describe("gemini-extension.json", () => {
   });
 
   it("starts the published package the way every other app does", () => {
+    expect(Object.keys(ext.mcpServers).sort().join("|")).toBe("brightspace");
     expect(ext.mcpServers.brightspace).toEqual({ command: "npx", args: ["-y", `${pkg.name}@latest`] });
   });
 });
