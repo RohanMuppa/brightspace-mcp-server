@@ -24,7 +24,7 @@ import { writeFileAtomic } from "../utils/atomic-write.js";
 import { getConfigStorePath } from "../utils/config-store.js";
 import { log } from "../utils/logger.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
-import { alive } from "./lock.js";
+import { CLOCK_SLACK_MS, alive, beingWritten, createLock, removeLock, retryTransient, withGuard } from "./lock.js";
 import { SavedFileChecks, readFileId } from "./saved-files.js";
 import { MANIFEST_NAME, SyncManifest, bare, idEntries, isRecord } from "./manifest.js";
 
@@ -154,19 +154,20 @@ const GUARD_STALE_MS = 10_000;
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-function staleLock(content: string): boolean {
+async function staleLock(lock: string, content: string): Promise<boolean> {
+  if (await beingWritten(lock, content, Date.now())) return false;
   try {
     const held = JSON.parse(content) as { pid?: unknown; startedAt?: unknown };
     const age = typeof held.startedAt === "number" ? Date.now() - held.startedAt : Infinity;
-    return !(alive(held.pid) && age >= 0 && age < LOCK_STALE_MS);
+    return !(alive(held.pid) && age > -CLOCK_SLACK_MS && age < LOCK_STALE_MS);
   } catch {
-    return true; // half-written or unreadable: judged like a dead owner's
+    return true; // unreadable and too old to be one its owner is still writing
   }
 }
 
 async function readOrNull(file: string): Promise<string | null> {
   try {
-    return await fs.readFile(file, "utf8");
+    return await retryTransient(() => fs.readFile(file, "utf8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
@@ -175,14 +176,13 @@ async function readOrNull(file: string): Promise<string | null> {
 
 async function withLedgerLock<T>(file: string, work: () => Promise<T>, waitMs: number): Promise<T> {
   const lock = `${file}.lock`;
-  const guard = `${lock}.takeover`;
   const token = randomBytes(12).toString("hex");
   const body = JSON.stringify({ pid: process.pid, startedAt: Date.now(), token });
   const deadline = Date.now() + waitMs;
 
   for (;;) {
     try {
-      await fs.writeFile(lock, body, { flag: "wx", mode: 0o600 });
+      await createLock(lock, body, 0o600);
       break;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
@@ -198,23 +198,13 @@ async function withLedgerLock<T>(file: string, work: () => Promise<T>, waitMs: n
     }
     const held = await readOrNull(lock);
     if (held === null) continue; // released meanwhile: try again
-    if (staleLock(held)) {
-      try {
-        await fs.writeFile(guard, token, { flag: "wx" });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        const guardStat = await fs.stat(guard).catch(() => null);
-        if (guardStat && Date.now() - guardStat.mtimeMs > GUARD_STALE_MS) await fs.rm(guard, { force: true });
-        else await pause(LOCK_POLL_MS);
-        continue;
-      }
-      try {
+    if (await staleLock(lock, held)) {
+      const guarded = await withGuard(lock, GUARD_STALE_MS, Date.now, async () => {
         // Read again under the guard: a live owner that took over meanwhile is left alone.
         const again = await readOrNull(lock);
-        if (again !== null && staleLock(again)) await fs.rm(lock, { force: true });
-      } finally {
-        await fs.rm(guard, { force: true });
-      }
+        if (again !== null && (await staleLock(lock, again))) await removeLock(lock, again);
+      });
+      if (!guarded) await pause(LOCK_POLL_MS);
       continue;
     }
     if (Date.now() >= deadline) throw new Error("the saved-topic ledger is locked by another process");
@@ -223,11 +213,8 @@ async function withLedgerLock<T>(file: string, work: () => Promise<T>, waitMs: n
   try {
     return await work();
   } finally {
-    try {
-      if (JSON.parse((await readOrNull(lock)) ?? "{}").token === token) await fs.rm(lock, { force: true });
-    } catch {
-      // Not ours to remove.
-    }
+    // Someone else's by now, or not removable: the entry is saved either way.
+    await removeLock(lock, body).catch(() => {});
   }
 }
 
