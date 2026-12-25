@@ -66,3 +66,5 @@ This extra creates a separate in-memory buffer per runtime. Equal rows combine a
 D1 sums each combination into a UTC receipt-day total. It stores no per-request record, batch or installation ID, hash, client, school, architecture, IP, location or task ID. Only the aggregate survives for 30 UTC days. Rare combinations can still be distinctive. There is no public read route.
 
 [Collector rollout](architecture.md#collector-rollout) covers the upgrade. Keep the table above and [the MCP coverage test](../../tests/telemetry/worker.test.ts) in sync with registration.
+
+<!-- A line for trying the new checks. It is never merged. -->
