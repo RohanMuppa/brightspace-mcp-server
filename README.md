@@ -16,7 +16,7 @@ It only reads Brightspace. It never submits, edits, or deletes anything there.
 - **Download a whole course** to a folder on your computer. Run it again later and it only fetches what's new.
 - **Review a lecture.** "Summarize the lecture review from Professor Leisure."
 
-It works with Claude Desktop, Claude Code, Cursor, ChatGPT Desktop, Windsurf, and any app that supports [MCP](https://modelcontextprotocol.io) (a standard way for AI apps to use tools).
+It works with Claude Desktop, Claude Code, Cursor, ChatGPT Desktop, Windsurf, [Gemini CLI](docs/troubleshooting.md#common-problems), and any app that supports [MCP](https://modelcontextprotocol.io) (a standard way for AI apps to use tools).
 
 ## Install
 

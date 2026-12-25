@@ -52,3 +52,26 @@ describe("server.json", () => {
     }
   });
 });
+
+/**
+ * gemini-extension.json is what Gemini CLI installs and what its extension
+ * gallery lists. Its contextFileName stays an empty list: without it, Gemini
+ * loads the root GEMINI.md, which imports the contributor rules in AGENTS.md,
+ * into every student's chat.
+ */
+describe("gemini-extension.json", () => {
+  const pkg = read("package.json");
+  const ext = read("gemini-extension.json");
+
+  it("carries the same version as package.json", () => {
+    expect(ext.version).toBe(pkg.version);
+  });
+
+  it("loads no context file, so the contributor GEMINI.md stays out of student chats", () => {
+    expect(ext.contextFileName).toEqual([]);
+  });
+
+  it("starts the published package the way every other app does", () => {
+    expect(ext.mcpServers.brightspace).toEqual({ command: "npx", args: ["-y", `${pkg.name}@latest`] });
+  });
+});

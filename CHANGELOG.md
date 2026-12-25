@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.3.8 (2026-12-24)
+
+- feat: install it in Gemini CLI as an extension, with the six skills ([how](docs/troubleshooting.md#common-problems)). It will show up in the [Gemini CLI extension gallery](https://geminicli.com/extensions/browse/).
+
 ## 8.3.7 (2026-12-23)
 
 - docs: the README now says how many tools there are (32).
