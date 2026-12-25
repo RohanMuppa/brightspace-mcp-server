@@ -4,10 +4,10 @@ import path from "node:path";
 import { registerDownloadCourseFiles } from "../../src/tools/download-course-files.js";
 import { registerGetCourseContent } from "../../src/tools/get-course-content.js";
 import { FIND_NEW_FILES_GUIDANCE } from "../../src/tools/tool-helpers.js";
-import { readSavedState, recordSyncRoot, useLedgerFile } from "../../src/sync/saved-topics.js";
+import { markTopics, readSavedState, recordSyncRoot, useLedgerFile } from "../../src/sync/saved-topics.js";
 import { SyncManifest } from "../../src/sync/manifest.js";
 import { ApiError } from "../../src/api/errors.js";
-import { fileTopic, module_, pdf } from "./harness.js";
+import { fileTopic, fillDisk, holdLockWrite, module_, pdf, refuseFirst } from "./harness.js";
 import { COURSE, deepModule, json, ledgerCourse, ORIGIN, setupLedger, withHomework, type LedgerCourse } from "./ledger-harness.js";
 
 let dir: string;
@@ -214,15 +214,22 @@ describe("a damaged ledger stays visible (review item 1)", () => {
 });
 
 describe("several writers keep every entry (review item 2)", () => {
-  it("loses nothing when many independent copies of the module write at once", async () => {
-    // Each fresh import has its own in-process queue, as a separate server process would.
-    const writers: Array<typeof import("../../src/sync/saved-topics.js")> = [];
-    for (let i = 0; i < 12; i++) {
+  /** Independent copies of the module, all writing this test's ledger. */
+  async function copies(count: number) {
+    const all: Array<typeof import("../../src/sync/saved-topics.js")> = [];
+    for (let i = 0; i < count; i++) {
       vi.resetModules();
       const copy = await import("../../src/sync/saved-topics.js");
       copy.useLedgerFile(ledger);
-      writers.push(copy);
+      all.push(copy);
     }
+    return all;
+  }
+  const topic = (topicId: number) => ({ origin: ORIGIN, courseId: COURSE, topicId, path: path.join(dir, `f${topicId}.pdf`), size: 1 });
+
+  it("loses nothing when many independent copies of the module write at once", async () => {
+    // Each fresh import has its own in-process queue, as a separate server process would.
+    const writers = await copies(12);
     await Promise.all(writers.map((w, i) => w.recordSavedTopic({ origin: ORIGIN, courseId: COURSE, topicId: 100 + i, path: path.join(dir, `f${i}.pdf`), size: i })));
     const state = await readSavedState(ORIGIN, COURSE);
     expect([...state.topics.keys()].sort((a, b) => a - b)).toEqual(Array.from({ length: 12 }, (_, i) => 100 + i));
@@ -234,6 +241,143 @@ describe("several writers keep every entry (review item 2)", () => {
     const { recordSavedTopic, useLedgerFile: use } = await import("../../src/sync/saved-topics.js");
     use(ledger);
     await recordSavedTopic({ origin: ORIGIN, courseId: COURSE, topicId: 5, path: path.join(dir, "a.pdf"), size: 1 });
+    expect((await readSavedState(ORIGIN, COURSE)).topics.has(5)).toBe(true);
+  });
+
+  // Two processes' clocks can differ by some milliseconds on Windows, so a new lock can look dated ahead.
+  it("leaves the lock of a live process alone when its clock is a little ahead", async () => {
+    const lock = JSON.stringify({ pid: process.pid, startedAt: Date.now() + 2_000, token: "live" });
+    await fs.writeFile(`${ledger}.lock`, lock);
+    await expect(markTopics(ORIGIN, COURSE, [{ topicId: 5 }], { lockWaitMs: 50 })).rejects.toThrow(/locked by another process/);
+    expect(await fs.readFile(`${ledger}.lock`, "utf8")).toBe(lock);
+  });
+
+  it.each(["readFile", "writeFile", "rm"] as const)("keeps the entry and leaves no lock behind when Windows refuses a %s for a moment", async (method) => {
+    const [lock, guard] = [`${ledger}.lock`, `${ledger}.lock.takeover`];
+    await fs.writeFile(lock, JSON.stringify({ pid: 2 ** 31 - 2, startedAt: Date.now(), token: "dead" }));
+    const refused = refuseFirst(method, (file) => file === guard || (file === lock && method !== "writeFile"));
+    await markTopics(ORIGIN, COURSE, [{ topicId: 5 }]);
+    expect(refused.size).toBeGreaterThan(0);
+    expect((await readSavedState(ORIGIN, COURSE)).topics.has(5)).toBe(true);
+    expect(await fs.readdir(path.dirname(ledger))).toEqual(["saved-topics.json"]);
+  });
+
+  it("removes its own lock when Windows refuses that once", async () => {
+    const refused = refuseFirst("rm", (file) => file === `${ledger}.lock`);
+    await markTopics(ORIGIN, COURSE, [{ topicId: 5 }]);
+    expect(refused.size).toBe(1);
+    expect(await fs.readdir(path.dirname(ledger))).toEqual(["saved-topics.json"]);
+  });
+
+  it("keeps the entry when Windows never lets it remove its own lock", async () => {
+    // Each refusal is forgotten at once, so every try is refused.
+    const refused: Set<string> = refuseFirst("rm", (file) => file === `${ledger}.lock`, async () => refused.clear());
+    await markTopics(ORIGIN, COURSE, [{ topicId: 5 }]);
+    expect((await readSavedState(ORIGIN, COURSE)).topics.has(5)).toBe(true);
+  });
+
+  it("removes a guard left by a process that died inside a takeover, when Windows refuses that once", async () => {
+    await fs.writeFile(`${ledger}.lock`, JSON.stringify({ pid: 2 ** 31 - 2, startedAt: Date.now(), token: "dead" }));
+    const guard = `${ledger}.lock.takeover`;
+    await fs.writeFile(guard, "dead");
+    const old = new Date(Date.now() - 60_000);
+    await fs.utimes(guard, old, old);
+    const refused = refuseFirst("rm", (file) => file === guard);
+    await markTopics(ORIGIN, COURSE, [{ topicId: 5 }]);
+    expect(refused.size).toBe(1);
+    expect(await fs.readdir(path.dirname(ledger))).toEqual(["saved-topics.json"]);
+  });
+
+  it.each(["another writer's old lock", "its own lock"])("while Windows refuses to remove %s, leaves the lock that a third writer makes", async (which) => {
+    const lock = `${ledger}.lock`;
+    const third = JSON.stringify({ pid: process.pid, startedAt: Date.now(), token: "third" });
+    if (which !== "its own lock") await fs.writeFile(lock, JSON.stringify({ pid: process.pid, startedAt: Date.now() - 60_000, token: "old" }));
+    refuseFirst("rm", (file) => file === lock, () => fs.writeFile(lock, third));
+    const saved = markTopics(ORIGIN, COURSE, [{ topicId: 5 }], { lockWaitMs: 50 });
+    if (which === "its own lock") await saved;
+    else await expect(saved).rejects.toThrow(/locked by another process/);
+    expect(await fs.readFile(lock, "utf8")).toBe(third);
+  });
+
+  it("reports a full disk every time, not another process, when it cannot write its lock", async () => {
+    fillDisk(`${ledger}.lock`);
+    for (const _try of [1, 2]) await expect(markTopics(ORIGIN, COURSE, [{ topicId: 5 }], { lockWaitMs: 50 })).rejects.toThrow("ENOSPC");
+    expect(await fs.readdir(path.dirname(ledger))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")("makes a lock that only the user can read", async () => {
+    const held = holdLockWrite(`${ledger}.lock`);
+    const saved = markTopics(ORIGIN, COURSE, [{ topicId: 5 }]);
+    await held.created;
+    expect((await fs.stat(`${ledger}.lock`)).mode & 0o777).toBe(0o600);
+    held.finish();
+    await saved;
+  });
+
+  it("takes over a lock dated days ahead, even for a live pid", async () => {
+    await fs.writeFile(`${ledger}.lock`, JSON.stringify({ pid: process.pid, startedAt: Date.now() + 5 * 24 * 3600_000, token: "ahead" }));
+    await markTopics(ORIGIN, COURSE, [{ topicId: 5 }], { lockWaitMs: 50 });
+    expect((await readSavedState(ORIGIN, COURSE)).topics.has(5)).toBe(true);
+  });
+
+  it("leaves a lock alone while its owner has created it and not written it yet", async () => {
+    const [first, second] = await copies(2);
+    const held = holdLockWrite(`${ledger}.lock`);
+    // If the second writer gets in while the first holds the lock, it keeps the ledger it read until the
+    // first has saved: its own save then drops the first's entry every time, not once in many runs.
+    const firstSaved = Promise.withResolvers<void>();
+    const enteredEarly = Promise.withResolvers<void>();
+    let firstWaiting = true;
+    const realRead = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+    vi.spyOn(fs, "readFile").mockImplementation((async (file: unknown, ...rest: unknown[]) => {
+      const early = firstWaiting && String(file) === ledger;
+      try {
+        return await realRead(file, ...rest);
+      } finally {
+        if (early) {
+          enteredEarly.resolve();
+          await firstSaved.promise;
+        }
+      }
+    }) as never);
+
+    const one = first.recordSavedTopic(topic(1)).finally(firstSaved.resolve);
+    await held.created;
+    const two = second.recordSavedTopic(topic(2));
+    await held.retried;
+    // A second create that worked means the lock was taken over: let that writer read the ledger first.
+    if ((await fs.readFile(`${ledger}.lock`, "utf8")) !== "") await enteredEarly.promise;
+    firstWaiting = false;
+    held.finish();
+    await Promise.all([one, two]);
+    expect([...(await readSavedState(ORIGIN, COURSE)).topics.keys()].sort()).toEqual([1, 2]);
+  });
+
+  it("looks again under the takeover guard: a lock that is empty by then is left alone", async () => {
+    const lock = `${ledger}.lock`;
+    await fs.writeFile(lock, "");
+    const realRead = fs.readFile.bind(fs) as (...args: unknown[]) => Promise<unknown>;
+    let first = true;
+    vi.spyOn(fs, "readFile").mockImplementation((async (file: unknown, ...rest: unknown[]) => {
+      if (first && String(file) === lock) {
+        first = false;
+        return JSON.stringify({ pid: 2 ** 31 - 2, startedAt: Date.now(), token: "dead" });
+      }
+      return realRead(file, ...rest);
+    }) as never);
+    await expect(markTopics(ORIGIN, COURSE, [{ topicId: 5 }], { lockWaitMs: 50 })).rejects.toThrow(/locked by another process/);
+    expect(await fs.readdir(path.dirname(ledger))).toEqual(["saved-topics.json.lock"]);
+  });
+
+  it.each([
+    ["old", -60_000],
+    ["future-dated", 24 * 3600_000],
+  ])("takes over an empty, %s lock left by a process that died before writing it", async (_, offset) => {
+    const lock = `${ledger}.lock`;
+    await fs.writeFile(lock, "");
+    const modified = new Date(Date.now() + offset);
+    await fs.utimes(lock, modified, modified);
+    await markTopics(ORIGIN, COURSE, [{ topicId: 5 }]);
     expect((await readSavedState(ORIGIN, COURSE)).topics.has(5)).toBe(true);
   });
 });
@@ -420,7 +564,7 @@ describe("the ledger lock on Windows", () => {
       vi.spyOn(fs, "writeFile").mockImplementation(((file: any, ...rest: any[]) => {
         if (String(file).endsWith(".lock") && refused < 3) {
           refused++;
-          return Promise.reject(Object.assign(new Error("EPERM: operation not permitted, open"), { code: "EPERM" }));
+          return Promise.reject(Object.assign(new Error("EPERM: operation not permitted, open"), { code: "EPERM", syscall: "open" }));
         }
         return (realWrite as any)(file, ...rest);
       }) as never);
