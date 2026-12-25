@@ -20,7 +20,7 @@ export function useCourseClock() {
 }
 
 export const enrollmentItem = (OrgUnit: typeof COURSE_A, IsActive = true) => ({
-  OrgUnit, Access: { ClasslistRoleName: "Student", IsActive, LastAccessed: null },
+  OrgUnit: { ...OrgUnit }, Access: { ClasslistRoleName: "Student", IsActive, LastAccessed: null },
 });
 export const enrollments = (...courses: Array<typeof COURSE_A>) => ({
   Items: courses.map((course) => enrollmentItem(course)),
