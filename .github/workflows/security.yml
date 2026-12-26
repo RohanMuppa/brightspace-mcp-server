@@ -37,13 +37,14 @@ jobs:
 
       # The same name as in ci.yml. actions/cache saves it when the job ends without an error.
       - id: code
-        run: echo "dependencies=$(sed '1,9{/"version":/d;}' package-lock.json | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(sed '1,9{/"version":/d;}' package-lock.json | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
       - name: Look for a saved node_modules
         id: cache
         uses: actions/cache@v6
         with:
           path: node_modules
-          key: node_modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.code.outputs.dependencies }}
+          key: ${{ steps.code.outputs.packages }}
           lookup-only: true
       - name: Install and test when the dependencies are new
         if: steps.cache.outputs.cache-hit != 'true'

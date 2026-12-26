@@ -31,6 +31,8 @@ const OTHER_SHA = "b".repeat(40);
  *   swallow-dist-tag  `npm dist-tag add` succeeds but the tag never shows
  *   view-broken       `npm view` fails with something other than E404
  *   tarball-code      the status the tarball URL answers (default 200)
+ *   tarball-late      how many questions for the tarball come before npm has it. Like npm's
+ *                     cache, the fake repeats a 404 to everybody who asks for the same URL
  *   latest-after-wait a version that becomes `latest` while the tarball wait runs
  */
 const FAKE_NPM = `#!/bin/sh
@@ -74,7 +76,10 @@ S="$FAKE_STATE"
 case "$*" in
   *http_code*)
     [ -f "$S/latest-after-wait" ] && cp "$S/latest-after-wait" "$S/tag.latest"
-    printf '%s' "$(cat "$S/tarball-code" 2>/dev/null || echo 200)" ;;
+    for last; do :; done
+    echo "$last" >> "$S/asked"
+    if [ "$(wc -l < "$S/asked")" -le "$(cat "$S/tarball-late" 2>/dev/null || echo 0)" ]; then echo "$last" >> "$S/remembered-404"; fi
+    if grep -qxF "$last" "$S/remembered-404" 2>/dev/null; then printf 404; else printf '%s' "$(cat "$S/tarball-code" 2>/dev/null || echo 200)"; fi ;;
   *)
     for last; do :; done
     grep -qx "\${last##*/}" "$S/versions" 2>/dev/null && echo '{"dist":{"tarball":"https://registry.example/pkg.tgz"}}' ;;
@@ -354,6 +359,15 @@ describe("npm-release.sh", () => {
       expect(result.text).toContain("`latest` is still 5.2.18");
       expect(result.text).toContain("are unaffected");
       expect(result.text).toContain(PROMOTE("5.2.19"));
+    });
+
+    it("does not get stuck on a 404 that npm's cache repeats after an early question", async () => {
+      // 8.1.4 waited 301 seconds: the first question came moments before the tarball did.
+      const npm = fakeRegistry({ ...released, knobs: { "tarball-late": "1" } });
+      const result = await npm.run("5.2.19");
+      expect(result.text).toContain("metadata is there but the tarball answered 404");
+      expect(result).toMatchObject({ status: 0, published: "true" });
+      expect(npm.tag("latest")).toBe("5.2.19");
     });
 
     it("promotes on a re-run a version that is on npm but never became latest, without publishing again", async () => {
