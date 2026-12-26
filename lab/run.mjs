@@ -1,6 +1,6 @@
 // run.mjs <list file> [prof]: run these tests, then say where the processor time went
 import os from "node:os"; import fs from "node:fs";
-const tests = fs.readFileSync(process.argv[2], "utf8").trim().split("\n"); const prof = process.argv[3] === "prof";
+const tests = fs.readFileSync(process.argv[2], "utf8").trim().split(/\r?\n/); const prof = process.argv[3] === "prof";
 Object.assign(process.env, { TEST: "true", VITEST: "true", NODE_ENV: "test", CI: "true" });
 const { createVitest } = await import("vitest/node");
 const base = (await import("vitest/config")).defineConfig;
