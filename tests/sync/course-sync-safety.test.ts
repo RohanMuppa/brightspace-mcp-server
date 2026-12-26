@@ -136,10 +136,15 @@ describe("lock", () => {
 
   it("two overlapping syncs: one runs, one is refused", async () => {
     const fake = await fakeBrightspace(toc, { 10: ok() });
-    const outcomes = await Promise.allSettled([
-      syncCourse(fake.client, { courseId: 42, destination: disk.root }),
-      syncCourse(fake.client, { courseId: 42, destination: disk.root }),
-    ]);
+    const download = fake.client.getRaw;
+    const syncs: Promise<unknown>[] = [];
+    // The one that runs waits until the other is refused. On a busy machine it could be done before the other looked.
+    fake.client.getRaw = async (file: string) => {
+      await Promise.race(syncs).catch(() => {});
+      return download(file);
+    };
+    for (let i = 0; i < 2; i++) syncs.push(syncCourse(fake.client, { courseId: 42, destination: disk.root }));
+    const outcomes = await Promise.allSettled(syncs);
     expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
     const refused = outcomes.find((o) => o.status === "rejected") as PromiseRejectedResult;
     expect(refused.reason).toBeInstanceOf(SyncInputError);

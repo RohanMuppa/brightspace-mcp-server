@@ -64,9 +64,7 @@ describe("v2 authentication recovery", () => {
       .mockResolvedValueOnce(unauthorized())
       .mockResolvedValueOnce(Response.json({ Identifier: "42" }));
 
-    const answer = await state.client[method](path);
-    // A download that nobody reads keeps its timer for a stalled transfer.
-    if (answer instanceof Response) await answer.text();
+    await state.client[method](path);
 
     expect(state.mint).toHaveBeenCalledTimes(1);
     expect(state.authenticate).not.toHaveBeenCalled();

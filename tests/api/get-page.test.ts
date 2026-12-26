@@ -109,9 +109,7 @@ describe("D2LApiClient.getPageRaw", () => {
     fetchMock.mockResolvedValueOnce(html(EXPIRED_STUB)).mockResolvedValueOnce(pdf());
     vi.mocked(tokenManager.getToken).mockResolvedValueOnce(browserToken())
       .mockResolvedValue(browserToken({ cookieHeader: "new-session" }));
-    const response = await client.getPageRaw(handout, { authenticate: true });
-    expect(response?.status).toBe(200);
-    await response?.text();
+    expect((await client.getPageRaw(handout, { authenticate: true }))?.status).toBe(200);
     expect(fetchMock.mock.calls[1][1].headers.Cookie).toBe("new-session");
     expect(onAuthExpired).toHaveBeenCalledTimes(1);
   });

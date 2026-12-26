@@ -227,7 +227,7 @@ describe("dev activity", () => {
     // A minute and second of 41 used to trip the ID check below on correct output.
     vi.spyOn(Date.prototype, "toISOString").mockReturnValue("2026-01-01T12:41:41.077Z");
     const c = await connect(s => s.registerTool("get_assignments", {}, async () => {
-      for (const path of Object.keys(statuses)) await api.getRaw(path).then((response) => response.text()).catch(() => undefined);
+      for (const path of Object.keys(statuses)) await api.getRaw(path).catch(() => undefined);
       return { content: [{ type: "text", text: "unknown fields" }] };
     }));
     expect((await c.callTool({ name: "get_assignments" })).isError).not.toBe(true);
@@ -263,7 +263,7 @@ describe("dev activity", () => {
     const api = new D2LApiClient({ baseUrl: "https://example.com",
       tokenManager: new TokenManager({ baseUrl: "https://example.com", envAccessToken: "private-token" }),
     });
-    await (await api.getRaw(path)).text();
+    await api.getRaw(path);
     expect(records()).toEqual([expect.objectContaining({ event: "http_response", status: 200, operation })]);
   });
   it("drops an operation outside the allowlist", () => {

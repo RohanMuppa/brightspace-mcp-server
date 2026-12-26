@@ -235,7 +235,7 @@ describe("this repository", () => {
 
   it("reads real imports", () => {
     // A pattern that stopped matching would quietly leave almost every test out.
-    const tracked = new Set(files);
+    const tracked = new Set(files.flatMap((file) => [file, path.posix.dirname(file)]));
     const blind = files.filter((file) => /^tests\/(?!docs\/|release\/).+\.test\.ts$/.test(file)).filter((file) => references(file, read(file), tracked).size === 0);
     expect(blind).toEqual([]);
   });

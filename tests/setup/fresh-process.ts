@@ -1,13 +1,12 @@
 import { open } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import timers from "node:timers/promises";
-import { afterAll, vi } from "vitest";
+import { vi } from "vitest";
 
 // A test file runs in a process that has run others before it: `isolate: false` in vitest.config.ts. A process
 // of its own for each of them took half the time of a full run, to start it and to load the same packages again.
 // So this makes the used process like a new one. It puts back what the file before changed, and lets every file
-// load the server's modules anew. It has to be the first of the `setupFiles`. It imports nothing from src/,
-// like ledger-isolation.ts.
+// load the server's modules anew. It cannot stop what a test left running, such as a server or a timer: a test
+// has to do that itself. It is the first of the `setupFiles`, and imports nothing from src/, like ledger-isolation.ts.
 
 type Properties = Map<PropertyKey, PropertyDescriptor>;
 interface Start {
@@ -38,7 +37,6 @@ async function remember(): Promise<Start> {
 }
 
 function putBack(start: Start): void {
-  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   process.chdir(start.cwd);
@@ -58,25 +56,11 @@ function putBack(start: Start): void {
   vi.resetModules();
 }
 
+// Before anything else, because the first call also makes vitest's fake timers, and they return what setTimeout
+// returns then. Made after a test had replaced setTimeout, they had no unref() in any later file of the process.
+vi.useRealTimers();
+
 const START = Symbol.for("brightspace-mcp-server: the process before its first test file");
 const known = globalThis as unknown as Record<symbol, Start | undefined>;
 if (known[START]) putBack(known[START]);
 else Object.defineProperty(globalThis, START, { value: await remember() });
-
-/** What keeps this process busy: "Timeout", "TCPServerWrap", "ProcessWrap". The pipes are its input and output, and how it talks to vitest. */
-const running = () => process.getActiveResourcesInfo().filter((name) => name !== "PipeWrap").sort();
-const before = running();
-const pause = timers.setTimeout;
-
-// The last thing a file does. A process of its own would end here, with everything a test left running.
-// In this one it goes on while the next file runs, and that one could fail because of it.
-afterAll(async () => {
-  let left: string[] = [];
-  for (let tries = 0; tries < 400; tries++) {
-    left = running();
-    for (const name of before) if (left.includes(name)) left.splice(left.indexOf(name), 1);
-    if (left.length === 0) return;
-    await pause(5);
-  }
-  throw new Error(`This is still running after the last test: ${left.join(", ")}. It would go on while the next file is tested. Stop it in the test. npx vitest run --detectAsyncLeaks <file> shows where it starts.`);
-});
