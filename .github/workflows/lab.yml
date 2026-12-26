@@ -5,40 +5,50 @@ on:
 permissions:
   contents: read
 jobs:
-  install:
-    name: install (${{ matrix.os }}, ${{ matrix.node }})
+  kind:
+    name: ${{ matrix.os }} ${{ matrix.copy }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, node: 24 }
-          - { os: macos-latest, node: 22 }
-          - { os: ubuntu-24.04-arm, node: 24 }
+          - { os: ubuntu-26.04-arm, copy: 0 }
+          - { os: ubuntu-26.04-arm, copy: 1 }
+          - { os: ubuntu-26.04-arm, copy: 2 }
+          - { os: ubuntu-26.04-arm, copy: 3 }
+          - { os: ubuntu-26.04-arm, copy: 4 }
+          - { os: ubuntu-26.04-arm, copy: 5 }
+          - { os: ubuntu-26.04-arm, copy: 6 }
+          - { os: ubuntu-26.04-arm, copy: 7 }
+          - { os: ubuntu-24.04-arm, copy: 0 }
+          - { os: ubuntu-24.04-arm, copy: 1 }
+          - { os: ubuntu-24.04-arm, copy: 2 }
+          - { os: ubuntu-24.04-arm, copy: 3 }
+          - { os: ubuntu-24.04-arm, copy: 4 }
+          - { os: ubuntu-24.04-arm, copy: 5 }
+          - { os: ubuntu-24.04-arm, copy: 6 }
+          - { os: ubuntu-24.04-arm, copy: 7 }
+          - { os: ubuntu-22.04-arm, copy: 0 }
+          - { os: ubuntu-22.04-arm, copy: 1 }
+          - { os: ubuntu-22.04-arm, copy: 2 }
+          - { os: ubuntu-22.04-arm, copy: 3 }
+          - { os: macos-15, copy: 0 }
+          - { os: macos-15, copy: 1 }
+          - { os: macos-26, copy: 0 }
+          - { os: macos-26, copy: 1 }
+          - { os: windows-latest, copy: 0 }
+          - { os: windows-latest, copy: 1 }
+          - { os: windows-latest, copy: 2 }
+          - { os: windows-2022, copy: 0 }
+          - { os: windows-2022, copy: 1 }
+          - { os: windows-2022, copy: 2 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 5
     defaults:
       run:
         shell: bash
+    env:
+      LABEL: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-          package-manager-cache: false
-      - run: echo "USUAL=$TEMP" >> "$GITHUB_ENV"
-      - run: echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
-      - run: npm ci --ignore-scripts && node node_modules/typescript/bin/tsc
-      - name: alone, and next to all tests, in turn
-        env:
-          TEMP: ${{ runner.temp }}
-        run: |
-          go() { cp "lab/smoke-$1.mjs" scripts/install-smoke.mjs; npm run -s test:install 2>&1 | grep -a "LAB\|PASS\|rror"; }
-          for v in b b; do echo "LAB == alone $v"; go $v; done
-          for v in a b a b none; do
-            echo "LAB == next to the tests: $v"; s=$SECONDS
-            if [ $v != none ]; then go $v & fi
-            TEMP="$USUAL" node node_modules/vitest/vitest.mjs run --exclude tests/release/npm-pack.test.ts > tests.out 2>&1 || true
-            echo "LAB tests done after $((SECONDS-s)) s: $(grep -aE 'Tests ' tests.out | tail -1)"
-            wait
-            echo "LAB all done after $((SECONDS-s)) s"
-          done
+      - run: |
+          shopt -s nullglob; set -- "$RUNNER_TOOL_CACHE"/node/24.*/*/{node.exe,bin/node}; "$1" lab/bench.mjs
