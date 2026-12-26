@@ -1,0 +1,38 @@
+name: Lab
+on:
+  push:
+    branches: [rct/lab11]
+permissions:
+  contents: read
+jobs:
+  flags:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci --ignore-scripts && node --run build
+      - name: V8 settings in turn
+        run: |
+          node --version
+          export NODE_COMPILE_CACHE="$RUNNER_TEMP/cc"
+          run() { echo "== $1"; time LAB_FLAGS="$2" node --run test:run | grep -E "Duration|Tests |FAIL" || true; }
+          node --run test:run > /dev/null || true
+          for i in 1 2; do
+            run none ""
+            run semi16 "--min-semi-space-size=16"
+            run semi64 "--min-semi-space-size=64 --max-semi-space-size=64"
+            run gc1 "--single-threaded-gc"
+            run semi16gc1 "--min-semi-space-size=16 --single-threaded-gc"
+            run noopt "--no-opt"
+            run nomaglev "--no-maglev"
+            run sparkplug "--always-sparkplug"
+            run size "--optimize-for-size"
+            run none2 ""
+          done

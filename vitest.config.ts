@@ -7,6 +7,7 @@ export default defineConfig({
     // None may send a usage report either; reporting is on unless turned off.
     env: { D2L_NOTIFY: "0", D2L_ANONYMOUS_TELEMETRY: "false" },
     environment: "node",
+    execArgv: (process.env.LAB_FLAGS ?? "").split(" ").filter(Boolean),
     setupFiles: ["tests/setup/ledger-isolation.ts", "tests/setup/no-usage-reports.ts", "tests/setup/memory-version-cache.ts", "tests/setup/busy-machine.ts"],
     include: ["tests/**/*.test.ts"],
     // The usual 5 seconds are too short for a test that starts processes on a busy machine.
