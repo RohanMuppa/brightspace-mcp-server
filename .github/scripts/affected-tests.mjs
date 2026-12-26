@@ -155,7 +155,6 @@ export function affectedTests({ files, read, changed, versionOnly = false, sameF
   return { tests: files.filter((file) => TEST.test(file) && (ALWAYS.test(file) ? linux || isAffected(file, theirCode) : isAffected(file))), install };
 }
 
-const LAB = (what) => console.log(`LAB ${((performance.timeOrigin + performance.now()) / 1000).toFixed(3)} ${what}`);
 const git = async (...args) => (await promisify(execFile)("git", args, { maxBuffer: 1 << 28 })).stdout;
 
 /** How the manifests differ from `base`: whether only in the package's own version, and whether package.json is the same for whoever installs it. */
@@ -193,7 +192,7 @@ async function main() {
   const env = { ...process.env, TEMP: process.env.RUNNER_TEMP };
   // Three things at once: vitest gets ready, which takes a second or two, git and the picking say which tests to run, and the
   // types are checked. That last one also writes build/, which many tests start.
-  LAB("main"); const typesFit = run("the type check", process.execPath, ["--run", "build"]).then((ok) => (LAB("types"), ok));
+  const typesFit = run("the type check", process.execPath, ["--run", "build"]);
   const starting = startVitest();
 
   const base = (await git("merge-base", process.argv[2] ?? "HEAD^1", "HEAD")).trim();
@@ -209,13 +208,13 @@ async function main() {
 
   const total = files.filter((file) => TEST.test(file)).length;
   console.log(all ? `Running all ${total} test files: ${all}.` : `Running the ${tests.length} of ${total} test files that ${changed.length} changed files can affect.`);
-  LAB("picked"); const vitest = await starting; LAB("vitest");
+  const vitest = await starting;
   if (await typesFit) {
     // At the same time as the tests, because this takes longer. It works in the temporary folder, and the usual one is on
     // a slow drive on Windows. It downloads a browser twice, so on your own machine you start it yourself.
     const installed = install && process.env.CI ? run("npm run test:install", "npm run test:install", [], { shell: true, env }) : undefined;
     // With no file named, vitest would run them all.
-    if (all || tests.length > 0) { LAB("start"); await vitest.start(tests); LAB("tests-done"); }
+    if (all || tests.length > 0) await vitest.start(tests);
     await installed;
   }
   // As in vitest's own command: what does not close holds up the job for 10 seconds at most.

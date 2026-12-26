@@ -68,8 +68,6 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           # The images keep several Node versions ready. setup-node is slow on Windows.
-          T() { echo "LAB ${EPOCHREALTIME:-0.0} $1"; }
-          T begin
           shopt -s nullglob
           folder() { set -- "$RUNNER_TOOL_CACHE/node/$1".*/*/{node.exe,bin/node}; echo "${1%/*}"; }
           node=$(folder ${{ matrix.node }})
@@ -77,11 +75,10 @@ jobs:
           echo "then=$(folder ${{ matrix.then }})" >> "$GITHUB_OUTPUT"
           # Without the sample hooks and the tags, which takes a second less on Windows.
           git init -q --template= .
-          T init
           # Windows has its programs on a slow disk and reads them bit by bit while they run. Eight readers have all
           # of Node in memory after a second. Everything that starts it from here on is 2 seconds faster in all.
-          if [ -f "$node/node.exe" ]; then for i in {0..7}; do dd if="$node/node.exe" of=/dev/null bs=12M skip="$i" count=1 status=none && T read & done; fi
-          { "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node"; T node-started; } &
+          if [ -f "$node/node.exe" ]; then for i in {0..7}; do dd if="$node/node.exe" of=/dev/null bs=12M skip="$i" count=1 status=none & done; fi
+          "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node" &
           login=$(printf 'x-access-token:%s' "$TOKEN" | base64)
           login=${login//$'\n'/}
           # Windows asks for a second whether the certificate was withdrawn. Git on the other systems never does.
@@ -89,12 +86,9 @@ jobs:
             git -c http.extraheader="Authorization: basic $login" -c http.schannelCheckRevoke=false \
               fetch -q --no-tags --no-auto-maintenance ${{ !inputs.rules && '--depth 2' || '' }} "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           }
-          fetch || { T refused; sleep 5; fetch; }
-          T fetched
+          fetch || { sleep 5; fetch; }
           git checkout -q FETCH_HEAD
-          T checked-out
           wait
-          T waited
           # Not for a change to setup-node itself, which then runs in the next step.
           git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
           # The name of the saved node_modules that fits. The package's own version is left out, because it changes
@@ -102,7 +96,6 @@ jobs:
           echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
           # npm's usual cache is on a slow drive on Windows, where the install test then takes 60 seconds instead of 45.
           echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
-          T end
 
       # Otherwise skipped on every machine of 2026-12-26. It is for the day an image drops a version.
       - if: ${{ !startsWith(steps.code.outputs.node, format('v{0}.', matrix.node)) }}
