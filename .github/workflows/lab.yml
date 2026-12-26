@@ -12,36 +12,71 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - run: npm ci --ignore-scripts
-      - run: node --run build
-      - run: node --run test:run > /dev/null 2>&1 || true
+      - run: npm ci --ignore-scripts && node --run build && (node --run test:run > /dev/null 2>&1 || true)
       - uses: actions/cache/save@v6
         with:
           path: node_modules
-          key: lab35-${{ github.run_id }}
-  first:
+          key: lab36-${{ github.run_id }}
+  go:
     needs: seed
-    name: first (${{ matrix.test }}, ${{ matrix.n }})
+    name: ${{ matrix.prep }}, ${{ matrix.variant }}, ${{ matrix.tls }}
     strategy:
       fail-fast: false
       matrix:
-        test: [old, new]
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+        include:
+          - {prep: restored, set: typical, variant: now, tls: schannel}
+          - {prep: restored, set: typical, variant: now, tls: openssl}
+          - {prep: restored, set: typical, variant: D, tls: schannel}
+          - {prep: restored, set: typical, variant: D, tls: openssl}
+          - {prep: restored, set: typical, variant: direct, tls: schannel}
+          - {prep: restored, set: typical, variant: direct, tls: openssl}
+          - {prep: restored, set: typical, variant: alone, tls: schannel}
+          - {prep: restored, set: typical, variant: alone, tls: openssl}
+          - {prep: npmci, set: all, variant: now, tls: schannel}
+          - {prep: npmci, set: all, variant: now, tls: openssl}
+          - {prep: npmci, set: all, variant: D, tls: schannel}
+          - {prep: npmci, set: all, variant: D, tls: openssl}
+          - {prep: npmci, set: all, variant: direct, tls: schannel}
+          - {prep: npmci, set: all, variant: direct, tls: openssl}
+          - {prep: npmci, set: all, variant: alone, tls: schannel}
+          - {prep: npmci, set: all, variant: alone, tls: openssl}
     runs-on: windows-latest
     timeout-minutes: 15
     defaults:
       run:
         shell: bash
+    env:
+      PREP: ${{ matrix.prep }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/cache/restore@v6
+      - name: Restore node_modules
+        if: matrix.prep == 'restored'
+        id: cache
+        background: true
+        uses: actions/cache/restore@v6
         with:
           path: node_modules
-          key: lab35-
+          key: lab36-
+      - name: Check out the code
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          t0=$EPOCHREALTIME; at() { echo "## $1 $(( (${EPOCHREALTIME/./} - ${t0/./}) / 1000 )) ms"; }
+          node=$(echo "$RUNNER_TOOL_CACHE/node"/24.*/x64/node.exe)
+          if [ -f "$node" ]; then echo "${node%/*}" >> "$GITHUB_PATH"; else node=node; fi
+          "$node" -p process.version > "$RUNNER_TEMP/node" &
+          git init -q --template= .; at init
+          git config --show-origin --get-all http.sslBackend || true
+          git -c http.sslBackend=${{ matrix.tls }} -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
+              fetch -q --no-tags --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"; at fetched
+          git checkout -q FETCH_HEAD
+          wait; at end
+          [ "${{ matrix.variant }}" = now ] || echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
+      - name: Wait for node_modules
+        if: matrix.prep == 'restored'
+        wait: cache
+      - if: matrix.prep == 'npmci'
+        run: |
+          npm config get cache
+          t0=$EPOCHREALTIME; npm ci --ignore-scripts; echo "## npm ci $(( (${EPOCHREALTIME/./} - ${t0/./}) / 1000 )) ms"
       - run: node --run build
-      - run: cp lab/runtime-process-${{ matrix.test }}.test.ts tests/http/runtime-process.test.ts
-      - run: node lab/first.mjs 2
+      - run: node lab/go.mjs ${{ matrix.variant }} ${{ matrix.set }}
