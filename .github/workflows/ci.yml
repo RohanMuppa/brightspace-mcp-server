@@ -67,13 +67,14 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
-          # The images keep several Node versions ready. setup-node takes 4 to 9 seconds on Windows.
+          # The images keep several Node versions ready. setup-node is slow on Windows.
           shopt -s nullglob
-          ready=("$RUNNER_TOOL_CACHE/node"/${{ matrix.node }}.*/*/{node.exe,bin/node})
-          node=${ready[0]:-node}
-          [ "$node" = node ] || echo "${node%/*}" >> "$GITHUB_PATH"
+          folder() { local found=("$RUNNER_TOOL_CACHE/node/$1".*/*/{node.exe,bin/node}); echo "${found[0]%/*}"; }
+          node=$(folder ${{ matrix.node }})
+          echo "$node" >> "$GITHUB_PATH"
+          echo "then=$(folder ${{ matrix.then }})" >> "$GITHUB_OUTPUT"
           # The first start of Node takes 2 seconds on Windows. It fits in while git downloads.
-          "$node" -p process.version > "$RUNNER_TEMP/node" &
+          "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node" &
           # Without the sample hooks and the tags, which takes a second less on Windows.
           git init -q --template= .
           fetch() {
@@ -83,14 +84,15 @@ jobs:
           fetch || { sleep 5; fetch; }
           git checkout -q FETCH_HEAD
           wait
-          echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
+          # Not for a change to setup-node itself, which then runs in the next step.
+          git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
           # The name of the saved node_modules that fits. The package's own version is left out, because it changes
           # nothing there. package.json is in it, so that a lockfile that does not fit it is installed, and fails.
           echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
           # npm's usual cache is on a slow drive on Windows, where the install test then takes 60 seconds instead of 45.
           echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
 
-      # Skipped on every machine of 2026-12-25. This is for the day an image drops a version.
+      # Otherwise skipped on every machine of 2026-12-26. It is for the day an image drops a version.
       - if: ${{ !startsWith(steps.code.outputs.node, format('v{0}.', matrix.node)) }}
         uses: ./.github/actions/setup-node
         with:
@@ -149,6 +151,8 @@ jobs:
       # The other version runs even when a test failed with the first: which of them fail helps to find out why.
       - name: Switch to the other Node version
         if: ${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}
+        run: echo "${{ steps.code.outputs.then }}" >> "$GITHUB_PATH"
+      - if: ${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' && !steps.code.outputs.then }}
         uses: ./.github/actions/setup-node
         with:
           version: ${{ matrix.then }}
