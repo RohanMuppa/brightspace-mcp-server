@@ -18,7 +18,7 @@ Find the area you are changing. Read its doc first, and update that doc in the s
 | A setting, a saved file or an environment variable: `src/utils/config.ts` | [docs/reference/settings.md](docs/reference/settings.md) | `.env.example`; README "Settings you might want" |
 | A school preset: `src/setup/presets.ts` | [Adding a school](docs/internals/architecture.md#adding-a-school) | the school tables in `README.md` and `LLMs.md` |
 | The shared server: `src/runtime-relay.ts`, `src/shared-runtime.ts`, `src/http-server.ts` | [docs/internals/architecture.md](docs/internals/architecture.md) | `docs/shared-server.md` |
-| CI, versions, publishing: `.github/workflows/` | [docs/internals/releasing.md](docs/internals/releasing.md) | |
+| CI, versions, publishing: `.github/workflows/`, `.github/actions/`, `.github/scripts/` | [docs/internals/releasing.md](docs/internals/releasing.md) | |
 
 New to the code? Start with [docs/internals/architecture.md](docs/internals/architecture.md).
 

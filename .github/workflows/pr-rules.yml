@@ -1,10 +1,9 @@
 name: PR rules
 
-# Checks the PR's own text and diff against AGENTS.md (rule:conventional-commits,
-# rule:no-ai-attribution, rule:version-bump, rule:read-before-change). It runs on
-# `pull_request`, never `pull_request_target`: it executes the PR's own checkout,
-# so it must have no secrets and a read-only token. PR text reaches the script
-# through env vars only, never through ${{ }} inside a shell command.
+# Tests a pull request on Linux, and checks its text and diff against AGENTS.md
+# (rule:conventional-commits, rule:no-ai-attribution, rule:version-bump,
+# rule:read-before-change). It runs on `pull_request`, never `pull_request_target`:
+# it executes the PR's own checkout, so it must have no secrets and a read-only token.
 # docs/internals/releasing.md explains each check and how to change a rule.
 
 on:
@@ -15,38 +14,30 @@ permissions:
   contents: read
   pull-requests: read
 
-# An edit to the title or description starts a new run: only the newest counts.
+# A new push replaces the run for the older one. So does an edit to the title or
+# description, and it tests the code again, because the replaced run may not have.
 concurrency:
   group: pr-rules-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
+  linux:
+    uses: ./.github/workflows/ci.yml
+    with:
+      machines: '[{"os": "ubuntu-24.04-arm", "node": 24}]'
+      rules: true
+
+  # The required check. It is skipped when the Linux job found the rules kept, and GitHub
+  # counts that as passed. When they are broken, or the Linux job could not tell, it looks
+  # again and says why. A machine of its own every time would have to get ready every time.
   pr-rules:
+    needs: linux
+    if: ${{ !cancelled() && needs.linux.outputs.rules != 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-
-      # First, so it is done before any of the PR's own code runs. It runs again
-      # when only the title changes: the newest run is the one that counts, so a
-      # run without the scan would turn a leaked secret green.
-      - name: Scan for committed secrets
-        uses: gitleaks/gitleaks-action@v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_CONFIG: .gitleaks.toml
-          GITLEAKS_ENABLE_SUMMARY: true
-          GITLEAKS_ENABLE_COMMENTS: false
-
-      - name: Check the PR against AGENTS.md
-        if: ${{ !cancelled() }}
-        run: node .github/scripts/check-pr.mjs
-        env:
-          BASE_REF: origin/${{ github.event.pull_request.base.ref }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      - uses: ./.github/actions/pr-rules

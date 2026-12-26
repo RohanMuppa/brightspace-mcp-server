@@ -1,0 +1,37 @@
+name: Check a pull request against the rules
+description: Looks for committed secrets, then checks the text and the diff against AGENTS.md.
+
+# Needs the merge commit that GitHub makes for a pull request, with all of its history.
+# PR text reaches the script through env vars only, never through ${{ }} inside a
+# shell command. docs/internals/releasing.md explains each check and how to change a rule.
+runs:
+  using: composite
+  steps:
+    - name: Scan for committed secrets
+      uses: gitleaks/gitleaks-action@v3.0.0
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        GITLEAKS_CONFIG: .gitleaks.toml
+        GITLEAKS_ENABLE_SUMMARY: true
+        GITLEAKS_ENABLE_COMMENTS: false
+        # The log and the summary say what was found. When this runs a second time in the same
+        # run, GitHub refuses a second file with the same name, and the reason would be lost.
+        GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
+
+    # On the pull request's own last commit, in a folder of its own: the merge commit
+    # has the base branch's commits and files too.
+    - name: Check the PR against AGENTS.md
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        # The base branch of now, not of the merge commit: when this is run again, another
+        # pull request may have taken the version number.
+        git fetch -q --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "+refs/heads/${BASE_REF#origin/}:refs/remotes/$BASE_REF"
+        git worktree add --quiet --detach "$RUNNER_TEMP/pull-request" HEAD^2
+        cd "$RUNNER_TEMP/pull-request"
+        node .github/scripts/check-pr.mjs
+      env:
+        BASE_REF: origin/${{ github.event.pull_request.base.ref }}
+        PR_TITLE: ${{ github.event.pull_request.title }}
+        PR_BODY: ${{ github.event.pull_request.body }}
+        PR_AUTHOR: ${{ github.event.pull_request.user.login }}

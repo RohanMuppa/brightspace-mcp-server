@@ -1,9 +1,11 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { text } from "node:stream/consumers";
+// @ts-expect-error plain JavaScript shared with the workflow, no type declarations
+import { isNewer } from "../../.github/scripts/semver-newer.mjs";
 
 const root = process.cwd();
 const read = (...parts: string[]) => fs.readFileSync(path.join(root, ...parts), "utf8").replace(/\r\n/g, "\n");
@@ -29,6 +31,8 @@ const OTHER_SHA = "b".repeat(40);
  *   swallow-dist-tag  `npm dist-tag add` succeeds but the tag never shows
  *   view-broken       `npm view` fails with something other than E404
  *   tarball-code      the status the tarball URL answers (default 200)
+ *   tarball-late      how many questions for the tarball come before npm has it. Like npm's
+ *                     cache, the fake repeats a 404 to everybody who asks for the same URL
  *   latest-after-wait a version that becomes `latest` while the tarball wait runs
  */
 const FAKE_NPM = `#!/bin/sh
@@ -72,7 +76,10 @@ S="$FAKE_STATE"
 case "$*" in
   *http_code*)
     [ -f "$S/latest-after-wait" ] && cp "$S/latest-after-wait" "$S/tag.latest"
-    printf '%s' "$(cat "$S/tarball-code" 2>/dev/null || echo 200)" ;;
+    for last; do :; done
+    echo "$last" >> "$S/asked"
+    if [ "$(wc -l < "$S/asked")" -le "$(cat "$S/tarball-late" 2>/dev/null || echo 0)" ]; then echo "$last" >> "$S/remembered-404"; fi
+    if grep -qxF "$last" "$S/remembered-404" 2>/dev/null; then printf 404; else printf '%s' "$(cat "$S/tarball-code" 2>/dev/null || echo 200)"; fi ;;
   *)
     for last; do :; done
     grep -qx "\${last##*/}" "$S/versions" 2>/dev/null && echo '{"dist":{"tarball":"https://registry.example/pkg.tgz"}}' ;;
@@ -102,20 +109,28 @@ interface Registry {
 }
 
 const made: string[] = [];
+const temporary = (prefix: string) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+};
 afterAll(() => {
   for (const dir of made) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+// The stubs are the same for every registry. macOS takes 0.1 seconds to check a new program before its first start.
+let bin: string;
+beforeAll(() => {
+  bin = temporary("fake-npm-bin-");
+  for (const [name, stub] of [["npm", FAKE_NPM], ["curl", FAKE_CURL], ["git", FAKE_GIT]]) {
+    fs.writeFileSync(path.join(bin, name), stub, { mode: 0o755 });
+  }
+});
+
 function fakeRegistry(registry: Registry) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-npm-"));
-  made.push(dir);
+  const dir = temporary("fake-npm-");
   const state = path.join(dir, "state");
-  const bin = path.join(dir, "bin");
   fs.mkdirSync(state);
-  fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, "npm"), FAKE_NPM, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, "curl"), FAKE_CURL, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, "git"), FAKE_GIT, { mode: 0o755 });
   const put = (file: string, value: string) => fs.writeFileSync(path.join(state, file), `${value}\n`);
   if (registry.versions?.length) put("versions", registry.versions.join("\n"));
   if (registry.latest) put("tag.latest", registry.latest);
@@ -242,8 +257,9 @@ describe("npm-release.sh", () => {
   });
 
   describe("version comparison", () => {
-    const newer = (a: string, b: string) =>
-      execFileSync("node", [path.join(root, ".github/scripts/semver-newer.mjs"), a, b], { encoding: "utf8" }).trim() === "true";
+    it.each([["5.10.0", "5.9.9", "true\n"], ["5.9.9", "5.10.0", "false\n"]])("prints for %s and %s: %j", (a, b, printed) => {
+      expect(execFileSync("node", [path.join(root, ".github/scripts/semver-newer.mjs"), a, b], { encoding: "utf8" })).toBe(printed);
+    });
 
     it.each([
       ["5.1.43", "5.1.42", true],
@@ -253,7 +269,7 @@ describe("npm-release.sh", () => {
       ["5.2.0", "5.1.43", true],
       ["6.0.0", "5.99.99", true],
       ["5.1.43", "0.0.0", true],
-    ])("compares %s with %s numerically: %s", (a, b, expected) => expect(newer(a, b)).toBe(expected));
+    ])("compares %s with %s numerically: %s", (a, b, expected) => expect(isNewer(a, b)).toBe(expected));
 
     it.each([
       ["1.0.0", "1.0.0-rc.1", true],
@@ -268,7 +284,7 @@ describe("npm-release.sh", () => {
       ["1.0.0-rc.1", "1.0.0-rc.1", false],
       ["5.3.0-beta.1", "5.2.0", true],
       ["1.0.0+build.5", "1.0.0", false],
-    ])("follows semver precedence for prereleases: %s vs %s", (a, b, expected) => expect(newer(a, b)).toBe(expected));
+    ])("follows semver precedence for prereleases: %s vs %s", (a, b, expected) => expect(isNewer(a, b)).toBe(expected));
   });
 
   describe.runIf(posix)("reading npm's answer", () => {
@@ -343,6 +359,21 @@ describe("npm-release.sh", () => {
       expect(result.text).toContain("`latest` is still 5.2.18");
       expect(result.text).toContain("are unaffected");
       expect(result.text).toContain(PROMOTE("5.2.19"));
+    });
+
+    it("does not get stuck on a 404 that npm's cache repeats after an early question", async () => {
+      // 8.1.4 waited 301 seconds: the first question came moments before the tarball did.
+      const npm = fakeRegistry({ ...released, knobs: { "tarball-late": "1" } });
+      const result = await npm.run("5.2.19");
+      expect(result.text).toContain("metadata is there but the tarball answered 404");
+      expect(result).toMatchObject({ status: 0, published: "true" });
+      expect(npm.tag("latest")).toBe("5.2.19");
+    });
+
+    it("does not promote while npm's cache still answers 404 to everyone else", async () => {
+      const npm = fakeRegistry({ ...released, knobs: { "remembered-404": "https://registry.example/pkg.tgz" } });
+      expect((await npm.run("5.2.19")).status).toBe(1);
+      expect(npm.tag("latest")).toBe("5.2.18");
     });
 
     it("promotes on a re-run a version that is on npm but never became latest, without publishing again", async () => {
