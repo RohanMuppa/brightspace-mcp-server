@@ -49,7 +49,6 @@ jobs:
       PREP: ${{ matrix.prep }}
     steps:
       - name: Restore node_modules
-        if: matrix.prep == 'restored'
         id: cache
         background: true
         uses: actions/cache/restore@v6
@@ -72,7 +71,6 @@ jobs:
           wait; at end
           [ "${{ matrix.variant }}" = now ] || echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
       - name: Wait for node_modules
-        if: matrix.prep == 'restored'
         wait: cache
       - if: matrix.prep == 'npmci'
         run: |
