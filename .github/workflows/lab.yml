@@ -1,0 +1,37 @@
+name: Lab
+on:
+  push:
+    branches: [rct/lab10]
+permissions:
+  contents: read
+jobs:
+  ab:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+        try: [1]
+        include:
+          - {os: macos-latest, try: 2}
+          - {os: macos-latest, try: 3}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: npm ci --ignore-scripts && node --run build
+      - name: Old and new tests in turn
+        run: |
+          export NODE_COMPILE_CACHE="$RUNNER_TEMP/cc"
+          node --run test:run > /dev/null || true
+          for i in 1 2 3; do
+            for which in old:730413688219dbeb892944e68a0981df94fa3a1b new:b8e325f7bd7b03f83286effc564e7854410e76a4; do
+              git checkout -q "${which#*:}" -- tests .github/scripts
+              echo "== ${which%%:*}"
+              time node --run test:run | grep -E "Duration|Tests |FAIL" || true
+            done
+          done
