@@ -5,14 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
-  prof:
+  ab:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {os: windows-latest, copy: 1}
-          - {os: windows-latest, copy: 2}
-          - {os: macos-latest, copy: 1}
+        os: [windows-latest, ubuntu-24.04-arm]
+        copy: [1, 2, 3, 4]
     name: ${{ matrix.os }} ${{ matrix.copy }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -24,6 +22,5 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm ci --ignore-scripts && node --run build
-      - run: npx vitest run --config lab/vitest.config.ts --root . $(tr -d '\r' < lab/tests.txt) | tail -8
-      - run: node lab/sum.mjs "$RUNNER_TEMP/prof"; echo; echo "#### sync"; node lab/sum.mjs "$RUNNER_TEMP/prof" sync__
+      - run: npm ci --ignore-scripts
+      - run: node lab/ab.mjs lab/tests.txt src/utils/sensitive-paths.ts 5
