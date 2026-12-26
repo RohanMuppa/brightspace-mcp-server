@@ -14,7 +14,7 @@
     { "id": "unknown-is-not-empty", "hash": "f986f7d2", "summary": "Could not read it is never there is none.", "reviewOnly": "Whether a failure path returns an empty list is a property of each tool's code." },
     { "id": "agent-sees-tool-text", "hash": "d9c59dd8", "summary": "Guidance an agent needs belongs in the tool text.", "reviewOnly": "Whether guidance is in the right place is a judgment." },
 
-    { "id": "build-and-tests", "hash": "acbe2096", "summary": "npm run build and npm run test:run pass.", "enforcedBy": [".github/workflows/ci.yml"] },
+    { "id": "build-and-tests", "hash": "acbe2096", "summary": "npm run build and npm run test:run pass.", "enforcedBy": [".github/workflows/ci.yml"], "note": "On a pull request Linux runs every test when the program changes. Otherwise only the tests the change can affect run. Every test runs on every system before a release." },
     { "id": "docs-updated", "hash": "1bc90091", "summary": "Docs updated, or the PR says it is not user-visible.", "enforcedBy": [".github/scripts/check-pr.mjs"], "note": "A warning, not a failure: whether a user would notice is a judgment, so the check only asks." },
     { "id": "version-bump", "hash": "cbf3b05b", "summary": "A shipping change bumps the version everywhere and adds a CHANGELOG line.", "enforcedBy": [".github/scripts/check-pr.mjs", "tests/docs/doc-structure.test.ts", "tests/release/server-json.test.ts"], "note": "check-pr.mjs checks the bump against main. The tests check the files agree and the entry exists." },
     { "id": "conventional-commits", "hash": "131e74f0", "summary": "Commit subjects are conventional commits.", "enforcedBy": [".github/scripts/check-pr.mjs"], "note": "Checks the PR title and every commit subject." },

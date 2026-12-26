@@ -8,15 +8,21 @@ import { runFreshUser } from "../../src/fresh-user/cli.js";
 /**
  * A temp home with fake `claude` and `codex` on a PATH that holds nothing
  * else, so no real client CLI, config or credential store is ever touched.
+ *
+ * The fakes are sh scripts that start Node only to write JSON. The tests call
+ * them 230 times, mostly to ask something, and starting Node for each of those
+ * took 20 seconds of processor time.
  */
 
-const FAKE_CLAUDE = `
+const FAKE_CLI = `#!/bin/sh
+printf '%s\\0' "$#" "$PWD" "\${0##*/}" "$@" >> "$FAKE_LOG"
+[ "$1" = "--version" ] && { echo "0.0.0 (fake)"; exit 0; }
+`;
+
+const CLAUDE_EDIT = `
 import fs from "node:fs";
 import path from "node:path";
-const log = (args) => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ cmd: "claude", args, cwd: process.cwd() }) + "\\n");
 const args = process.argv.slice(2);
-log(args);
-if (args[0] === "--version") { console.log("0.0.0 (fake)"); process.exit(0); }
 const file = path.join(process.env.CLAUDE_CONFIG_DIR || process.env.HOME, ".claude.json");
 let config = {};
 try { config = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
@@ -35,35 +41,28 @@ if (sub === "add-json") { const s = servers(); if (name in s) process.exit(1); s
 process.exit(2);
 `;
 
-const FAKE_CODEX = `
+// One file per entry, on one line.
+const CODEX_ASK = `entry="$FAKE_CODEX_REGISTRY/$3.json"
+case "$2" in
+  get) [ -f "$entry" ] || exit 1; read -r json < "$entry"; printf '%s\\n' "$json"; exit 0 ;;
+  remove) [ -z "$FAKE_CODEX_FAIL_REMOVE" ] && [ -f "$entry" ] || exit 1; /bin/rm "$entry"; exit 0 ;;
+esac
+`;
+
+const CODEX_ADD = `
 import fs from "node:fs";
-const log = (args) => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ cmd: "codex", args, cwd: process.cwd() }) + "\\n");
-const args = process.argv.slice(2);
-log(args);
-if (args[0] === "--version") { console.log("codex-cli 0.0.0 (fake)"); process.exit(0); }
-const file = process.env.FAKE_CODEX_REGISTRY;
-let registry = {};
-try { registry = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
-const save = () => fs.writeFileSync(file, JSON.stringify(registry, null, 2));
-const [, sub, name, ...rest] = args;
-if (sub === "get") { if (!registry[name]) process.exit(1); console.log(JSON.stringify(registry[name])); process.exit(0); }
-if (sub === "remove") {
-  if (process.env.FAKE_CODEX_FAIL_REMOVE) process.exit(1);
-  if (!registry[name]) process.exit(1);
-  delete registry[name]; save(); process.exit(0);
-}
-if (sub === "add") {
-  if (registry[name]) process.exit(1);
-  let transport;
-  if (rest[0] === "--") {
-    transport = { type: "stdio", command: rest[1], args: rest.slice(2), env: null, env_vars: [], cwd: null };
-  } else if (rest[0] === "--url") {
-    const at = rest.indexOf("--bearer-token-env-var");
-    transport = { type: "streamable_http", url: rest[1], bearer_token_env_var: at >= 0 ? rest[at + 1] : null, http_headers: null, env_http_headers: null, http_headers_helper: null };
-  } else process.exit(2);
-  registry[name] = codexEntry(name, transport); save(); process.exit(0);
-}
-process.exit(2);
+const [, sub, name, ...rest] = process.argv.slice(2);
+const file = process.env.FAKE_CODEX_REGISTRY + "/" + name + ".json";
+if (sub !== "add") process.exit(2);
+if (fs.existsSync(file)) process.exit(1);
+let transport;
+if (rest[0] === "--") {
+  transport = { type: "stdio", command: rest[1], args: rest.slice(2), env: null, env_vars: [], cwd: null };
+} else if (rest[0] === "--url") {
+  const at = rest.indexOf("--bearer-token-env-var");
+  transport = { type: "streamable_http", url: rest[1], bearer_token_env_var: at >= 0 ? rest[at + 1] : null, http_headers: null, env_http_headers: null, http_headers_helper: null };
+} else process.exit(2);
+fs.writeFileSync(file, JSON.stringify(codexEntry(name, transport)) + "\\n");
 function codexEntry(name, transport) {
   return { name, enabled: true, disabled_reason: null, transport, enabled_tools: null, disabled_tools: null, startup_timeout_sec: null, tool_timeout_sec: null };
 }
@@ -120,27 +119,34 @@ export interface Harness {
   claudeJsonPath: string;
 }
 
-export function createHarness({ withClis = true }: { withClis?: boolean } = {}): Harness {
+/**
+ * The folder with the fake CLIs. They keep nothing themselves, so a test file makes it once:
+ * macOS takes 0.1 seconds to check a new program before its first start.
+ */
+export function writeFakeClis(): string {
+  const bin = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fresh-user-clis-")));
+  for (const [name, ask, write] of [["claude", "", CLAUDE_EDIT], ["codex", CODEX_ASK, CODEX_ADD]] as const) {
+    const script = path.join(bin, `${name}.mjs`);
+    fs.writeFileSync(script, write);
+    fs.writeFileSync(path.join(bin, name), `${FAKE_CLI}${ask}exec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
+  }
+  return bin;
+}
+
+/** `bin` is the folder writeFakeClis made. Without it no client CLI is installed. */
+export function createHarness(bin?: string): Harness {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fresh-user-")));
   const home = path.join(root, "home");
-  const bin = path.join(root, "bin");
   const claudeDir = path.join(root, "claude-config");
-  for (const dir of [home, bin, claudeDir]) fs.mkdirSync(dir, { recursive: true });
-  const codexRegistryPath = path.join(root, "codex-registry.json");
+  const codexRegistry = path.join(root, "codex-registry");
+  for (const dir of [home, claudeDir, codexRegistry]) fs.mkdirSync(dir, { recursive: true });
   const logPath = path.join(root, "calls.log");
   fs.writeFileSync(logPath, "");
-  if (withClis) {
-    for (const [name, source] of [["claude", FAKE_CLAUDE], ["codex", FAKE_CODEX]] as const) {
-      const script = path.join(root, `fake-${name}.mjs`);
-      fs.writeFileSync(script, source);
-      fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
-    }
-  }
   const env: NodeJS.ProcessEnv = {
     HOME: home,
-    PATH: bin,
+    PATH: bin ?? path.join(root, "no-clis"),
     CLAUDE_CONFIG_DIR: claudeDir,
-    FAKE_CODEX_REGISTRY: codexRegistryPath,
+    FAKE_CODEX_REGISTRY: codexRegistry,
     FAKE_LOG: logPath,
   };
   const backend = new MemoryBackend();
@@ -173,9 +179,20 @@ export function createHarness({ withClis = true }: { withClis?: boolean } = {}):
     deps,
     run: (...argv) => runFreshUser(argv, deps),
     text: () => out.map((o) => o.line).join("\n"),
-    calls: () => fs.readFileSync(logPath, "utf-8").split("\n").filter(Boolean).map((l) => JSON.parse(l)),
-    codexRegistry: () => (fs.existsSync(codexRegistryPath) ? JSON.parse(fs.readFileSync(codexRegistryPath, "utf-8")) : {}),
-    writeCodexRegistry: (registry) => fs.writeFileSync(codexRegistryPath, JSON.stringify(registry, null, 2)),
+    calls: () => {
+      const words = fs.readFileSync(logPath, "utf-8").split("\0").slice(0, -1);
+      const calls: ReturnType<Harness["calls"]> = [];
+      while (words.length) {
+        const [count, cwd, cmd] = words.splice(0, 3);
+        calls.push({ cmd, args: words.splice(0, Number(count)), cwd });
+      }
+      return calls;
+    },
+    codexRegistry: () => Object.fromEntries(fs.readdirSync(codexRegistry).map((file) => [path.parse(file).name, JSON.parse(fs.readFileSync(path.join(codexRegistry, file), "utf-8"))])),
+    writeCodexRegistry: (registry) => {
+      for (const file of fs.readdirSync(codexRegistry)) fs.rmSync(path.join(codexRegistry, file));
+      for (const [name, entry] of Object.entries(registry)) fs.writeFileSync(path.join(codexRegistry, `${name}.json`), JSON.stringify(entry) + "\n");
+    },
     claudeJson: () => JSON.parse(fs.readFileSync(claudeJsonPath, "utf-8")),
     claudeJsonPath,
   };
