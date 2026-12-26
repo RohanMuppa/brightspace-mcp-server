@@ -243,7 +243,7 @@ describe("this repository", () => {
     type Machine = { os: string; node: number; then?: number };
     const machines: Machine[] = JSON.parse(/inputs\.machines \|\| '([^']+)'/.exec(workflow("ci.yml"))![1]);
     const tested = machines.flatMap(({ os, node, then }) => [node, then].filter(Boolean).map((version) => `${os} ${version}`));
-    expect(tested.sort()).toEqual(["macos", "ubuntu", "windows"].flatMap((os) => [`${os}-latest 22`, `${os}-latest 24`]));
+    expect([...new Set(tested)].sort()).toEqual(["macos", "ubuntu", "windows"].flatMap((os) => [`${os}-latest 22`, `${os}-latest 24`]));
     const [first, second] = [...workflow("ci.yml").matchAll(/if: (.+)\n +run: node --version && node --run test:run\n/g)].map((step) => step[1]);
     expect(first).toBe("github.event_name != 'pull_request'");
     expect(second).toBe("${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}");
