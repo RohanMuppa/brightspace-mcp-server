@@ -47,6 +47,7 @@ export const EVERY_TEST = [
   ".gitattributes",
   "tests/setup/busy-machine.ts",
   "tests/setup/fresh-process.ts",
+  "tests/setup/git-isolation.ts",
   "tests/setup/ledger-isolation.ts",
   "tests/setup/memory-version-cache.ts",
   "tests/setup/no-usage-reports.ts",
@@ -192,7 +193,7 @@ async function main() {
   const env = { ...process.env, TEMP: process.env.RUNNER_TEMP };
   // Three things at once: vitest gets ready, which takes a second or two, git and the picking say which tests to run, and the
   // types are checked. That last one also writes build/, which many tests start.
-  const typesFit = run("the type check", process.execPath, ["--run", "build"]);
+  const typesFit = run("the type check", process.execPath, ["node_modules/typescript/bin/tsc"]);
   const starting = startVitest();
 
   const base = (await git("merge-base", process.argv[2] ?? "HEAD^1", "HEAD")).trim();

@@ -20,6 +20,8 @@ const functions = Object.entries({ process, console, Date, JSON, Math, vi, fileH
 const isAsNew: Record<string, () => boolean> = {
   "an added environment variable": () => !("ADDED_BY_A_TEST" in process.env),
   "a changed environment variable": () => process.env.D2L_NOTIFY === "0",
+  // git-isolation.ts removes the one that the test sets for the whole run.
+  "the git repository of whoever runs the tests": () => !("GIT_DIR" in process.env),
   "the home folder": () => fs.existsSync(process.env.HOME!),
   "the current folder": () => fs.existsSync("vitest.config.ts"),
   "the platform": () => process.platform !== ("changed" as string),
@@ -50,6 +52,7 @@ it(`process ${process.pid} looks like a new one`, async () => {
 it("changes everything", () => {
   Object.assign(process.env, { ADDED_BY_A_TEST: "1", STUBBED_BY_A_TEST: "1" });
   process.env.D2L_NOTIFY = "1";
+  process.env.GIT_DIR = "changed";
   process.env.HOME = "changed";
   process.chdir(os.tmpdir());
   Object.defineProperty(process, "platform", { value: "changed" });

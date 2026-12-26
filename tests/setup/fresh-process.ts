@@ -6,9 +6,10 @@ import { vi } from "vitest";
 // of its own for each of them took half the time of a full run, to start it and to load the same packages again.
 // So this makes the used process like a new one. It puts back what the file before changed, and lets every file
 // load the server's modules anew. It is the first of the `setupFiles`, and imports nothing from src/, like
-// ledger-isolation.ts. Two things a test has to do itself. It stops what it started, such as a server or a timer.
-// And what it replaces on an npm package, on a prototype or inside a built-in object, it puts back, or replaces
-// with vi.spyOn, which vitest undoes after each file.
+// ledger-isolation.ts. Three things a test has to do itself. It stops what it started, such as a server or a timer.
+// What it replaces on an npm package, on a prototype or inside a built-in object, it puts back, or replaces with
+// vi.spyOn, which vitest undoes after each file. And it puts back a setting that it made through a function or a
+// setter, such as process.umask or http.globalAgent.
 
 type Properties = Map<PropertyKey, PropertyDescriptor>;
 interface Start {
