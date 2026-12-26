@@ -5,62 +5,35 @@ on:
 permissions:
   contents: read
 jobs:
-  checkout:
+  trace:
     strategy:
       fail-fast: false
-      max-parallel: 14
       matrix:
-        variant: [now, workers]
-        copy: [1, 2, 3, 4, 5, 6, 7]
-    name: ${{ matrix.variant }} ${{ matrix.copy }}
+        copy: [1, 2, 3, 4]
+    name: trace ${{ matrix.copy }}
     runs-on: windows-latest
     defaults:
       run:
         shell: bash
     steps:
-      - name: Restore node_modules
-        id: cache
-        background: true
-        uses: actions/cache/restore@v6
-        with:
-          path: node_modules
-          key: node_modules-${{ runner.os }}-${{ runner.arch }}-
       - name: Check out the code
-        id: code
         env:
           TOKEN: ${{ github.token }}
-          MORE: ${{ matrix.variant == 'workers' && '-c checkout.workers=4 -c core.fscache=true' || '' }}
+          GIT_TRACE2_PERF: ${{ runner.temp }}\perf.txt
         run: |
           T() { echo "LAB $EPOCHREALTIME $1"; }
           T begin
-          shopt -s nullglob
-          folder() { set -- "$RUNNER_TOOL_CACHE/node/$1".*/*/{node.exe,bin/node}; echo "${1%/*}"; }
-          node=$(folder 24)
-          echo "$node" >> "$GITHUB_PATH"
-          echo "then=$(folder )" >> "$GITHUB_OUTPUT"
-          T folders
-          { "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node"; T node-started; } &
           git init -q --template= .
           T init
           fetch() {
-            git -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
+            GIT_TRACE_CURL="$RUNNER_TEMP/curl.txt" GIT_TRACE_CURL_NO_DATA=1 git -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
               fetch -q --no-tags --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           }
-          fetch || { sleep 5; fetch; }
+          fetch
           T fetched
-          git $MORE checkout -q FETCH_HEAD
+          git checkout -q FETCH_HEAD
           T checked-out
-          wait
-          T waited
-          git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
-          T diffed
-          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
-          T hashed
-          echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
-          T end
-      - name: Wait for node_modules
-        wait: cache
       - run: |
-          T() { echo "LAB $EPOCHREALTIME $1"; }
-          T ready
-          git config --system -l | head -30; git --version; git count-objects -vH; git ls-files | wc -l
+          cat "$RUNNER_TEMP/perf.txt" | cut -c1-230
+          echo =========
+          grep -v -i 'authorization\|cookie' "$RUNNER_TEMP/curl.txt" | cut -c1-200 | head -150
