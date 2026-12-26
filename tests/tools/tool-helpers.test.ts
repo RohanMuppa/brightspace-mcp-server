@@ -339,3 +339,4 @@ describe("a rejected pasted credential", () => {
     expect(authPendingNotice(new ApiError(401, "/x", "Session expired"))).toContain("in your terminal");
   });
 });
+

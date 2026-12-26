@@ -121,3 +121,4 @@ export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiC
     });
   });
 }
+

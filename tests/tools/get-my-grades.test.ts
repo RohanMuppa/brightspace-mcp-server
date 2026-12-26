@@ -510,3 +510,4 @@ describe("get_my_grades request order", () => {
     expect(payload.restrictedCourses.map((c: { courseId: number }) => c.courseId)).toEqual([COURSE_B.Id]);
   });
 });
+

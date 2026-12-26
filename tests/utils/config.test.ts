@@ -464,3 +464,4 @@ describe("resolved authentication configuration", () => {
     });
   });
 });
+

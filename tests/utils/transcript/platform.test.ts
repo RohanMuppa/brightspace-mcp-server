@@ -99,3 +99,4 @@ describe("extractYouTubeVideoId", () => {
     expect(extractYouTubeVideoId("https://evil-youtube.com/watch?v=dQw4w9WgXcQ")).toBeNull();
   });
 });
+

@@ -99,3 +99,4 @@ describe("the session-expired stub", () => {
     expect(result.Items).toEqual([1, 2, 3]);
   });
 });
+

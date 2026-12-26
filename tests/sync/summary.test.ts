@@ -161,3 +161,4 @@ describe("summarizeSync with the extra phases", () => {
     expect(text).toContain('Saved in the folder "Assignments (2)".');
   });
 });
+

@@ -103,3 +103,4 @@ describe("cancelling a download_course_files call over the relay", { timeout: 30
     expect(await fs.readdir(join(dest, "M"))).toEqual(["A.pdf", "B.pdf"]);
   });
 });
+

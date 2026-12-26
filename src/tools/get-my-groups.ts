@@ -184,3 +184,4 @@ export function registerGetMyGroups(server: McpServer, apiClient: D2LApiClient):
     return toolResponse({ courseId, groups, ...unreadField, ...(note ? { note } : {}) });
   });
 }
+

@@ -62,3 +62,4 @@ describe("McGill sign-in entry point", () => {
     expect(flow.rememberMfaResult()).toBeUndefined();
   });
 });
+

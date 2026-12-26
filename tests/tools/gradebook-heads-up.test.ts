@@ -106,3 +106,4 @@ describe("gradebook heads-up rows", () => {
     expect(items).toHaveLength(2);
   });
 });
+

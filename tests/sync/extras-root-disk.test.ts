@@ -99,3 +99,4 @@ describe("the extras folders avoid anything already in the destination", () => {
     expect(result.failed).toEqual([]);
   });
 });
+

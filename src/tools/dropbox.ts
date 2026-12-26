@@ -102,3 +102,4 @@ export function submissionDetails(sub: DropboxSubmission, isLate?: boolean) {
     comment: sub.Comment?.Text ?? null,
   };
 }
+

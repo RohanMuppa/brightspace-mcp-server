@@ -168,3 +168,4 @@ describe("get_assignments tool description", () => {
     expect(text()).toMatch(/gradeOnly row named like a quiz is a quiz whose details could not be read/i);
   });
 });
+

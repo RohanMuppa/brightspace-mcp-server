@@ -198,3 +198,4 @@ describe("writeFileAtomicSync", () => {
     expect(fsSync.existsSync(target)).toBe(false);
   });
 });
+

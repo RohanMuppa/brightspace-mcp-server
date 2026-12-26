@@ -24,3 +24,4 @@ export function readTools(server: McpServer) {
     },
   };
 }
+

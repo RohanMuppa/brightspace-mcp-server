@@ -75,3 +75,4 @@ describe("guardServerProcess", () => {
     expect(logged()).not.toMatch(/reconnect/i);
   });
 });
+

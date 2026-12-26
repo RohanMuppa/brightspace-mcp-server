@@ -101,3 +101,4 @@ export function registerGetAnnouncementFiles(server: McpServer, apiClient: D2LAp
     });
   });
 }
+

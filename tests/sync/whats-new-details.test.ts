@@ -139,3 +139,4 @@ describe("the table-of-contents note and counters stay honest", () => {
     expect(Object.values(types).reduce((a, b) => a + b, 0)).toBe(202);
   });
 });
+

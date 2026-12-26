@@ -185,3 +185,4 @@ describe.runIf(enabled)("actual Chromium authentication fixtures", () => {
     expect(browsers.every((browser) => !browser.isConnected())).toBe(true);
   }, 30_000);
 });
+

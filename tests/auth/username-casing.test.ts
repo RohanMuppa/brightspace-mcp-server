@@ -130,3 +130,4 @@ describe("Setup saves the canonical username", () => {
     expect(config.username).toBe(expected);
   });
 });
+

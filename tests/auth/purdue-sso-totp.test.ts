@@ -234,3 +234,4 @@ describe("no saved enrollment", () => {
     expect(error).not.toBeInstanceOf(AutomaticCodeAuthenticationError);
   });
 });
+

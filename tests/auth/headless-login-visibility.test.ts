@@ -201,3 +201,4 @@ describe("browser token extraction checks", () => {
     await expect((auth as any).validateToken("dummy")).rejects.toBeInstanceOf(BrowserAuthTransportError);
   });
 });
+

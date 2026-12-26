@@ -133,3 +133,4 @@ describe("Credential store", () => {
     expect(await nativeCredentialBackend.getPassword(service, account)).toBeNull();
   }, 30_000);
 });
+

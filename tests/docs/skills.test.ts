@@ -92,3 +92,4 @@ describe("bundled skills", () => {
     expect(named.filter((name) => !settings.includes(name))).toEqual([]);
   });
 });
+

@@ -68,3 +68,4 @@ describe("get_assignments reads a course's folders together", () => {
     expect(result.map((a: any) => a.id)).toEqual([1, 3]);
   }, 2000);
 });
+

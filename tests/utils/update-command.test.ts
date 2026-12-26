@@ -377,3 +377,4 @@ describe("chooseRelease", () => {
     expect(chooseRelease(null, "v22.1.0").ok).toBe(false);
   });
 });
+

@@ -16,3 +16,4 @@ export function readCourse(routes: Record<string, unknown>, baseUrl?: string) {
   return fetchCourseAssignments({ le, get } as any, COURSE_A.Id, baseUrl)
     .then(assignments => ({ assignments, requested }));
 }
+

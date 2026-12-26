@@ -548,3 +548,4 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 | Inline image | 3.5 MB | `INLINE_IMAGE_MAX_SIZE` in `src/tools/download-file.ts` |
 | Inline text | 400,000 characters | `INLINE_TEXT_MAX_CHARS` in `src/tools/download-file.ts` |
 | Sniffed text head | 64 characters | `TEXT_HEAD_CHARS` in `src/utils/file-validator.ts` |
+

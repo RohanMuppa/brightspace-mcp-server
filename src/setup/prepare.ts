@@ -334,3 +334,4 @@ export function formatPrepare(result: PrepareResult): string[] {
   lines.push(`  ${result.next.instructions}`, "");
   return lines;
 }
+

@@ -226,3 +226,4 @@ describe("get_my_courses notice for courses hidden by settings", () => {
     expect(result.content).toHaveLength(1);
   });
 });
+

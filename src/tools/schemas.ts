@@ -299,3 +299,4 @@ export const MarkCourseFilesSavedSchema = z.object({
   unmarkTopicIds: z.array(positiveInt).min(1).max(1000).optional()
     .describe("Topic IDs to forget the record for (undo). Never deletes a file."),
 });
+

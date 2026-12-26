@@ -122,3 +122,4 @@ describe("MCP errors over HTTP", () => {
     await expect(render(answers)).toMatchFileSnapshot(join(SNAPSHOTS, "errors-http.json"));
   });
 });
+

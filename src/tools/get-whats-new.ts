@@ -242,3 +242,4 @@ export function registerGetWhatsNew(server: McpServer, apiClient: D2LApiClient):
     }
   );
 }
+

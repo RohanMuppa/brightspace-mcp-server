@@ -239,3 +239,4 @@ export function fetchCalendarEventsByCourse(
   }
   return byCourse;
 }
+

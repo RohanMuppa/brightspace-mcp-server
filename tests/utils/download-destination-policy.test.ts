@@ -106,3 +106,4 @@ describe("tools refuse a network downloadPath before opening it", () => {
     expect((again as DownloadError).kind).toBe("forbiddenDestination");
   });
 });
+

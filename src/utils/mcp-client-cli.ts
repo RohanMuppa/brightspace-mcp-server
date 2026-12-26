@@ -241,3 +241,4 @@ export function registerCliMcpClient(
   }
   return runCommand(client.command, client.addArgs, "inherit").status === 0;
 }
+

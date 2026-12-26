@@ -61,3 +61,4 @@ describe("D2LApiClient abort signal", () => {
     expect(await outcome).toBe("still waiting");
   });
 });
+

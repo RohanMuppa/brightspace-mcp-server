@@ -322,3 +322,4 @@ export function registerGetVideoTranscript(
     });
   });
 }
+

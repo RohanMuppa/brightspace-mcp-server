@@ -161,3 +161,4 @@ describe("documentation covers the user-visible surface", () => {
     expect(Number(stated), "README.md states the wrong number of tools").toBe(count);
   });
 });
+

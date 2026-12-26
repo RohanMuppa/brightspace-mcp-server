@@ -52,3 +52,4 @@ export function approvalServer(protocol: "legacy" | "2026-07-28") {
 
   return { start, close, connect };
 }
+

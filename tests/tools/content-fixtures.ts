@@ -22,3 +22,4 @@ export function moduleTree(courseId: number, roots: unknown[], structure: (id: n
     return match ? structure(Number(match[1])) : [];
   });
 }
+

@@ -48,3 +48,4 @@ export function largePdfStream(megabytes: number): ReadableStream<Uint8Array> {
 export function fileResponse(body: Buffer | ReadableStream<Uint8Array>, headers: Record<string, string>) {
   return new Response(Buffer.isBuffer(body) ? toArrayBuffer(body) : body, { status: 200, headers });
 }
+

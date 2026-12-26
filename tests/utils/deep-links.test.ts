@@ -18,3 +18,4 @@ describe("deep-links", () => {
     expect(discussionUrl(`${BASE}/`, 1, 2)).toBe(BASE + "/d2l/le/1/discussions/topics/2/View");
   });
 });
+

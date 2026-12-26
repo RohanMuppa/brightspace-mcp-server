@@ -454,3 +454,4 @@ describe("requestAcceptsTasks", () => {
     expect(requestAcceptsTasks({ mcpReq: { envelope: { "io.modelcontextprotocol/clientCapabilities": { extensions: { [TASKS_EXTENSION]: {} } } } } })).toBe(false);
   });
 });
+

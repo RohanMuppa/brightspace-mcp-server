@@ -152,3 +152,4 @@ describe("announcement counts add up", () => {
     expect(n.notReached).toBeGreaterThan(0);
   });
 });
+

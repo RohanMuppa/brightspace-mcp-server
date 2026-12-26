@@ -692,3 +692,4 @@ Two opt-in environment variables skip the Playwright browser entirely. They suit
 - `D2LApiClient` then throws an error that tells the user to paste a fresh cookie or token.
 - It never starts `AuthRunner` or `auth-cli`, because there is no stored credential to drive a browser login from.
 - `src/index.ts` wires up `AuthRunner` and the normal "session expired" message only when neither variable is set.
+

@@ -359,3 +359,4 @@ describe("setup --prepare on a 4.0.0 config with a mixed-case email", () => {
     expect(result.steps.find((s) => s.id === "settings")?.line).not.toContain("starts fresh");
   });
 });
+

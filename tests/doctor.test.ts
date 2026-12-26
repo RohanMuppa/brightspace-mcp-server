@@ -467,3 +467,4 @@ describe("doctor: a pasted credential Brightspace rejects", () => {
     expect(courses.line).not.toContain("checking your connection");
   });
 });
+

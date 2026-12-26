@@ -729,3 +729,4 @@ async function downloadSubmissionFile(
 
   return finishDownload(response, file.FileName, downloadPath, customFilename, "Submission file");
 }
+

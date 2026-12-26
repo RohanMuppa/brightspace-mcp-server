@@ -144,3 +144,4 @@ describe("log redaction", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 });
+

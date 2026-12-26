@@ -22,3 +22,4 @@ describe("matchesModifiedSince", () => {
     expect(matchesModifiedSince("2026-09-15T01:59:59+02:00", cutoff)).toBe(false);
   });
 });
+

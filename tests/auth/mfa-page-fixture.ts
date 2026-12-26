@@ -151,3 +151,4 @@ export function makeMfaPage(states: PollState[], layout: "bare" | "enrollment" =
   };
   return { page, yes, fill, press, continueClick, resendClick, otherMethodClick, pushClick, fills, waits, methodClick, poll: () => poll };
 }
+

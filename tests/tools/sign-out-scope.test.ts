@@ -226,3 +226,4 @@ describe("sign_out scope everywhere", () => {
     await expectStoreUnchanged(before);
   });
 });
+

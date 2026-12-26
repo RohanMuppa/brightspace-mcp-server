@@ -338,3 +338,4 @@ describe("runLogout", () => {
     expect(output()).toMatch(/Close anything that may be using that file/);
   });
 });
+

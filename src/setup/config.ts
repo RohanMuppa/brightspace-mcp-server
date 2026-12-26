@@ -121,3 +121,4 @@ export function buildConfigToSave(
   if (answers.campus) config.campus = answers.campus;
   return config;
 }
+

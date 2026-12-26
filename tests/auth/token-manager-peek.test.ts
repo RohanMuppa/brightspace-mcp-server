@@ -159,3 +159,4 @@ describe("TokenManager.peekToken on a real saved session", () => {
     expect(await fs.readdir(dir)).toEqual([]);
   });
 });
+

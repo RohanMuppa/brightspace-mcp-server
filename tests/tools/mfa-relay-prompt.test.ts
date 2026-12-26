@@ -94,3 +94,4 @@ describe("the approval prompt on a tool call", () => {
     expect(currentApprovalPrompt()).toBeUndefined();
   });
 });
+

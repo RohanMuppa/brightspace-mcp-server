@@ -116,3 +116,4 @@ describe("tasks through the relay", { timeout: 30_000 }, () => {
     expect(unsupported.error).toMatchObject({ code: -32021 });
   });
 });
+

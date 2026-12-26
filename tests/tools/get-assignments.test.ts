@@ -696,3 +696,4 @@ describe("fetchCourseAssignments link attachments", () => {
     expect(assignment).not.toHaveProperty("linkAttachments");
   });
 });
+

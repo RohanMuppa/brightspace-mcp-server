@@ -548,3 +548,4 @@ describe("export_due_dates_calendar: someone else's file with the same name", ()
     expect(await read(foreign)).toContain("someone else");
   });
 });
+

@@ -387,3 +387,4 @@ export async function main(): Promise<void> {
     checkDestination: (dir) => sensitiveDestination(dir),
   });
 }
+

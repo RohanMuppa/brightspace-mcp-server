@@ -53,3 +53,4 @@ describe('course content release windows', () => {
     expect(data.contentTree[0].children[0].availabilityStatus).toBe('not_yet_open');
   });
 });
+

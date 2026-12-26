@@ -87,3 +87,4 @@ export async function resolveCoursesWithHidden(
     hidden: coursesHiddenBySettings(enrolled, filtered, config.courseFilter),
   };
 }
+

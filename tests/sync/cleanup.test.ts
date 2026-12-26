@@ -79,3 +79,4 @@ describe("removeStalePartials", () => {
     expect(await removeStalePartials(path.join(dir, "missing"))).toBe(0);
   });
 });
+

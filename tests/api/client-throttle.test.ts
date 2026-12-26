@@ -204,3 +204,4 @@ describe("D2LApiClient throttling", () => {
     expect(sleep).not.toHaveBeenCalled();
   });
 });
+

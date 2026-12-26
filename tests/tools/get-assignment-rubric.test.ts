@@ -307,3 +307,4 @@ describe("fetchAssignmentRubrics (direct)", () => {
     expect(result.rubrics).toHaveLength(1);
   });
 });
+

@@ -159,3 +159,4 @@ describe("the skills catalog", () => {
     expect(await loadBundledSkills(join(tmpdir(), "no-such-skills-folder-for-brightspace"))).toBeUndefined();
   });
 });
+

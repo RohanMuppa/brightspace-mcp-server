@@ -83,3 +83,4 @@ describe("fetchAllObjects Next shapes", () => {
     expect(requested[1]).toBe(second);
   });
 });
+

@@ -118,3 +118,4 @@ export function registerGetCalendarEvents(server: McpServer, apiClient: D2LApiCl
     return toolResponseWithNotice(events, notices.join(" "));
   });
 }
+

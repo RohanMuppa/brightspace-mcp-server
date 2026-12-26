@@ -294,3 +294,4 @@ export class SyncManifest {
     this.changed = false;
   }
 }
+

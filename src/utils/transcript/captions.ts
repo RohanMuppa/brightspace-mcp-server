@@ -285,3 +285,4 @@ export function paginateText(text: string, offset: number, maxChars: number): Te
   const truncated = offset + maxChars < totalChars;
   return { window, truncated, nextOffset: truncated ? offset + maxChars : null, totalChars };
 }
+

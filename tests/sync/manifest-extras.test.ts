@@ -258,3 +258,4 @@ describe("records made by 5.2.21, which kept no root", () => {
     expect((await readJson()).extras["42"].assignmentsRoot).toBe("Assignments");
   });
 });
+

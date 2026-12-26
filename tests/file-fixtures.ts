@@ -83,3 +83,4 @@ export function minimalPdf(text: string): Buffer {
 
   return Buffer.from(pdf, "latin1");
 }
+

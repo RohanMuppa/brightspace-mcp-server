@@ -262,3 +262,4 @@ describe("get_roster when a role route fails", () => {
     expect(parsed.notice).toBeUndefined();
   });
 });
+

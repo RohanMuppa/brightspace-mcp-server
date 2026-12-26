@@ -131,3 +131,4 @@ describe("get_rubrics_for_object", () => {
     expect(notice).toContain("get_assignment_rubric");
   });
 });
+

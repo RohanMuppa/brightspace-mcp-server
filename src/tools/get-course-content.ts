@@ -567,3 +567,4 @@ export function registerGetCourseContent(server: McpServer, apiClient: D2LApiCli
     }
   );
 }
+

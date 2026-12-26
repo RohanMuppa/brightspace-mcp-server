@@ -126,3 +126,4 @@ describe("v2 authentication recovery", () => {
     expect(state.client.stats().tokenRefreshes).toBe(1);
   });
 });
+

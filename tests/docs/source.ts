@@ -68,3 +68,4 @@ export function registeredTools(): { name: string; file: string }[] {
   }
   return tools;
 }
+
