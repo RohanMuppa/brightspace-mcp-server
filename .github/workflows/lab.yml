@@ -5,40 +5,13 @@ on:
 permissions:
   contents: read
 jobs:
-  seed:
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - id: code
-        run: |
-          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
-      - id: cache
-        uses: actions/cache/restore@v6
-        with:
-          path: node_modules
-          key: ${{ steps.code.outputs.packages }}
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: npm ci --ignore-scripts && node --run build && node --run test:run
-      - if: steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: node_modules
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-  checkout:
-    needs: seed
+  whole:
     strategy:
       fail-fast: false
-      max-parallel: 18
+      max-parallel: 19
       matrix:
-        variant: [now, revoke, read, lean]
-        copy: [1, 2, 3, 4, 5, 6]
+        variant: [now, revoke, picker, warm]
+        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     name: ${{ matrix.variant }} ${{ matrix.copy }}
     runs-on: windows-latest
     defaults:
@@ -57,8 +30,7 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
           MORE: ${{ matrix.variant != 'now' && '-c http.schannelCheckRevoke=false' || '' }}
-          READ: ${{ matrix.variant == 'read' || matrix.variant == 'lean' }}
-          LEAN: ${{ matrix.variant == 'lean' }}
+          WARM: ${{ matrix.variant == 'warm' }}
         run: |
           T() { echo "LAB $EPOCHREALTIME $1"; }
           T begin
@@ -67,32 +39,28 @@ jobs:
           node=$(folder 24)
           echo "$node" >> "$GITHUB_PATH"
           echo "then=$(folder )" >> "$GITHUB_OUTPUT"
-          { if $READ; then cat "$node/node.exe" > /dev/null; T node-read; fi; "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node"; T node-started; } &
+          if $WARM; then for i in 0 1 2 3 4 5 6 7; do dd if="$node/node.exe" of=/dev/null bs=1M skip=$((i * 12)) count=12 status=none & done; fi
+          { "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node"; T node-started; } &
           git init -q --template= .
           T init
           fetch() {
             git $MORE -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
               fetch -q --no-tags --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           }
-          if $LEAN; then
-            auth=$(printf 'x-access-token:%s' "$TOKEN" | base64)
-            git $MORE -c http.extraheader="Authorization: basic ${auth//$'\n'/}" fetch -q --no-auto-maintenance --no-tags --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
-          else
-            fetch || { sleep 5; fetch; }
-          fi
+          fetch || { sleep 5; fetch; }
           T fetched
           git checkout -q FETCH_HEAD
           T checked-out
-          git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=yes" >> "$GITHUB_OUTPUT"
-          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
-          echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
-          T hashed
           wait
           T waited
+          git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
       - name: Wait for node_modules
         wait: cache
       - run: |
-          T() { echo "LAB $EPOCHREALTIME $1"; }
-          T ready
-          node -p process.version
-          T node-again
+          echo "LAB $EPOCHREALTIME ready"
+          node .github/scripts/lab-${{ (matrix.variant == 'now' || matrix.variant == 'revoke') && 'old' || 'new' }}.mjs
+          echo "LAB $EPOCHREALTIME over"
+      - if: matrix.copy == 1
+        run: ls -la "$(dirname "$(which node)")/node.exe"; git diff --stat HEAD^1 HEAD
