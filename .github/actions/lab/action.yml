@@ -1,0 +1,13 @@
+name: lab
+description: lab
+inputs:
+  fail:
+    default: "no"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo "first step"; sleep 3; [ "${{ inputs.fail }}" != first ]
+    - shell: bash
+      if: ${{ !cancelled() }}
+      run: echo "second step"; sleep 1; [ "${{ inputs.fail }}" != second ]

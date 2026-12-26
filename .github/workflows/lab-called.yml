@@ -1,0 +1,59 @@
+name: lab called
+on:
+  workflow_call:
+    inputs:
+      rules:
+        type: boolean
+      fail:
+        type: string
+        default: "no"
+      late:
+        type: string
+        default: "no"
+      early:
+        type: string
+        default: "no"
+    outputs:
+      rules:
+        value: ${{ jobs.test.outputs.rules }}
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    outputs:
+      rules: ${{ steps.rules.outcome }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Early failure
+        run: '[ "${{ inputs.early }}" = "no" ]'
+      - name: Rules
+        id: rules
+        if: inputs.rules
+        background: true
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/lab
+        with:
+          fail: ${{ inputs.fail }}
+      - name: Audit
+        id: audit
+        background: true
+        run: sleep 2; echo audit; [ "${{ inputs.late }}" != audit ]
+      - name: Something else
+        run: 'echo "outcome before the wait: [${{ steps.rules.outcome }}]"; sleep 1'
+      - name: Wait for the rules
+        wait: rules
+      - name: After the wait
+        run: 'echo "outcome after the wait: [${{ steps.rules.outcome }}] conclusion [${{ steps.rules.conclusion }}] audit [${{ steps.audit.outcome }}]"'
+      - name: Tests
+        id: tests
+        run: '[ "${{ inputs.late }}" != tests ]'
+      - name: Later
+        run: 'sleep 3; echo "default condition after the background failure? audit [${{ steps.audit.outcome }}]"'
+      - name: Even when the tests failed
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        run: echo "ran, tests [${{ steps.tests.outcome }}]"

@@ -1,0 +1,94 @@
+name: lab
+on:
+  push:
+    branches: [rct/lab5]
+permissions:
+  contents: read
+jobs:
+  fine:
+    uses: ./.github/workflows/lab-called.yml
+    with:
+      rules: true
+  fine-required:
+    needs: fine
+    if: ${{ !cancelled() && needs.fine.outputs.rules != 'success' }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: 'echo "rules output [${{ needs.fine.outputs.rules }}] result [${{ needs.fine.result }}]"'
+  norules:
+    uses: ./.github/workflows/lab-called.yml
+    with:
+      rules: false
+  norules-required:
+    needs: norules
+    if: ${{ !cancelled() && needs.norules.outputs.rules != 'success' }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: 'echo "rules output [${{ needs.norules.outputs.rules }}] result [${{ needs.norules.result }}]"'
+  rulesfirst:
+    uses: ./.github/workflows/lab-called.yml
+    with:
+      rules: true
+      fail: "first"
+  rulesfirst-required:
+    needs: rulesfirst
+    if: ${{ !cancelled() && needs.rulesfirst.outputs.rules != 'success' }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: 'echo "rules output [${{ needs.rulesfirst.outputs.rules }}] result [${{ needs.rulesfirst.result }}]"'
+  rulessecond:
+    uses: ./.github/workflows/lab-called.yml
+    with:
+      rules: true
+      fail: "second"
+  rulessecond-required:
+    needs: rulessecond
+    if: ${{ !cancelled() && needs.rulessecond.outputs.rules != 'success' }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: 'echo "rules output [${{ needs.rulessecond.outputs.rules }}] result [${{ needs.rulessecond.result }}]"'
+  testsfail:
+    uses: ./.github/workflows/lab-called.yml
+    with:
+      rules: true
+      late: "tests"
+  testsfail-required:
+    needs: testsfail
+    if: ${{ !cancelled() && needs.testsfail.outputs.rules != 'success' }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: 'echo "rules output [${{ needs.testsfail.outputs.rules }}] result [${{ needs.testsfail.result }}]"'
+  auditfails:
+    uses: ./.github/workflows/lab-called.yml
+    with:
+      rules: true
+      late: "audit"
+  auditfails-required:
+    needs: auditfails
+    if: ${{ !cancelled() && needs.auditfails.outputs.rules != 'success' }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: 'echo "rules output [${{ needs.auditfails.outputs.rules }}] result [${{ needs.auditfails.result }}]"'
+  early:
+    uses: ./.github/workflows/lab-called.yml
+    with:
+      rules: true
+      early: "yes"
+  early-required:
+    needs: early
+    if: ${{ !cancelled() && needs.early.outputs.rules != 'success' }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: 'echo "rules output [${{ needs.early.outputs.rules }}] result [${{ needs.early.result }}]"'
+  both:
+    uses: ./.github/workflows/lab-called.yml
+    with:
+      rules: true
+      fail: "second"
+      late: "tests"
+  both-required:
+    needs: both
+    if: ${{ !cancelled() && needs.both.outputs.rules != 'success' }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: 'echo "rules output [${{ needs.both.outputs.rules }}] result [${{ needs.both.result }}]"'
