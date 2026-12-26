@@ -106,6 +106,11 @@ const lower = (s: string): string => s.toLowerCase();
 
 const WINDOWS_SYSTEM_FOLDERS = new Set(["windows", "program files", "program files (x86)", "programdata", "system volume information", "$recycle.bin"]);
 const POSIX_SYSTEM_FOLDERS = ["/etc", "/usr", "/bin", "/sbin", "/System", "/Library", "/Applications", "/boot", "/dev", "/proc", "/sys", "/private/etc"];
+/**
+ * Their real paths in the same order (/etc is /private/etc on macOS), once they are known. Looking them up again for
+ * every saved file was slow on Windows. docs/internals/downloads.md says why once is enough.
+ */
+let realSystemFolders: string[] | undefined;
 /** Temporary folders under /var (macOS keeps its per-user temp there), the only part of it that is allowed. */
 const VAR_TEMP_FOLDERS = ["/var/folders", "/var/tmp", "/private/var/folders", "/private/var/tmp"];
 
@@ -154,8 +159,9 @@ async function refusedByRules(real: string, home: string): Promise<string | null
     if (!allowed) return "it is inside ~/Library, where applications keep their data (only ~/Library/CloudStorage and ~/Library/Mobile Documents are allowed)";
   }
 
-  for (const system of POSIX_SYSTEM_FOLDERS) {
-    if (below(real, system) || below(real, await resolveReal(system))) return `it is inside ${system}, a system folder`;
+  realSystemFolders ??= await Promise.all(POSIX_SYSTEM_FOLDERS.map((folder) => resolveReal(folder)));
+  for (const [i, system] of POSIX_SYSTEM_FOLDERS.entries()) {
+    if (below(real, system) || below(real, realSystemFolders[i])) return `it is inside ${system}, a system folder`;
   }
   const first = parts[0] ?? "";
   if (path.sep === "/" && /^lib(32|64|x32)?$/.test(first)) return `it is inside /${first}, a system folder`;

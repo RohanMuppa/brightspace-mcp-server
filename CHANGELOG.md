@@ -10,6 +10,10 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 - test: the base of the replayed pull request.
 
+## 8.3.12 (2026-12-25)
+
+- fix: saving a course's files takes less work on the disk, most of all on Windows. Where files may be saved has not changed.
+
 ## 8.3.11 (2026-12-25)
 
 - fix: on Windows, the shared server could fail to start with `EPERM` when several chats were waiting for it after the last one had died without cleaning up. It now starts.
