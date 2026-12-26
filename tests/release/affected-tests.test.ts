@@ -341,6 +341,69 @@ describe("this repository", () => {
     expect(workflow("ci.yml")).toMatch(/if: steps\.cache\.outputs\.cache-matched-key != steps\.code\.outputs\.packages\n +id: install\n +run: npm ci /);
   });
 
+  // Its commands as they are, on a small repository. The `bash` of a Windows machine can be the one for Linux programs.
+  describe.concurrent.skipIf(process.platform === "win32")("checks out the code and finds the Node versions of the machine", () => {
+    const step = /name: Check out the code\n[^]+? run: \|\n([^]+?)\n\n/.exec(workflow("ci.yml"))![1];
+    const setupNode = ".github/actions/setup-node/action.yml";
+    const start = promisify(execFile);
+
+    /** What the step leaves for the steps after it, when the machine has the versions `installed` and the pull request changes `change`. */
+    async function checkOut(installed: string[], { change = "a.txt", program = "bin/node" } = {}) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "check-out-"));
+      onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
+      const write = (file: string, text: string) => {
+        fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+        fs.writeFileSync(path.join(dir, file), text, { mode: 0o755 });
+      };
+      const git = (...args: string[]) => start("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: path.join(dir, "server/repo") });
+      for (const file of ["package.json", "package-lock.json", "a.txt", setupNode]) write(`server/repo/${file}`, "{}");
+      await git("init", "-q");
+      await git("add", ".");
+      await git("commit", "-qm", "main");
+      write(`server/repo/${change}`, "changed");
+      await git("commit", "-qam", "change");
+
+      write("path/node", "#!/bin/sh\necho v20.1.0\n");
+      for (const version of installed) {
+        write(`tools/node/${version}/x64/${program}`, "");
+        // It takes a moment to start, as the real one.
+        write(`tools/node/${version}/x64/${program.replace(".exe", "")}`, `#!/bin/sh\nsleep 0.3; echo v${version}\n`);
+      }
+      write("temp/x", "");
+      write("code/x", "");
+      const commands = step.replace("${{ matrix.node }}", "24").replace("${{ matrix.then }}", "22").replace("${{ !inputs.rules && '--depth 2' || '' }}", "--depth 2");
+      expect(commands).not.toContain("${{");
+      const left = { GITHUB_OUTPUT: path.join(dir, "output"), GITHUB_PATH: path.join(dir, "added-to-path"), GITHUB_ENV: path.join(dir, "env") };
+      const machine = { RUNNER_OS: "Linux", RUNNER_ARCH: "X64", RUNNER_TOOL_CACHE: path.join(dir, "tools"), RUNNER_TEMP: path.join(dir, "temp"), PATH: `${path.join(dir, "path")}:${process.env.PATH}` };
+      const github = { TOKEN: "t", GITHUB_SERVER_URL: `file://${dir}/server`, GITHUB_REPOSITORY: "repo", GITHUB_SHA: (await git("rev-parse", "HEAD")).stdout.trim() };
+      await start("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", commands], { cwd: path.join(dir, "code"), env: { ...process.env, ...left, ...machine, ...github } });
+
+      expect(fs.readFileSync(path.join(dir, "code", change), "utf8")).toBe("changed");
+      const { node, then, packages } = Object.fromEntries(fs.readFileSync(left.GITHUB_OUTPUT, "utf8").trim().split("\n").map((line) => line.split(/=(.*)/)));
+      expect(packages).toMatch(/^node_modules-Linux-X64-[0-9a-f]{40}$/);
+      const inTools = (folder: string) => folder && path.relative(path.join(dir, "tools/node"), folder);
+      return { node, then: inTools(then), path: inTools(fs.readFileSync(left.GITHUB_PATH, "utf8").trim()) };
+    }
+
+    it("so that setup-node has nothing to do", async () => {
+      const both = ["22.24.0", "24.24.0"];
+      const [here, onWindows] = await Promise.all([checkOut(both), checkOut(both, { program: "node.exe" })]);
+      expect(here).toEqual({ node: "v24.24.0", then: "22.24.0/x64/bin", path: "24.24.0/x64/bin" });
+      expect(onWindows).toEqual({ node: "v24.24.0", then: "22.24.0/x64", path: "24.24.0/x64" });
+    });
+
+    it("and leaves a version that is missing to setup-node, and everything when setup-node itself changed", async () => {
+      const setup = [...workflow("ci.yml").matchAll(/- if: \$\{\{ (.+) }}\n +uses: \.\/\.github\/actions\/setup-node\n +with:\n +version: \$\{\{ matrix\.(\w+) }}\n/g)].map(([, when, version]) => ({ version, when }));
+      expect(setup).toEqual([
+        { version: "node", when: "!startsWith(steps.code.outputs.node, format('v{0}.', matrix.node))" },
+        { version: "then", when: "!cancelled() && matrix.then && steps.everything.outcome != 'skipped' && !steps.code.outputs.then" },
+      ]);
+      const [neither, changed] = await Promise.all([checkOut(["20.1.0"]), checkOut(["22.24.0", "24.24.0"], { change: setupNode })]);
+      expect(neither).toEqual({ node: "v20.1.0", then: "", path: "" });
+      expect(changed.node).toBeUndefined();
+    });
+  });
+
   it.skipIf(process.platform === "win32")("gives node_modules a new name for every change of the manifests but a new version of the package", () => {
     const line = /^ +(echo "packages=.+") >> "\$GITHUB_OUTPUT"$/m.exec(workflow("ci.yml"))![1];
     const now = { "package.json": read("package.json"), "package-lock.json": read("package-lock.json") };
