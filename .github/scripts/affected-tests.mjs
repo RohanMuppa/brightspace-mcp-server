@@ -9,8 +9,8 @@
  * The rules, and how they were checked, are in docs/internals/releasing.md.
  */
 
-import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync, realpathSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -174,10 +174,17 @@ function main() {
 
   const total = files.filter((file) => TEST.test(file)).length;
   console.log(all ? `Running all ${total} test files: ${all}.` : `Running the ${tests.length} of ${total} test files that ${changed.length} changed files can affect.`);
-  if (install && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "install=true\n");
+  const start = (what, command, args, options) =>
+    spawn(command, args, { stdio: "inherit", ...options }).on("close", (code) => {
+      if (code === 0) return;
+      process.exitCode = 1;
+      console.log(`::error::Failed: ${what}`);
+    });
+  // At the same time as the tests: on Windows this alone takes 45 seconds, and 75 in the usual temporary
+  // folder, which is on a slow drive. It downloads a browser, so on your own machine you start it yourself.
+  if (install && process.env.CI) start("npm run test:install", "npm run test:install", [], { shell: true, env: { ...process.env, TEMP: process.env.RUNNER_TEMP } });
   // With no file named, vitest would run them all.
-  if (!all && tests.length === 0) return;
-  process.exit(spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...tests], { stdio: "inherit" }).status ?? 1);
+  if (all || tests.length > 0) start("the tests", process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...tests]);
 }
 
 // Through a link the two only match with the link resolved. Without it, no test would run and the step would pass.
