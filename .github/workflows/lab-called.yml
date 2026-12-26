@@ -45,15 +45,13 @@ jobs:
         run: sleep 2; echo audit; [ "${{ inputs.late }}" != audit ]
       - name: Something else
         run: 'echo "outcome before the wait: [${{ steps.rules.outcome }}]"; sleep 1'
-      - name: Wait for the rules
-        wait: rules
       - name: After the wait
         run: 'echo "outcome after the wait: [${{ steps.rules.outcome }}] conclusion [${{ steps.rules.conclusion }}] audit [${{ steps.audit.outcome }}]"'
       - name: Tests
         id: tests
         run: '[ "${{ inputs.late }}" != tests ]'
       - name: Later
-        run: 'sleep 3; echo "default condition after the background failure? audit [${{ steps.audit.outcome }}]"'
+        run: 'sleep 0; echo "default condition after the background failure? audit [${{ steps.audit.outcome }}]"'
       - name: Even when the tests failed
         if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         run: echo "ran, tests [${{ steps.tests.outcome }}]"

@@ -15,16 +15,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - run: 'echo "rules output [${{ needs.fine.outputs.rules }}] result [${{ needs.fine.result }}]"'
-  norules:
-    uses: ./.github/workflows/lab-called.yml
-    with:
-      rules: false
-  norules-required:
-    needs: norules
-    if: ${{ !cancelled() && needs.norules.outputs.rules != 'success' }}
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - run: 'echo "rules output [${{ needs.norules.outputs.rules }}] result [${{ needs.norules.result }}]"'
   rulesfirst:
     uses: ./.github/workflows/lab-called.yml
     with:
@@ -58,28 +48,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - run: 'echo "rules output [${{ needs.testsfail.outputs.rules }}] result [${{ needs.testsfail.result }}]"'
-  auditfails:
-    uses: ./.github/workflows/lab-called.yml
-    with:
-      rules: true
-      late: "audit"
-  auditfails-required:
-    needs: auditfails
-    if: ${{ !cancelled() && needs.auditfails.outputs.rules != 'success' }}
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - run: 'echo "rules output [${{ needs.auditfails.outputs.rules }}] result [${{ needs.auditfails.result }}]"'
-  early:
-    uses: ./.github/workflows/lab-called.yml
-    with:
-      rules: true
-      early: "yes"
-  early-required:
-    needs: early
-    if: ${{ !cancelled() && needs.early.outputs.rules != 'success' }}
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - run: 'echo "rules output [${{ needs.early.outputs.rules }}] result [${{ needs.early.result }}]"'
   both:
     uses: ./.github/workflows/lab-called.yml
     with:
@@ -92,3 +60,14 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - run: 'echo "rules output [${{ needs.both.outputs.rules }}] result [${{ needs.both.result }}]"'
+  timeout:
+    uses: ./.github/workflows/lab-called.yml
+    with:
+      rules: true
+      fail: "slow"
+  timeout-required:
+    needs: timeout
+    if: ${{ !cancelled() && needs.timeout.outputs.rules != 'success' }}
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: 'echo "rules output [${{ needs.timeout.outputs.rules }}] result [${{ needs.timeout.result }}]"'

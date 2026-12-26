@@ -7,7 +7,7 @@ runs:
   using: composite
   steps:
     - shell: bash
-      run: echo "first step"; sleep 3; [ "${{ inputs.fail }}" != first ]
+      run: echo "first step"; [ "${{ inputs.fail }}" != slow ] || sleep 200; sleep 9; [ "${{ inputs.fail }}" != first ]
     - shell: bash
       if: ${{ !cancelled() }}
       run: echo "second step"; sleep 1; [ "${{ inputs.fail }}" != second ]
