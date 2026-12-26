@@ -1,0 +1,31 @@
+name: Lab
+on:
+  push:
+    branches: [rct/lab13]
+permissions:
+  contents: read
+jobs:
+  cache:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci --ignore-scripts && node --run build
+      - name: Kept files on and off
+        run: |
+          export NODE_COMPILE_CACHE="$RUNNER_TEMP/cc"
+          run() { echo "== $1"; time LAB_CACHE="$2" node --run test:run | grep -E "Duration|Tests |FAIL" || true; }
+          node --run test:run > /dev/null || true
+          for i in 1 2 3; do
+            run off ""
+            run cold "$RUNNER_TEMP/vitest-$i"
+            run warm "$RUNNER_TEMP/vitest-$i"
+          done
+          du -sh "$RUNNER_TEMP/vitest-1"; find "$RUNNER_TEMP/vitest-1" -type f | wc -l

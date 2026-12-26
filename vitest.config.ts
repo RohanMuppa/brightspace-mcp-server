@@ -15,7 +15,7 @@ export default defineConfig({
     // than cores finish sooner. More than 6 took longer on Windows and made no clear difference on macOS.
     // Only a failed test's output is worth reading there.
     // Compiled files are not kept: ci.yml saves node_modules, and they ignore a changed tsconfig.json.
-    ...(process.env.CI ? { maxWorkers: process.platform === "linux" ? 10 : 6, silent: "passed-only" as const, fsModuleCache: false } : {}),
+    ...(process.env.CI ? { maxWorkers: process.platform === "linux" ? 10 : 6, silent: "passed-only" as const, fsModuleCache: Boolean(process.env.LAB_CACHE), fsModuleCachePath: process.env.LAB_CACHE || undefined } : {}),
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
