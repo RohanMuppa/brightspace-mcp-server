@@ -21,7 +21,7 @@ A PR needs the bump when it changes what ships in the npm package: anything unde
 - It publishes only when `version` in `package.json` changed, and only after every test passes on macOS, Windows and Linux ([CI](#ci)).
 - A stable version reaches users in three steps:
   1. `npm publish --tag staged`. The version is on npm, but `latest` still points at the previous one, so `npx -y brightspace-mcp-server@latest` keeps serving the previous version.
-  2. `.github/scripts/wait-for-npm.sh` polls npm every 20 seconds, up to 15 minutes, until the metadata for the exact version exists and the `dist.tarball` URL in it answers 200.
+  2. `.github/scripts/wait-for-npm.sh` asks npm every 5 seconds, up to 15 minutes, until the metadata for the exact version exists and the `dist.tarball` URL in it answers 200. It adds a new query string to the URL each time: npm's servers remember a 404 for 5 minutes.
   3. `npm dist-tag add brightspace-mcp-server@<version> latest`. The script then reads `dist-tags.latest` back, for up to 5 minutes, until it shows the version. `staged` is left where it is.
 - A prerelease (a version containing `-`) is published with `--tag next` and stops there.
 - Once npm is done, the `github-release` job tags that run's commit `v<version>` and creates the GitHub release with generated notes, and the `registry` job publishes `server.json` to the MCP Registry. Both run only when the `publish` job's `published` output is `true`.
@@ -92,6 +92,7 @@ To confirm a release:
 - 5.2.16: the tarball URL answered 404 for about 5 minutes.
 - 5.2.18: npm had no metadata for the version for about 3 minutes, then served the metadata with a 404 tarball for about 5 more.
 - 5.2.14, the same day: the MCP Registry publish got a 400 three times, because the old wait step gave up after 2 minutes.
+- npm's servers remember a 404 for 5 minutes, which explains the 5 minutes above. 8.1.4 asked for its tarball once too early on 2026-12-13, and then waited 301 seconds (run 49134178726).
 
 `tests/release/publish-workflow.test.ts` runs the script against a fake registry for each row above and each failure below.
 
@@ -130,24 +131,37 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 
 ## CI
 
+`ci.yml` holds the steps, and these workflows call it:
+
 | When | Workflow | Systems | What runs after the type check |
 |---|---|---|---|
-| Every push to a pull request | `ci.yml` | Linux on ARM with Node 22 | The tests the change can affect, all of `tests/docs/` and `tests/release/`, and `npm audit` |
-| The same, unless only docs changed | `ci-windows-macos.yml` | Windows and macOS with Node 24 | The tests the change can affect |
+| Every push to a pull request, and every edit of its title or description | `pr-rules.yml` | Linux on ARM with Node 24 | Every test when the program changes, otherwise the tests the change can affect. On the side `npm audit` and the [pull request checks](#pull-request-checks) |
+| Every push, unless only docs changed | `ci-windows-macos.yml` | Windows with Node 24, macOS with Node 22 | The tests the change can affect |
 | Every push to `main`, before anything is published | `publish.yml`, job `verify` | Linux on x64, Windows and macOS, each with Node 22 and 24 | Every test. With Node 24 also `npm run test:install` |
-| By hand: `gh workflow run ci.yml --ref <branch>` | `ci.yml` | The same | The same |
+| By hand: `gh workflow run ci.yml --ref <branch>` | `ci.yml` itself | The same | The same |
 
-- Pull requests use Node 24 on Windows because it runs the same tests a sixth faster there (2026-12-25). Neither version finds clearly more: from October to December 2026, CI failed 38 times only with Node 24 on Windows and 30 times only with Node 22, often by chance.
+- **One machine does as much as fits.** GitHub counts each job in whole minutes (free while this repository is public). Each also waits 3 to 5 seconds for its machine and spends 5 to 9 on everything but the tests (2026-12-26). So before a release, each system tests with both versions of Node one after the other.
+- **`ci.yml` asks for `contents: read` and nothing more.** GitHub refuses to run `publish.yml` at all when the workflow it calls wants a permission that it does not have itself.
+- Pull requests use both versions of Node. Windows and Linux get Node 24, which runs the same tests a sixth faster on Windows (2026-12-25) and a little faster on Linux. Neither version finds clearly more: from October to December 2026, CI failed 38 times only with Node 24 on Windows and 30 times only with Node 22, often by chance.
 - A new push to a pull request stops the checks of the push before it.
-- A pull request that bumps `actions/setup-node` does not run it, because the machines have the Node version of pull requests ready. Start the release check by hand on its branch.
-- `npm run test:install` also runs on a pull request that changes a dependency, or the code that installs or repairs the server.
+- The machines have both versions of Node ready, so `ci.yml` runs `actions/setup-node` only when one is missing, or for a change to `.github/actions/setup-node`, such as a bump. **Why:** on Windows it takes 4 to 9 seconds, and waited 90 for its own download on 2026-12-26.
+- On Windows the step that checks out the code also reads all of `node.exe`, in eight parts at once, and git does not ask whether GitHub's certificate was withdrawn. **Why:** programs there are on a slow disk and are read bit by bit while they run, which costs almost 2 seconds before the first test. That question costs another one (2026-12-26). Git still checks the certificate itself, and on the other systems it never asks.
+- `npm run test:install` also runs on a pull request that changes what users install, or the code that installs or repairs the server. What users install is `package.json` without the version and `devDependencies`. The lockfile alone does not count, because the package ships without it. A change to `tsconfig.json`, `.gitattributes`, the picker or the workflows that test pull requests counts too.
 - Packages are installed with `npm ci --ignore-scripts`, so no Chromium is downloaded and no test in the default suite may need a browser. Browser tests run only with `BRIGHTSPACE_TEST_BROWSER=1`.
-- Linux uses an ARM machine on pull requests. It starts in 4 seconds, where the x64 one takes 8, and runs every test a quarter faster (2026-12-25). The release check stays on x64, which most users have.
-- Windows and Linux restore `node_modules` from a cache, in 3 and 1.5 seconds. Installing takes about 12 and 4 there. macOS installs, because a cache saves nothing there, and only installing notices a lockfile that does not fit `package.json`. The key is a hash of `package-lock.json` without the package's own version.
+- Linux uses an ARM machine on pull requests. It starts in 4 seconds, where the x64 one takes 8, and runs the same tests a quarter faster (2026-12-25). The release check stays on x64, which most users have.
+- Every job restores `node_modules` from a cache while git downloads the code. That takes 4 seconds on Windows and macOS and 1.5 on Linux. Installing starts only after git, and takes about 10, 5 and 2 (2026-12-26). Only x64 Linux always installs, because nothing saves a copy for it.
+  - The name of a copy ends with a hash of `package-lock.json` and `package.json` without the package's own version. A job takes the newest copy, before it has these files, and installs when the copy is not the one that fits. So pull requests take 10 seconds longer on Windows after `main` goes back to older dependencies.
+  - **Why `package.json` too:** only an install notices a lockfile that does not fit it.
   - Only `main` saves it, and only after every test passed. Pull requests read it. **Why:** `npm ci` also succeeds when it could not download an optional package, and vitest cannot run without some of them.
-  - `verify` saves it for Windows. `security.yml` saves it for Linux, because it is the only job on `main` with the kind of machine that pull requests use. After a change of dependencies it runs every test first. If one fails, the Security run is red, but only the copy is missing: pull requests then install.
+  - `verify` saves it for Windows and macOS. `security.yml` saves it for Linux, because it is the only job on `main` with the kind of machine that pull requests use. After a change of dependencies it runs every test first. It also repeats `npm audit` and the secret scan on every push to `main`, and on Mondays over the whole history. When any of this fails, the Security run is red and no new copy is saved, so pull requests install. It does not hold a release.
   - vitest leaves in it how long each file took, and starts the next runs with the longest.
 - **A machine that stalls for a second must not fail a test.** Wait for the thing itself with `vi.waitFor`, never for a fixed time. `tests/setup/busy-machine.ts` lets it wait 10 seconds, and keeps saved files from waiting for the disk.
+- **Test files share processes,** one after the other. Before each file, `tests/setup/fresh-process.ts` puts back what a test can change: the environment, the current folder, globals, the built-in modules, listeners, the clock. It also makes the file load the server's modules anew. Three things are left to the test:
+  - **Stop what you start.** Close a server and clear a timer in the test. `npx vitest run --detectAsyncLeaks <file>` shows what a file leaves running.
+  - **Use `vi.spyOn`** to replace something on an npm package, on a prototype or inside a built-in object. vitest undoes that after each file. A plain assignment there stays for the files after it.
+  - **Put back a setting that you make through a function or a setter,** such as `process.umask`, `dns.setDefaultResultOrder`, `http.globalAgent` or `events.defaultMaxListeners`.
+  - **Why:** with a process for each of the 264 files, starting them and loading the same packages was half of a full run (2026-12-25).
+- **Tests do not use your git settings, or a repository that git names in variables such as `GIT_DIR`.** `tests/setup/git-isolation.ts` removes both. Give every git command of a test the `cwd` of its own repository: without that, git works on yours. **Why:** started by `git rebase --exec` in a linked worktree, tests committed to the branch they were run on (2026-12-26).
 
 **When `verify` fails**, nothing is published and `main` stays red. Read which test failed, on which system, and with which Node version.
 
@@ -156,12 +170,14 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 
 ### How a pull request's tests are picked
 
-`.github/scripts/affected-tests.mjs` lists the files the pull request changes, and runs every test that uses one of them, directly or through other files. Try it on your branch with `node .github/scripts/affected-tests.mjs origin/main`.
+**Linux runs every test when the program changes**, which is anything in `src/`, `skills/` or `scripts/`. It is done with that when Windows is done with the picked tests.
+
+For other changes, and on Windows and macOS, `.github/scripts/affected-tests.mjs` runs every test that uses a changed file, directly or through other files. It checks the types first. Try it on your branch, after a commit, with `node .github/scripts/affected-tests.mjs origin/main`. That runs the tests that Linux runs, but not `npm run test:install`.
 
 - **A test uses** what it imports, what it mocks, and every file or folder of this repository it names in quotes. **A source file uses** what it imports, and what it names outside `src/`, such as `../skills`.
-- **Everything runs** when a change can reach any test: a dependency, the test settings and setup files, the picker, or the CI workflows. `EVERY_TEST` in the script is the list.
+- **Everything runs on every system** when a change can reach any test: a dependency, the test settings and setup files, the picker, or the workflows that test pull requests. `EVERY_TEST` in the script lists them, except the dependencies, which are in `MANIFESTS`.
 - **`tests/docs/` and `tests/release/` always run on Linux.** They read the repository's own files, which imports do not show. Apart from line endings, which these tests even out, the files are the same on every system. So Windows and macOS run one of them only when its own code changed: the test itself, or a script it names whole.
-- **A changed tool does not count through the list of tools on Windows and macOS.** `src/tools/index.ts` lists every tool and the server imports it, so every test that starts a server uses all of them. Linux runs those tests. Windows and macOS run the ones that use the tool in another way, and `tests/release/affected-tests.test.ts` fails when a tool has none. What the tools use, such as the course sync, counts through the list everywhere.
+- **A changed tool does not count through the list of tools.** `src/tools/index.ts` lists every tool and the server imports it, so every test that starts a server uses all of them. Windows and macOS run only the tests that use the tool in another way, and `tests/release/affected-tests.test.ts` fails when a tool has none. What the tools use, such as the course sync, counts through the list everywhere.
 - **An import of types does not count.** Compiling removes it, and the type check always covers all of `src/`.
 - **A version bump** counts only for a test that reads `package.json` itself.
 - **When a test reads a file of this repository, name it in quotes in the test:** its path from the root or from the test's own folder, or at least a folder it is in. The picker cannot see a path that only exists while the test runs. In `tests/docs/` and `tests/release/`, name a script whole: there a folder is not enough on Windows and macOS.
@@ -169,19 +185,30 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 **What shows only after the merge,** when the release check runs every test:
 
 - a failure on x64 Linux, or with the Node version that pull requests do not use on that system;
-- a failure of `npm run test:install` that comes from anything but a dependency or the code that installs and repairs;
-- on Windows or macOS, a changed tool that breaks a test of something else, a test in `tests/docs/` or `tests/release/` whose own code did not change, or any test when only docs changed;
-- a test that the picker misses.
+- a failure of `npm run test:install` that comes from anything but what users install or the code that installs and repairs;
+- a failure on Windows or macOS alone, in a test that the picker leaves out there: one that reaches a changed tool only through a started server, one in `tests/docs/` or `tests/release/` whose own code did not change, or any when only docs changed;
+- on Windows and macOS, and on Linux when the program did not change, a test that the picker misses, or one that leaves something behind and so breaks a file that runs after it in the same process.
 
 These turn `main` red and hold the release, so they do not reach npm.
 
-**Checked** on 2026-12-25 against 39 past CI runs in which a test failed on several machines or for a Windows-only bug. In 38 the picker runs that test on the same systems, in 23 of them because it runs everything. In the other a flaky test failed, which its docs-only change could not reach.
+**Checked** on 2026-12-26 against 40 past CI runs in which a test failed on several machines or for a Windows-only bug. In 39 the picker runs that test on the same systems, in 23 of them because it runs everything there. In the other a flaky test failed, which its docs-only change could not reach.
 
-**Why:** every push used to run every test on all six combinations. The 96 pushes to pull requests from 2026-12-22 to 2026-12-25 took 134 seconds each and 14 minutes of machine time in 12 jobs. Replayed with these workflows and TypeScript 7, the same pushes take 25 seconds each and 1 minute of machine time in two to four jobs.
+**Why:** every push used to run every test on all six combinations, in 12 jobs. From 2026-12-01 to 2026-12-25 a push to a pull request took 139 seconds, and all that CI did counted as 7,211 minutes. Made again with these workflows and TypeScript 7, the same pushes take 26 seconds each, and all of it counts as about 1,350 minutes.
 
 ## Pull request checks
 
-`.github/workflows/pr-rules.yml` runs on every pull request (opened, edited, pushed to, reopened). It scans the first 30 commits for secrets with gitleaks, then runs `.github/scripts/check-pr.mjs`. The PR title, description and author reach the script through environment variables, never through `${{ }}` inside a shell command. The workflow uses `pull_request`, not `pull_request_target`, with a read-only token and no other secret, because it runs the PR's own copy of the script.
+`.github/workflows/pr-rules.yml` runs on every pull request (opened, edited, pushed to, reopened). `.github/actions/pr-rules` scans the first 30 commits for secrets with gitleaks, then runs `.github/scripts/check-pr.mjs`.
+
+- The PR title, description and author reach the script through environment variables, never through `${{ }}` inside a shell command.
+- The workflow uses `pull_request`, not `pull_request_target`, with a read-only token and no other secret, because it runs the PR's own copy of the script.
+
+The checks run in the Linux job, on the side while it gets ready and tests the code:
+
+- When they pass, the job `pr-rules` is skipped. GitHub counts a skipped job as passed.
+- When they fail, or the Linux job stopped before it could tell, `pr-rules` runs them again on a machine of its own and says what is wrong.
+- After an edit of the title or the base branch, the result from before still counts until the new run's Linux job is done. So wait for that run before you merge: `gh pr checks --watch`.
+
+**Why:** a machine of their own would have to get ready for every push, which takes longer than the checks.
 
 | Rule | Fails when |
 |------|-----------|
@@ -191,7 +218,7 @@ These turn `main` red and hold the release, so they do not reach npm.
 | `rule:docs-updated` | a warning only: a file in the "Read before you change" table changed, and none of the docs on its row did. A line `Not user-visible: <why>` in the description silences it. |
 
 - **The script never passes by not looking.** A shallow clone, a missing base ref, no changed files, no commits of its own, an unset `PR_TITLE` or `BASE_REF`, or a table it cannot read ends with exit code 2 and an error, not a green check.
-- **The output is safe to print.** PR text reaches the log inside `::error` annotations, so `%`, `\r` and `\n` are escaped and a title cannot start a workflow command. Commits are read with `git log -z`, so no message can hide the commits after it. Renames are read as a delete and an add, so moving a file out of `src/` still counts. A new run replaces an older one for the same PR (`concurrency`), and the job stops after 5 minutes.
+- **The output is safe to print.** PR text reaches the log inside `::error` annotations, so `%`, `\r` and `\n` are escaped and a title cannot start a workflow command. Commits are read with `git log -z`, so no message can hide the commits after it. Renames are read as a delete and an add, so moving a file out of `src/` still counts. A new run replaces an older one for the same PR (`concurrency`), and the check stops after 3 minutes in the Linux job, or 5 in its own.
 - **The table is data.** The script reads the "Read before you change" table in `AGENTS.md` itself, and a file goes to its most specific row, so a new row needs no other edit. `tests/docs/contributing-rules.test.ts` fails if the table stops parsing.
 - **The version files agreeing** (`package.json`, `package-lock.json`, `server.json`, `gemini-extension.json`) and **the changelog entry** are checked by `tests/release/server-json.test.ts` and `tests/docs/doc-structure.test.ts`, which run in CI like any test.
 - Run it by hand: `BASE_REF=origin/main PR_TITLE="fix: x" PR_BODY="" node .github/scripts/check-pr.mjs`. `tests/release/pr-rules.test.ts` runs it against a throwaway git repository.
@@ -207,6 +234,6 @@ These turn `main` red and hold the release, so they do not reach npm.
 
 The test confirms that every rule has an entry and every enforcer names the rule. It cannot confirm that the check does what the rule says: that stays a review job.
 
-`pr-rules` is the one required status check of `main`, so a broken rule or a leaked secret blocks the merge for everyone but an administrator. That is set in the repository's settings on GitHub, not in this repository.
+`pr-rules` is the one required status check of `main`, so a broken rule or a leaked secret blocks the merge for everyone but an administrator. A failed test, type check or `npm audit` turns the pull request red but does not block it, so look at all checks before you merge. That is set in the repository's settings on GitHub, not in this repository.
 
 **Why:** the rules in `AGENTS.md` and the checks in CI were two separate edits with nothing to say when they disagreed (2026-12-08). Only the version bump and the changelog entry were checked, and only after merge, by the publish workflow.
