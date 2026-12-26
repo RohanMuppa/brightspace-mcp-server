@@ -1,49 +1,66 @@
 name: rct lab
-
-# Pull requests get the same two checks from ci.yml (the audit) and pr-rules.yml
-# (the secret scan). This repeats them on main, and weekly for new advisories.
-# It also saves node_modules for the Linux tests of pull requests, because no
-# other job on main uses their kind of machine.
 on:
   push:
     branches: [rct/lab16]
-
 permissions:
   contents: read
-
 jobs:
-  security:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
+  checkout:
+    strategy:
+      fail-fast: false
+      max-parallel: 14
+      matrix:
+        variant: [now, workers]
+        copy: [1, 2, 3, 4, 5, 6, 7]
+    name: ${{ matrix.variant }} ${{ matrix.copy }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      # What ships to users only, as in ci.yml.
-      - name: Audit production dependencies (fail on high/critical)
-        run: npm audit --package-lock-only --omit=dev --audit-level=high
-
-      - name: Scan for committed secrets
-        if: ${{ !cancelled() }}
-        uses: gitleaks/gitleaks-action@v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_CONFIG: .gitleaks.toml
-          GITLEAKS_ENABLE_SUMMARY: true
-          GITLEAKS_ENABLE_COMMENTS: false
-
-      # The same name as in ci.yml. actions/cache saves it when the job ends without an error.
-      - id: code
-        run: |
-          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
-      - name: Look for a saved node_modules
+      - name: Restore node_modules
         id: cache
-        uses: actions/cache@v6
+        background: true
+        uses: actions/cache/restore@v6
         with:
           path: node_modules
-          key: ${{ steps.code.outputs.packages }}
-          lookup-only: true
-      - name: Install and test when the dependencies are new
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: npm ci --ignore-scripts && node --run build && node --run test:run
+          key: node_modules-${{ runner.os }}-${{ runner.arch }}-
+      - name: Check out the code
+        id: code
+        env:
+          TOKEN: ${{ github.token }}
+          MORE: ${{ matrix.variant == 'workers' && '-c checkout.workers=4 -c core.fscache=true' || '' }}
+        run: |
+          T() { echo "LAB $EPOCHREALTIME $1"; }
+          T begin
+          shopt -s nullglob
+          folder() { set -- "$RUNNER_TOOL_CACHE/node/$1".*/*/{node.exe,bin/node}; echo "${1%/*}"; }
+          node=$(folder 24)
+          echo "$node" >> "$GITHUB_PATH"
+          echo "then=$(folder )" >> "$GITHUB_OUTPUT"
+          T folders
+          { "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node"; T node-started; } &
+          git init -q --template= .
+          T init
+          fetch() {
+            git -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
+              fetch -q --no-tags --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          }
+          fetch || { sleep 5; fetch; }
+          T fetched
+          git $MORE checkout -q FETCH_HEAD
+          T checked-out
+          wait
+          T waited
+          git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
+          T diffed
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          T hashed
+          echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
+          T end
+      - name: Wait for node_modules
+        wait: cache
+      - run: |
+          T() { echo "LAB $EPOCHREALTIME $1"; }
+          T ready
+          git config --system -l | head -30; git --version; git count-objects -vH; git ls-files | wc -l
