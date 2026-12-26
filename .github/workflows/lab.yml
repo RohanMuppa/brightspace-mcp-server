@@ -5,32 +5,56 @@ on:
 permissions:
   contents: read
 jobs:
-  phases:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: windows-latest, node: 24 }
-          - { os: macos-latest, node: 24 }
-          - { os: ubuntu-24.04-arm, node: 22 }
-          - { os: ubuntu-latest, node: 24 }
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          uptime; echo "== the machine before anything runs"; top -l 2 -s 3 -n 14 -o cpu -stats pid,command,cpu,time | tail -16
+          mdutil -s / || true
+      - run: npm ci --ignore-scripts && node --run build
+      - run: |
+          ps -Ao pid,time,comm | sort > "$RUNNER_TEMP/before"
+          (sleep 14; echo "== while the tests run"; top -l 2 -s 5 -n 22 -o cpu -stats pid,command,cpu,time | tail -24) > "$RUNNER_TEMP/top" &
+          /usr/bin/time -l npx vitest run --reporter=dot 2>&1 | grep -E "Duration|Tests |real|FAIL" ; wait; cat "$RUNNER_TEMP/top"
+          cat > "$RUNNER_TEMP/d.py" <<'P'
+          import subprocess,sys,os,re
+          def sec(t):
+              p=t.split(":"); return sum(float(x)*60**i for i,x in enumerate(reversed(p)))
+          def read(text):
+              d={}
+              for l in text.splitlines():
+                  m=re.match(r"\s*(\d+)\s+([\d:.]+)\s+(.*)",l)
+                  if m: d[(m[1],m[3])]=sec(m[2])
+              return d
+          b=read(open(os.environ["RUNNER_TEMP"]+"/before").read()); a=read(subprocess.run(["ps","-Ao","pid,time,comm"],capture_output=True,text=True).stdout)
+          r=sorted(((v-b.get(k,0),k) for k,v in a.items()),reverse=True)[:16]
+          print("== processor seconds of the services that are still there, during the run")
+          for v,k in r: print("%7.1f  %s"%(v,k[1]))
+          P
+          python3 "$RUNNER_TEMP/d.py"
+      - run: |
+          sudo mdutil -a -i off || true
+          sudo launchctl list | head -0
+          npx vitest run --reporter=dot 2>&1 | grep -E "Duration|Tests |FAIL"
+          top -l 2 -s 3 -n 10 -o cpu -stats pid,command,cpu,time | tail -11
+  windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 24
           package-manager-cache: false
-      - run: npm ci --ignore-scripts
-      - run: node --run build
       - run: |
-          node -e 'const {spawnSync}=require("child_process"),os=require("os");const busy=()=>os.cpus().reduce((s,c)=>s+c.times.user+c.times.nice+c.times.sys+c.times.irq,0);spawnSync(process.execPath,["-e","0"]);const b=busy(),t=performance.now();for(let i=0;i<40;i++)spawnSync(process.execPath,["-e","0"]);console.log("## plain node start: "+((performance.now()-t)/40).toFixed(0)+" ms, machine busy "+((busy()-b)/40).toFixed(0)+" ms each");for(const f of ["--version"]){const b=busy(),t=performance.now();for(let i=0;i<40;i++)spawnSync(process.execPath,[f]);console.log("## node "+f+": "+((performance.now()-t)/40).toFixed(0)+" ms, busy "+((busy()-b)/40).toFixed(0)+" ms each")}'
+          (Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime | Select-Object TotalSeconds | Format-List
+          "== the machine before anything runs"; $a=@{}; Get-Process | % { $a[$_.Id]=$_.CPU }; Start-Sleep 5
+          Get-Process | % { [pscustomobject]@{ Name=$_.ProcessName; Id=$_.Id; Used=[math]::Round($_.CPU-($a[$_.Id] ?? 0),2) } } | sort Used -Descending | select -First 12 | Format-Table -AutoSize
+      - run: npm ci --ignore-scripts && node --run build
       - run: |
-          export NODE_COMPILE_CACHE="$RUNNER_TEMP/compile-cache"
-          node lab/run.mjs "cold cache"
-          node lab/run.mjs "warm cache"
-          unset NODE_COMPILE_CACHE
-          node lab/run.mjs "no cache"
+          $a=@{}; Get-Process | % { $a["$($_.Id) $($_.ProcessName)"]=$_.CPU }
+          npx vitest run --reporter=dot 2>&1 | Select-String "Duration|Tests |FAIL"
+          "== processor seconds of what is still there, during the run"
+          Get-Process | % { [pscustomobject]@{ Name=$_.ProcessName; Id=$_.Id; Used=[math]::Round($_.CPU-($a["$($_.Id) $($_.ProcessName)"] ?? 0),2) } } | sort Used -Descending | select -First 22 | Format-Table -AutoSize
+      - run: |
+          Get-Service | ? Status -eq Running | select -ExpandProperty Name | Join-String -Separator " "
