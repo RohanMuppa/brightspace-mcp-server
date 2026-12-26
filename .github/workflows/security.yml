@@ -1,0 +1,51 @@
+name: Security
+
+# Pull requests get the same two checks from ci.yml (the audit) and pr-rules.yml
+# (the secret scan). This repeats them on main, and weekly for new advisories.
+# It also saves node_modules for the Linux tests of pull requests, because no
+# other job on main uses their kind of machine.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1' # weekly, Monday 06:00 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # What ships to users only, as in ci.yml.
+      - name: Audit production dependencies (fail on high/critical)
+        run: npm audit --package-lock-only --omit=dev --audit-level=high
+
+      - name: Scan for committed secrets
+        if: ${{ !cancelled() }}
+        uses: gitleaks/gitleaks-action@v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_ENABLE_SUMMARY: true
+          GITLEAKS_ENABLE_COMMENTS: false
+
+      # The same name as in ci.yml. actions/cache saves it when the job ends without an error.
+      - id: code
+        run: |
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(sed '1,9{/"version":/d;}' package-lock.json | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+      - name: Look for a saved node_modules
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: ${{ steps.code.outputs.packages }}
+          lookup-only: true
+      - name: Install and test when the dependencies are new
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: npm ci --ignore-scripts && node --run build && node --run test:run

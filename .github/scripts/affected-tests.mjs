@@ -42,6 +42,7 @@ export const EVERY_TEST = [
   "tsconfig.json",
   ".gitattributes",
   "tests/setup/busy-machine.ts",
+  "tests/setup/fresh-process.ts",
   "tests/setup/ledger-isolation.ts",
   "tests/setup/memory-version-cache.ts",
   "tests/setup/no-usage-reports.ts",

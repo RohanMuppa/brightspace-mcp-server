@@ -5,22 +5,30 @@ on:
 permissions:
   contents: read
 jobs:
-  groups:
+  stress:
+    name: ${{ matrix.mode }} (${{ matrix.os }}, ${{ matrix.node }}, ${{ matrix.seed }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, node: 24, copy: 1 }
-          - { os: windows-latest, node: 24, copy: 2 }
-          - { os: macos-latest, node: 24, copy: 1 }
-          - { os: ubuntu-24.04-arm, node: 22, copy: 1 }
-          - { os: ubuntu-latest, node: 24, copy: 1 }
+          - { os: windows-latest, node: 24, mode: one, count: 8, seed: 100 }
+          - { os: windows-latest, node: 22, mode: one, count: 8, seed: 200 }
+          - { os: macos-latest, node: 24, mode: one, count: 8, seed: 300 }
+          - { os: ubuntu-24.04-arm, node: 22, mode: one, count: 10, seed: 400 }
+          - { os: ubuntu-latest, node: 24, mode: one, count: 10, seed: 500 }
+          - { os: windows-latest, node: 24, mode: many, count: 15, seed: 600 }
+          - { os: macos-latest, node: 24, mode: many, count: 15, seed: 700 }
+          - { os: ubuntu-24.04-arm, node: 22, mode: many, count: 20, seed: 800 }
+          - { os: ubuntu-latest, node: 24, mode: many, count: 20, seed: 900 }
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
@@ -29,13 +37,6 @@ jobs:
       - run: node --run build
       - run: |
           export NODE_COMPILE_CACHE="$RUNNER_TEMP/compile-cache"
-          node lab/run.mjs "warm up" vitest.config.ts
-          node lab/run.mjs "as now" vitest.config.ts
-          for i in 1 2 3; do
-            export SHUFFLE=$((i + ${{ matrix.copy }} * 10)) LEAKS_OUT="$RUNNER_TEMP/leaks-$i.txt"
-            GROUP=clean node lab/run.mjs "clean files share, order $SHUFFLE" lab/groups.config.ts
-            GROUP=most node lab/run.mjs "most files share, order $SHUFFLE" lab/groups.config.ts
-            sort "$LEAKS_OUT" | uniq -c | sort -rn | cut -c1-420 | head -60
-          done
-          unset SHUFFLE LEAKS_OUT
-          node lab/run.mjs "as now again" vitest.config.ts
+          node lab/stress.mjs own 1 0
+          node lab/stress.mjs many 2 0
+          node lab/stress.mjs ${{ matrix.mode }} ${{ matrix.count }} ${{ matrix.seed }}
