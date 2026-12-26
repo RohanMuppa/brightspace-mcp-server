@@ -58,6 +58,8 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
   **Why:** the rule judges where a write would land, not the name that was typed.
 - A part of the path that does not exist yet is kept as written.
 - A dangling symbolic link is followed to where it points.
+- The server looks up once where the system folders really are, and remembers it. It looks again only when that ended in an error.
+  **Why:** it takes 38 file operations on Windows, too many for every saved file. On macOS and Linux only an administrator can move those folders. On Windows folders such as `C:\usr` are not system folders, and the real ones are judged by name.
 - A link loop is refused with the reason "it involves a symbolic-link loop". A loop is an `ELOOP` error, or more than 40 nested link resolutions.
 - While resolving, `ENOENT`, `EACCES`, `EPERM` and `ENOTDIR` are not errors. The nearest part that resolves is used, with the rest of the path as written. Any other error is thrown. It is not turned into a refusal.
 

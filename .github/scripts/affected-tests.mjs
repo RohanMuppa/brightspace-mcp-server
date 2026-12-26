@@ -9,10 +9,11 @@
  * The rules, and how they were checked, are in docs/internals/releasing.md.
  */
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 
 const TEST = /^tests\/.+\.test\.ts$/;
 const CODE = /^(?:src|tests|scripts|telemetry|\.github\/scripts)\/.+\.(?:ts|mjs|cjs|js)$/;
@@ -154,17 +155,18 @@ export function affectedTests({ files, read, changed, versionOnly = false, sameF
   return { tests: files.filter((file) => TEST.test(file) && (ALWAYS.test(file) ? linux || isAffected(file, theirCode) : isAffected(file))), install };
 }
 
-const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28 });
+const git = async (...args) => (await promisify(execFile)("git", args, { maxBuffer: 1 << 28 })).stdout;
 
 /** How the manifests differ from `base`: whether only in the package's own version, and whether package.json is the same for whoever installs it. */
-function manifestChange(base) {
+async function manifestChange(base) {
   const without = (text, ...fields) => {
     const manifest = JSON.parse(text);
     for (const field of fields) for (const part of [manifest, manifest.packages?.[""] ?? {}]) delete part[field];
     return JSON.stringify(manifest);
   };
-  const same = (file, ...fields) => without(git("show", `${base}:${file}`), ...fields) === without(readFileSync(file, "utf8"), ...fields);
-  return { versionOnly: MANIFESTS.every((file) => same(file, "version")), sameForUsers: same("package.json", "version", "devDependencies") };
+  const [manifest, lockfile] = await Promise.all(MANIFESTS.map(async (file) => ({ before: await git("show", `${base}:${file}`), after: readFileSync(file, "utf8") })));
+  const same = ({ before, after }, ...fields) => without(before, ...fields) === without(after, ...fields);
+  return { versionOnly: same(manifest, "version") && same(lockfile, "version"), sameForUsers: same(manifest, "version", "devDependencies") };
 }
 
 /** Runs a command next to whatever else runs, and says what failed when it does. */
@@ -188,35 +190,36 @@ async function startVitest() {
 
 async function main() {
   const env = { ...process.env, TEMP: process.env.RUNNER_TEMP };
-  // It also writes build/, which many tests start. Vitest needs a second to start on Windows, and does that meanwhile.
+  // Three things at once: vitest gets ready, which takes a second or two, git and the picking say which tests to run, and the
+  // types are checked. That last one also writes build/, which many tests start.
   const typesFit = run("the type check", process.execPath, ["--run", "build"]);
+  const starting = startVitest();
 
-  const base = git("merge-base", process.argv[2] ?? "HEAD^1", "HEAD").trim();
-  const list = (...args) => git(...args).split("\0").filter(Boolean);
-  const changed = list("diff", "--name-only", "--no-renames", "-z", base, "HEAD");
-  const files = list("ls-files", "-z");
+  const base = (await git("merge-base", process.argv[2] ?? "HEAD^1", "HEAD")).trim();
+  const list = async (...args) => (await git(...args)).split("\0").filter(Boolean);
+  const [changed, files, manifests] = await Promise.all([list("diff", "--name-only", "--no-renames", "-z", base, "HEAD"), list("ls-files", "-z"), manifestChange(base)]);
   const { all, tests = [], install } = affectedTests({
     files,
     changed,
     read: (file) => readFileSync(file, "utf8"),
-    ...manifestChange(base),
+    ...manifests,
     linux: process.platform === "linux" || !process.env.CI,
   });
 
   const total = files.filter((file) => TEST.test(file)).length;
   console.log(all ? `Running all ${total} test files: ${all}.` : `Running the ${tests.length} of ${total} test files that ${changed.length} changed files can affect.`);
-  // With no file named, vitest would run them all.
-  const vitest = all || tests.length > 0 ? await startVitest() : undefined;
+  const vitest = await starting;
   if (await typesFit) {
     // At the same time as the tests, because this takes longer. It works in the temporary folder, and the usual one is on
     // a slow drive on Windows. It downloads a browser twice, so on your own machine you start it yourself.
     const installed = install && process.env.CI ? run("npm run test:install", "npm run test:install", [], { shell: true, env }) : undefined;
-    await vitest?.start(tests);
+    // With no file named, vitest would run them all.
+    if (all || tests.length > 0) await vitest.start(tests);
     await installed;
   }
   // As in vitest's own command: what does not close holds up the job for 10 seconds at most.
   setTimeout(() => process.exit(), 10_000);
-  await vitest?.close();
+  await vitest.close();
   process.exit();
 }
 

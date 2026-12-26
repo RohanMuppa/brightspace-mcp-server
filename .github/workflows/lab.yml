@@ -5,22 +5,66 @@ on:
 permissions:
   contents: read
 jobs:
-  ab:
+  whole:
     strategy:
       fail-fast: false
+      max-parallel: 20
       matrix:
-        os: [windows-latest, ubuntu-24.04-arm]
-        copy: [1, 2, 3, 4]
-    name: ${{ matrix.os }} ${{ matrix.copy }}
-    runs-on: ${{ matrix.os }}
+        variant: [none, one-12m, twelve-1m, many-128k]
+        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    name: ${{ matrix.variant }} ${{ matrix.copy }}
+    runs-on: windows-latest
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - name: Restore node_modules
+        id: cache
+        background: true
+        uses: actions/cache/restore@v6
         with:
-          node-version: 24
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts
-      - run: node lab/ab.mjs lab/tests.txt src/utils/sensitive-paths.ts 5
+          path: node_modules
+          key: node_modules-${{ runner.os }}-${{ runner.arch }}-
+      - name: Check out the code
+        id: code
+        env:
+          TOKEN: ${{ github.token }}
+          V: ${{ matrix.variant }}
+        run: |
+          T() { echo "LAB $EPOCHREALTIME $1"; }
+          T begin
+          shopt -s nullglob
+          folder() { set -- "$RUNNER_TOOL_CACHE/node/$1".*/*/{node.exe,bin/node}; echo "${1%/*}"; }
+          node=$(folder 24)
+          echo "$node" >> "$GITHUB_PATH"
+          echo "then=$(folder )" >> "$GITHUB_OUTPUT"
+          git init -q --template= .
+          T init
+          case $V in
+            one-12m) for i in {0..7}; do { dd if="$node/node.exe" of=/dev/null bs=12M skip="$i" count=1 status=none; T read; } & done ;;
+            twelve-1m) for i in {0..7}; do { dd if="$node/node.exe" of=/dev/null bs=1M skip=$((i * 12)) count=12 status=none; T read; } & done ;;
+            many-128k) for i in {0..7}; do { dd if="$node/node.exe" of=/dev/null bs=128K skip=$((i * 96)) count=96 status=none; T read; } & done ;;
+          esac
+          { "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node"; T node-started; } &
+          login=$(printf 'x-access-token:%s' "$TOKEN" | base64)
+          login=${login//$'\n'/}
+          fetch() {
+            git -c http.extraheader="Authorization: basic $login" -c http.schannelCheckRevoke=false \
+              fetch -q --no-tags --no-auto-maintenance --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          }
+          fetch || { sleep 5; fetch; }
+          T fetched
+          git checkout -q FETCH_HEAD
+          T checked-out
+          wait
+          T waited
+          git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
+          T end
+      - name: Wait for node_modules
+        wait: cache
+      - run: |
+          echo "LAB $EPOCHREALTIME ready"
+          node .github/scripts/lab-new.mjs
+          echo "LAB $EPOCHREALTIME over"
