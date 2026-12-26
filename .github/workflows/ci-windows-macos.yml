@@ -19,4 +19,4 @@ jobs:
   test:
     uses: ./.github/workflows/ci.yml
     with:
-      machines: '[{"os": "windows-latest", "node": 24}, {"os": "macos-latest", "node": 24}]'
+      machines: '[{"os": "windows-latest", "node": 24}, {"os": "macos-latest", "node": 22}]'

@@ -540,17 +540,18 @@ describe("recording a sync folder never delays the sync (release fix)", () => {
 
 describe("recording a download_file save never holds up the answer", () => {
   it("answers promptly while the ledger lock is held, and records once it is free", async ({ course }) => {
-    await fs.writeFile(`${ledger}.lock`, JSON.stringify({ pid: process.pid, startedAt: Date.now(), token: "other" }));
-    setTimeout(() => void fs.rm(`${ledger}.lock`, { force: true }), 2000);
+    const lock = `${ledger}.lock`;
+    await fs.writeFile(lock, JSON.stringify({ pid: process.pid, startedAt: Date.now(), token: "other" }));
     const target = await makeDir("out");
     const started = Date.now();
     const response = await course.downloadFile().callRaw({ courseId: COURSE, topicId: 12, downloadPath: target });
-    expect(Date.now() - started).toBeLessThan(1500);
+    expect(Date.now() - started).toBeLessThan(2000);
     expect(json(response).success).toBe(true);
     expect((await fs.readdir(target)).length).toBe(1);
-    // The record still lands once the lock is free.
-    for (let i = 0; i < 60 && !(await readSavedState(ORIGIN, COURSE)).topics.has(12); i++) await new Promise((resolve) => setTimeout(resolve, 100));
-    expect((await readSavedState(ORIGIN, COURSE)).topics.has(12)).toBe(true);
+    // The record still lands once the lock is free, if that is within the ledger's 3 seconds. So it is freed right
+    // after the answer: freed after 2 seconds, a machine that stalled for one was enough to fail this.
+    await fs.rm(lock);
+    await vi.waitFor(async () => expect((await readSavedState(ORIGIN, COURSE)).topics.has(12)).toBe(true));
   });
 });
 

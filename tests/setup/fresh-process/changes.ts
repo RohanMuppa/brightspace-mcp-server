@@ -1,9 +1,21 @@
 import fs, { linkSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { open } from "node:fs/promises";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 
 // Two test files load this, one after the other in the same process. Each looks for what the one before
 // could have left, then changes all of it and puts nothing back.
+
+/** One function of each object that fresh-process.ts looks after. */
+const handle = await open(import.meta.filename);
+const fileHandle: object = Object.getPrototypeOf(handle);
+await handle.close();
+const require = createRequire(import.meta.url);
+const modules = /MODULES = \[([^\]]+)\]/.exec(fs.readFileSync(new URL("../fresh-process.ts", import.meta.url), "utf8"))![1].match(/[a-z_/]+/g)!;
+const functions = Object.entries({ process, console, Date, JSON, Math, vi, fileHandle, ...Object.fromEntries(modules.map((name) => [name, require(`node:${name}`)])) }).map(([name, object]) => {
+  const [key] = Object.entries(Object.getOwnPropertyDescriptors(object)).find(([key, { value, writable }]) => typeof value === "function" && writable && /^[a-z]/.test(key))!;
+  return { name: `${name}.${key}`, object: object as Record<string, any>, key };
+});
 
 const isAsNew: Record<string, () => boolean> = {
   "an added environment variable": () => !("ADDED_BY_A_TEST" in process.env),
@@ -20,6 +32,8 @@ const isAsNew: Record<string, () => boolean> = {
   // What the file before stubbed must not come back when this one stops stubbing.
   "a stubbed environment variable": () => { vi.unstubAllEnvs(); return !("STUBBED_BY_A_TEST" in process.env); },
   "a stubbed global": () => { vi.unstubAllGlobals(); return !("stubbedByATest" in globalThis); },
+  "a getter": () => (globalThis.navigator as unknown) !== "changed",
+  ...Object.fromEntries(functions.map(({ name, object, key }) => [name, () => object[key].name !== "replaced"])),
 };
 const changed = () => Object.keys(isAsNew).filter((what) => !isAsNew[what]());
 
@@ -42,6 +56,11 @@ it("changes everything", () => {
   process.exitCode = 3;
   process.on("SIGHUP", () => {});
   Object.assign(globalThis, { addedByATest: 1, stubbedByATest: 1 });
+  Object.defineProperty(globalThis, "navigator", { get: () => "changed" });
+  for (const { object, key } of functions) {
+    const original = object[key];
+    object[key] = function replaced(this: unknown, ...args: unknown[]) { return original.apply(this, args); };
+  }
   os.hostname = () => "changed";
   fs.linkSync = () => {};
   syncBuiltinESMExports();

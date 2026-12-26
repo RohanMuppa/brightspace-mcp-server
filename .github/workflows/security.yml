@@ -38,7 +38,7 @@ jobs:
       # The same name as in ci.yml. actions/cache saves it when the job ends without an error.
       - id: code
         run: |
-          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(sed '1,9{/"version":/d;}' package-lock.json | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
       - name: Look for a saved node_modules
         id: cache
         uses: actions/cache@v6
