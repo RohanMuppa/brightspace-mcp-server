@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Runs the tests a change can affect. ci.yml calls it on every pull request:
+ * Runs the tests a change can affect. ci.yml calls it for every pull request:
  *
  *   node .github/scripts/affected-tests.mjs [base]
  *
@@ -48,6 +48,7 @@ export const EVERY_TEST = [
   ".github/scripts/affected-tests.mjs",
   ".github/workflows/ci.yml",
   ".github/workflows/ci-windows-macos.yml",
+  ".github/workflows/pr-rules.yml",
 ];
 
 /**
