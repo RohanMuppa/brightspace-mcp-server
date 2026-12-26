@@ -5,20 +5,53 @@ on:
 permissions:
   contents: read
 jobs:
-  canary:
-    name: canary (${{ matrix.file }}, ${{ matrix.n }})
+  save:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci --ignore-scripts
+      - uses: actions/cache/save@v6
+        with:
+          path: node_modules
+          key: labmac-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}
+  use:
+    needs: save
+    name: use (${{ matrix.how }}, ${{ matrix.n }})
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        file: [runtime-process-old, runtime-process]
-        n: [1, 2, 3]
-    runs-on: windows-latest
-    timeout-minutes: 30
+        how: [restore, install]
+        n: [1, 2, 3, 4, 5, 6]
+    runs-on: macos-latest
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - run: npm ci --ignore-scripts
-      - run: node --run build
-      - run: node lab/canary.mjs tests/http/${{ matrix.file }}.test.ts 30
+      - name: Restore
+        id: cache
+        if: matrix.how == 'restore'
+        background: true
+        uses: actions/cache/restore@v6
+        with:
+          path: node_modules
+          key: labmac-${{ runner.os }}-${{ runner.arch }}-
+      - name: Check out
+        run: |
+          date +%s.%N > "$RUNNER_TEMP/start" 2>/dev/null; node -p 'Date.now()' > "$RUNNER_TEMP/start"
+          git init -q .
+          git -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "${{ github.token }}" | base64 | tr -d '\n')" fetch -q --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          echo "checked out after $(( $(node -p 'Date.now()') - $(cat "$RUNNER_TEMP/start") )) ms"
+      - name: Wait
+        wait: cache
+      - name: Install
+        if: matrix.how == 'install'
+        run: npm ci --ignore-scripts
+      - name: Ready
+        run: |
+          echo "## ${{ matrix.how }} ready after $(( $(node -p 'Date.now()') - $(cat "$RUNNER_TEMP/start") )) ms, $(find node_modules -type f | wc -l) files"
+      - name: Build and test a little
+        run: |
+          t=$(node -p 'Date.now()'); node --run build; b=$(node -p 'Date.now()'); node node_modules/vitest/vitest.mjs run tests/utils tests/api > /dev/null 2>&1; c=$?
+          echo "## ${{ matrix.how }} build $(( b - t )) ms, tests $(( $(node -p 'Date.now()') - b )) ms, exit $c"

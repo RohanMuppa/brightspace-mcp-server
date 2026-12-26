@@ -135,7 +135,7 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 
 | When | Workflow | Systems | What runs after the type check |
 |---|---|---|---|
-| Every push to a pull request, and every edit of its title or description | `pr-rules.yml` | Linux on ARM with Node 22 | The tests the change can affect, and all of `tests/docs/` and `tests/release/`. On the side `npm audit` and the [pull request checks](#pull-request-checks) |
+| Every push to a pull request, and every edit of its title or description | `pr-rules.yml` | Linux on ARM with Node 22 | Every test when the program changes, otherwise the tests the change can affect. On the side `npm audit` and the [pull request checks](#pull-request-checks) |
 | Every push, unless only docs changed | `ci-windows-macos.yml` | Windows and macOS with Node 24 | The tests the change can affect |
 | Every push to `main`, before anything is published | `publish.yml`, job `verify` | Linux on x64, Windows and macOS, each with Node 22 and 24 | Every test. With Node 24 also `npm run test:install` |
 | By hand: `gh workflow run ci.yml --ref <branch>` | `ci.yml` itself | The same | The same |
@@ -164,12 +164,14 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 
 ### How a pull request's tests are picked
 
-`.github/scripts/affected-tests.mjs` lists the files the pull request changes, and runs every test that uses one of them, directly or through other files. Try it on your branch with `node .github/scripts/affected-tests.mjs origin/main`.
+**Linux runs every test when the program changes**, which is anything in `src/`, `skills/` or `scripts/`. It is done with that when Windows is done with the picked tests.
+
+For other changes, and on Windows and macOS, `.github/scripts/affected-tests.mjs` runs every test that uses a changed file, directly or through other files. Try it on your branch with `node .github/scripts/affected-tests.mjs origin/main`, which does what Linux does.
 
 - **A test uses** what it imports, what it mocks, and every file or folder of this repository it names in quotes. **A source file uses** what it imports, and what it names outside `src/`, such as `../skills`.
-- **Everything runs** when a change can reach any test: a dependency, the test settings and setup files, the picker, or the CI workflows. `EVERY_TEST` in the script is the list.
+- **Everything runs on every system** when a change can reach any test: a dependency, the test settings and setup files, the picker, or the CI workflows. `EVERY_TEST` in the script is the list.
 - **`tests/docs/` and `tests/release/` always run on Linux.** They read the repository's own files, which imports do not show. Apart from line endings, which these tests even out, the files are the same on every system. So Windows and macOS run one of them only when its own code changed: the test itself, or a script it names whole.
-- **A changed tool does not count through the list of tools on Windows and macOS.** `src/tools/index.ts` lists every tool and the server imports it, so every test that starts a server uses all of them. Linux runs those tests. Windows and macOS run the ones that use the tool in another way, and `tests/release/affected-tests.test.ts` fails when a tool has none. What the tools use, such as the course sync, counts through the list everywhere.
+- **A changed tool does not count through the list of tools.** `src/tools/index.ts` lists every tool and the server imports it, so every test that starts a server uses all of them. Windows and macOS run only the tests that use the tool in another way, and `tests/release/affected-tests.test.ts` fails when a tool has none. What the tools use, such as the course sync, counts through the list everywhere.
 - **An import of types does not count.** Compiling removes it, and the type check always covers all of `src/`.
 - **A version bump** counts only for a test that reads `package.json` itself.
 - **When a test reads a file of this repository, name it in quotes in the test:** its path from the root or from the test's own folder, or at least a folder it is in. The picker cannot see a path that only exists while the test runs. In `tests/docs/` and `tests/release/`, name a script whole: there a folder is not enough on Windows and macOS.
@@ -178,8 +180,8 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 
 - a failure on x64 Linux, or with the Node version that pull requests do not use on that system;
 - a failure of `npm run test:install` that comes from anything but a dependency or the code that installs and repairs;
-- on Windows or macOS, a changed tool that breaks a test of something else, a test in `tests/docs/` or `tests/release/` whose own code did not change, or any test when only docs changed;
-- a test that the picker misses.
+- a failure on Windows or macOS alone, in a test that the picker leaves out there: one of something else that a changed tool breaks, one in `tests/docs/` or `tests/release/` whose own code did not change, or any when only docs changed;
+- when the program did not change, a test that the picker misses.
 
 These turn `main` red and hold the release, so they do not reach npm.
 
