@@ -5,70 +5,31 @@ on:
 permissions:
   contents: read
 jobs:
-  whole:
+  cpu:
     strategy:
       fail-fast: false
-      max-parallel: 19
       matrix:
-        variant: [warm]
-        copy: [1, 2, 3, 4, 5, 6]
-    name: ${{ matrix.variant }} ${{ matrix.copy }}
+        prof: ["", prof]
+        copy: [1, 2, 3]
+    name: cpu ${{ matrix.prof }} ${{ matrix.copy }}
     runs-on: windows-latest
     defaults:
       run:
         shell: bash
     steps:
-      - name: Restore node_modules
-        id: cache
-        background: true
-        uses: actions/cache/restore@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/cache/restore@v6
         with:
           path: node_modules
           key: node_modules-${{ runner.os }}-${{ runner.arch }}-
-      - name: Check out the code
-        id: code
-        env:
-          TOKEN: ${{ github.token }}
-          MORE: ${{ matrix.variant != 'now' && '-c http.schannelCheckRevoke=false' || '' }}
-          WARM: ${{ matrix.variant == 'warm' }}
-        run: |
-          T() { echo "LAB $EPOCHREALTIME $1"; }
-          T begin
-          shopt -s nullglob
-          folder() { set -- "$RUNNER_TOOL_CACHE/node/$1".*/*/{node.exe,bin/node}; echo "${1%/*}"; }
-          node=$(folder 24)
-          echo "$node" >> "$GITHUB_PATH"
-          echo "then=$(folder )" >> "$GITHUB_OUTPUT"
-          if $WARM; then for i in 0 1 2 3 4 5 6 7; do dd if="$node/node.exe" of=/dev/null bs=1M skip=$((i * 12)) count=12 status=none & done; fi
-          { "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node"; T node-started; } &
-          git init -q --template= .
-          T init
-          fetch() {
-            git $MORE -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
-              fetch -q --no-tags --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
-          }
-          fetch || { sleep 5; fetch; }
-          T fetched
-          git checkout -q FETCH_HEAD
-          T checked-out
-          wait
-          T waited
-          git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
-          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
-          echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
-      - name: Wait for node_modules
-        wait: cache
-      - run: |
-          echo "LAB $EPOCHREALTIME ready"
-          node .github/scripts/lab-${{ (matrix.variant == 'now' || matrix.variant == 'revoke') && 'old' || 'new' }}.mjs
-          echo "LAB $EPOCHREALTIME over"
-      - name: The same again
-        run: |
-          echo "LAB $EPOCHREALTIME again"
-          node .github/scripts/lab-new.mjs | sed 's/^LAB \([0-9.]*\) /LAB \1 2/'
-          echo "LAB $EPOCHREALTIME 2over"
-      - name: And a third time
-        run: |
-          echo "LAB $EPOCHREALTIME third"
-          node .github/scripts/lab-new.mjs | sed 's/^LAB \([0-9.]*\) /LAB \1 3/'
-          echo "LAB $EPOCHREALTIME 3over"
+      - run: node --run build
+      - run: node lab/run.mjs lab/tests.txt ${{ matrix.prof }}
+      - if: matrix.prof
+        uses: actions/upload-artifact@v4
+        with:
+          name: prof-${{ matrix.copy }}
+          path: ${{ runner.temp }}/prof
