@@ -256,19 +256,28 @@ describe("this repository", () => {
   });
 
   const workflow = (file: string) => read(`.github/workflows/${file}`);
+  type Machine = { os: string; node: number; then?: number };
 
   it("runs every test on every system with both Node versions before anything is published", () => {
-    type Machine = { os: string; node: number; then?: number };
     const machines: Machine[] = JSON.parse(/inputs\.machines \|\| '([^']+)'/.exec(workflow("ci.yml"))![1]);
     const tested = machines.flatMap(({ os, node, then }) => [node, then].filter(Boolean).map((version) => `${os} ${version}`));
     expect(tested.sort()).toEqual(["macos", "ubuntu", "windows"].flatMap((os) => [`${os}-latest 22`, `${os}-latest 24`]));
     const [first, second] = [...workflow("ci.yml").matchAll(/if: (.+)\n +run: node --version && node --run test:run\n/g)].map((step) => step[1]);
     expect(first).toBe("github.event_name != 'pull_request'");
     expect(second).toBe("${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}");
+    // The install test runs on every system too.
+    expect(workflow("ci.yml")).toMatch(/if: github\.event_name != 'pull_request' && matrix\.node == 24\n(?: {8}.+\n)+? {8}run: npm run test:install\n/);
+    expect(machines.filter(({ node }) => node === 24)).toHaveLength(3);
     // Without machines of its own, which would replace those.
     expect(workflow("publish.yml")).toMatch(/^  verify:\n    uses: \.\/\.github\/workflows\/ci\.yml\n\n  publish:\n    needs: verify\n/m);
     // Nobody would see this on a pull request: a called workflow that asks for more than its caller has does not start.
     expect(workflow("ci.yml")).toMatch(/^permissions:\n  contents: read\n\njobs:\n/m);
+  });
+
+  it("tests a pull request on all three systems, and with both Node versions", () => {
+    const machines: Machine[] = ["pr-rules.yml", "ci-windows-macos.yml"].flatMap((file) => JSON.parse(/machines: '(.+)'/.exec(workflow(file))![1]));
+    expect(machines.map(({ os }) => os.split("-")[0]).sort()).toEqual(["macos", "ubuntu", "windows"]);
+    expect(new Set(machines.map(({ node }) => node))).toEqual(new Set([22, 24]));
   });
 
   it("skips the required check only when the Linux job says that the rules are kept", () => {

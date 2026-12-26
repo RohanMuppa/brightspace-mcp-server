@@ -187,7 +187,12 @@ These turn `main` red and hold the release, so they do not reach npm.
 
 `.github/workflows/pr-rules.yml` runs on every pull request (opened, edited, pushed to, reopened). `.github/actions/pr-rules` scans the first 30 commits for secrets with gitleaks, then runs `.github/scripts/check-pr.mjs`. The PR title, description and author reach the script through environment variables, never through `${{ }}` inside a shell command. The workflow uses `pull_request`, not `pull_request_target`, with a read-only token and no other secret, because it runs the PR's own copy of the script.
 
-**The checks run in the Linux job, while it gets ready and tests the code.** When they pass, the job `pr-rules` is skipped, and GitHub counts a skipped job as passed. When they fail, or the Linux job stopped before it could tell, `pr-rules` runs them again on a machine of its own and says what is wrong. **Why:** that machine took 9 seconds of every push, and costs a whole minute each time.
+The checks run in the Linux job, on the side while it gets ready and tests the code:
+
+- When they pass, the job `pr-rules` is skipped. GitHub counts a skipped job as passed.
+- When they fail, or the Linux job stopped before it could tell, `pr-rules` runs them again on a machine of its own and says what is wrong.
+
+**Why:** with a machine of their own every time, they cost a whole minute for each push.
 
 | Rule | Fails when |
 |------|-----------|
