@@ -10,8 +10,11 @@ import assert from "node:assert/strict";
 
 const root = await mkdtemp(join(tmpdir(), "brightspace-install-smoke-"));
 const env = { ...process.env, HOME: root, USERPROFILE: root, PLAYWRIGHT_BROWSERS_PATH: join(root, "browsers"), D2L_NO_UPDATE_CHECK: "true", D2L_ANONYMOUS_TELEMETRY: "false" };
+const cpuOf = () => process.resourceUsage ? 0 : 0;
 function run(args, options = {}) {
+  const t = performance.now();
   const result = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: 600_000, ...options });
+  console.log("STEP", ((performance.now() - t) / 1000).toFixed(1), args.map((a) => String(a).split(/[\\/]/).pop()).join(" ").slice(0, 70).replaceAll("\n", " "));
   assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stderr}\n${result.stdout}`);
   return result.stdout;
 }
@@ -72,5 +75,6 @@ try {
 } finally {
   // Only the unique test directory created above can be removed.
   assert.ok(resolve(root).startsWith(resolve(tmpdir()) + sep));
+  const t = performance.now(); process.on("exit", () => console.log("STEP", ((performance.now() - t) / 1000).toFixed(1), "remove the folder; whole", (performance.now() / 1000).toFixed(1)));
   await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 }

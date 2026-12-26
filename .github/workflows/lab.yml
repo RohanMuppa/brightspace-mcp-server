@@ -1,0 +1,24 @@
+name: Lab
+on:
+  push:
+    branches: [rct/lab14]
+permissions:
+  contents: read
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci --ignore-scripts && node --run build
+      - name: Install test, three times
+        env:
+          TEMP: ${{ runner.temp }}
+        run: for i in 1 2 3; do echo "== round $i"; time npm run test:install; done
