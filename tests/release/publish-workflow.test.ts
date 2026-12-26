@@ -1,9 +1,11 @@
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { text } from "node:stream/consumers";
+// @ts-expect-error plain JavaScript shared with the workflow, no type declarations
+import { isNewer } from "../../.github/scripts/semver-newer.mjs";
 
 const root = process.cwd();
 const read = (...parts: string[]) => fs.readFileSync(path.join(root, ...parts), "utf8").replace(/\r\n/g, "\n");
@@ -102,20 +104,28 @@ interface Registry {
 }
 
 const made: string[] = [];
+const temporary = (prefix: string) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  made.push(dir);
+  return dir;
+};
 afterAll(() => {
   for (const dir of made) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+// The stubs are the same for every registry. macOS takes 0.1 seconds to check a new program before its first start.
+let bin: string;
+beforeAll(() => {
+  bin = temporary("fake-npm-bin-");
+  for (const [name, stub] of [["npm", FAKE_NPM], ["curl", FAKE_CURL], ["git", FAKE_GIT]]) {
+    fs.writeFileSync(path.join(bin, name), stub, { mode: 0o755 });
+  }
+});
+
 function fakeRegistry(registry: Registry) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-npm-"));
-  made.push(dir);
+  const dir = temporary("fake-npm-");
   const state = path.join(dir, "state");
-  const bin = path.join(dir, "bin");
   fs.mkdirSync(state);
-  fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, "npm"), FAKE_NPM, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, "curl"), FAKE_CURL, { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, "git"), FAKE_GIT, { mode: 0o755 });
   const put = (file: string, value: string) => fs.writeFileSync(path.join(state, file), `${value}\n`);
   if (registry.versions?.length) put("versions", registry.versions.join("\n"));
   if (registry.latest) put("tag.latest", registry.latest);
@@ -242,8 +252,9 @@ describe("npm-release.sh", () => {
   });
 
   describe("version comparison", () => {
-    const newer = (a: string, b: string) =>
-      execFileSync("node", [path.join(root, ".github/scripts/semver-newer.mjs"), a, b], { encoding: "utf8" }).trim() === "true";
+    it.each([["5.10.0", "5.9.9", "true\n"], ["5.9.9", "5.10.0", "false\n"]])("prints for %s and %s: %j", (a, b, printed) => {
+      expect(execFileSync("node", [path.join(root, ".github/scripts/semver-newer.mjs"), a, b], { encoding: "utf8" })).toBe(printed);
+    });
 
     it.each([
       ["5.1.43", "5.1.42", true],
@@ -253,7 +264,7 @@ describe("npm-release.sh", () => {
       ["5.2.0", "5.1.43", true],
       ["6.0.0", "5.99.99", true],
       ["5.1.43", "0.0.0", true],
-    ])("compares %s with %s numerically: %s", (a, b, expected) => expect(newer(a, b)).toBe(expected));
+    ])("compares %s with %s numerically: %s", (a, b, expected) => expect(isNewer(a, b)).toBe(expected));
 
     it.each([
       ["1.0.0", "1.0.0-rc.1", true],
@@ -268,7 +279,7 @@ describe("npm-release.sh", () => {
       ["1.0.0-rc.1", "1.0.0-rc.1", false],
       ["5.3.0-beta.1", "5.2.0", true],
       ["1.0.0+build.5", "1.0.0", false],
-    ])("follows semver precedence for prereleases: %s vs %s", (a, b, expected) => expect(newer(a, b)).toBe(expected));
+    ])("follows semver precedence for prereleases: %s vs %s", (a, b, expected) => expect(isNewer(a, b)).toBe(expected));
   });
 
   describe.runIf(posix)("reading npm's answer", () => {

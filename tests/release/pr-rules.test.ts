@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -206,21 +206,28 @@ describe.skipIf(!posix)("the script against a git repository", () => {
     PWD: cwd,
   });
 
+  // Each test works on a copy, because making this one takes git four starts.
+  let start: string;
+  beforeAll(() => {
+    start = fs.mkdtempSync(path.join(os.tmpdir(), "check-pr-start-"));
+    fs.writeFileSync(path.join(start, "package.json"), JSON.stringify({ version: "1.0.0" }));
+    fs.copyFileSync(path.join(root, "AGENTS.md"), path.join(start, "AGENTS.md"));
+    for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "chore: start"], ["checkout", "-q", "-b", "pr"]]) {
+      execFileSync("git", args, { cwd: start, env: env(start) });
+    }
+  });
+  afterAll(() => fs.rmSync(start, { recursive: true, force: true }));
+
   /** A repo with `main` holding AGENTS.md and a package.json, and a `pr` branch. Returns a helper per step. */
   function repo() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "check-pr-"));
     dirs.push(dir);
+    fs.cpSync(start, dir, { recursive: true });
     const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: env(dir), encoding: "utf8" });
     const write = (file: string, text: string) => {
       fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
       fs.writeFileSync(path.join(dir, file), text);
     };
-    git("init", "-q", "-b", "main");
-    write("package.json", JSON.stringify({ version: "1.0.0" }));
-    fs.copyFileSync(path.join(root, "AGENTS.md"), path.join(dir, "AGENTS.md"));
-    git("add", "-A");
-    git("commit", "-q", "-m", "chore: start");
-    git("checkout", "-q", "-b", "pr");
     const check = (extra: Record<string, string> = {}) => {
       const result = spawnSync(process.execPath, [script], {
         cwd: dir,
