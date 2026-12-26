@@ -1,19 +1,20 @@
 // Real published-package recovery with isolated browser/config directories.
 // Run via npm so its own npm-cli path is available on Windows without a shell.
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
+import { promisify } from "node:util";
 import assert from "node:assert/strict";
 
 const root = await mkdtemp(join(tmpdir(), "brightspace-install-smoke-"));
-const env = { ...process.env, HOME: root, USERPROFILE: root, PLAYWRIGHT_BROWSERS_PATH: join(root, "browsers"), D2L_NO_UPDATE_CHECK: "true", D2L_ANONYMOUS_TELEMETRY: "false" };
-function run(args, options = {}) {
-  const result = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: 600_000, ...options });
-  assert.equal(result.status, 0, `${result.error ?? ""}\n${result.stderr}\n${result.stdout}`);
-  return result.stdout;
+const env = { ...process.env, HOME: root, USERPROFILE: root, D2L_NO_UPDATE_CHECK: "true", D2L_ANONYMOUS_TELEMETRY: "false" };
+/** What a Node process prints, with the browsers in a folder of their own. It fails when the process does. */
+async function run(args, browsers = "browsers") {
+  const { stdout } = await promisify(execFile)(process.execPath, args, { env: { ...env, PLAYWRIGHT_BROWSERS_PATH: join(root, browsers) }, timeout: 600_000 });
+  return stdout;
 }
 /**
  * Windows keeps a folder locked for a moment after a browser that ran from it
@@ -35,32 +36,33 @@ function npm(args) {
   return run([process.env.npm_execpath, ...args]);
 }
 try {
-  const packed = JSON.parse(npm(["pack", "--ignore-scripts", "--json", "--pack-destination", root]));
+  const packed = JSON.parse(await npm(["pack", "--ignore-scripts", "--json", "--pack-destination", root]));
   const metadata = Array.isArray(packed) ? packed[0] : packed["brightspace-mcp-server"];
   console.log("Installing the packed package in an isolated directory...");
-  npm(["install", "--prefix", root, "--omit=dev", "--ignore-scripts", "--prefer-offline", "--no-audit", "--no-fund", join(root, metadata.filename)]);
+  await npm(["install", "--prefix", root, "--omit=dev", "--ignore-scripts", "--prefer-offline", "--no-audit", "--no-fund", join(root, metadata.filename)]);
   const pkg = join(root, "node_modules", "brightspace-mcp-server");
   const entry = join(pkg, "build", "index.js");
-  // Explicitly exercise the shipped postinstall even when npm policy disables it.
-  console.log("Verifying the packaged postinstall and headless browser...");
-  run([join(pkg, "scripts", "install-browser.cjs")]);
-  assert.equal(JSON.parse(run([entry, "repair", "--json"])).ok, true);
   await mkdir(join(root, ".codex"));
   const config = join(root, ".codex", "config.toml");
   await writeFile(config, "# client config must remain untouched\n");
-
-  await renameWhenFree(env.PLAYWRIGHT_BROWSERS_PATH, join(root, "pruned-browser-cache"));
-  console.log("Verifying automatic recovery after browser-cache removal...");
   const moduleUrl = pathToFileURL(join(pkg, "build", "utils", "browser-install.js")).href;
   const playwright = createRequire(join(pkg, "package.json")).resolve("playwright");
-  // A separate process ensures Playwright reads the isolated browser path.
-  run(["--input-type=module", "-e", `
-    const { launchWithBrowserRecovery } = await import(${JSON.stringify(moduleUrl)});
-    const { chromium } = (await import(${JSON.stringify(pathToFileURL(playwright).href)})).default;
-    const browser = await launchWithBrowserRecovery(() => chromium.launch({ headless: true }));
-    await browser.close();
-  `]);
-  assert.equal(JSON.parse(run([entry, "repair", "--json"])).ok, true);
+
+  // Each downloads Chromium, so the two run at the same time. Both must end before the folder is removed.
+  console.log("Verifying the packaged postinstall, and automatic recovery without a browser cache...");
+  const checks = await Promise.allSettled([
+    // Explicitly exercise the shipped postinstall even when npm policy disables it.
+    run([join(pkg, "scripts", "install-browser.cjs")], "browsers"),
+    // A separate process ensures Playwright reads the isolated browser path.
+    run(["--input-type=module", "-e", `
+      const { launchWithBrowserRecovery } = await import(${JSON.stringify(moduleUrl)});
+      const { chromium } = (await import(${JSON.stringify(pathToFileURL(playwright).href)})).default;
+      const browser = await launchWithBrowserRecovery(() => chromium.launch({ headless: true }));
+      await browser.close();
+    `], "recovered-browsers"),
+  ]);
+  for (const { reason } of checks) if (reason) throw reason;
+  for (const browsers of ["browsers", "recovered-browsers"]) assert.equal(JSON.parse(await run([entry, "repair", "--json"], browsers)).ok, true);
   assert.equal(await readFile(config, "utf8"), "# client config must remain untouched\n");
 
   const dependency = dirname(createRequire(join(pkg, "package.json")).resolve("playwright/package.json"));
