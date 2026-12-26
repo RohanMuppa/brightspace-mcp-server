@@ -5,16 +5,16 @@ on:
 permissions:
   contents: read
 jobs:
-  profile:
+  phases:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: as now, workers: 6, temp: "" }
-          - { name: 4 workers, workers: 4, temp: "" }
-          - { name: temp on D, workers: 6, temp: D }
-    name: ${{ matrix.name }}
-    runs-on: windows-latest
+          - { os: windows-latest, node: 24 }
+          - { os: macos-latest, node: 24 }
+          - { os: ubuntu-24.04-arm, node: 22 }
+          - { os: ubuntu-latest, node: 24 }
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
@@ -22,18 +22,15 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: node --run build
-      - if: matrix.temp
-        run: |
-          mkdir -p /d/t && echo 'TEMP=D:\t' >> "$GITHUB_ENV" && echo 'TMP=D:\t' >> "$GITHUB_ENV"
-      - name: All tests with the profile
-        env:
-          PROF_OUT: ${{ runner.temp }}\prof.txt
-        run: |
-          echo "TEMP=$TEMP"; npx vitest run --config lab/vitest.prof.config.ts --root . --maxWorkers=${{ matrix.workers }} || true
-      - run: cat "$RUNNER_TEMP/prof.txt"
-      - name: Again, without the profile
-        run: npx vitest run --maxWorkers=${{ matrix.workers }} || true
+      - run: |
+          node -e 'const {spawnSync}=require("child_process"),os=require("os");const busy=()=>os.cpus().reduce((s,c)=>s+c.times.user+c.times.nice+c.times.sys+c.times.irq,0);spawnSync(process.execPath,["-e","0"]);const b=busy(),t=performance.now();for(let i=0;i<40;i++)spawnSync(process.execPath,["-e","0"]);console.log("## plain node start: "+((performance.now()-t)/40).toFixed(0)+" ms, machine busy "+((busy()-b)/40).toFixed(0)+" ms each");for(const f of ["--version"]){const b=busy(),t=performance.now();for(let i=0;i<40;i++)spawnSync(process.execPath,[f]);console.log("## node "+f+": "+((performance.now()-t)/40).toFixed(0)+" ms, busy "+((busy()-b)/40).toFixed(0)+" ms each")}'
+      - run: |
+          export NODE_COMPILE_CACHE="$RUNNER_TEMP/compile-cache"
+          node lab/run.mjs "cold cache"
+          node lab/run.mjs "warm cache"
+          unset NODE_COMPILE_CACHE
+          node lab/run.mjs "no cache"
