@@ -185,7 +185,10 @@ These turn `main` red and hold the release, so they do not reach npm.
 
 ## Pull request checks
 
-`.github/workflows/pr-rules.yml` runs on every pull request (opened, edited, pushed to, reopened). `.github/actions/pr-rules` scans the first 30 commits for secrets with gitleaks, then runs `.github/scripts/check-pr.mjs`. The PR title, description and author reach the script through environment variables, never through `${{ }}` inside a shell command. The workflow uses `pull_request`, not `pull_request_target`, with a read-only token and no other secret, because it runs the PR's own copy of the script.
+`.github/workflows/pr-rules.yml` runs on every pull request (opened, edited, pushed to, reopened). `.github/actions/pr-rules` scans the first 30 commits for secrets with gitleaks, then runs `.github/scripts/check-pr.mjs`.
+
+- The PR title, description and author reach the script through environment variables, never through `${{ }}` inside a shell command.
+- The workflow uses `pull_request`, not `pull_request_target`, with a read-only token and no other secret, because it runs the PR's own copy of the script.
 
 The checks run in the Linux job, on the side while it gets ready and tests the code:
 
