@@ -545,7 +545,7 @@ describe("recording a download_file save never holds up the answer", () => {
     const target = await makeDir("out");
     const started = Date.now();
     const response = await course.downloadFile().callRaw({ courseId: COURSE, topicId: 12, downloadPath: target });
-    expect(Date.now() - started).toBeLessThan(2500);
+    expect(Date.now() - started).toBeLessThan(2000);
     expect(json(response).success).toBe(true);
     expect((await fs.readdir(target)).length).toBe(1);
     // The record still lands once the lock is free, if that is within the ledger's 3 seconds. So it is freed right

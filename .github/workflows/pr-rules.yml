@@ -24,12 +24,12 @@ jobs:
   linux:
     uses: ./.github/workflows/ci.yml
     with:
-      machines: '[{"os": "ubuntu-24.04-arm", "node": 22}]'
+      machines: '[{"os": "ubuntu-24.04-arm", "node": 24}]'
       rules: true
 
   # The required check. It is skipped when the Linux job found the rules kept, and GitHub
   # counts that as passed. When they are broken, or the Linux job could not tell, it looks
-  # again and says why. A machine of its own every time would cost a minute per push.
+  # again and says why. A machine of its own every time would have to get ready every time.
   pr-rules:
     needs: linux
     if: ${{ !cancelled() && needs.linux.outputs.rules != 'success' }}

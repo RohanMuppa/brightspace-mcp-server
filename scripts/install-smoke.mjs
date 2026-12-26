@@ -50,19 +50,22 @@ try {
 
   // Each downloads Chromium, so the two run at the same time. Both must end before the folder is removed.
   console.log("Verifying the packaged postinstall, and automatic recovery without a browser cache...");
-  const checks = await Promise.allSettled([
+  const downloads = {
     // Explicitly exercise the shipped postinstall even when npm policy disables it.
-    run([join(pkg, "scripts", "install-browser.cjs")], "browsers"),
+    "browsers": [join(pkg, "scripts", "install-browser.cjs")],
     // A separate process ensures Playwright reads the isolated browser path.
-    run(["--input-type=module", "-e", `
+    "recovered-browsers": ["--input-type=module", "-e", `
       const { launchWithBrowserRecovery } = await import(${JSON.stringify(moduleUrl)});
       const { chromium } = (await import(${JSON.stringify(pathToFileURL(playwright).href)})).default;
       const browser = await launchWithBrowserRecovery(() => chromium.launch({ headless: true }));
       await browser.close();
-    `], "recovered-browsers"),
-  ]);
+    `],
+  };
+  const checks = await Promise.allSettled(Object.entries(downloads).map(async ([browsers, download]) => {
+    await run(download, browsers);
+    assert.equal(JSON.parse(await run([entry, "repair", "--json"], browsers)).ok, true);
+  }));
   for (const { reason } of checks) if (reason) throw reason;
-  for (const browsers of ["browsers", "recovered-browsers"]) assert.equal(JSON.parse(await run([entry, "repair", "--json"], browsers)).ok, true);
   assert.equal(await readFile(config, "utf8"), "# client config must remain untouched\n");
 
   const dependency = dirname(createRequire(join(pkg, "package.json")).resolve("playwright/package.json"));
