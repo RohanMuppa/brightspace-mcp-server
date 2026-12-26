@@ -41,16 +41,17 @@ function processesUsing(home: string): string[] {
 describe.skipIf(!existsSync(entry))("brightspace-mcp-server default command (real processes)", () => {
   const homes: string[] = [];
   const clients: Client[] = [];
-  const pids: number[] = [];
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close().catch(() => {})));
-    // A runtime that lost the start race can still take over once the winner
-    // idles out on a slow runner, so stop whatever is published as well.
-    for (const home of homes) pids.push(...runtimeStates(home).map((state) => state.pid));
-    for (const pid of pids.splice(0)) {
+    // Stop whatever is published: a runtime that lost the start race can still
+    // take over once the winner idles out on a slow runner. Nothing else:
+    // Windows gives the number of a process that ended to a new one, so
+    // killing by an old number could stop another test's process.
+    for (const { pid } of homes.flatMap(runtimeStates)) {
       if (alive(pid)) process.kill(pid);
-      await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 10_000 });
+      // On Windows the check below waits until it is gone, by name.
+      if (process.platform !== "win32") await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 10_000 });
     }
     for (const home of homes.splice(0)) {
       if (process.platform === "win32") {
@@ -73,7 +74,7 @@ describe.skipIf(!existsSync(entry))("brightspace-mcp-server default command (rea
     // on a slow Windows runner, which then timed out before naming anything.
   }, 60_000);
 
-  function runtimeStates(home: string): Array<{ pid: number }> {
+  function runtimeStates(home: string): Array<{ pid: number; token: string }> {
     const root = join(home, "sessions", "shared-runtime");
     if (!existsSync(root)) return [];
     return readdirSync(root)
@@ -110,8 +111,7 @@ describe.skipIf(!existsSync(entry))("brightspace-mcp-server default command (rea
 
     const states = runtimeStates(home);
     expect(states).toHaveLength(1);
-    const { pid } = states[0];
-    pids.push(pid);
+    const { pid, token } = states[0];
     expect(alive(pid)).toBe(true);
 
     // PowerShell takes 3 seconds to start for the first time on a fresh machine, and the check
@@ -125,7 +125,6 @@ describe.skipIf(!existsSync(entry))("brightspace-mcp-server default command (rea
     // The next request starts a fresh one.
     expect((await chats[1].listTools()).tools).toHaveLength(32);
     const [restarted] = runtimeStates(home);
-    pids.push(restarted.pid);
-    expect(restarted.pid).not.toBe(pid);
+    expect(restarted.token).not.toBe(token);
   }, 120_000);
 });

@@ -370,6 +370,12 @@ describe("npm-release.sh", () => {
       expect(npm.tag("latest")).toBe("5.2.19");
     });
 
+    it("does not promote while npm's cache still answers 404 to everyone else", async () => {
+      const npm = fakeRegistry({ ...released, knobs: { "remembered-404": "https://registry.example/pkg.tgz" } });
+      expect((await npm.run("5.2.19")).status).toBe(1);
+      expect(npm.tag("latest")).toBe("5.2.18");
+    });
+
     it("promotes on a re-run a version that is on npm but never became latest, without publishing again", async () => {
       const npm = fakeRegistry({ ...released, knobs: { "tarball-code": "404" } });
       expect((await npm.run("5.2.19")).status).toBe(1);
