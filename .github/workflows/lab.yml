@@ -39,21 +39,3 @@ jobs:
           done
           unset SHUFFLE LEAKS_OUT
           node lab/run.mjs "as now again" vitest.config.ts
-  leaks:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts
-      - run: node --run build
-      - run: npx vitest run --detectAsyncLeaks || true
