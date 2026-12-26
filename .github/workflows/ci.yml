@@ -85,8 +85,6 @@ jobs:
           echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
           # The name of the saved node_modules that fits. The package's own version is left out, because it changes nothing there.
           echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(sed '1,9{/"version":/d;}' package-lock.json | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
-          # Every test file loads the same packages in a process of its own: compile them once.
-          echo "NODE_COMPILE_CACHE=$RUNNER_TEMP/compile-cache" >> "$GITHUB_ENV"
 
       # Skipped on every machine of 2026-12-25. This is for the day an image drops a version.
       - if: ${{ !startsWith(steps.code.outputs.node, format('v{0}.', matrix.node)) }}
@@ -134,7 +132,7 @@ jobs:
 
       # Before a release. On the side, because then Linux is done 20 seconds sooner.
       - name: Published-package install and cleanup recovery (no sign-in)
-        if: github.event_name != 'pull_request' && matrix.node == 24
+        if: github.event_name != 'pull_request'
         background: true
         env:
           # It installs into a temporary folder. The usual one is on a slow drive on

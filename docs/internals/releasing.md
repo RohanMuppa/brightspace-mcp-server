@@ -21,7 +21,7 @@ A PR needs the bump when it changes what ships in the npm package: anything unde
 - It publishes only when `version` in `package.json` changed, and only after every test passes on macOS, Windows and Linux ([CI](#ci)).
 - A stable version reaches users in three steps:
   1. `npm publish --tag staged`. The version is on npm, but `latest` still points at the previous one, so `npx -y brightspace-mcp-server@latest` keeps serving the previous version.
-  2. `.github/scripts/wait-for-npm.sh` polls npm every 20 seconds, up to 15 minutes, until the metadata for the exact version exists and the `dist.tarball` URL in it answers 200.
+  2. `.github/scripts/wait-for-npm.sh` asks npm every 5 seconds, up to 15 minutes, until the metadata for the exact version exists and the `dist.tarball` URL in it answers 200. It adds a new query string to the URL each time: npm's servers remember a 404 for 5 minutes.
   3. `npm dist-tag add brightspace-mcp-server@<version> latest`. The script then reads `dist-tags.latest` back, for up to 5 minutes, until it shows the version. `staged` is left where it is.
 - A prerelease (a version containing `-`) is published with `--tag next` and stops there.
 - Once npm is done, the `github-release` job tags that run's commit `v<version>` and creates the GitHub release with generated notes, and the `registry` job publishes `server.json` to the MCP Registry. Both run only when the `publish` job's `published` output is `true`.
@@ -92,6 +92,7 @@ To confirm a release:
 - 5.2.16: the tarball URL answered 404 for about 5 minutes.
 - 5.2.18: npm had no metadata for the version for about 3 minutes, then served the metadata with a 404 tarball for about 5 more.
 - 5.2.14, the same day: the MCP Registry publish got a 400 three times, because the old wait step gave up after 2 minutes.
+- Those 5 minutes were npm's servers remembering a 404. 8.1.4 asked for its tarball once too early on 2026-12-13, and then waited 301 seconds (run 49134178726).
 
 `tests/release/publish-workflow.test.ts` runs the script against a fake registry for each row above and each failure below.
 
@@ -139,7 +140,7 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 | Every push to `main`, before anything is published | `publish.yml`, job `verify` | Linux on x64, Windows and macOS, each with Node 22 and 24 | Every test. With Node 24 also `npm run test:install` |
 | By hand: `gh workflow run ci.yml --ref <branch>` | `ci.yml` itself | The same | The same |
 
-- **Each job costs whole minutes, and spends 8 to 17 seconds on getting ready.** So one machine does as much as fits. Before a release, Linux and macOS test with both versions of Node one after the other. Windows takes too long for that and has two machines.
+- **Each job costs whole minutes, and spends 8 to 17 seconds on getting ready.** So one machine does as much as fits. Before a release, each system tests with both versions of Node one after the other.
 - **`ci.yml` asks for `contents: read` and nothing more.** GitHub refuses to run `publish.yml` at all when the workflow it calls wants a permission that it does not have itself.
 - Pull requests use Node 24 on Windows because it runs the same tests a sixth faster there (2026-12-25). Neither version finds clearly more: from October to December 2026, CI failed 38 times only with Node 24 on Windows and 30 times only with Node 22, often by chance.
 - A new push to a pull request stops the checks of the push before it.
@@ -147,11 +148,14 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 - `npm run test:install` also runs on a pull request that changes a dependency, or the code that installs or repairs the server.
 - Packages are installed with `npm ci --ignore-scripts`, so no Chromium is downloaded and no test in the default suite may need a browser. Browser tests run only with `BRIGHTSPACE_TEST_BROWSER=1`.
 - Linux uses an ARM machine on pull requests. It starts in 4 seconds, where the x64 one takes 8, and runs every test a quarter faster (2026-12-25). The release check stays on x64, which most users have.
-- Windows and Linux restore `node_modules` from a cache, in 3 and 1.5 seconds. Installing takes about 12 and 4 there. macOS installs, because a cache saves nothing there, and only installing notices a lockfile that does not fit `package.json`. The key is a hash of `package-lock.json` without the package's own version.
+- Windows and Linux restore `node_modules` from a cache, in 3 and 1.5 seconds, while git downloads the code. Installing takes about 12 and 4 there. macOS installs, because a cache saves nothing there, and only installing notices a lockfile that does not fit `package.json`.
+  - The name of a copy ends with a hash of `package-lock.json` without the package's own version. A job takes the newest copy, before it has the lockfile, and installs when the copy is not the one that fits. So pull requests take 10 seconds longer on Windows after `main` goes back to older dependencies.
   - Only `main` saves it, and only after every test passed. Pull requests read it. **Why:** `npm ci` also succeeds when it could not download an optional package, and vitest cannot run without some of them.
   - `verify` saves it for Windows. `security.yml` saves it for Linux, because it is the only job on `main` with the kind of machine that pull requests use. After a change of dependencies it runs every test first. If one fails, the Security run is red, but only the copy is missing: pull requests then install.
   - vitest leaves in it how long each file took, and starts the next runs with the longest.
 - **A machine that stalls for a second must not fail a test.** Wait for the thing itself with `vi.waitFor`, never for a fixed time. `tests/setup/busy-machine.ts` lets it wait 10 seconds, and keeps saved files from waiting for the disk.
+- **Test files share processes,** one after the other. Before each file, `tests/setup/fresh-process.ts` puts back what a test can change: the environment, the current folder, globals, the built-in modules, listeners, the clock. It also makes the file load the server's modules anew. It cannot stop what a test started, so close a server and clear a timer in the test. `npx vitest run --detectAsyncLeaks <file>` shows what a file leaves running.
+  - **Why:** with a process for each of the 264 files, starting them and loading the same packages was half of a full run (2026-12-25).
 
 **When `verify` fails**, nothing is published and `main` stays red. Read which test failed, on which system, and with which Node version.
 

@@ -5,16 +5,22 @@ on:
 permissions:
   contents: read
 jobs:
-  cache:
-    name: cache (${{ matrix.os }}, ${{ matrix.node }}, ${{ matrix.n }})
+  stress:
+    name: stress (${{ matrix.os }}, ${{ matrix.node }}, ${{ matrix.seed }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest, ubuntu-24.04-arm]
-        node: [24]
-        n: [1]
+        include:
+          - { os: windows-latest, node: 24, seed: 2000 }
+          - { os: windows-latest, node: 22, seed: 2100 }
+          - { os: macos-latest, node: 24, seed: 2200 }
+          - { os: macos-latest, node: 22, seed: 2300 }
+          - { os: ubuntu-latest, node: 24, seed: 2400 }
+          - { os: ubuntu-latest, node: 22, seed: 2500 }
+          - { os: ubuntu-24.04-arm, node: 24, seed: 2600 }
+          - { os: ubuntu-24.04-arm, node: 22, seed: 2700 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -24,11 +30,8 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.os == 'ubuntu-24.04-arm' && 22 || matrix.node }}
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: node --run build
-      - run: |
-          node node_modules/vitest/vitest.mjs run > /dev/null 2>&1 || true
-          node lab/cache.mjs typical 8
-          node lab/cache.mjs all 5
+      - run: node lab/stress.mjs many 25 ${{ matrix.seed }}

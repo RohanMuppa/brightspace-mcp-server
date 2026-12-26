@@ -267,9 +267,7 @@ describe("this repository", () => {
     const [first, second] = [...workflow("ci.yml").matchAll(/if: (.+)\n +run: node --version && node --run test:run\n/g)].map((step) => step[1]);
     expect(first).toBe("github.event_name != 'pull_request'");
     expect(second).toBe("${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}");
-    // The install test runs on every system too.
-    expect(workflow("ci.yml")).toMatch(/if: github\.event_name != 'pull_request' && matrix\.node == 24\n(?: {8}.+\n)+? {8}run: npm run test:install\n/);
-    expect(machines.filter(({ node }) => node === 24)).toHaveLength(3);
+    expect(workflow("ci.yml")).toMatch(/if: github\.event_name != 'pull_request'\n(?: {8}.+\n)+? {8}run: npm run test:install\n/);
     // Without machines of its own, which would replace those.
     expect(workflow("publish.yml")).toMatch(/^  verify:\n    uses: \.\/\.github\/workflows\/ci\.yml\n\n  publish:\n    needs: verify\n/m);
     // Nobody would see this on a pull request: a called workflow that asks for more than its caller has does not start.
