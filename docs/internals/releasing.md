@@ -130,14 +130,19 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 
 ## CI
 
+`ci.yml` holds the steps, and these workflows call it:
+
 | When | Workflow | Systems | What runs after the type check |
 |---|---|---|---|
-| Every push to a pull request | `ci.yml` | Linux on ARM with Node 22 | The tests the change can affect, all of `tests/docs/` and `tests/release/`, and `npm audit` |
-| The same, unless only docs changed | `ci-windows-macos.yml` | Windows and macOS with Node 24 | The tests the change can affect |
+| Every push to a pull request, and every edit of its title or description | `pr-rules.yml` | Linux on ARM with Node 22 | The tests the change can affect, and all of `tests/docs/` and `tests/release/`. On the side `npm audit` and the [pull request checks](#pull-request-checks) |
+| Every push, unless only docs changed | `ci-windows-macos.yml` | Windows and macOS with Node 24 | The tests the change can affect |
 | Every push to `main`, before anything is published | `publish.yml`, job `verify` | Linux on x64, Windows and macOS, each with Node 22 and 24 | Every test. With Node 24 also `npm run test:install` |
-| By hand: `gh workflow run ci.yml --ref <branch>` | `ci.yml` | The same | The same |
+| By hand: `gh workflow run ci.yml --ref <branch>` | `ci.yml` itself | The same | The same |
 
-- Pull requests use Node 24 on Windows because it finds more there: in December 2026, CI failed 26 times only with Node 24 on Windows, and 12 times only with Node 22. It also runs the same tests a sixth faster.
+- **Each job costs whole minutes, and spends 8 to 17 seconds on getting ready.** So one machine does as much as fits. Before a release, Linux and macOS test with both versions of Node one after the other. Windows takes too long for that and has two machines.
+- **`ci.yml` asks for `contents: read` and nothing more.** GitHub refuses to run `publish.yml` at all when the workflow it calls wants a permission that it does not have itself.
+- Pull requests use Node 24 on Windows because it runs the same tests a sixth faster there (2026-12-25). Neither version finds clearly more: from October to December 2026, CI failed 38 times only with Node 24 on Windows and 30 times only with Node 22, often by chance.
+- A new push to a pull request stops the checks of the push before it.
 - A pull request that bumps `actions/setup-node` does not run it, because the machines have the Node version of pull requests ready. Start the release check by hand on its branch.
 - `npm run test:install` also runs on a pull request that changes a dependency, or the code that installs or repairs the server.
 - Packages are installed with `npm ci --ignore-scripts`, so no Chromium is downloaded and no test in the default suite may need a browser. Browser tests run only with `BRIGHTSPACE_TEST_BROWSER=1`.
@@ -180,7 +185,9 @@ These turn `main` red and hold the release, so they do not reach npm.
 
 ## Pull request checks
 
-`.github/workflows/pr-rules.yml` runs on every pull request (opened, edited, pushed to, reopened). It scans the first 30 commits for secrets with gitleaks, then runs `.github/scripts/check-pr.mjs`. The PR title, description and author reach the script through environment variables, never through `${{ }}` inside a shell command. The workflow uses `pull_request`, not `pull_request_target`, with a read-only token and no other secret, because it runs the PR's own copy of the script.
+`.github/workflows/pr-rules.yml` runs on every pull request (opened, edited, pushed to, reopened). `.github/actions/pr-rules` scans the first 30 commits for secrets with gitleaks, then runs `.github/scripts/check-pr.mjs`. The PR title, description and author reach the script through environment variables, never through `${{ }}` inside a shell command. The workflow uses `pull_request`, not `pull_request_target`, with a read-only token and no other secret, because it runs the PR's own copy of the script.
+
+**The checks run in the Linux job, while it gets ready and tests the code.** When they pass, the job `pr-rules` is skipped, and GitHub counts a skipped job as passed. When they fail, or the Linux job stopped before it could tell, `pr-rules` runs them again on a machine of its own and says what is wrong. **Why:** that machine took 9 seconds of every push, and costs a whole minute each time.
 
 | Rule | Fails when |
 |------|-----------|

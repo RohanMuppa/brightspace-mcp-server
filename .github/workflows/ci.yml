@@ -1,49 +1,58 @@
 name: CI
 
-# Tests what a pull request can affect, on Linux. ci-windows-macos.yml does the
-# same on the other two systems, and publish.yml runs every test before a
-# release. docs/internals/releasing.md says what runs where, and why.
+# Tests the code, for the workflow that calls it. A pull request runs what its change
+# can affect: pr-rules.yml on Linux, ci-windows-macos.yml on the other two systems.
+# publish.yml runs every test before a release. docs/internals/releasing.md says what
+# runs where, and why.
 on:
-  pull_request:
   # The check before a release, on any branch: gh workflow run ci.yml --ref <branch>
   workflow_dispatch:
   workflow_call:
     inputs:
-      os:
-        description: Runner images, as a JSON list
+      machines:
+        description: Runner images and their Node version, as a JSON list. Without it, everything
         type: string
-      node:
-        description: Node versions, as a JSON list
-        type: string
+      rules:
+        description: Also check the pull request's text and diff
+        type: boolean
+    outputs:
+      rules:
+        description: What the check of the text and diff said. "success" when the rules are kept
+        value: ${{ jobs.test.outputs.rules }}
 
 permissions:
   contents: read
-
-# A new push to a pull request replaces the run for the older one.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
 
 jobs:
   test:
     # Windows and macOS are not decoration here: the setup wizard wraps npx in
     # cmd /c only on Windows, and the config and session stores skip file modes
     # there. None of that was exercised by anything before this workflow.
+    name: test (${{ matrix.os }}, Node ${{ matrix.node }}${{ matrix.then && format(' and {0}', matrix.then) }})
     strategy:
       fail-fast: false
       matrix:
-        # What ci-windows-macos.yml asks for, or a pull request's Linux, or everything before a release.
-        os: ${{ fromJSON(inputs.os || github.event_name == 'pull_request' && '["ubuntu-24.04-arm"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
-        node: ${{ fromJSON(inputs.node || github.event_name == 'pull_request' && '[22]' || '[22, 24]') }}
+        # Before a release: every system with both Node versions. Linux and macOS run them
+        # one after the other, because two machines spend a third of their time on getting
+        # ready and each job costs whole minutes. Windows takes twice as long, so it has two.
+        include: >-
+          ${{ fromJSON(inputs.machines || '[
+            {"os": "ubuntu-latest", "node": 24, "then": 22},
+            {"os": "macos-latest", "node": 24, "then": 22},
+            {"os": "windows-latest", "node": 24},
+            {"os": "windows-latest", "node": 22}
+          ]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    outputs:
+      rules: ${{ steps.rules.outcome }}
     defaults:
       run:
         shell: bash
     steps:
       # Plain git: on Windows actions/checkout takes 6 seconds, and 2 more to clean up
       # after the job. This takes 4. Two commits deep, because affected-tests.mjs
-      # compares with the base branch.
+      # compares with the base branch. The rules need all of the history, which is 4 MB.
       - name: Check out the code
         id: code
         env:
@@ -57,7 +66,7 @@ jobs:
           git init -q .
           fetch() {
             git -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
-              fetch -q --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+              fetch -q ${{ !inputs.rules && '--depth 2' || '' }} "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           }
           fetch || { sleep 5; fetch; }
           git checkout -q FETCH_HEAD
@@ -68,11 +77,29 @@ jobs:
           # Every test file loads the same packages in a process of its own: compile them once.
           echo "NODE_COMPILE_CACHE=$RUNNER_TEMP/compile-cache" >> "$GITHUB_ENV"
 
-      # Only Linux and macOS with Node 22 need this, before a release. The others have their version ready.
+      # Skipped on every machine of 2026-12-25. This is for the day an image drops a version.
       - if: ${{ !startsWith(steps.code.outputs.node, format('v{0}.', matrix.node)) }}
         uses: ./.github/actions/setup-node
         with:
           version: ${{ matrix.node }}
+
+      # This and the audit run on the side, and the job ends when they are done too. When
+      # the rules are broken it still tests the code, and pr-rules.yml starts the job that
+      # says what is wrong.
+      - name: Check the pull request against the rules
+        id: rules
+        if: inputs.rules
+        background: true
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/pr-rules
+      # Gate only on what ships to users. Dev-only advisories (test tooling,
+      # the build pipeline) are not a supply-chain risk for an installed copy.
+      # security.yml repeats this on main and once a week.
+      - name: Audit production dependencies (fail on high/critical)
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        background: true
+        run: npm audit --package-lock-only --omit=dev --audit-level=high
 
       # Installing takes about 12 seconds on Windows and 4 on Linux, and this takes 3
       # and 1.5. On macOS it saves nothing, and only installing notices a lockfile that
@@ -102,9 +129,28 @@ jobs:
         if: github.event_name == 'pull_request'
         run: node .github/scripts/affected-tests.mjs
 
+      # Before a release. On the side, because then Linux is done 20 seconds sooner.
+      - name: Published-package install and cleanup recovery (no sign-in)
+        if: github.event_name != 'pull_request' && matrix.node == 24
+        background: true
+        env: &install
+          # It installs into a temporary folder. The usual one is on a slow drive on
+          # Windows, where this then takes 75 seconds. Here it takes 45.
+          TEMP: ${{ runner.temp }}
+        run: npm run test:install
       - name: Test everything
+        id: everything
         if: github.event_name != 'pull_request'
-        run: node --run test:run
+        run: node --version && node --run test:run
+      # The other version runs even when a test failed with the first: which of them fail helps to find out why.
+      - name: Switch to the other Node version
+        if: ${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}
+        uses: ./.github/actions/setup-node
+        with:
+          version: ${{ matrix.then }}
+      - name: Test everything with the other Node version
+        if: ${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}
+        run: node --version && node --run test:run
 
       # Only main saves. Every pull request can read that copy, and a copy for
       # each of them would push it out of the repository's 10 GB. Only after the
@@ -119,19 +165,9 @@ jobs:
           path: node_modules
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
-      # Gate only on what ships to users. Dev-only advisories (test tooling,
-      # the build pipeline) are not a supply-chain risk for an installed copy.
-      # security.yml repeats this on main and once a week.
-      - name: Audit production dependencies (fail on high/critical)
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && runner.os == 'Linux' }}
-        run: npm audit --package-lock-only --omit=dev --audit-level=high
-
       # GitHub's Linux images come with the libraries that Chromium needs. Playwright's
       # install-deps took 19 seconds here, only to add fonts.
-      - name: Published-package install and cleanup recovery (no sign-in)
-        if: steps.affected.outputs.install || github.event_name != 'pull_request' && matrix.node == 24
-        env:
-          # It installs into a temporary folder. The usual one is on a slow drive on
-          # Windows, where this then takes 75 seconds. Here it takes 45.
-          TEMP: ${{ runner.temp }}
+      - name: Install test, when the pull request can affect it
+        if: steps.affected.outputs.install
+        env: *install
         run: npm run test:install

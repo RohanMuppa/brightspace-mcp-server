@@ -1,4 +1,4 @@
-import { describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -132,21 +132,25 @@ describe("the tests a change can affect", () => {
 });
 
 describe("the command, on the merge commit GitHub makes for a pull request", () => {
-  /** A change to the given files, or whatever `edit` does to the branch. */
-  function pullRequest(changes: Record<string, string>, edit?: (git: (...args: string[]) => unknown) => void) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "affected-"));
-    onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
-    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, stdio: "pipe" });
-    const commit = (files: Record<string, string>) => {
+  const manifest = (version: string, dependency = "1") => JSON.stringify({ name: "x", version, packages: { "": { version }, "node_modules/y": { version: dependency } } });
+  const temporary = () => fs.mkdtempSync(path.join(os.tmpdir(), "affected-"));
+  const inside = (dir: string) => ({
+    git: (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, stdio: "pipe" }),
+    write: (files: Record<string, string>) => {
       for (const [file, text] of Object.entries(files)) {
         fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
         fs.writeFileSync(path.join(dir, file), text);
       }
-      git("add", ".");
-      git("commit", "-qm", "x");
-    };
+    },
+  });
+
+  /** `main` with two commits, and a branch at the first one. Each test gets a copy, because starting git is slow on Windows. */
+  const base = temporary();
+  afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
+  beforeAll(() => {
+    const { git, write } = inside(base);
     git("init", "-q", "-b", "main");
-    commit({
+    write({
       ".gitignore": "node_modules",
       ".github/scripts/affected-tests.mjs": read(".github/scripts/affected-tests.mjs"),
       "node_modules/vitest/vitest.mjs": "console.log('vitest', ...process.argv.slice(2)); process.exit(3);",
@@ -158,17 +162,31 @@ describe("the command, on the merge commit GitHub makes for a pull request", () 
       "tests/b.test.ts": "",
       "tests/docs/pages.test.ts": "",
     });
-    git("switch", "-qc", "change");
+    git("add", ".");
+    git("commit", "-qm", "x");
+    git("branch", "change");
+    write({ "tests/b.test.ts": "// main moved on" });
+    git("commit", "-qam", "x");
+  });
+
+  /** A change to the given files, or whatever `edit` does to the branch. */
+  function pullRequest(changes: Record<string, string>, edit?: (git: (...args: string[]) => unknown) => void) {
+    const dir = temporary();
+    onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.cpSync(base, dir, { recursive: true });
+    const { git, write } = inside(dir);
+    git("switch", "-q", "change");
     edit?.(git);
-    commit(changes);
+    write(changes);
+    git("add", ".");
+    git("commit", "-qm", "x");
     git("switch", "-q", "main");
-    commit({ "tests/b.test.ts": "// main moved on" });
     git("merge", "-q", "--no-ff", "-m", "merge", "change");
     const output = path.join(dir, "output");
     const { stdout, status } = spawnSync(process.execPath, [".github/scripts/affected-tests.mjs"], { cwd: dir, encoding: "utf8", env: { ...process.env, CI: "true", GITHUB_OUTPUT: output } });
     return { ran: /^vitest run ?(.*)$/m.exec(stdout)?.[1].split(" "), status, output: fs.existsSync(output) ? fs.readFileSync(output, "utf8") : "" };
   }
-  const manifest = (version: string, dependency = "1") => JSON.stringify({ name: "x", version, packages: { "": { version }, "node_modules/y": { version: dependency } } });
+
   const docs = process.platform === "linux" ? ["tests/docs/pages.test.ts"] : [];
 
   it("runs what the pull request can affect, not what main changed since, and fails when a test does", () => {
@@ -193,7 +211,7 @@ describe("the command, on the merge commit GitHub makes for a pull request", () 
   });
 
   it("does not pass without looking when it is started through a link", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "affected-"));
+    const dir = temporary();
     onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }));
     fs.mkdirSync(path.join(dir, "real"));
     fs.copyFileSync(path.join(root, ".github/scripts/affected-tests.mjs"), path.join(dir, "real", "affected-tests.mjs"));
@@ -240,15 +258,31 @@ describe("this repository", () => {
   const workflow = (file: string) => read(`.github/workflows/${file}`);
 
   it("runs every test on every system with both Node versions before anything is published", () => {
-    expect(workflow("ci.yml")).toContain(`|| '["ubuntu-latest", "macos-latest", "windows-latest"]') }}\n`);
-    expect(workflow("ci.yml")).toContain(`|| '[22, 24]') }}\n`);
-    // Without systems of its own, which would replace those.
+    type Machine = { os: string; node: number; then?: number };
+    const machines: Machine[] = JSON.parse(/inputs\.machines \|\| '([^']+)'/.exec(workflow("ci.yml"))![1]);
+    const tested = machines.flatMap(({ os, node, then }) => [node, then].filter(Boolean).map((version) => `${os} ${version}`));
+    expect(tested.sort()).toEqual(["macos", "ubuntu", "windows"].flatMap((os) => [`${os}-latest 22`, `${os}-latest 24`]));
+    const [first, second] = [...workflow("ci.yml").matchAll(/if: (.+)\n +run: node --version && node --run test:run\n/g)].map((step) => step[1]);
+    expect(first).toBe("github.event_name != 'pull_request'");
+    expect(second).toBe("${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}");
+    // Without machines of its own, which would replace those.
     expect(workflow("publish.yml")).toMatch(/^  verify:\n    uses: \.\/\.github\/workflows\/ci\.yml\n\n  publish:\n    needs: verify\n/m);
+    // Nobody would see this on a pull request: a called workflow that asks for more than its caller has does not start.
+    expect(workflow("ci.yml")).toMatch(/^permissions:\n  contents: read\n\njobs:\n/m);
+  });
+
+  it("skips the required check only when the Linux job says that the rules are kept", () => {
+    // GitHub counts a skipped check as passed. `outcome` is what the step said, and `conclusion` would always be "success".
+    expect(workflow("pr-rules.yml")).toContain("    if: ${{ !cancelled() && needs.linux.outputs.rules != 'success' }}\n");
+    expect(workflow("ci.yml")).toContain("      rules: ${{ steps.rules.outcome }}\n");
+    const rules = "uses: ./.github/actions/pr-rules\n";
+    expect(workflow("ci.yml")).toMatch(new RegExp(`id: rules\\n(?: {8}.+\\n)+? {8}${rules}`));
+    expect(workflow("pr-rules.yml")).toContain(`      - ${rules}`);
   });
 
   it("saves node_modules on main for the Linux of pull requests, under the name they look for", () => {
-    const linux = /'pull_request' && '\["(ubuntu[^"]*)"\]'/.exec(workflow("ci.yml"))![1];
+    const [linux] = JSON.parse(/machines: '(.+)'/.exec(workflow("pr-rules.yml"))![1]);
     const same = [/echo "dependencies=.+/, /path: node_modules\n/, /key: node_modules-.+/].map((part) => part.exec(workflow("ci.yml"))![0]);
-    for (const line of [`runs-on: ${linux}\n`, ...same]) expect(workflow("security.yml")).toContain(line);
+    for (const line of [`runs-on: ${linux.os}\n`, ...same]) expect(workflow("security.yml")).toContain(line);
   });
 });
