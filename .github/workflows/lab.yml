@@ -1,0 +1,49 @@
+name: Lab
+on:
+  push:
+    branches: [rct/lab12]
+permissions:
+  contents: read
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        try: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Machine and virus scanner
+        shell: pwsh
+        run: |
+          (Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_OperatingSystem).Caption
+          Get-MpPreference | Format-List Disable*, Exclusion*, ScanAvgCPULoadFactor, EnableControlledFolderAccess
+          Get-MpComputerStatus | Format-List AMRunningMode, *Enabled, *Protection*
+          Get-Service WinDefend, WdNisSvc, SysMain, WSearch -ErrorAction SilentlyContinue | Format-Table Name, Status
+          Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name, CPU, Id | Format-Table
+          Get-PSDrive -PSProvider FileSystem | Format-Table
+      - uses: actions/checkout@v7
+      - run: npm ci --ignore-scripts && node --run build
+      - name: Start of a process
+        run: |
+          cat > start.cjs <<'J'
+          const { spawnSync } = require("node:child_process");
+          for (const [name, file, args] of [["node", process.execPath, ["-e", "0"]], ["cmd", "cmd.exe", ["/c", "exit"]], ["git", "git", ["--version"]]]) {
+            const times = []; for (let i = 0; i < 20; i++) { const t = performance.now(); spawnSync(file, args); times.push(performance.now() - t); }
+            times.sort((a, b) => a - b); console.log(name, "median", times[10].toFixed(0), "ms, first", times[19].toFixed(0));
+          }
+          J
+          node start.cjs
+      - name: Tests with and without the scanner
+        run: |
+          export NODE_COMPILE_CACHE="$RUNNER_TEMP/cc"
+          run() { echo "== $1"; time node --run test:run | grep -E "Duration|Tests |FAIL" || true; }
+          node --run test:run > /dev/null || true
+          run normal; run normal
+          powershell -NoProfile -Command "Set-MpPreference -DisableRealtimeMonitoring \$true -ErrorAction Continue; Add-MpPreference -ExclusionPath 'C:\\','D:\\' -ExclusionProcess 'node.exe','git.exe' -ErrorAction Continue; Get-MpPreference | Format-List DisableRealtimeMonitoring, Exclusion*"
+          run noscan; run noscan
+          node start.cjs
+          powershell -NoProfile -Command "Get-Process | Sort-Object CPU -Descending | Select-Object -First 12 Name, CPU | Format-Table"
