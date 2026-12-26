@@ -5,19 +5,24 @@ on:
 permissions:
   contents: read
 jobs:
-  nodes:
-    name: nodes (${{ matrix.n }})
+  full:
+    name: full (${{ matrix.test }}, ${{ matrix.n }})
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4, 5, 6]
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
+        test: [old, new]
+        n: [1, 2, 3, 4]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - run: npm ci --ignore-scripts
       - run: node --run build
-      - run: node --run test:run > /dev/null 2>&1 || true
-      - run: node lab/nodes.mjs 8
+      - run: cp lab/runtime-process-${{ matrix.test }}.test.ts tests/http/runtime-process.test.ts
+      - run: LAB_LOG=$RUNNER_TEMP/first.log node --run test:run > /dev/null 2>&1 || true
+      - run: node lab/full.mjs 40
