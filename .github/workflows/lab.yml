@@ -5,35 +5,94 @@ on:
 permissions:
   contents: read
 jobs:
-  trace:
-    strategy:
-      fail-fast: false
-      matrix:
-        copy: [1, 2, 3, 4]
-    name: trace ${{ matrix.copy }}
+  seed:
     runs-on: windows-latest
     defaults:
       run:
         shell: bash
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: code
+        run: |
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: node_modules
+          key: ${{ steps.code.outputs.packages }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: npm ci --ignore-scripts && node --run build && node --run test:run
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: node_modules
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+  checkout:
+    needs: seed
+    strategy:
+      fail-fast: false
+      max-parallel: 18
+      matrix:
+        variant: [now, revoke, read, lean]
+        copy: [1, 2, 3, 4, 5, 6]
+    name: ${{ matrix.variant }} ${{ matrix.copy }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Restore node_modules
+        id: cache
+        background: true
+        uses: actions/cache/restore@v6
+        with:
+          path: node_modules
+          key: node_modules-${{ runner.os }}-${{ runner.arch }}-
       - name: Check out the code
+        id: code
         env:
           TOKEN: ${{ github.token }}
-          GIT_TRACE2_PERF: ${{ runner.temp }}\perf.txt
+          MORE: ${{ matrix.variant != 'now' && '-c http.schannelCheckRevoke=false' || '' }}
+          READ: ${{ matrix.variant == 'read' || matrix.variant == 'lean' }}
+          LEAN: ${{ matrix.variant == 'lean' }}
         run: |
           T() { echo "LAB $EPOCHREALTIME $1"; }
           T begin
+          shopt -s nullglob
+          folder() { set -- "$RUNNER_TOOL_CACHE/node/$1".*/*/{node.exe,bin/node}; echo "${1%/*}"; }
+          node=$(folder 24)
+          echo "$node" >> "$GITHUB_PATH"
+          echo "then=$(folder )" >> "$GITHUB_OUTPUT"
+          { if $READ; then cat "$node/node.exe" > /dev/null; T node-read; fi; "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node"; T node-started; } &
           git init -q --template= .
           T init
           fetch() {
-            GIT_TRACE_CURL="$RUNNER_TEMP/curl.txt" GIT_TRACE_CURL_NO_DATA=1 git -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
+            git $MORE -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
               fetch -q --no-tags --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           }
-          fetch
+          if $LEAN; then
+            auth=$(printf 'x-access-token:%s' "$TOKEN" | base64)
+            git $MORE -c http.extraheader="Authorization: basic ${auth//$'\n'/}" fetch -q --no-auto-maintenance --no-tags --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          else
+            fetch || { sleep 5; fetch; }
+          fi
           T fetched
           git checkout -q FETCH_HEAD
           T checked-out
+          git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=yes" >> "$GITHUB_OUTPUT"
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
+          T hashed
+          wait
+          T waited
+      - name: Wait for node_modules
+        wait: cache
       - run: |
-          cat "$RUNNER_TEMP/perf.txt" | cut -c1-230
-          echo =========
-          grep -v -i 'authorization\|cookie' "$RUNNER_TEMP/curl.txt" | cut -c1-200 | head -150
+          T() { echo "LAB $EPOCHREALTIME $1"; }
+          T ready
+          node -p process.version
+          T node-again
