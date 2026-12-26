@@ -504,3 +504,4 @@ describe("syncCourse: bad tables of contents", () => {
     await expect(syncCourse(fake.client, { courseId: 42, destination: path.join(disk.root, "missing") })).rejects.toThrow(/does not exist/i);
   });
 });
+

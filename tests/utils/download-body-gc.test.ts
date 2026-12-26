@@ -89,3 +89,4 @@ describe("secureStreamDownload: a collection while it starts", () => {
     expect(await fs.readdir(dir)).toEqual([]);
   });
 });
+

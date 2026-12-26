@@ -126,3 +126,4 @@ describe("coursesHiddenBySettings", () => {
     expect(hidden(cfg({ excludeCourseIds: [999] }))).toBeNull();
   });
 });
+

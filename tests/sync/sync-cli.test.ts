@@ -203,3 +203,4 @@ describe("runSync", () => {
     for (const flag of ["--course", "--dest", "--existing", "--module", "--dry-run", "--json", "--max-files"]) expect(SYNC_USAGE).toContain(flag);
   });
 });
+

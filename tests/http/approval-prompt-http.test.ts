@@ -124,3 +124,4 @@ describe("sign-in approval prompt over the shared HTTP server", { timeout: 30_00
     expect(response.status).toBe(202);
   });
 });
+

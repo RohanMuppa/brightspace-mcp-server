@@ -61,3 +61,4 @@ export function courseTool(register: typeof registerGetAssignments, globalCalend
     return { ...tool, requested, apiClient };
   };
 }
+

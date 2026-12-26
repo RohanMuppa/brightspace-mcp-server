@@ -478,3 +478,4 @@ describe("SessionStore.fingerprint", () => {
     expect(await store.fingerprint()).toBeNull();
   });
 });
+

@@ -707,3 +707,4 @@ describe("a killed earlier run", () => {
     await fs.access(stale);
   });
 });
+

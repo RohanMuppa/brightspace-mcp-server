@@ -59,3 +59,4 @@ export function pendingNotice(tool: Tool, pending: Pending[]): string {
     `${pending.length} course(s) (${pending.map((c) => c.courseId).join(", ")}) could not be ` +
     `fetched yet. ${authPendingNotice(authError)} Call ${tool} again once sign-in finishes.`;
 }
+

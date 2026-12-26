@@ -238,3 +238,4 @@ describe("CLI registration", () => {
     expect(registerCliMcpClient(codex, { replace: false }, () => fail())).toBe(false);
   });
 });
+

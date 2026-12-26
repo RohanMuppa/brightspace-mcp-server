@@ -57,3 +57,4 @@ export async function postRpc(url: string, body: unknown, headers: Record<string
   }
   return { status: response.status, body: parsed };
 }
+

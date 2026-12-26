@@ -65,3 +65,4 @@ describe("MCP errors over HTTP, header only", () => {
     await expect(render(answers)).toMatchFileSnapshot(join(SNAPSHOTS, "errors-http-headers.json"));
   });
 });
+

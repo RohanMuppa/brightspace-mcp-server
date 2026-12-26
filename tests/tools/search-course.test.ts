@@ -348,3 +348,4 @@ describe("search_course when signing in is unavailable", () => {
     expect(body.results.some((r: any) => r.kind === "topic")).toBe(true);
   });
 });
+

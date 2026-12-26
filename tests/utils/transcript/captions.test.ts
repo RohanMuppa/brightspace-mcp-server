@@ -125,3 +125,4 @@ describe("paginateText", () => {
     expect(paginateText(text, offset, limit)).toEqual({ window, truncated, nextOffset, totalChars: 10 });
   });
 });
+

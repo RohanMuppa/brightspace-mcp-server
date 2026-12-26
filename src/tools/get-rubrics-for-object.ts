@@ -178,3 +178,4 @@ export function registerGetRubricsForObject(server: McpServer, apiClient: D2LApi
     return toolResponse(response);
   });
 }
+

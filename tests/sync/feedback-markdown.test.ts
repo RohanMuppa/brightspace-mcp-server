@@ -421,3 +421,4 @@ describe("dates show the student's local time first and keep the exact instant",
     expect(withDates("2026-10-02T01:37:00Z", "2026-10-02T01:37:00Z")).toContain("- Due: 2026-10-02 01:37 (UTC)");
   });
 });
+

@@ -134,3 +134,4 @@ describe('unavailable file explanations', () => {
     expect(h.client.get).not.toHaveBeenCalled();
   });
 });
+

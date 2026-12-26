@@ -142,3 +142,4 @@ export function useCourse(defaults: Partial<SyncOptions>) {
   const getPaths = (): string[] => fake.client.get.mock.calls.map((c: unknown[]) => String(c[0]));
   return { disk, extras, start, sync, run, read, getPaths, get fake() { return fake; } };
 }
+

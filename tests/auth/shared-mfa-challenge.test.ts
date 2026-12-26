@@ -112,3 +112,4 @@ it("leaves no lock behind once a sign-in that published a challenge finishes", a
 
   await expect(fs.access(path.join(directory, ".auth.lock"))).rejects.toMatchObject({ code: "ENOENT" });
 });
+

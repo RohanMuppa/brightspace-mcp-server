@@ -9,3 +9,4 @@ export const check = (options: UpdateCheckDeps) => initUpdateChecker({ env: {}, 
 export function seedNotice(installedVersion = "1.0.0", latest = "2.0.0") {
   return check({ installedVersion, installKind: "npm-install", fetchImpl: registry(latest) });
 }
+

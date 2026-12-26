@@ -285,3 +285,4 @@ describe("sign_out", () => {
     expect(clear).toHaveBeenCalledWith(dir);
   });
 });
+

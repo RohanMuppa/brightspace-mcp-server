@@ -22,3 +22,4 @@ export function stubFetch(
 
 export const BASE_URL = "https://purdue.brightspace.com";
 export const COOKIE_HEADER = "d2lSessionVal=aaa; d2lSecureSessionVal=bbb";
+

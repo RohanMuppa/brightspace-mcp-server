@@ -91,3 +91,4 @@ describe("browser state on a failed sign-in", () => {
     expect((await fs.readFile(stateFile())).equals(before)).toBe(true);
   });
 });
+

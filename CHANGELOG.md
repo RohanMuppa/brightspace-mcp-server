@@ -6,10 +6,6 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
-## 1.0.0 (2026-12-25)
-
-- test: the base of the replayed pull request.
-
 ## 8.3.12 (2026-12-25)
 
 - fix: saving a course's files takes less work on the disk, most of all on Windows. Where files may be saved has not changed.

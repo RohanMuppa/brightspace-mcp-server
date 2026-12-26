@@ -147,3 +147,4 @@ describe("releasing a lock", () => {
     await release();
   });
 });
+

@@ -223,3 +223,4 @@ describe("the shared pool behind an environment proxy", () => {
     expect(await response.text()).toBe("direct");
   });
 });
+

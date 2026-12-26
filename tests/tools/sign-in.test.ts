@@ -259,3 +259,4 @@ describe("sign_in when this server cannot sign in", () => {
     expect(text).not.toMatch(/--browser/);
   });
 });
+

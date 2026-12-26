@@ -63,3 +63,4 @@ describe("startupPhase", () => {
     expect(printed().some((line) => line.includes("still"))).toBe(false);
   });
 });
+

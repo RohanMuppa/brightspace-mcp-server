@@ -119,3 +119,4 @@ describe("MCP surface", () => {
     await expect(render(calls)).toMatchFileSnapshot(join(SNAPSHOTS, "tools-call.json"));
   });
 });
+

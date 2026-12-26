@@ -314,3 +314,4 @@ export function registerAll(targets: McpClientTarget[], { replace }: { replace: 
     }
   });
 }
+

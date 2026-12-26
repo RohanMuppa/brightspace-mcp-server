@@ -29,3 +29,4 @@ describe("AuthRunner approval notification", () => {
     expect(notifyApprovalNumber.mock.calls.every((call) => call.length === 1)).toBe(true);
   });
 });
+

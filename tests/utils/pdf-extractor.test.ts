@@ -52,3 +52,4 @@ describe("extractPdfText", () => {
     expect(result?.text).toContain("Homework 3 is due Friday");
   });
 });
+

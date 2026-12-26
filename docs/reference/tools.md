@@ -940,3 +940,4 @@ Only `download_course_files` answers with a task, and only a 2026-07-28 client t
   - Tasks live in memory in the shared runtime, at most 32 at once. The runtime does not stop while a task is working or a result is still kept, so it stays up for at most an hour after the last task finished. A result is lost if the runtime stops some other way (a restart, the computer sleeping).
   - When the runtime stops, working tasks are asked to stop, and it waits up to 30 seconds for them.
 - Not offered: `tasks/result`, `tasks/list`, `notifications/tasks`.
+

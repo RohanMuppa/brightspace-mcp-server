@@ -91,3 +91,4 @@ describe("get_course_content reads sibling modules together", () => {
     expect(list[2].children).toHaveLength(1);
   });
 });
+

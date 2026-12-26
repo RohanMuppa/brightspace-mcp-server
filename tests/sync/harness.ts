@@ -234,3 +234,4 @@ export function registerTool(fake: Fake, register: (server: never, client: never
 export const weekOne = () => ({ Modules: [module_(1, "Week 1", [
   fileTopic(10, "/content/enforced/42-C/A.pdf"), fileTopic(11, "/content/enforced/42-C/B.pdf"),
 ])] });
+

@@ -211,3 +211,4 @@ describe("get_course_content modifiedSince notice wording", () => {
     expect(body.notice).toMatch(/never conclude a file is absent/i);
   });
 });
+

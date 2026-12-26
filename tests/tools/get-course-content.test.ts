@@ -382,3 +382,4 @@ describe("get_course_content progress read failures", () => {
     expect(result.isError).toBe(true);
   });
 });
+

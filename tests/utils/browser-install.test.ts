@@ -174,3 +174,4 @@ describe("installChromium", () => {
     expect(playwrightCliPath()).toMatch(/node_modules[\\/]playwright[\\/]cli\.js$/);
   });
 });
+

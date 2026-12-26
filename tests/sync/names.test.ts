@@ -254,3 +254,4 @@ describe("fileNameFromTopic: escapes are never left for a second decode", () => 
     expect(name).not.toMatch(/[\\/]/);
   });
 });
+

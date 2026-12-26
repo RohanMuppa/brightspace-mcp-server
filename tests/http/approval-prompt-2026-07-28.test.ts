@@ -340,3 +340,4 @@ describe("sign-in approval prompt on 2026-07-28", { timeout: 30_000 }, () => {
     logged.mockRestore();
   });
 });
+

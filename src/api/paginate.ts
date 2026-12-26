@@ -137,3 +137,4 @@ function nextPath(firstPath: string, next: string): string | null {
 function isApiPath(pathname: string): boolean {
   return pathname.startsWith("/d2l/api/");
 }
+

@@ -136,3 +136,4 @@ describe("download_course_files", () => {
     expect(response.content[0].text).toMatch(/Module 999/);
   });
 });
+

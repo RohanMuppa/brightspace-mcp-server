@@ -93,3 +93,4 @@ describe("mintAccessToken", () => {
     expect(calls[0].url).toBe(`${BASE_URL}/d2l/lp/auth/oauth2/token`);
   });
 });
+

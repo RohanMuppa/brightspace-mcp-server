@@ -276,3 +276,4 @@ describe("registerAll", () => {
     expect(fs.readFileSync(configToml, "utf-8")).toBe(original);
   });
 });
+

@@ -11,3 +11,4 @@ vi.mock("../../src/auth/sso-flow.js", async (importActual) => ({
     return { hasCredentials: () => true, login: mocks.login };
   },
 }));
+

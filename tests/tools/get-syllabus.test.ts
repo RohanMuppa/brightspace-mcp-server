@@ -531,3 +531,4 @@ describe("get_syllabus reads a Simple Syllabus course from the school's public l
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+

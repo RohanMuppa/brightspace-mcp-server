@@ -46,3 +46,4 @@ export function schoolPage<T extends Screen>(states: T[]) {
   };
   return { current, navigate, click, field, page, fills, clicks };
 }
+

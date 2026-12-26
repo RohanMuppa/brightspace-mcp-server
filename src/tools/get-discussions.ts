@@ -447,3 +447,4 @@ function formatPosts(posts: D2LPost[]): any[] {
         new Date(a.datePosted).getTime() - new Date(b.datePosted).getTime()
     );
 }
+

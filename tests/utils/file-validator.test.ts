@@ -300,3 +300,4 @@ describe("validateFileTypeOfFile: size comes from the open file", () => {
     }
   });
 });
+

@@ -192,3 +192,4 @@ describe("YouTube refusals name their reason (#283)", () => {
     expect(await reasonOf(stub(options).fetchImpl)).toBe(reason);
   });
 });
+

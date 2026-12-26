@@ -104,3 +104,4 @@ describe("get_course_content reads nested modules beside their parents", () => {
     expect(hw1.childrenUnavailable.status).toBe(403);
   });
 });
+

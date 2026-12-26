@@ -375,3 +375,4 @@ describe("full course pull: dry run", () => {
     expect(course.fake.rawRequests).toEqual([]);
   });
 });
+

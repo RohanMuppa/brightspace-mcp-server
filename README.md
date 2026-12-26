@@ -170,3 +170,4 @@ Still stuck? Read [docs/troubleshooting.md](docs/troubleshooting.md), or [open a
 - [Contribute](CONTRIBUTING.md), [what will not break](STABILITY.md), [what changed](CHANGELOG.md)
 
 MIT license. By [Rohan Muppa](https://github.com/rohanmuppa).
+

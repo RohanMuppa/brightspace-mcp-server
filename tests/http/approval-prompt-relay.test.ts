@@ -67,3 +67,4 @@ describe("sign-in approval prompt through the relay", { timeout: 30_000 }, () =>
     expect(outcomes).toEqual(["answered with the number"]);
   });
 });
+

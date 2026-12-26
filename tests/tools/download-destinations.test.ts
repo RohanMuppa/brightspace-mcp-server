@@ -33,3 +33,4 @@ describe("download_file refuses protected destinations", () => {
     expect(client.getRaw).not.toHaveBeenCalled();
   });
 });
+

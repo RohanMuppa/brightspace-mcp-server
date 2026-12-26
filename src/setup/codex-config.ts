@@ -330,3 +330,4 @@ export function configureCodexConfig(
   writeFileAtomicSync(target, updated, mode === undefined ? {} : { mode });
   return true;
 }
+

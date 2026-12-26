@@ -143,3 +143,4 @@ describe("the grade reads that warm-up makes once the course list is in", () => 
     expect(enrollmentsToPrefetch(fakeClient, { activeOnly: true })[0].then!(null)).toEqual([]);
   });
 });
+

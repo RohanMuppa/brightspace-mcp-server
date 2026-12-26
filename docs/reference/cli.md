@@ -224,3 +224,4 @@ Two entry points are internal and not for people to run. Both are routed in `src
 | `npm run dev` | Compile in watch mode |
 | `npm run test` | Run Vitest in watch mode |
 | `npm run test:run` | Run every test once. [What CI runs](../internals/releasing.md#ci) depends on the change |
+

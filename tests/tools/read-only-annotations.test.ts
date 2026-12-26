@@ -108,3 +108,4 @@ describe("read-only tool annotations", () => {
     expect(byName.get("get_announcements")).toMatchObject({ readOnlyHint: true });
   });
 });
+

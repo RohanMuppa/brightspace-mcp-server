@@ -88,3 +88,4 @@ describe("get_dropbox_folders", () => {
     expect(parsed.note).toBe("No dropbox folders found for this course.");
   });
 });
+

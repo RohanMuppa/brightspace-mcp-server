@@ -123,3 +123,4 @@ export function courseFilterCases(setup: Setup, { args, empty, excludedId, warni
     expect(result.content[1].text).not.toContain(String(COURSE_B.Id));
   });
 }
+

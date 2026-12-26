@@ -39,3 +39,4 @@ export function nextChild(): Child {
 export function closeChildren() {
   for (const leftover of children.splice(0)) leftover.emit("close", 0);
 }
+

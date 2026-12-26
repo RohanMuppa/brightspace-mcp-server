@@ -460,3 +460,4 @@ export function registerGetAssignmentRubric(server: McpServer, apiClient: D2LApi
     return toolResponse({ courseId, assignmentId, ...result });
   });
 }
+

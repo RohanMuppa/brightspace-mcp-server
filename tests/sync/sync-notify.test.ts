@@ -176,3 +176,4 @@ describe("sync --notify", () => {
     expect(await notifyApprovalNumber("55", deps)).toBe(true);
   });
 });
+

@@ -266,3 +266,4 @@ describe("get_discussions descriptions (#481)", () => {
     expect(parse(await call(TOPIC_ARGS)).topic.description).toBe("See the diagram.");
   });
 });
+

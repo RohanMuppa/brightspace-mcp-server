@@ -255,3 +255,4 @@ export function registerGetAvailableGroups(
       : toolResponse(data);
   });
 }
+

@@ -294,3 +294,4 @@ export async function main(version: string): Promise<void> {
     signal: interrupt.signal,
   });
 }
+

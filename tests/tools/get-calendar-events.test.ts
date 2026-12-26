@@ -340,3 +340,4 @@ describe("get_calendar_events request count", () => {
     expect(requested.filter((p) => p.includes("/calendar/"))).toHaveLength(1);
   });
 });
+

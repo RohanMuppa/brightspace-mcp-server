@@ -682,3 +682,4 @@ describe("time zone in feedback.md and the folder for individual and group work"
     expect(tree.some((e) => e.startsWith("Assignments/Solo/submission files"))).toBe(false);
   });
 });
+

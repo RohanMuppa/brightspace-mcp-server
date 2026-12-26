@@ -332,3 +332,4 @@ export function main(): void {
 if (!process.env.VITEST) {
   main();
 }
+

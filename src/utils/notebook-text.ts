@@ -36,3 +36,4 @@ export function notebookText(buffer: Buffer): string | null {
   if (skipped) sections.unshift(`[Unreadable notebook cells skipped: ${skipped}]`);
   return sections.join("\n\n");
 }
+

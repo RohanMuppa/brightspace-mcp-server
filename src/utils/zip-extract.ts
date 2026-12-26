@@ -281,3 +281,4 @@ export function officeDocumentText(buffer: Buffer): string | null {
 function partNumber(entry: CentralEntry): number {
   return Number(/(\d+)\.xml$/.exec(entry.name)?.[1]);
 }
+

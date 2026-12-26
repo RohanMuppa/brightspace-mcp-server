@@ -141,3 +141,4 @@ describe("get_announcement_files reading one file", () => {
     expect(payload.error).toMatch(/newsId is required/i);
   });
 });
+

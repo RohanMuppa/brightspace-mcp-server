@@ -210,3 +210,4 @@ describe("CUNY Login flow", () => {
       .rejects.toBeInstanceOf(MfaApprovalError);
   });
 });
+

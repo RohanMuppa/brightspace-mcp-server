@@ -114,3 +114,4 @@ describe("BrowserAuth phase timings", () => {
     expect(phases).toEqual([["navigation", 60000]]);
   });
 });
+

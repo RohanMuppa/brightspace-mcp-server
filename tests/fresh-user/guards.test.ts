@@ -132,3 +132,4 @@ describe.skipIf(process.platform === "win32")("fresh-user guards", { timeout: 30
     expect(h.text()).toContain("Usage: brightspace-mcp-server fresh-user");
   });
 });
+

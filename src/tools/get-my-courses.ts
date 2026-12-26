@@ -79,3 +79,4 @@ function settingsHiddenNotice(
     "when given its courseId."
   );
 }
+

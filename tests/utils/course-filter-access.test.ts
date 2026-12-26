@@ -59,3 +59,4 @@ describe("closed courses", () => {
     expect(filter(courses)).toHaveLength(13);
   });
 });
+

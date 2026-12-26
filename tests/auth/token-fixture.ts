@@ -21,3 +21,4 @@ export function stubStore(saved: TokenData | null = null) {
     clearIfCurrent: vi.fn(async () => true),
   };
 }
+

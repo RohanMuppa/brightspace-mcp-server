@@ -56,3 +56,4 @@ describe("BrowserAuth mint-path identity", () => {
     expect(token.displayName).toBeUndefined();
   });
 });
+

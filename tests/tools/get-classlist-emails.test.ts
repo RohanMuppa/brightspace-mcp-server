@@ -71,3 +71,4 @@ describe("get_classlist_emails hidden emails", () => {
     expect(result.content).toHaveLength(1);
   });
 });
+

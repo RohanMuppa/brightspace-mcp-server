@@ -51,3 +51,4 @@ describe("download_course_files boolean options", () => {
     });
   });
 });
+

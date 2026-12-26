@@ -170,3 +170,4 @@ export function summarizeSync(result: SyncResult): string {
   lines.push(scopeFor(result));
   return lines.join("\n");
 }
+

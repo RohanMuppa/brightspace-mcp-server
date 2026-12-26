@@ -44,3 +44,4 @@ export async function folderProblem(dir: string, tool: "download" | "submission"
   if (diagnose) diagnostic()?.fail("forbiddenDestination");
   return errorResponse(sensitiveDestinationMessage(dir, protectedReason), "destination");
 }
+

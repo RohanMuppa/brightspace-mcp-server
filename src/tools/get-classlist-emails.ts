@@ -55,3 +55,4 @@ export function registerGetClasslistEmails(server: McpServer, apiClient: D2LApiC
     return toolResponse(emails);
   });
 }
+

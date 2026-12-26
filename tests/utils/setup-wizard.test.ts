@@ -438,3 +438,4 @@ describe("setup commands for a school", () => {
     expect(signInCommand()).toBe("npx -y brightspace-mcp-server@latest setup --sign-in");
   });
 });
+

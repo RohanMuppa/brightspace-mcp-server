@@ -399,3 +399,4 @@ export function registerGetMyGrades(server: McpServer, apiClient: D2LApiClient, 
     }
   );
 }
+

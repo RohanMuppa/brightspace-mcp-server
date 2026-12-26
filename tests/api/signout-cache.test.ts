@@ -315,3 +315,4 @@ describe("D2LApiClient with a real TokenManager and session file", () => {
     expect(apiCalls).toBe(2);
   });
 });
+

@@ -242,3 +242,4 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
     }
   });
 }
+

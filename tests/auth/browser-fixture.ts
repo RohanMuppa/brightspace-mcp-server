@@ -30,3 +30,4 @@ export function fakeBrowser() {
   const browser = { newContext: vi.fn(async () => context), close: vi.fn(async () => {}) };
   return { page, context, browser };
 }
+

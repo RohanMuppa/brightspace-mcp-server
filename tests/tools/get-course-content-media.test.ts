@@ -45,3 +45,4 @@ describe("get_course_content embedded media", () => {
     expect(tree[0].topicType).toBe("link");
   });
 });
+

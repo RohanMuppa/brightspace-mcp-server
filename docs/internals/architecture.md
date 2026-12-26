@@ -450,3 +450,4 @@ To walk the install a new student gets (README, then [LLMs.md](../../LLMs.md): `
 5. Run `npx -y brightspace-mcp-server@latest fresh-user --restore` and type `restore`. If the retest saved anything in the same place, the line it prints says where the new copy was kept.
 
 A retest does not reset Microsoft's side. Your phone's authenticator enrollment stays, and an approval push that is still pending can hold back a new prompt for up to about 5 minutes. `fresh-user --status` says this too. The flags, guards and files are in [the `fresh-user` reference](../reference/cli.md#fresh-user).
+

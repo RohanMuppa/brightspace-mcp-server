@@ -1,6 +1,6 @@
 {
   "name": "brightspace",
-  "version": "1.0.0",
+  "version": "8.3.12",
   "description": "Read your D2L Brightspace courses: grades, due dates, assignments, announcements and files. Any school.",
   "contextFileName": [],
   "mcpServers": {

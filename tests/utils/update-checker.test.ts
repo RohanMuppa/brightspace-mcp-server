@@ -384,3 +384,4 @@ describe("startUpdateChecks", () => {
     await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
   });
 });
+

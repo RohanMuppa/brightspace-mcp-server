@@ -318,3 +318,4 @@ export function registerSearchCourse(server: McpServer, apiClient: D2LApiClient)
     });
   });
 }
+

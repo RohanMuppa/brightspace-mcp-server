@@ -8,3 +8,4 @@ export function captureWarnings(includeDebug = false) {
   });
   return lines;
 }
+

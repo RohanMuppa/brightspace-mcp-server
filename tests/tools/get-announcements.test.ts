@@ -544,3 +544,4 @@ describe("get_announcements courses hidden by the course settings", () => {
     expect(parsed.notice).not.toContain(String(COURSE_B.Id));
   });
 });
+
