@@ -92,7 +92,7 @@ To confirm a release:
 - 5.2.16: the tarball URL answered 404 for about 5 minutes.
 - 5.2.18: npm had no metadata for the version for about 3 minutes, then served the metadata with a 404 tarball for about 5 more.
 - 5.2.14, the same day: the MCP Registry publish got a 400 three times, because the old wait step gave up after 2 minutes.
-- Those 5 minutes were npm's servers remembering a 404. 8.1.4 asked for its tarball once too early on 2026-12-13, and then waited 301 seconds (run 49134178726).
+- npm's servers remember a 404 for 5 minutes, which explains the 5 minutes above. 8.1.4 asked for its tarball once too early on 2026-12-13, and then waited 301 seconds (run 49134178726).
 
 `tests/release/publish-workflow.test.ts` runs the script against a fake registry for each row above and each failure below.
 

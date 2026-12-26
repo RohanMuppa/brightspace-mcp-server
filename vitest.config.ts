@@ -15,7 +15,8 @@ export default defineConfig({
     // The usual 5 seconds are too short for a test that starts processes on a busy machine.
     testTimeout: 15_000,
     // The CI machines have 3 or 4 cores. Many tests wait for a process or a timer, so more workers
-    // than cores finish sooner. 10 took longer than these on every system (2026-12-26).
+    // than cores finish sooner. 10 took longer: on Windows and macOS for all tests, on Linux for the
+    // ones of a usual pull request (2026-12-26).
     // Only a failed test's output is worth reading there.
     // Compiled files are not kept: ci.yml saves node_modules, and they ignore a changed tsconfig.json.
     ...(process.env.CI ? { maxWorkers: process.platform === "linux" ? 8 : 6, silent: "passed-only" as const, fsModuleCache: false } : {}),
