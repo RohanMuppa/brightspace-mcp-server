@@ -103,7 +103,7 @@ jobs:
         with:
           version: ${{ matrix.node }}
 
-      # This and the next two run on the side, and the job ends when they are done too. When
+      # This and the next one run on the side, and the job ends when they are done too. When
       # the rules are broken it still tests the code, and pr-rules.yml starts the job that
       # says what is wrong.
       - name: Check the pull request against the rules
@@ -137,10 +137,11 @@ jobs:
         if: github.event_name == 'pull_request'
         run: node .github/scripts/affected-tests.mjs
 
-      # `node --run` because npm itself takes 4 seconds to start on Windows.
+      # What `npm run build` and `npm run test:run` run, but npm itself takes 4 seconds to start on Windows.
+      # Not `node --run`: on macOS it reports success for a program that crashed (2026-12-26).
       - name: Type check
         if: github.event_name != 'pull_request'
-        run: node --run build
+        run: node node_modules/typescript/bin/tsc
       # Before a release. On the side, because then Linux is done 20 seconds sooner.
       - name: Published-package install and cleanup recovery (no sign-in)
         if: github.event_name != 'pull_request'
@@ -152,7 +153,7 @@ jobs:
       - name: Test everything
         id: everything
         if: github.event_name != 'pull_request'
-        run: node --version | grep '^v${{ matrix.node }}\.' && node --run test:run
+        run: node --version | grep '^v${{ matrix.node }}\.' && node node_modules/vitest/vitest.mjs run
       # The other version runs even when a test failed with the first: which of them fail helps to find out why.
       - name: Switch to the other Node version
         if: ${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}
@@ -163,7 +164,7 @@ jobs:
           version: ${{ matrix.then }}
       - name: Test everything with the other Node version
         if: ${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}
-        run: node --version | grep '^v${{ matrix.then }}\.' && node --run test:run
+        run: node --version | grep '^v${{ matrix.then }}\.' && node node_modules/vitest/vitest.mjs run
 
       # Only main saves. Every pull request can read that copy, and a copy for
       # each of them would push it out of the repository's 10 GB. Only after the

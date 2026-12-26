@@ -12,8 +12,9 @@ const FOLDER = "tests/setup/fresh-process";
  */
 it("makes a process that has run a test file look like a new one", () => {
   const out = path.join(process.env.HOME!, "result.json");
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST")));
-  spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", `--config=${FOLDER}/vitest.config.ts`, "--reporter=json", `--outputFile=${out}`], { env });
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST"))), GIT_DIR: "yours" };
+  const { stdout, stderr } = spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", `--config=${FOLDER}/vitest.config.ts`, "--reporter=json", `--outputFile=${out}`], { env, encoding: "utf8" });
+  expect(fs.existsSync(out), stdout + stderr).toBe(true);
   const { testResults } = JSON.parse(fs.readFileSync(out, "utf8")) as { testResults: Array<{ assertionResults: Array<{ title: string; failureMessages: string[] }> }> };
   const [first, second] = testResults.map((file) => file.assertionResults);
   expect([...first, ...second].flatMap((test) => test.failureMessages)).toEqual([]);

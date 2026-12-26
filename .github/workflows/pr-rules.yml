@@ -15,7 +15,7 @@ permissions:
   pull-requests: read
 
 # A new push replaces the run for the older one. So does an edit to the title or
-# description, and it tests the code again: only the newest run counts.
+# description, and it tests the code again, because the replaced run may not have.
 concurrency:
   group: pr-rules-${{ github.event.pull_request.number }}
   cancel-in-progress: true

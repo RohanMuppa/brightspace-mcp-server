@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 // @ts-expect-error plain JavaScript shared with the workflow, no type declarations
-import { EVERY_TEST, TOOL_LIST, affectedTests, references } from "../../.github/scripts/affected-tests.mjs";
+import { ALWAYS, EVERY_TEST, TOOL_LIST, affectedTests, references } from "../../.github/scripts/affected-tests.mjs";
 
 /**
  * .github/scripts/affected-tests.mjs picks the tests CI runs on a pull request.
@@ -59,6 +59,10 @@ const REPO: Record<string, string> = {
   "tests/docs/pages.test.ts": `read("docs/guide.md"); read("package.json"); fs.readdirSync("tests");`,
   "tests/release/script.test.ts": `spawn("bash", [path.join(root, ".github/scripts/release.sh")]);`,
   ".github/scripts/release.sh": "",
+  "tests/release/compare.test.ts": `import { compare } from "../../.github/scripts/compare.mjs";`,
+  ".github/scripts/compare.mjs": `import "./versions.mjs";\nimport "../../scripts/shared.mjs";`,
+  ".github/scripts/versions.mjs": "",
+  "scripts/shared.mjs": "",
 };
 
 function plan(changed: string[], { versionOnly = false, sameForUsers = versionOnly, files = REPO, linux = false } = {}) {
@@ -96,10 +100,11 @@ describe("the tests a change can affect", () => {
   });
 
   it("always runs the tests that read the repository's own files on Linux, and elsewhere only when their code changed", () => {
-    expect(plan(["docs/guide.md", "package.json"], { versionOnly: true, linux: true }).tests).toEqual(["version", "docs/pages", "release/script"]);
+    expect(plan(["docs/guide.md", "package.json"], { versionOnly: true, linux: true }).tests).toEqual(["version", "docs/pages", "release/script", "release/compare"]);
     expect(plan(["docs/guide.md", "package.json"], { versionOnly: true }).tests).toEqual(["version"]);
     expect(plan([".github/scripts/release.sh"]).tests).toEqual(["release/script"]);
     expect(plan(["tests/docs/pages.test.ts"]).tests).toEqual(["docs/pages"]);
+    for (const file of [".github/scripts/versions.mjs", "scripts/shared.mjs"]) expect(plan([file]).tests, file).toEqual(["release/compare"]);
   });
 
   it("runs everything on Linux when the program changes, and there only", () => {
@@ -141,12 +146,12 @@ describe("the tests a change can affect", () => {
 
 // At the same time, because each of them waits for processes.
 describe.concurrent("the command, on the merge commit GitHub makes for a pull request", () => {
-  const manifest = (version: string, more: object = {}) => JSON.stringify({ name: "x", version, scripts: { build: "node build.mjs" }, packages: { "": { version } }, ...more });
+  const manifest = (version: string, more: object = {}) => JSON.stringify({ name: "x", version, packages: { "": { version } }, ...more });
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "affected-"));
   afterAll(() => fs.rmSync(temporary, { recursive: true, force: true }));
   const start = promisify(execFile);
   const inside = (dir: string) => ({
-    git: (...args: string[]) => start("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir }),
+    git: (...args: string[]) => start("git", args, { cwd: dir }),
     write: (files: Record<string, string>) => {
       for (const [file, text] of Object.entries(files)) {
         fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
@@ -170,10 +175,14 @@ describe.concurrent("the command, on the merge commit GitHub makes for a pull re
         },
         close: async () => {},
       });`,
-      "build.mjs": "setTimeout(() => { console.log('built'); process.exitCode = process.env.BUILD_EXIT; }, 300);",
-      // Slower than the tests, as the real one.
-      "node_modules/bin/npm": '#!/bin/sh\nsleep 0.3; echo "npm $*"; exit ${INSTALL_EXIT:-0}\n',
-      "node_modules/bin/npm.cmd": "@ping -n 2 127.0.0.1 > nul\r\n@echo npm %*\r\n@if defined INSTALL_EXIT exit /b %INSTALL_EXIT%\r\n",
+      "node_modules/typescript/bin/tsc": `setTimeout(() => {
+        if (process.env.BUILD_CRASH) process.kill(process.pid, "SIGKILL");
+        console.log("built");
+        process.exitCode = process.env.BUILD_EXIT;
+      }, 300);`,
+      // Slower than the tests, as the real one. It is to have the fast temporary folder, and nothing that vitest sets.
+      "node_modules/bin/npm": '#!/bin/sh\nsleep 0.3; echo "npm $* $TEMP$VITEST$NODE_ENV"; exit ${INSTALL_EXIT:-0}\n',
+      "node_modules/bin/npm.cmd": "@ping -n 2 127.0.0.1 > nul\r\n@echo npm %* %TEMP%%VITEST%%NODE_ENV%\r\n@if defined INSTALL_EXIT exit /b %INSTALL_EXIT%\r\n",
       "package.json": manifest("1.0.0"),
       "package-lock.json": manifest("1.0.0"),
       "src/repair.ts": "",
@@ -190,8 +199,8 @@ describe.concurrent("the command, on the merge commit GitHub makes for a pull re
     await git("commit", "-qam", "x");
   });
 
-  /** A change to the given files, or whatever `edit` does to the branch. */
-  async function pullRequest(changes: Record<string, string>, { edit, exits }: { edit?: (git: (...args: string[]) => Promise<unknown>) => Promise<unknown>; exits?: Record<string, string> } = {}) {
+  /** A change to the given files, after whatever `edit` does to the branch. With `compareWith`, on the branch itself instead of the merge commit. */
+  async function pullRequest(changes: Record<string, string>, { edit, exits, compareWith }: { edit?: (git: (...args: string[]) => Promise<unknown>) => Promise<unknown>; exits?: Record<string, string>; compareWith?: string } = {}) {
     const dir = fs.mkdtempSync(path.join(temporary, "copy-"));
     fs.cpSync(base, dir, { recursive: true });
     const { git, write } = inside(dir);
@@ -200,16 +209,21 @@ describe.concurrent("the command, on the merge commit GitHub makes for a pull re
     write(changes);
     await git("add", ".");
     await git("commit", "-qm", "x");
-    await git("switch", "-q", "main");
-    await git("merge", "-q", "--no-ff", "-m", "merge", "change");
+    if (!compareWith) {
+      await git("switch", "-q", "main");
+      await git("merge", "-q", "--no-ff", "-m", "merge", "change");
+    }
     const PATH = `${path.join(dir, "node_modules", "bin")}${path.delimiter}${process.env.PATH}`;
     const { VITEST: _1, TEST: _2, NODE_ENV: _3, ...env } = process.env;
     // When it fails, the error has its output and its exit code.
-    const { stdout, code: status = 0 } = await start(process.execPath, [".github/scripts/affected-tests.mjs"], { cwd: dir, env: { ...env, PATH, CI: "true", ...exits } }).catch((error) => error);
+    const result = await start(process.execPath, [".github/scripts/affected-tests.mjs", ...(compareWith ? [compareWith] : [])], { cwd: dir, env: { ...env, PATH, CI: "true", RUNNER_TEMP: "fast", ...exits } }).catch((error) => error);
+    const { code: status = 0 } = result, stdout = result.stdout.replaceAll("\r", "");
     // As vitest's own command would, and only when the build is there.
-    const ran = /^built\n[^]*^false true true test ran ?(.*)$/m.exec(stdout.replaceAll("\r", ""));
+    const ran = /^built\n[^]*^false true true test ran ?(.*)$/m.exec(stdout);
     expect(ran === null).toBe(!/\bran\b/.test(stdout));
-    return { ran: ran?.[1].split(" "), install: /^npm run test:install/m.test(stdout), status, failed: stdout.match(/^::error::.*$/gm) };
+    const install = /^npm run test:install fast$/m.test(stdout);
+    expect(install).toBe(/^npm /m.test(stdout));
+    return { ran: ran?.[1].split(" "), install, status, failed: stdout.match(/^::error::.*$/gm) };
   }
 
   const linux = process.platform === "linux";
@@ -223,6 +237,11 @@ describe.concurrent("the command, on the merge commit GitHub makes for a pull re
     expect(await pullRequest({}, { edit: (git) => git("mv", "telemetry/a.mjs", "telemetry/moved.mjs") })).toMatchObject({ ran: ["tests/a.test.ts", ...docs] });
   });
 
+  it("looks at every commit of a branch when it is told what to compare with", async () => {
+    const edit = (git: (...args: string[]) => Promise<unknown>) => git("mv", "telemetry/a.mjs", "telemetry/moved.mjs").then(() => git("commit", "-qm", "x"));
+    expect(await pullRequest({ "notes.txt": "x" }, { edit, compareWith: "main" })).toMatchObject({ ran: ["tests/a.test.ts", ...docs] });
+  });
+
   const dependency = { "package.json": manifest("1.0.0", { dependencies: { y: "2" } }) };
 
   it.each([
@@ -234,10 +253,11 @@ describe.concurrent("the command, on the merge commit GitHub makes for a pull re
   });
 
   it.each([
-    ["the type check", "BUILD_EXIT", { ran: undefined, install: false, failed: ["::error::Failed: the type check"] }],
-    ["a test", "TESTS_EXIT", { ran: [""], install: true, failed: null }],
-    ["the install test", "INSTALL_EXIT", { ran: [""], install: true, failed: ["::error::Failed: npm run test:install"] }],
-  ])("fails when %s does", async (_what, exit, expected) => {
+    ["the type check fails", "BUILD_EXIT", { ran: undefined, install: false, failed: ["::error::Failed: the type check"] }],
+    ["the type check crashes", "BUILD_CRASH", { ran: undefined, install: false, failed: ["::error::Failed: the type check"] }],
+    ["a test fails", "TESTS_EXIT", { ran: [""], install: true, failed: null }],
+    ["the install test fails", "INSTALL_EXIT", { ran: [""], install: true, failed: ["::error::Failed: npm run test:install"] }],
+  ])("fails when %s", async (_what, exit, expected) => {
     expect(await pullRequest(dependency, { exits: { [exit]: "1" } })).toEqual({ ...expected, status: 1 });
   });
 
@@ -261,11 +281,14 @@ describe.concurrent("the command, on the merge commit GitHub makes for a pull re
 
 describe("this repository", () => {
   const files = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean);
+  const workflow = (file: string) => read(`.github/workflows/${file}`);
 
-  it("runs everything when the test setup changes", () => {
+  it("runs everything when the settings of the tests change, the picker, or a workflow that tests pull requests", () => {
+    const settings = ["vitest.config.ts", "tsconfig.json", ".gitattributes", ".github/scripts/affected-tests.mjs"];
     const setup = /setupFiles: \[([^\]]+)\]/.exec(read("vitest.config.ts"))![1].match(/tests\/[\w/.-]+/g)!;
-    expect(setup.length).toBeGreaterThan(0);
-    expect(EVERY_TEST).toEqual(expect.arrayContaining(setup));
+    const started = files.filter((file) => file.startsWith(".github/workflows/") && /^  pull_request:$/m.test(read(file)));
+    const called = started.flatMap((file) => [...read(file).matchAll(/uses: \.\/(\.github\/workflows\/\S+)/g)].map(([, name]) => name));
+    expect(EVERY_TEST.toSorted()).toEqual([...new Set([...settings, ...setup, ...started, ...called])].sort());
     for (const file of EVERY_TEST) expect(fs.existsSync(path.join(root, file)), file).toBe(true);
   });
 
@@ -278,34 +301,38 @@ describe("this repository", () => {
 
   describe("has a test that names", () => {
     const tracked = new Set(files);
-    const named = new Set(files.filter((file) => /^tests\/.+\.test\.ts$/.test(file)).flatMap((file) => [...references(file, read(file), tracked)]));
+    const tests = files.filter((file) => /^tests\/.+\.test\.ts$/.test(file));
+    const namedBy = (some: string[]) => new Set(some.flatMap((file) => [...references(file, read(file), tracked)]));
 
-    it("each tool, because the list of them does not count", () => {
+    it("each tool, because the list of them does not count, and that runs on Windows and macOS when the tool changes", () => {
       const tools = [...references(TOOL_LIST, read(TOOL_LIST), tracked)];
+      const named = namedBy(tests.filter((file) => !ALWAYS.test(file)));
       expect(tools.length).toBeGreaterThan(30);
       expect(tools.filter((tool) => !named.has(tool))).toEqual([]);
     });
 
     it("each script of the workflows, because there a folder does not count in these tests", () => {
       const scripts = files.filter((file) => file.startsWith(".github/scripts/"));
+      const named = namedBy(tests);
       expect(scripts.length).toBeGreaterThan(3);
       expect(scripts.filter((script) => !named.has(script))).toEqual([]);
     });
   });
 
-  const workflow = (file: string) => read(`.github/workflows/${file}`);
   type Machine = { os: string; node: number; then?: number };
 
   it("runs every test on every system with both Node versions before anything is published", () => {
     const machines: Machine[] = JSON.parse(/inputs\.machines \|\| '([^']+)'/.exec(workflow("ci.yml"))![1]);
     const tested = machines.flatMap(({ os, node, then }) => [node, then].filter(Boolean).map((version) => `${os} ${version}`));
     expect(tested.sort()).toEqual(["macos", "ubuntu", "windows"].flatMap((os) => [`${os}-latest 22`, `${os}-latest 24`]));
-    const everything = [...workflow("ci.yml").matchAll(/if: (.+)\n +run: node --version \| grep '\^v\$\{\{ matrix\.(\w+) }}\\\.' && node --run test:run\n/g)].map(([, when, node]) => ({ node, when }));
+    const everything = [...workflow("ci.yml").matchAll(/if: (.+)\n +run: node --version \| grep '\^v\$\{\{ matrix\.(\w+) }}\\\.' && node node_modules\/vitest\/vitest\.mjs run\n/g)].map(([, when, node]) => ({ node, when }));
     expect(everything).toEqual([
       { node: "node", when: "github.event_name != 'pull_request'" },
       { node: "then", when: "${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}" },
     ]);
     expect(workflow("ci.yml")).toMatch(/if: github\.event_name != 'pull_request'\n(?: {8}.+\n)+? {8}run: npm run test:install\n/);
+    // It starts these two programs itself. When one of the scripts does more, ci.yml and the picker have to do that too.
+    expect(JSON.parse(read("package.json")).scripts).toMatchObject({ build: "tsc", "test:run": "vitest run" });
     // Without machines of its own, which would replace those.
     expect(workflow("publish.yml")).toMatch(/^  verify:\n    uses: \.\/\.github\/workflows\/ci\.yml\n\n  publish:\n    needs: verify\n/m);
     // Nobody would see this on a pull request: a called workflow that asks for more than its caller has does not start.
@@ -342,7 +369,7 @@ describe("this repository", () => {
   });
 
   // Its commands as they are, on a small repository. The `bash` of a Windows machine can be the one for Linux programs.
-  describe.concurrent.skipIf(process.platform === "win32")("checks out the code and finds the Node versions of the machine", () => {
+  describe.skipIf(process.platform === "win32")("checks out the code and finds the Node versions of the machine", () => {
     const step = /name: Check out the code\n[^]+? run: \|\n([^]+?)\n\n/.exec(workflow("ci.yml"))![1];
     const setupNode = ".github/actions/setup-node/action.yml";
     const start = promisify(execFile);
@@ -355,7 +382,7 @@ describe("this repository", () => {
         fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
         fs.writeFileSync(path.join(dir, file), text, { mode: 0o755 });
       };
-      const git = (...args: string[]) => start("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: path.join(dir, "server/repo") });
+      const git = (...args: string[]) => start("git", args, { cwd: path.join(dir, "server/repo") });
       for (const file of ["package.json", "package-lock.json", "a.txt", setupNode]) write(`server/repo/${file}`, "{}");
       await git("init", "-q");
       await git("add", ".");
