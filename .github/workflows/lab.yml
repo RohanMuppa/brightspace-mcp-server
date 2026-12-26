@@ -8,10 +8,10 @@ jobs:
   whole:
     strategy:
       fail-fast: false
-      max-parallel: 19
+      max-parallel: 20
       matrix:
-        variant: [none, first, after, four, sixteen]
-        copy: [1, 2, 3, 4, 5, 6, 7, 8]
+        variant: [after, lean, clone, par]
+        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     name: ${{ matrix.variant }} ${{ matrix.copy }}
     runs-on: windows-latest
     defaults:
@@ -29,7 +29,6 @@ jobs:
         id: code
         env:
           TOKEN: ${{ github.token }}
-          MORE: ${{ true && '-c http.schannelCheckRevoke=false' || '' }}
           V: ${{ matrix.variant }}
         run: |
           T() { echo "LAB $EPOCHREALTIME $1"; }
@@ -39,33 +38,45 @@ jobs:
           node=$(folder 24)
           echo "$node" >> "$GITHUB_PATH"
           echo "then=$(folder )" >> "$GITHUB_OUTPUT"
-          read_node() { for ((i = 0; i < $1; i++)); do dd if="$node/node.exe" of=/dev/null bs=1M skip=$((i * $2)) count=$2 status=none & done; }
+          read_node() { for ((i = 0; i < 8; i++)); do dd if="$node/node.exe" of=/dev/null bs=1M skip=$((i * 12)) count=12 status=none & done; }
           start_node() { { "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node"; T node-started; } & }
-          case $V in
-            none) start_node ;;
-            first) read_node 8 12; start_node ;;
-            four) read_node 4 24; start_node ;;
-            sixteen) read_node 16 6; start_node ;;
-          esac
-          git init -q --template= .
+          if [ $V = clone ]; then git version; else git init -q --template= .; fi
           T init
-          if [ $V = after ]; then read_node 8 12; start_node; fi
-          fetch() {
-            git $MORE -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
-              fetch -q --no-tags --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
-          }
-          fetch || { sleep 5; fetch; }
-          T fetched
-          git checkout -q FETCH_HEAD
+          read_node; start_node
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64)
+          auth="http.extraheader=Authorization: basic ${auth//$'\n'/}"
+          case $V in
+            after)
+              git -c http.schannelCheckRevoke=false -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" fetch -q --no-tags --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+              T fetched
+              git checkout -q FETCH_HEAD ;;
+            lean|par)
+              git -c http.schannelCheckRevoke=false -c "$auth" fetch -q --no-auto-maintenance --no-tags --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+              T fetched
+              git checkout -q FETCH_HEAD ;;
+            clone)
+              git -c http.schannelCheckRevoke=false -c "$auth" clone -q --template= --no-tags --depth 2 --revision "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$RUNNER_TEMP/code"
+              T fetched
+              mv "$RUNNER_TEMP"/code/{.[!.]*,*} . ;;
+          esac
           T checked-out
-          wait
-          T waited
-          git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
-          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          if [ $V = par ]; then
+            git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && same=yes &
+            echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+            wait
+          else
+            wait
+            T waited
+            git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
+            echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          fi
           echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
+          T end
       - name: Wait for node_modules
         wait: cache
       - run: |
           echo "LAB $EPOCHREALTIME ready"
           node .github/scripts/lab-new.mjs
           echo "LAB $EPOCHREALTIME over"
+      - if: matrix.copy == 1
+        run: git status --short | head; git log --oneline | head -3; git diff --stat HEAD^1 HEAD; ls -a
