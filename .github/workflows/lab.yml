@@ -1,0 +1,26 @@
+name: rct lab
+on:
+  push:
+    branches: [rct/lab16]
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: node --run build
+      - name: One file at a time
+        env:
+          PROF_OUT: ${{ runner.temp }}\prof.txt
+        run: |
+          npx vitest run --config lab/vitest.prof.config.ts --root . --maxWorkers=1 tests/sync/extras-root-disk.test.ts tests/sync/course-sync.test.ts tests/sync/full-pull-review.test.ts tests/sync/course-sync-safety.test.ts tests/sync/manifest-lock.test.ts tests/sync/sync-notify.test.ts tests/auth/token-manager-signout.test.ts tests/sync/download-course-files-everything.test.ts tests/sync/feedback-markdown-rendered.test.ts tests/sync/submissions-sync.test.ts tests/auth/session-store.test.ts tests/tools/download-file.test.ts || true
+          cat "$RUNNER_TEMP/prof.txt"
