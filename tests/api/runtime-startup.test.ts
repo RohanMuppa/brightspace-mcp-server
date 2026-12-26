@@ -46,7 +46,8 @@ describe("starting a runtime", () => {
     const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
     let out = "";
     child.stdout.on("data", (chunk) => { out += chunk; });
-    await new Promise((resolve) => child.once("exit", resolve));
+    // Not "exit": the last output can arrive after it.
+    await new Promise((resolve) => child.once("close", resolve));
 
     expect(JSON.parse(out.trim())).toEqual({ sdk: [], tools: [], client: true });
   }, 30_000);

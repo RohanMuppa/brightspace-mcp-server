@@ -9,8 +9,8 @@
  * The rules, and how they were checked, are in docs/internals/releasing.md.
  */
 
-import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, readFileSync, realpathSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -26,12 +26,15 @@ const MANIFESTS = ["package.json", "package-lock.json"];
 export const ALWAYS = /^tests\/(?:docs|release)\//;
 const THEIR_CODE = /^(?:tests|scripts|\.github)\//;
 
+/** What users run. When it changes, Linux runs every test. It is done with that before Windows is done with the picked ones. */
+const PROGRAM = /^(?:src|skills|scripts)\//;
+
 /**
  * The list of every tool, and its line for one tool. The server imports the
  * list, so every test that starts a server uses every tool. When a tool
- * changes, Linux runs all of those tests. Windows and macOS run only the ones
- * that use the tool in another way, and each tool has some. A change to what
- * the tools use, such as the course sync, counts through the list everywhere.
+ * changes, Windows and macOS run only the tests that use it in another way,
+ * and each tool has some. A change to what the tools use, such as the course
+ * sync, counts through the list everywhere.
  */
 export const TOOL_LIST = "src/tools/index.ts";
 const LISTED_TOOL = /^export \{ register\w+.*$/gm;
@@ -42,6 +45,7 @@ export const EVERY_TEST = [
   "tsconfig.json",
   ".gitattributes",
   "tests/setup/busy-machine.ts",
+  "tests/setup/fresh-process.ts",
   "tests/setup/ledger-isolation.ts",
   "tests/setup/memory-version-cache.ts",
   "tests/setup/no-usage-reports.ts",
@@ -106,7 +110,7 @@ export function references(file, text, tracked) {
  * file, `read` gives a file's text, `changed` is the files the change touches,
  * `versionOnly` says the package manifests changed in nothing but the version
  * number, and `linux` that this is the system that runs more: all of ALWAYS,
- * and what uses a changed tool only through TOOL_LIST.
+ * and every test when the PROGRAM changes.
  */
 export function affectedTests({ files, read, changed, versionOnly = false, linux = true }) {
   if (changed.length === 0) return { all: "no changed file was found", install: true };
@@ -123,7 +127,7 @@ export function affectedTests({ files, read, changed, versionOnly = false, linux
     return uses.get(file);
   };
   // The tools whose own change does not count through TOOL_LIST.
-  const tools = linux || !present.has(TOOL_LIST) ? new Set() : references(TOOL_LIST, (read(TOOL_LIST).match(LISTED_TOOL) ?? []).join("\n"), tracked);
+  const tools = !present.has(TOOL_LIST) ? new Set() : references(TOOL_LIST, (read(TOOL_LIST).match(LISTED_TOOL) ?? []).join("\n"), tracked);
   // A new version number reaches only the tests that read the manifest themselves.
   const reaches = (file, user) => (MANIFESTS.includes(file) ? user.startsWith("tests/") : user !== TOOL_LIST || !tools.has(file));
   const isAffected = (start, { changes = changed, folders = true } = {}) => {
@@ -141,6 +145,8 @@ export function affectedTests({ files, read, changed, versionOnly = false, linux
 
   const install = reachAll.some((file) => !TEST_SETTINGS.test(file)) || INSTALL.some((file) => isAffected(file));
   if (reachAll.length > 0) return { all: `${reachAll[0]} changed${MANIFESTS.includes(reachAll[0]) ? " more than the version" : ""}`, install };
+  const program = linux && changed.find((file) => PROGRAM.test(file));
+  if (program) return { all: `${program} is part of the program`, install };
   // Their code is what they import, start or name. What they find in a folder is only read.
   const theirCode = { changes: changed.filter((file) => THEIR_CODE.test(file)), folders: false };
   return { tests: files.filter((file) => TEST.test(file) && (ALWAYS.test(file) ? linux || isAffected(file, theirCode) : isAffected(file))), install };
@@ -174,10 +180,17 @@ function main() {
 
   const total = files.filter((file) => TEST.test(file)).length;
   console.log(all ? `Running all ${total} test files: ${all}.` : `Running the ${tests.length} of ${total} test files that ${changed.length} changed files can affect.`);
-  if (install && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "install=true\n");
+  const start = (what, command, args, options) =>
+    spawn(command, args, { stdio: "inherit", ...options }).on("close", (code) => {
+      if (code === 0) return;
+      process.exitCode = 1;
+      console.log(`::error::Failed: ${what}`);
+    });
+  // At the same time as the tests: on Windows this alone takes 45 seconds, and 75 in the usual temporary
+  // folder, which is on a slow drive. It downloads a browser, so on your own machine you start it yourself.
+  if (install && process.env.CI) start("npm run test:install", "npm run test:install", [], { shell: true, env: { ...process.env, TEMP: process.env.RUNNER_TEMP } });
   // With no file named, vitest would run them all.
-  if (!all && tests.length === 0) return;
-  process.exit(spawnSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...tests], { stdio: "inherit" }).status ?? 1);
+  if (all || tests.length > 0) start("the tests", process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...tests]);
 }
 
 // Through a link the two only match with the link resolved. Without it, no test would run and the step would pass.

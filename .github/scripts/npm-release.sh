@@ -15,8 +15,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # It is never removed, so it always sits on the newest stable version and says
 # nothing about a release.
 STAGED_TAG=staged
-VERIFY_ATTEMPTS=${NPM_VERIFY_ATTEMPTS:-15}
-VERIFY_INTERVAL=${NPM_VERIFY_INTERVAL:-20}
+VERIFY_ATTEMPTS=${NPM_VERIFY_ATTEMPTS:-60}
+VERIFY_INTERVAL=${NPM_VERIFY_INTERVAL:-5}
 
 NAME=$(node -p "require('./package.json').name")
 CURRENT=$(node -p "require('./package.json').version")

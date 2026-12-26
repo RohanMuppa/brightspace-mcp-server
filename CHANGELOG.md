@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 1.0.0 (2026-12-25)
+
+- test: the base of the replayed pull request.
+
 ## 8.3.11 (2026-12-25)
 
 - fix: on Windows, the shared server could fail to start with `EPERM` when several chats were waiting for it after the last one had died without cleaning up. It now starts.

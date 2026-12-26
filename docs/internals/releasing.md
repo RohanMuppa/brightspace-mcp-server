@@ -6,7 +6,7 @@ How a change reaches users, for anyone merging a PR or touching `.github/workflo
 
 1. Bump `version` in `package.json`. Keep `package-lock.json` (two fields), `server.json` (every version field) and `gemini-extension.json` on the same number.
 2. Add a new section for that version at the top of [CHANGELOG.md](../../CHANGELOG.md), headed with the version and today's date, with a line written for someone who uses the server. `tests/docs/doc-structure.test.ts` fails when the version in `package.json` has no entry.
-3. Merge to `main` once CI passes on the head commit. GitHub insists only on `pr-rules`, so look at the test jobs yourself: a failure that is merged holds up every release until it is fixed ([CI](#ci)). Merge the next version when `publish.yml` is done with this one.
+3. Merge to `main` once CI passes on the head commit. GitHub insists only on `pr-rules`, so look at the test jobs yourself: a failure that is merged holds up every release until it is fixed ([CI](#ci)).
 
 Every PR that ships takes its own version number. If another PR merged first and took the number you chose, merge `main` into your branch and take the next one. Never add your line to a version that is already on `main`: that version is already published.
 
@@ -21,7 +21,7 @@ A PR needs the bump when it changes what ships in the npm package: anything unde
 - It publishes only when `version` in `package.json` changed, and only after every test passes on macOS, Windows and Linux ([CI](#ci)).
 - A stable version reaches users in three steps:
   1. `npm publish --tag staged`. The version is on npm, but `latest` still points at the previous one, so `npx -y brightspace-mcp-server@latest` keeps serving the previous version.
-  2. `.github/scripts/wait-for-npm.sh` polls npm every 20 seconds, up to 15 minutes, until the metadata for the exact version exists and the `dist.tarball` URL in it answers 200.
+  2. `.github/scripts/wait-for-npm.sh` asks npm every 5 seconds, up to 15 minutes, until the metadata for the exact version exists and the `dist.tarball` URL in it answers 200. It adds a new query string to the URL each time: npm's servers remember a 404 for 5 minutes.
   3. `npm dist-tag add brightspace-mcp-server@<version> latest`. The script then reads `dist-tags.latest` back, for up to 5 minutes, until it shows the version. `staged` is left where it is.
 - A prerelease (a version containing `-`) is published with `--tag next` and stops there.
 - Once npm is done, the `github-release` job tags that run's commit `v<version>` and creates the GitHub release with generated notes, and the `registry` job publishes `server.json` to the MCP Registry. Both run only when the `publish` job's `published` output is `true`.
@@ -65,7 +65,7 @@ To confirm a release:
 
 ## Rules the publish step obeys
 
-- **Publishing is serialized.** The workflow uses `concurrency: publish-npm`, and a run that has started always finishes. But GitHub keeps only the newest waiting run and cancels the others, so after three quick merges the version in the middle may never reach npm. The newest one contains its changes. **Why:** four merges within 41 seconds on 2026-12-03 cancelled the two runs in the middle.
+- **Publishing is serialized.** The workflow uses `concurrency: publish-npm` with no cancelling.
 - **`latest` moves only to a version that can be downloaded.** A stable version is never published as `latest`. The tag is moved afterwards, and only once the tarball answers 200.
 - **Only a newer version is published.** `npm publish` runs only when `package.json`'s version is semver-greater than npm's `latest`. The comparison is full semver precedence (`.github/scripts/semver-newer.mjs`).
 - **`latest` never moves backwards.** The script reads `latest` again after the tarball wait, right before moving it. If a newer version took `latest` in the meantime, it leaves the tag alone and ends with a warning and `published=false`.
@@ -92,6 +92,7 @@ To confirm a release:
 - 5.2.16: the tarball URL answered 404 for about 5 minutes.
 - 5.2.18: npm had no metadata for the version for about 3 minutes, then served the metadata with a 404 tarball for about 5 more.
 - 5.2.14, the same day: the MCP Registry publish got a 400 three times, because the old wait step gave up after 2 minutes.
+- npm's servers remember a 404 for 5 minutes, which explains the 5 minutes above. 8.1.4 asked for its tarball once too early on 2026-12-13, and then waited 301 seconds (run 49134178726).
 
 `tests/release/publish-workflow.test.ts` runs the script against a fake registry for each row above and each failure below.
 
@@ -130,24 +131,31 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 
 ## CI
 
+`ci.yml` holds the steps, and these workflows call it:
+
 | When | Workflow | Systems | What runs after the type check |
 |---|---|---|---|
-| Every push to a pull request | `ci.yml` | Linux on ARM with Node 22 | The tests the change can affect, all of `tests/docs/` and `tests/release/`, and `npm audit` |
-| The same, unless only docs changed | `ci-windows-macos.yml` | Windows and macOS with Node 24 | The tests the change can affect |
+| Every push to a pull request, and every edit of its title or description | `pr-rules.yml` | Linux on ARM with Node 22 | The tests the change can affect, and all of `tests/docs/` and `tests/release/`. On the side `npm audit` and the [pull request checks](#pull-request-checks) |
+| Every push, unless only docs changed | `ci-windows-macos.yml` | Windows and macOS with Node 24 | The tests the change can affect |
 | Every push to `main`, before anything is published | `publish.yml`, job `verify` | Linux on x64, Windows and macOS, each with Node 22 and 24 | Every test. With Node 24 also `npm run test:install` |
-| By hand: `gh workflow run ci.yml --ref <branch>` | `ci.yml` | The same | The same |
+| By hand: `gh workflow run ci.yml --ref <branch>` | `ci.yml` itself | The same | The same |
 
+- **Each job costs whole minutes, and spends 8 to 17 seconds on getting ready.** So one machine does as much as fits. Before a release, each system tests with both versions of Node one after the other.
+- **`ci.yml` asks for `contents: read` and nothing more.** GitHub refuses to run `publish.yml` at all when the workflow it calls wants a permission that it does not have itself.
 - Pull requests use Node 24 on Windows because it runs the same tests a sixth faster there (2026-12-25). Neither version finds clearly more: from October to December 2026, CI failed 38 times only with Node 24 on Windows and 30 times only with Node 22, often by chance.
 - A new push to a pull request stops the checks of the push before it.
 - A pull request that bumps `actions/setup-node` does not run it, because the machines have the Node version of pull requests ready. Start the release check by hand on its branch.
 - `npm run test:install` also runs on a pull request that changes a dependency, or the code that installs or repairs the server.
 - Packages are installed with `npm ci --ignore-scripts`, so no Chromium is downloaded and no test in the default suite may need a browser. Browser tests run only with `BRIGHTSPACE_TEST_BROWSER=1`.
 - Linux uses an ARM machine on pull requests. It starts in 4 seconds, where the x64 one takes 8, and runs every test a quarter faster (2026-12-25). The release check stays on x64, which most users have.
-- Windows and Linux restore `node_modules` from a cache, in 3 and 1.5 seconds. Installing takes about 12 and 4 there. macOS installs, because a cache saves nothing there, and only installing notices a lockfile that does not fit `package.json`. The key is a hash of `package-lock.json` without the package's own version.
+- Windows and Linux restore `node_modules` from a cache, in 3 and 1.5 seconds, while git downloads the code. Installing takes about 12 and 4 there. macOS installs, because a cache saves nothing there, and only installing notices a lockfile that does not fit `package.json`.
+  - The name of a copy ends with a hash of `package-lock.json` without the package's own version. A job takes the newest copy, before it has the lockfile, and installs when the copy is not the one that fits. So pull requests take 10 seconds longer on Windows after `main` goes back to older dependencies.
   - Only `main` saves it, and only after every test passed. Pull requests read it. **Why:** `npm ci` also succeeds when it could not download an optional package, and vitest cannot run without some of them.
   - `verify` saves it for Windows. `security.yml` saves it for Linux, because it is the only job on `main` with the kind of machine that pull requests use. After a change of dependencies it runs every test first. If one fails, the Security run is red, but only the copy is missing: pull requests then install.
   - vitest leaves in it how long each file took, and starts the next runs with the longest.
 - **A machine that stalls for a second must not fail a test.** Wait for the thing itself with `vi.waitFor`, never for a fixed time. `tests/setup/busy-machine.ts` lets it wait 10 seconds, and keeps saved files from waiting for the disk.
+- **Test files share processes,** one after the other. Before each file, `tests/setup/fresh-process.ts` puts back what a test can change: the environment, the current folder, globals, the built-in modules, listeners, the clock. It also makes the file load the server's modules anew. It cannot stop what a test started, so close a server and clear a timer in the test. `npx vitest run --detectAsyncLeaks <file>` shows what a file leaves running.
+  - **Why:** with a process for each of the 264 files, starting them and loading the same packages was half of a full run (2026-12-25).
 
 **When `verify` fails**, nothing is published and `main` stays red. Read which test failed, on which system, and with which Node version.
 
@@ -181,7 +189,17 @@ These turn `main` red and hold the release, so they do not reach npm.
 
 ## Pull request checks
 
-`.github/workflows/pr-rules.yml` runs on every pull request (opened, edited, pushed to, reopened). It scans the first 30 commits for secrets with gitleaks, then runs `.github/scripts/check-pr.mjs`. The PR title, description and author reach the script through environment variables, never through `${{ }}` inside a shell command. The workflow uses `pull_request`, not `pull_request_target`, with a read-only token and no other secret, because it runs the PR's own copy of the script.
+`.github/workflows/pr-rules.yml` runs on every pull request (opened, edited, pushed to, reopened). `.github/actions/pr-rules` scans the first 30 commits for secrets with gitleaks, then runs `.github/scripts/check-pr.mjs`.
+
+- The PR title, description and author reach the script through environment variables, never through `${{ }}` inside a shell command.
+- The workflow uses `pull_request`, not `pull_request_target`, with a read-only token and no other secret, because it runs the PR's own copy of the script.
+
+The checks run in the Linux job, on the side while it gets ready and tests the code:
+
+- When they pass, the job `pr-rules` is skipped. GitHub counts a skipped job as passed.
+- When they fail, or the Linux job stopped before it could tell, `pr-rules` runs them again on a machine of its own and says what is wrong.
+
+**Why:** with a machine of their own every time, they cost a whole minute for each push.
 
 | Rule | Fails when |
 |------|-----------|

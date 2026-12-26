@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isNewer } from "./semver-newer.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -197,10 +198,6 @@ function readPullRequest(baseRef) {
   return { changed, commits, merges: read("--merges"), baseVersion: versionAt(baseRef), headVersion: versionAt("HEAD") };
 }
 
-function versionNewer(a, b) {
-  return execFileSync(process.execPath, [join(HERE, "semver-newer.mjs"), a, b], { encoding: "utf8" }).trim() === "true";
-}
-
 function main() {
   const required = (name) => {
     const value = process.env[name];
@@ -216,7 +213,7 @@ function main() {
     throw new Error("rule:read-before-change: could not read the 'Read before you change' table in AGENTS.md. Fix the table or the parser in this script.");
   }
   const pr = readPullRequest(baseRef);
-  const { failures, warnings } = evaluate({ title, body, author, versionNewer, rows, ...pr });
+  const { failures, warnings } = evaluate({ title, body, author, versionNewer: isNewer, rows, ...pr });
 
   const annotate = process.env.GITHUB_ACTIONS === "true";
   for (const [level, list] of [["error", failures], ["warning", warnings]]) {

@@ -32,15 +32,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Before a release: every system with both Node versions. Linux and macOS run them
-        # one after the other, because two machines spend a third of their time on getting
-        # ready and each job costs whole minutes. Windows takes twice as long, so it has two.
+        # Before a release: every system with both Node versions, one after the other. A second
+        # machine would have to get ready too, and each job costs whole minutes.
         include: >-
           ${{ fromJSON(inputs.machines || '[
             {"os": "ubuntu-latest", "node": 24, "then": 22},
             {"os": "macos-latest", "node": 24, "then": 22},
-            {"os": "windows-latest", "node": 24},
-            {"os": "windows-latest", "node": 22}
+            {"os": "windows-latest", "node": 24, "then": 22}
           ]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -50,6 +48,19 @@ jobs:
       run:
         shell: bash
     steps:
+      # Installing takes about 12 seconds on Windows and 4 on Linux, and this takes 3 and
+      # 1.5. It runs while git downloads the code, so it can only take the newest copy. The
+      # step after the wait looks whether that copy fits. On macOS it saves nothing, and only
+      # installing notices a lockfile that does not fit package.json.
+      - name: Restore node_modules
+        id: cache
+        if: runner.os != 'macOS'
+        background: true
+        uses: actions/cache/restore@v6
+        with:
+          path: node_modules
+          key: node_modules-${{ runner.os }}-${{ runner.arch }}-
+
       # Plain git: on Windows actions/checkout takes 6 seconds, and 2 more to clean up
       # after the job. This takes 4. Two commits deep, because affected-tests.mjs
       # compares with the base branch. The rules need all of the history, which is 4 MB.
@@ -72,10 +83,8 @@ jobs:
           git checkout -q FETCH_HEAD
           wait
           echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
-          # Without the package's own version, so a version bump still finds the cached packages.
-          echo "dependencies=$(sed '1,9{/"version":/d;}' package-lock.json | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
-          # Every test file loads the same packages in a process of its own: compile them once.
-          echo "NODE_COMPILE_CACHE=$RUNNER_TEMP/compile-cache" >> "$GITHUB_ENV"
+          # The name of the saved node_modules that fits. The package's own version is left out, because it changes nothing there.
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(sed '1,9{/"version":/d;}' package-lock.json | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
 
       # Skipped on every machine of 2026-12-25. This is for the day an image drops a version.
       - if: ${{ !startsWith(steps.code.outputs.node, format('v{0}.', matrix.node)) }}
@@ -83,9 +92,9 @@ jobs:
         with:
           version: ${{ matrix.node }}
 
-      # Both run on the side while the packages are restored. The rules are done before any
-      # of the PR's own code runs. When they are broken this job still tests the code, and
-      # pr-rules.yml starts the job that says what is wrong.
+      # This and the audit run on the side, and the job ends when they are done too. When
+      # the rules are broken it still tests the code, and pr-rules.yml starts the job that
+      # says what is wrong.
       - name: Check the pull request against the rules
         id: rules
         if: inputs.rules
@@ -101,25 +110,13 @@ jobs:
         background: true
         run: npm audit --package-lock-only --omit=dev --audit-level=high
 
-      # Installing takes about 12 seconds on Windows and 4 on Linux, and this takes 3
-      # and 1.5. On macOS it saves nothing, and only installing notices a lockfile that
-      # does not fit package.json.
-      - name: Restore node_modules
-        id: cache
-        if: runner.os != 'macOS'
-        uses: actions/cache/restore@v6
-        with:
-          path: node_modules
-          key: node_modules-${{ runner.os }}-${{ runner.arch }}-${{ steps.code.outputs.dependencies }}
-
+      - name: Wait for node_modules
+        wait: cache
       # Skips the postinstall Playwright chromium download. Nothing in the
       # default test suite launches a browser. Real-browser fixtures run opt-in.
-      - if: steps.cache.outputs.cache-hit != 'true'
+      - if: steps.cache.outputs.cache-matched-key != steps.code.outputs.packages
         id: install
         run: npm ci --ignore-scripts
-
-      - name: Wait for the rules
-        wait: rules
 
       # rule:build-and-tests
       # rule:browser-tests-opt-in: no Chromium here, and the browser opt-in is never switched on
@@ -127,16 +124,17 @@ jobs:
       - name: Type check
         run: node --run build
 
+      # GitHub's Linux images come with the libraries that the install test's Chromium needs.
+      # Playwright's install-deps took 19 seconds here, only to add fonts.
       - name: Test what the pull request can affect
-        id: affected
         if: github.event_name == 'pull_request'
         run: node .github/scripts/affected-tests.mjs
 
-      # Before a release. It runs on the side while the tests run.
+      # Before a release. On the side, because then Linux is done 20 seconds sooner.
       - name: Published-package install and cleanup recovery (no sign-in)
-        if: github.event_name != 'pull_request' && matrix.node == 24
+        if: github.event_name != 'pull_request'
         background: true
-        env: &install
+        env:
           # It installs into a temporary folder. The usual one is on a slow drive on
           # Windows, where this then takes 75 seconds. Here it takes 45.
           TEMP: ${{ runner.temp }}
@@ -166,11 +164,4 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: node_modules
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-
-      # GitHub's Linux images come with the libraries that Chromium needs. Playwright's
-      # install-deps took 19 seconds here, only to add fonts.
-      - name: Install test, when the pull request can affect it
-        if: steps.affected.outputs.install
-        env: *install
-        run: npm run test:install
+          key: ${{ steps.code.outputs.packages }}
