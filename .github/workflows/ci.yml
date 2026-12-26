@@ -69,17 +69,22 @@ jobs:
         run: |
           # The images keep several Node versions ready. setup-node is slow on Windows.
           shopt -s nullglob
-          folder() { local found=("$RUNNER_TOOL_CACHE/node/$1".*/*/{node.exe,bin/node}); echo "${found[0]%/*}"; }
+          folder() { set -- "$RUNNER_TOOL_CACHE/node/$1".*/*/{node.exe,bin/node}; echo "${1%/*}"; }
           node=$(folder ${{ matrix.node }})
           echo "$node" >> "$GITHUB_PATH"
           echo "then=$(folder ${{ matrix.then }})" >> "$GITHUB_OUTPUT"
-          # The first start of Node takes 2 seconds on Windows. It fits in while git downloads.
-          "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node" &
           # Without the sample hooks and the tags, which takes a second less on Windows.
           git init -q --template= .
+          # Windows has its programs on a slow disk and reads them bit by bit while they run. Eight readers have all
+          # of Node in memory after a second. Everything that starts it from here on is 2 seconds faster in all.
+          if [ -f "$node/node.exe" ]; then for i in {0..7}; do dd if="$node/node.exe" of=/dev/null bs=12M skip="$i" count=1 status=none & done; fi
+          "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node" &
+          login=$(printf 'x-access-token:%s' "$TOKEN" | base64)
+          login=${login//$'\n'/}
+          # Windows asks for a second whether the certificate was withdrawn. Git on the other systems never does.
           fetch() {
-            git -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
-              fetch -q --no-tags ${{ !inputs.rules && '--depth 2' || '' }} "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+            git -c http.extraheader="Authorization: basic $login" -c http.schannelCheckRevoke=false \
+              fetch -q --no-tags --no-auto-maintenance ${{ !inputs.rules && '--depth 2' || '' }} "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           }
           fetch || { sleep 5; fetch; }
           git checkout -q FETCH_HEAD
@@ -147,7 +152,7 @@ jobs:
       - name: Test everything
         id: everything
         if: github.event_name != 'pull_request'
-        run: node --version && node --run test:run
+        run: node --version | grep '^v${{ matrix.node }}\.' && node --run test:run
       # The other version runs even when a test failed with the first: which of them fail helps to find out why.
       - name: Switch to the other Node version
         if: ${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}
@@ -158,7 +163,7 @@ jobs:
           version: ${{ matrix.then }}
       - name: Test everything with the other Node version
         if: ${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}
-        run: node --version && node --run test:run
+        run: node --version | grep '^v${{ matrix.then }}\.' && node --run test:run
 
       # Only main saves. Every pull request can read that copy, and a copy for
       # each of them would push it out of the repository's 10 GB. Only after the

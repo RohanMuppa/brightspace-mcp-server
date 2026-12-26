@@ -300,9 +300,11 @@ describe("this repository", () => {
     const machines: Machine[] = JSON.parse(/inputs\.machines \|\| '([^']+)'/.exec(workflow("ci.yml"))![1]);
     const tested = machines.flatMap(({ os, node, then }) => [node, then].filter(Boolean).map((version) => `${os} ${version}`));
     expect(tested.sort()).toEqual(["macos", "ubuntu", "windows"].flatMap((os) => [`${os}-latest 22`, `${os}-latest 24`]));
-    const [first, second] = [...workflow("ci.yml").matchAll(/if: (.+)\n +run: node --version && node --run test:run\n/g)].map((step) => step[1]);
-    expect(first).toBe("github.event_name != 'pull_request'");
-    expect(second).toBe("${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}");
+    const everything = [...workflow("ci.yml").matchAll(/if: (.+)\n +run: node --version \| grep '\^v\$\{\{ matrix\.(\w+) }}\\\.' && node --run test:run\n/g)].map(([, when, node]) => ({ node, when }));
+    expect(everything).toEqual([
+      { node: "node", when: "github.event_name != 'pull_request'" },
+      { node: "then", when: "${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}" },
+    ]);
     expect(workflow("ci.yml")).toMatch(/if: github\.event_name != 'pull_request'\n(?: {8}.+\n)+? {8}run: npm run test:install\n/);
     // Without machines of its own, which would replace those.
     expect(workflow("publish.yml")).toMatch(/^  verify:\n    uses: \.\/\.github\/workflows\/ci\.yml\n\n  publish:\n    needs: verify\n/m);
@@ -314,6 +316,7 @@ describe("this repository", () => {
     const machines: Machine[] = ["pr-rules.yml", "ci-windows-macos.yml"].flatMap((file) => JSON.parse(/machines: '(.+)'/.exec(workflow(file))![1]));
     expect(machines.map(({ os }) => os.split("-")[0]).sort()).toEqual(["macos", "ubuntu", "windows"]);
     expect(new Set(machines.map(({ node }) => node))).toEqual(new Set([22, 24]));
+    expect(workflow("ci.yml")).toContain("if: github.event_name == 'pull_request'\n        run: node .github/scripts/affected-tests.mjs\n");
   });
 
   it("skips the required check only when the Linux job says that the rules are kept", () => {
@@ -323,6 +326,9 @@ describe("this repository", () => {
     const rules = "uses: ./.github/actions/pr-rules\n";
     expect(workflow("ci.yml")).toMatch(new RegExp(`id: rules\\n(?: {8}.+\\n)+? {8}${rules}`));
     expect(workflow("pr-rules.yml")).toContain(`      - ${rules}`);
+    const action = read(".github/actions/pr-rules/action.yml");
+    for (const check of ["uses: gitleaks/gitleaks-action@", "node .github/scripts/check-pr.mjs\n"]) expect(action).toContain(check);
+    expect(action).not.toContain("continue-on-error");
   });
 
   it("saves node_modules on main for each system of a pull request, under the name they look for", () => {
