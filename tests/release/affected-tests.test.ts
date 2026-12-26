@@ -297,7 +297,10 @@ describe("this repository", () => {
     expect(workflow("pr-rules.yml")).toContain(`      - ${rules}`);
   });
 
-  it("saves node_modules on main for the Linux of pull requests, under the name they look for", () => {
+  it("saves node_modules on main for each system of a pull request, under the name they look for", () => {
+    expect(workflow("ci.yml")).toContain("if: runner.os != 'Linux' && steps.install.outcome == 'success' && github.ref == 'refs/heads/main'\n");
+    // Nothing else would notice a lockfile that does not fit package.json.
+    expect(workflow("ci.yml")).toMatch(/if: github\.event_name == 'pull_request' && runner\.os == 'Linux'\n +background: true\n +run: npm ci --dry-run --ignore-scripts\n/);
     const [linux] = JSON.parse(/machines: '(.+)'/.exec(workflow("pr-rules.yml"))![1]);
     const same = [/echo "packages=.+/, /path: node_modules\n/, /key: \$\{\{ steps\.code\.outputs\.packages }}\n/].map((part) => part.exec(workflow("ci.yml"))![0]);
     for (const line of [`runs-on: ${linux.os}\n`, ...same]) expect(workflow("security.yml")).toContain(line);

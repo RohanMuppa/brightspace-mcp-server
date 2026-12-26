@@ -45,9 +45,9 @@ describe.skipIf(!existsSync(entry))("brightspace-mcp-server default command (rea
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close().catch(() => {})));
     // Stop whatever is published: a runtime that lost the start race can still
-    // take over once the winner idles out on a slow runner. Nothing else, and
-    // nothing twice: Windows gives the number of a process that ended to the
-    // next one, and killing by an old number hit another test's process.
+    // take over once the winner idles out on a slow runner. Nothing else:
+    // Windows gives the number of a process that ended to a new one, and
+    // killing by an old number stopped another test's process (2026-12-26).
     for (const { pid } of homes.flatMap(runtimeStates)) {
       if (alive(pid)) process.kill(pid);
       // On Windows the check below waits until it is gone, by name.

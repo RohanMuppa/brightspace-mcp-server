@@ -1,9 +1,9 @@
 name: CI
 
-# Tests the code, for the workflow that calls it. A pull request runs what its change
-# can affect: pr-rules.yml on Linux, ci-windows-macos.yml on the other two systems.
-# publish.yml runs every test before a release. docs/internals/releasing.md says what
-# runs where, and why.
+# Tests the code, for the workflow that calls it. On a pull request, pr-rules.yml runs
+# every test on Linux when the program changes, and ci-windows-macos.yml runs the ones
+# the change can affect on the other two systems. publish.yml runs every test on every
+# system before a release. docs/internals/releasing.md says what runs where, and why.
 on:
   # The check before a release, on any branch: gh workflow run ci.yml --ref <branch>
   workflow_dispatch:
@@ -48,13 +48,11 @@ jobs:
       run:
         shell: bash
     steps:
-      # Installing takes about 12 seconds on Windows and 4 on Linux, and this takes 3 and
-      # 1.5. It runs while git downloads the code, so it can only take the newest copy. The
-      # step after the wait looks whether that copy fits. On macOS it saves nothing, and only
-      # installing notices a lockfile that does not fit package.json.
+      # Installing takes about 12 seconds on Windows, 6 on macOS and 4 on Linux. This takes
+      # 3, 2 and 1.5, and it runs while git downloads the code, so it can only take the newest
+      # copy. The step after the wait looks whether that copy fits.
       - name: Restore node_modules
         id: cache
-        if: runner.os != 'macOS'
         background: true
         uses: actions/cache/restore@v6
         with:
@@ -92,7 +90,7 @@ jobs:
         with:
           version: ${{ matrix.node }}
 
-      # This and the audit run on the side, and the job ends when they are done too. When
+      # This and the next two run on the side, and the job ends when they are done too. When
       # the rules are broken it still tests the code, and pr-rules.yml starts the job that
       # says what is wrong.
       - name: Check the pull request against the rules
@@ -109,6 +107,11 @@ jobs:
         if: github.event_name == 'pull_request' && runner.os == 'Linux'
         background: true
         run: npm audit --package-lock-only --omit=dev --audit-level=high
+      # Only `npm ci` notices this, and with a saved node_modules it does not run.
+      - name: Check that the lockfile fits package.json
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        background: true
+        run: npm ci --dry-run --ignore-scripts
 
       - name: Wait for node_modules
         wait: cache
@@ -160,7 +163,7 @@ jobs:
       # file took, and starts the next runs with the longest. security.yml saves
       # the copy for Linux, because main runs these tests on another kind of Linux.
       - name: Save node_modules
-        if: runner.os == 'Windows' && steps.install.outcome == 'success' && github.ref == 'refs/heads/main'
+        if: runner.os != 'Linux' && steps.install.outcome == 'success' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: node_modules
