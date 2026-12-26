@@ -25,11 +25,20 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           package-manager-cache: false
+      - run: echo "USUAL=$TEMP" >> "$GITHUB_ENV"
       - run: echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
       - run: npm ci --ignore-scripts && node node_modules/typescript/bin/tsc
-      - name: alone, three times
+      - name: alone, and next to all tests, in turn
         env:
           TEMP: ${{ runner.temp }}
         run: |
-          cp lab/smoke.mjs scripts/install-smoke.mjs
-          for i in 1 2 3; do echo "LAB == alone $i"; npm run -s test:install; done
+          go() { cp "lab/smoke-$1.mjs" scripts/install-smoke.mjs; npm run -s test:install 2>&1 | grep -a "LAB\|PASS\|rror"; }
+          for v in b b; do echo "LAB == alone $v"; go $v; done
+          for v in a b a b none; do
+            echo "LAB == next to the tests: $v"; s=$SECONDS
+            if [ $v != none ]; then go $v & fi
+            TEMP="$USUAL" node node_modules/vitest/vitest.mjs run --exclude tests/release/npm-pack.test.ts > tests.out 2>&1 || true
+            echo "LAB tests done after $((SECONDS-s)) s: $(grep -aE 'Tests ' tests.out | tail -1)"
+            wait
+            echo "LAB all done after $((SECONDS-s)) s"
+          done
