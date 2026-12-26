@@ -5,24 +5,78 @@ on:
 permissions:
   contents: read
 jobs:
-  full:
-    name: full (${{ matrix.test }}, ${{ matrix.n }})
-    strategy:
-      fail-fast: false
-      matrix:
-        test: [old, new]
-        n: [1, 2, 3, 4]
+  seed:
     runs-on: windows-latest
-    timeout-minutes: 45
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - run: npm ci --ignore-scripts
+      - uses: actions/cache/save@v6
+        with:
+          path: node_modules
+          key: lab33-${{ github.run_id }}
+  ready:
+    needs: seed
+    name: ready (${{ matrix.variant }}, ${{ matrix.n }})
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [now, lean]
+        n: [1, 2, 3, 4, 5]
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Restore node_modules
+        id: cache
+        background: true
+        uses: actions/cache/restore@v6
+        with:
+          path: node_modules
+          key: lab33-
+      - name: now
+        if: matrix.variant == 'now'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          PS4='+T $EPOCHREALTIME '; exec 2>&1; set -x
+          node=$(echo "$RUNNER_TOOL_CACHE/node"/24.*/x64/node.exe)
+          if [ -f "$node" ]; then dirname "$node" >> "$GITHUB_PATH"; else node=node; fi
+          ( "$node" -p process.version > "$RUNNER_TEMP/node"; : node done ) &
+          git init -q .
+          fetch() {
+            git -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
+              fetch -q --depth 2 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          }
+          fetch || { sleep 5; fetch; }
+          git checkout -q FETCH_HEAD
+          wait
+          echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(sed '1,9{/"version":/d;}' package-lock.json | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          : end
+      - name: lean
+        if: matrix.variant == 'lean'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          PS4='+T $EPOCHREALTIME '; exec 2>&1; set -x
+          node=("$RUNNER_TOOL_CACHE/node"/24.*/x64/node.exe)
+          if [ -f "$node" ]; then echo "${node%/*}" >> "$GITHUB_PATH"; else node=node; fi
+          ( "$node" -p process.version > "$RUNNER_TEMP/node"; : node done ) &
+          git init -q --template= .
+          : trace the fetch
+          GIT_TRACE_PERFORMANCE=1 GIT_CURL_VERBOSE=0 git -c http.extraheader="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+              fetch -q --depth 2 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          GIT_TRACE_PERFORMANCE=1 git -c checkout.workers=4 -c checkout.thresholdForParallelism=100 checkout -q FETCH_HEAD
+          wait
+          echo "node=$(<"$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(sed '1,9{/"version":/d;}' package-lock.json | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          : end
+      - name: Wait for node_modules
+        wait: cache
       - run: node --run build
-      - run: cp lab/runtime-process-${{ matrix.test }}.test.ts tests/http/runtime-process.test.ts
-      - run: LAB_LOG=$RUNNER_TEMP/first.log node --run test:run > /dev/null 2>&1 || true
-      - run: node lab/full.mjs 40
+      - run: git config -l | grep -iE 'ssl|fscache|preload|symlink|autocrlf'; git --version; df -h . "$RUNNER_TEMP" | cat

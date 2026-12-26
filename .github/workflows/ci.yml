@@ -107,7 +107,7 @@ jobs:
         if: github.event_name == 'pull_request' && runner.os == 'Linux'
         background: true
         run: npm audit --package-lock-only --omit=dev --audit-level=high
-      # Only `npm ci` notices this, and with a saved node_modules it does not run.
+      # Only an install notices this, and with a saved node_modules there is none.
       - name: Check that the lockfile fits package.json
         if: github.event_name == 'pull_request' && runner.os == 'Linux'
         background: true
