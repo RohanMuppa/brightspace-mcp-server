@@ -6,6 +6,14 @@ permissions:
   contents: read
 jobs:
   profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: as now, workers: 6, temp: "" }
+          - { name: 4 workers, workers: 4, temp: "" }
+          - { name: temp on D, workers: 6, temp: D }
+    name: ${{ matrix.name }}
     runs-on: windows-latest
     defaults:
       run:
@@ -18,9 +26,14 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: node --run build
-      - name: One file at a time
+      - if: matrix.temp
+        run: |
+          mkdir -p /d/t && echo 'TEMP=D:\t' >> "$GITHUB_ENV" && echo 'TMP=D:\t' >> "$GITHUB_ENV"
+      - name: All tests with the profile
         env:
           PROF_OUT: ${{ runner.temp }}\prof.txt
         run: |
-          npx vitest run --config lab/vitest.prof.config.ts --root . --maxWorkers=1 tests/sync/extras-root-disk.test.ts tests/sync/course-sync.test.ts tests/sync/full-pull-review.test.ts tests/sync/course-sync-safety.test.ts tests/sync/manifest-lock.test.ts tests/sync/sync-notify.test.ts tests/auth/token-manager-signout.test.ts tests/sync/download-course-files-everything.test.ts tests/sync/feedback-markdown-rendered.test.ts tests/sync/submissions-sync.test.ts tests/auth/session-store.test.ts tests/tools/download-file.test.ts || true
-          cat "$RUNNER_TEMP/prof.txt"
+          echo "TEMP=$TEMP"; npx vitest run --config lab/vitest.prof.config.ts --root . --maxWorkers=${{ matrix.workers }} || true
+      - run: cat "$RUNNER_TEMP/prof.txt"
+      - name: Again, without the profile
+        run: npx vitest run --maxWorkers=${{ matrix.workers }} || true
