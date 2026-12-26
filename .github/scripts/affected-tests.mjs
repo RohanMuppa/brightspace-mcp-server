@@ -212,11 +212,12 @@ async function main() {
     // a slow drive on Windows. It downloads a browser twice, so on your own machine you start it yourself.
     const installed = install && process.env.CI ? run("npm run test:install", "npm run test:install", [], { shell: true, env }) : undefined;
     await vitest?.start(tests);
-    await vitest?.close();
     await installed;
-  } else await vitest?.close();
-  // As in vitest's own command: nothing that is still open holds up the job.
-  setTimeout(() => process.exit(), 10_000).unref();
+  }
+  // As in vitest's own command: what does not close holds up the job for 10 seconds at most.
+  setTimeout(() => process.exit(), 10_000);
+  await vitest?.close();
+  process.exit();
 }
 
 // Through a link the two only match with the link resolved. Without it, no test would run and the step would pass.
