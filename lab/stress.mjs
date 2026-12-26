@@ -18,6 +18,8 @@ for (let seed = +first; seed < +first + +count; seed++) {
   for (const f of fails) { console.log(`   BAD ${f.file}: ${String(f.message).slice(0, 400).replaceAll("\n", " / ")}`); for (const a of f.tests.slice(0, 4)) console.log(`      - ${a.title.slice(0, 110)} => ${String(a.failureMessages[0]).split("\n").slice(0, 4).join(" / ").slice(0, 500)}`); }
   for (const e of errors.slice(0, 3)) console.log("   ERROR " + e.replaceAll("\n", "\n      "));
   const lines = fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const read = (x) => { try { return fs.readFileSync(log + x, "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
+  for (const m of read(".made")) if (m.type !== "object") { const same = read(".pids").filter((p) => p.pid === m.pid).map((p) => p.file); console.log(`   MADE ${m.type} during ${m.file} | in this process: ${same.join(", ")}\n      ${m.fn.replaceAll("\n", " / ")}\n      ${m.stack.split("\n").slice(1, 14).join("\n      ")}`); }
   if (!j) { const ended = new Set(lines.filter((l) => l.kind === "end").map((l) => l.file)); console.log("   NOT ENDED " + lines.filter((l) => l.kind === "start" && !ended.has(l.file)).map((l) => l.file).join(", ") + ` | ended ${ended.size} | last ${lines.slice(-6).map((l) => l.kind + " " + l.file).join(", ")}`); }
   if (seed === +first || seed === 0) console.log("FILES " + JSON.stringify(lines.filter((l) => l.kind === "end").map((l) => [l.file, l.t, l.tests, l.collect, l.setup, l.prepare])));
 }
