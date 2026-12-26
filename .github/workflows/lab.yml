@@ -10,8 +10,8 @@ jobs:
       fail-fast: false
       max-parallel: 19
       matrix:
-        variant: [now, revoke, picker, warm]
-        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        variant: [warm]
+        copy: [1, 2, 3, 4, 5, 6]
     name: ${{ matrix.variant }} ${{ matrix.copy }}
     runs-on: windows-latest
     defaults:
@@ -62,5 +62,13 @@ jobs:
           echo "LAB $EPOCHREALTIME ready"
           node .github/scripts/lab-${{ (matrix.variant == 'now' || matrix.variant == 'revoke') && 'old' || 'new' }}.mjs
           echo "LAB $EPOCHREALTIME over"
-      - if: matrix.copy == 1
-        run: ls -la "$(dirname "$(which node)")/node.exe"; git diff --stat HEAD^1 HEAD
+      - name: The same again
+        run: |
+          echo "LAB $EPOCHREALTIME again"
+          node .github/scripts/lab-new.mjs | sed 's/^LAB \([0-9.]*\) /LAB \1 2/'
+          echo "LAB $EPOCHREALTIME 2over"
+      - name: And a third time
+        run: |
+          echo "LAB $EPOCHREALTIME third"
+          node .github/scripts/lab-new.mjs | sed 's/^LAB \([0-9.]*\) /LAB \1 3/'
+          echo "LAB $EPOCHREALTIME 3over"
