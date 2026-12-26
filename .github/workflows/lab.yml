@@ -5,19 +5,8 @@ on:
 permissions:
   contents: read
 jobs:
-  both:
-    name: both (${{ matrix.os }}, ${{ matrix.set }}, ${{ matrix.n }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest, ubuntu-24.04-arm]
-        set: [all, typical]
-        n: [1, 2]
-        exclude:
-          - {os: macos-latest, n: 2}
-          - {os: ubuntu-24.04-arm, n: 2}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+  seed:
+    runs-on: windows-latest
     defaults:
       run:
         shell: bash
@@ -28,4 +17,31 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node --run build
       - run: node --run test:run > /dev/null 2>&1 || true
-      - run: node lab/both.mjs 3 ${{ matrix.set }}
+      - uses: actions/cache/save@v6
+        with:
+          path: node_modules
+          key: lab35-${{ github.run_id }}
+  first:
+    needs: seed
+    name: first (${{ matrix.test }}, ${{ matrix.n }})
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [old, new]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/cache/restore@v6
+        with:
+          path: node_modules
+          key: lab35-
+      - run: node --run build
+      - run: cp lab/runtime-process-${{ matrix.test }}.test.ts tests/http/runtime-process.test.ts
+      - run: node lab/first.mjs 2
