@@ -48,4 +48,4 @@ jobs:
           lookup-only: true
       - name: Install and test when the dependencies are new
         if: steps.cache.outputs.cache-hit != 'true'
-        run: npm ci --ignore-scripts && node --run build && node --run test:run
+        run: npm ci --ignore-scripts && npm run build && npm run test:run

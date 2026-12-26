@@ -197,15 +197,6 @@ describe.skipIf(!posix)("the script against a git repository", () => {
     for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  const env = (cwd: string) => ({
-    ...process.env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_SYSTEM: "/dev/null",
-    GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com",
-    GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com",
-    PWD: cwd,
-  });
-
   // Each test works on a copy, because making this one takes git four starts.
   let start: string;
   beforeAll(() => {
@@ -213,7 +204,7 @@ describe.skipIf(!posix)("the script against a git repository", () => {
     fs.writeFileSync(path.join(start, "package.json"), JSON.stringify({ version: "1.0.0" }));
     fs.copyFileSync(path.join(root, "AGENTS.md"), path.join(start, "AGENTS.md"));
     for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "chore: start"], ["checkout", "-q", "-b", "pr"]]) {
-      execFileSync("git", args, { cwd: start, env: env(start) });
+      execFileSync("git", args, { cwd: start });
     }
   });
   afterAll(() => fs.rmSync(start, { recursive: true, force: true }));
@@ -223,7 +214,7 @@ describe.skipIf(!posix)("the script against a git repository", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "check-pr-"));
     dirs.push(dir);
     fs.cpSync(start, dir, { recursive: true });
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: env(dir), encoding: "utf8" });
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
     const write = (file: string, text: string) => {
       fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
       fs.writeFileSync(path.join(dir, file), text);
@@ -232,7 +223,7 @@ describe.skipIf(!posix)("the script against a git repository", () => {
       const result = spawnSync(process.execPath, [script], {
         cwd: dir,
         encoding: "utf8",
-        env: { ...env(dir), BASE_REF: "main", PR_TITLE: "fix: x", PR_BODY: "", PR_AUTHOR: "me", ...extra },
+        env: { ...process.env, BASE_REF: "main", PR_TITLE: "fix: x", PR_BODY: "", PR_AUTHOR: "me", ...extra },
       });
       return { code: result.status, out: `${result.stdout}${result.stderr}` };
     };
@@ -324,7 +315,7 @@ describe.skipIf(!posix)("the script against a git repository", () => {
     const result = spawnSync(process.execPath, [path.join(link, "check-pr.mjs")], {
       cwd: dir,
       encoding: "utf8",
-      env: { ...env(dir), BASE_REF: "main", PR_TITLE: "Not conventional", PR_BODY: "" },
+      env: { ...process.env, BASE_REF: "main", PR_TITLE: "Not conventional", PR_BODY: "" },
     });
     expect(result.status, `${result.stdout}${result.stderr}`).toBe(1);
   });
@@ -373,11 +364,11 @@ describe.skipIf(!posix)("the script against a git repository", () => {
     git("commit", "-q", "-m", "docs: a");
     const clone = fs.mkdtempSync(path.join(os.tmpdir(), "check-pr-shallow-"));
     dirs.push(clone);
-    execFileSync("git", ["clone", "-q", "--depth", "1", "--no-local", `file://${dir}`, clone, "-b", "pr"], { env: env(clone) });
+    execFileSync("git", ["clone", "-q", "--depth", "1", "--no-local", `file://${dir}`, clone, "-b", "pr"]);
     const result = spawnSync(process.execPath, [script], {
       cwd: clone,
       encoding: "utf8",
-      env: { ...env(clone), BASE_REF: "origin/pr", PR_TITLE: "fix: x", PR_BODY: "" },
+      env: { ...process.env, BASE_REF: "origin/pr", PR_TITLE: "fix: x", PR_BODY: "" },
     });
     expect(result.status).toBe(2);
     expect(`${result.stdout}${result.stderr}`).toMatch(/shallow/);
