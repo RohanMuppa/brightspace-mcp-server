@@ -1,0 +1,29 @@
+name: Lab
+on:
+  push:
+    branches: [rct/lab9]
+permissions:
+  contents: read
+jobs:
+  images:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15, macos-26, macos-14, windows-latest, windows-2022, windows-2025-vs2026, ubuntu-latest, ubuntu-26.04, ubuntu-26.04-arm, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Machine
+        run: |
+          node --version; date; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize kern.osproductversion 2>/dev/null || true
+          lscpu 2>/dev/null | grep -E "Model name|^CPU\(s\)" || true
+          [ -n "$PROCESSOR_IDENTIFIER" ] && { echo "$PROCESSOR_IDENTIFIER $NUMBER_OF_PROCESSORS"; powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_OperatingSystem).Caption"; } || true
+      - run: npm ci --ignore-scripts && node --run build
+      - name: Tests, three times
+        run: |
+          echo "NODE_COMPILE_CACHE=$RUNNER_TEMP/cc" >> "$GITHUB_ENV"; export NODE_COMPILE_CACHE="$RUNNER_TEMP/cc"
+          for i in 1 2 3; do time node --run test:run | grep -E "Duration|Tests |Test Files" || true; done
