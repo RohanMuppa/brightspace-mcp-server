@@ -1,0 +1,46 @@
+name: Lab
+on:
+  push:
+    branches: [rct/lab8]
+permissions:
+  contents: read
+jobs:
+  fsops:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts && node --run build
+      - name: One file at a time
+        env:
+          FSOPS: ${{ runner.temp }}/one.jsonl
+          CI: "true"
+        run: |
+          npx vitest run -c vitest.lab.config.ts --maxWorkers=1 tests/sync/extras-root-disk.test.ts tests/sync/sync-notify.test.ts tests/api/warm-up-prefetch.test.ts tests/auth/relayed-mfa-wait.test.ts tests/sync/full-pull-review.test.ts tests/auth/session-store.test.ts tests/sync/course-sync-safety.test.ts tests/tools/export-due-dates-calendar.test.ts || true
+          python lab-show.py "$RUNNER_TEMP/one.jsonl"
+      - name: Everything at once
+        env:
+          FSOPS: ${{ runner.temp }}/all.jsonl
+          CI: "true"
+        run: |
+          npx vitest run -c vitest.lab.config.ts > /dev/null || true
+          python - "$RUNNER_TEMP/all.jsonl" <<'P'
+          import json,sys,collections
+          D=[json.loads(l) for l in open(sys.argv[1])]
+          print(len(D),"files, wall",round(sum(d["wall"] for d in D)/1000),"s, inside tests",round(sum(d["tests"] for d in D)/1000),"s, cpu",round(sum(d["cpu"] for d in D)/1000),"s user",round(sum(d["user"] for d in D)/1000),"sys",round(sum(d["sys"] for d in D)/1000))
+          n=collections.Counter(); m=collections.Counter()
+          for d in D:
+              n.update(d["n"]); m.update(d["ms"])
+          for k,v in m.most_common(25): print(f"{k:26} n={n[k]:6} sum={v/1000:7.1f}s mean={v/n[k]:6.2f}ms")
+          for d in sorted(D,key=lambda d:-d["cpu"])[:25]: print(f"{d['file']:60} wall {d['wall']/1000:5.1f} cpu {d['cpu']/1000:5.1f} calls {sum(d['n'].values())}")
+          P
