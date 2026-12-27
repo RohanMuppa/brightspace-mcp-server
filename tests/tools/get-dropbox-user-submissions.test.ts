@@ -59,12 +59,23 @@ describe("get_dropbox_user_submissions", () => {
     expect(result.content[0].text).toContain("Instructor or TA access required for this course");
   });
 
-  it("returns an empty list with a note on 404, not a failure", async () => {
-    const result = await listFailure(notFound);
+  it("marks a per-user 404 as unavailable, not a confirmed empty list", async () => {
+    const { call, requested } = courseTool(registerGetDropboxUserSubmissions, notFound);
+    const result = await call({ courseId: COURSE_ID, folderId: FOLDER_ID, userId: USER_ID });
+
     expect(result.isError).toBeUndefined();
-    const parsed = body(result);
-    expect(parsed.submissions).toEqual([]);
-    expect(parsed.note).toBeTruthy();
+    expect(body(result)).toEqual({
+      courseId: COURSE_ID,
+      folderId: FOLDER_ID,
+      userId: USER_ID,
+      submissions: [],
+      submissionsUnavailable: true,
+      note: "Brightspace returned 404 for this user's submission lookup. " +
+        "The lookup may not be available for this role or tenant, or the user or folder may not exist. " +
+        "Do not report this as no submission or discard a submission confirmed elsewhere. " +
+        "For your own work, check get_assignments or Brightspace.",
+    });
+    expect(requested).toEqual([`/d2l/api/le/1.0/${COURSE_ID}/dropbox/folders/${FOLDER_ID}/submissions/users/${USER_ID}`]);
   });
 
   it("returns an empty list with a note when the user has nothing submitted", async () => {
