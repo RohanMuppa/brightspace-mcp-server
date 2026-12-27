@@ -8,7 +8,8 @@ export interface FeedbackText {
 
 export function feedbackText(value?: FeedbackText | null, renderedHtml?: Map<string, string>): string | null {
   if (!value) return null;
-  if (value.Html) {
+  // A non-text field should not discard an otherwise readable comment or grade.
+  if (typeof value.Html === "string" && value.Html) {
     let markdown = renderedHtml?.get(value.Html);
     if (markdown === undefined) {
       markdown = convertHtmlToMarkdown(value.Html).markdown;
@@ -16,7 +17,7 @@ export function feedbackText(value?: FeedbackText | null, renderedHtml?: Map<str
     }
     if (markdown.trim()) return markdown;
   }
-  return value.Text?.trim() ? value.Text : null;
+  return typeof value.Text === "string" && value.Text.trim() ? value.Text : null;
 }
 
 export const FEEDBACK_UNAVAILABLE_NOTE =

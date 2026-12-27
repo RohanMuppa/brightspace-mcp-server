@@ -867,6 +867,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `feedbackUrl` is the quiz's `feedbackUrl` when the row is linked to a quiz. Otherwise it is the gradebook URL.
 - Assignment rows carry `feedbackCommentsStatus`. It is `retrieved` when overall or rubric comments were returned, and `unavailable` otherwise. A score-only record never implies that comments were retrieved.
 - Both tools add `feedbackStatusNote` when comments were not returned.
+- Malformed, non-text public comment fields are not treated as comments. Another usable public text representation is kept when available; otherwise comments remain unavailable, not confirmed absent.
 - Assignments also carry a course gradebook `feedbackUrl`.
 - The feedback URLs point to a place where published feedback can be checked. They are not per-evaluation links.
 - A null comment, a missing feedback record, or a permission failure does not prove that published feedback is absent in Brightspace.
