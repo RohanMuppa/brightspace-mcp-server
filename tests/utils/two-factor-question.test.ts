@@ -33,7 +33,7 @@ async function script(answers: string[], input = first) {
 }
 
 describe("the one 2FA question: wording", () => {
-  it("asks one multiple-choice question with the three options and the shared-computer warning", async () => {
+  it("asks one multiple-choice question with its real facts and shared-computer warning", async () => {
     const r = await script([""]);
     expect(r.text).toContain("How often do you want to approve sign-ins on your phone?");
     expect(r.text).toContain("1. Every time Microsoft asks (default, safest)");
@@ -42,10 +42,6 @@ describe("the one 2FA question: wording", () => {
     expect(r.text).toContain("Options 2 and 3 are not for shared computers.");
     expect(r.text).toContain(`Details: ${SHORTCUTS_DOCS_URL}`);
     expect(r.prompts).toEqual(["  Choose 1, 2 or 3 [1]: "]);
-  });
-
-  it("keeps the real facts in short extra lines", async () => {
-    const r = await script([""]);
     expect(r.text).toContain("Don't ask again");
     expect(r.text).toContain("you still approve now and then");
     expect(r.text).toContain("stores a key next to your password");
