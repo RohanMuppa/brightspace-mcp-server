@@ -20,9 +20,8 @@ import { AUTH_COMMAND, SETUP_COMMAND } from "./utils/commands.js";
 import { initUpdateChecker, peekUpdateNotice } from "./utils/update-checker.js";
 import { reexecLatestIfStale } from "./utils/self-update.js";
 import { detectSkew } from "./utils/install-sites.js";
-import { BrowserInstallError } from "./utils/browser-install.js";
 import { causeSummaries } from "./auth/error-cause.js";
-import { authExitCode } from "./auth/auth-exit-code.js";
+import { authExitCode, authFailureAdvice } from "./auth/auth-exit-code.js";
 
 dotenv.config({ quiet: true });
 const pkg = JSON.parse(readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"));
@@ -143,13 +142,13 @@ async function main(): Promise<void> {
     if (automatic && error instanceof AuthenticationInProgressError) {
       for (const line of relayedLockLines(error.challenge, error.ownerMode)) console.log(line);
     }
-    process.exitCode = authExitCode(error);
+    const exitCode = authExitCode(error);
+    process.exitCode = exitCode;
     console.error("\nAuthentication failed:", error instanceof Error ? error.message : "Unknown authentication error");
     for (const cause of causeSummaries(error)) console.error(`  caused by: ${cause}`);
-    if (!(error instanceof BrowserInstallError)) {
-      console.error(`Run \`${SETUP_COMMAND}\` to update saved credentials.`);
-      console.error(`Run \`${AUTH_COMMAND}\` to retry explicitly. This bypasses the automatic MFA cooldown.`);
-    }
+    const advice = authFailureAdvice(exitCode);
+    if (advice.setup) console.error(`Run \`${SETUP_COMMAND}\` to update saved credentials.`);
+    if (advice.retry) console.error(`Run \`${AUTH_COMMAND}\` to retry explicitly. This bypasses the automatic MFA cooldown.`);
   } finally {
     // The failure path is exactly where knowing you are out of date matters
     // most, so print these either way.
