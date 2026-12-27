@@ -3,6 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/brightspace-mcp-server.svg)](https://www.npmjs.com/package/brightspace-mcp-server)
 [![npm downloads](https://img.shields.io/npm/dt/brightspace-mcp-server.svg)](https://www.npmjs.com/package/brightspace-mcp-server)
 [![License: MIT](https://img.shields.io/github/license/RohanMuppa/brightspace-mcp-server.svg)](LICENSE)
+[![Ouroboros Sentinel Verified](https://api.ouroboros-sentinel.dev/badge/RohanMuppa/brightspace-mcp-server.svg)](https://ouroboros-sentinel.dev/trust/RohanMuppa/brightspace-mcp-server)
 
 Ask your AI about your classes. It reads Brightspace for you. Never open Brightspace to hunt for a due date again.
 
