@@ -535,7 +535,7 @@ Each kind's answer text is its entry in `AUTH_FAILURE_GUIDANCE` in `src/tools/to
   - **Why:** a retry must never send a second MFA prompt.
 - Exit codes live in `src/auth/auth-exit-code.ts`.
 - The `Authentication failed:` line in `src/auth-cli.ts` is followed by one `caused by:` line per cause.
-  - Each cause is its first line, with URLs cut to their origin (`src/auth/error-cause.ts`).
+  - Each cause keeps just the message's first line (ending at CR, LF, U+2028 or U+2029), with URLs cut to their origin (`src/auth/error-cause.ts`).
 
 
 ## Signing out

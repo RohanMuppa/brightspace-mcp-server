@@ -22,7 +22,7 @@ export function causeSummaries(error: unknown): string[] {
     seen.add(current);
     const raw = current instanceof Error ? current.message : typeof current === "string" ? current : "";
     const name = current instanceof Error && current.name !== "Error" ? `${current.name}: ` : "";
-    const firstLine = raw.split(/\r?\n/, 1)[0] ?? "";
+    const firstLine = raw.split(/[\r\n\u2028\u2029]/, 1)[0] ?? "";
     const safe = `${name}${firstLine}`
       .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#)'"]+[^\s)'"]*/gi, (url) => {
         try { return new URL(url).origin; } catch { return "[url]"; }

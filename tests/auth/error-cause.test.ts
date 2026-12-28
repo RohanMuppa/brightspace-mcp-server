@@ -25,4 +25,12 @@ describe("causeSummaries", () => {
     for (let i = 1; i < 10; i++) deep = new Error(String(i), { cause: deep });
     expect(causeSummaries(deep)).toHaveLength(4);
   });
+
+  it("keeps one safe line for lone carriage returns and Unicode line separators", () => {
+    const summaries = ["\r", "\u2028", "\u2029"].map(separator => {
+      const inner = new Error(`goto https://school.example.edu/fake-path failed${separator}synthetic continuation`);
+      return causeSummaries(new Error("wrapper", { cause: inner }))[0];
+    });
+    expect(summaries.map(line => line === "goto https://school.example.edu failed").join("|")).toBe("true|true|true");
+  });
 });
