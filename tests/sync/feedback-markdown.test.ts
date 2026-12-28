@@ -105,14 +105,11 @@ describe("renderFeedbackMarkdown", () => {
       return lines.slice(lines.indexOf("## Feedback") + 1).filter(Boolean);
     };
 
-    it("puts every line of the text inside the blockquote", () => {
+    it("keeps every hostile text line inside a blockquote without active markup", () => {
       const lines = quoted(withText(hostile));
       expect(lines.length).toBeGreaterThan(10);
       for (const line of lines) expect(line.startsWith(">")).toBe(true);
-    });
-
-    it("lets nothing open a heading, a fence, a rule or raw HTML", () => {
-      for (const line of quoted(withText(hostile))) {
+      for (const line of lines) {
         const inner = line.replace(/^>\s?/, "");
         expect(inner).not.toMatch(/^\s{0,3}#/);
         expect(inner).not.toMatch(/^\s{0,3}(`{3,}|~{3,})/);
