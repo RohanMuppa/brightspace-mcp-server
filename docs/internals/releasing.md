@@ -146,7 +146,10 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 - A new push to a pull request stops the checks of the push before it.
 - The machines have both versions of Node ready, so `ci.yml` runs `actions/setup-node` only when one is missing, or for a change to `.github/actions/setup-node`, such as a bump. **Why:** on Windows it takes 4 to 9 seconds, and waited 90 for its own download on 2026-12-26.
 - On Windows the step that checks out the code also reads all of `node.exe`, in eight parts at once, and git does not ask whether GitHub's certificate was withdrawn. **Why:** programs there are on a slow disk and are read bit by bit while they run, which costs almost 2 seconds before the first test. That question costs another one (2026-12-26). Git still checks the certificate itself, and on the other systems it never asks.
-- `npm run test:install` also runs on a pull request that changes what users install, or the code that installs or repairs the server. What users install is `package.json` without the version and `devDependencies`. The lockfile alone does not count, because the package ships without it. A change to `tsconfig.json`, `.gitattributes`, the picker or the workflows that test pull requests counts too.
+- `npm run test:install` also runs on a pull request:
+  - on every system, when the code that installs or repairs the server changes;
+  - on Linux only, when what users install changes. That is `package.json` without the version and `devDependencies`. The lockfile alone does not count, because the package ships without it. A change to `tsconfig.json`, `.gitattributes`, the picker or the workflows that test pull requests counts too.
+  - **Why only Linux:** next to the tests it takes almost a minute on Windows and 45 seconds on macOS (2026-12-26). It runs on all three before a release.
 - Packages are installed with `npm ci --ignore-scripts`, so no Chromium is downloaded and no test in the default suite may need a browser. Browser tests run only with `BRIGHTSPACE_TEST_BROWSER=1`.
 - Linux uses an ARM machine on pull requests. It starts in 4 seconds, where the x64 one takes 8, and runs the same tests a quarter faster (2026-12-25). The release check stays on x64, which most users have.
 - Every job restores `node_modules` from a cache while git downloads the code. That takes 4 seconds on Windows and macOS and 1.5 on Linux. Installing starts only after git, and takes about 10, 5 and 2 (2026-12-26). Only x64 Linux always installs, because nothing saves a copy for it.
@@ -185,7 +188,7 @@ For other changes, and on Windows and macOS, `.github/scripts/affected-tests.mjs
 **What shows only after the merge,** when the release check runs every test:
 
 - a failure on x64 Linux, or with the Node version that pull requests do not use on that system;
-- a failure of `npm run test:install` that comes from anything but what users install or the code that installs and repairs;
+- a failure of `npm run test:install` that comes from anything but what users install or the code that installs and repairs, and on Windows and macOS any that does not come from that code, such as a new dependency that installs on Linux alone;
 - a failure on Windows or macOS alone, in a test that the picker leaves out there: one that reaches a changed tool only through a started server, one in `tests/docs/` or `tests/release/` whose own code did not change, or any when only docs changed;
 - on Windows and macOS, and on Linux when the program did not change, a test that the picker misses, or one that leaves something behind and so breaks a file that runs after it in the same process.
 

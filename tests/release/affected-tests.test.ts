@@ -136,10 +136,15 @@ describe("the tests a change can affect", () => {
     expect(plan(["src/browser.ts"]).install).toBe(true);
     expect(plan(["src/c.ts"]).install).toBe(false);
     // Some of what can change every test can change the package too, but not the settings of the tests, or the lockfile.
-    for (const file of ["package.json", "tsconfig.json", ".github/workflows/ci.yml"]) expect(plan([file]).install, file).toBe(true);
-    for (const file of ["package-lock.json", "vitest.config.ts", "tests/setup/no-usage-reports.ts"]) expect(plan([file]).install, file).toBe(false);
-    expect(plan(["package.json", "package-lock.json"], { sameForUsers: true })).toMatchObject({ all: "package.json changed more than the version", install: false });
-    for (const file of ["src/browser.ts", "package.json", "tsconfig.json"]) expect(plan(["vitest.config.ts", "package-lock.json", file]).install, file).toBe(true);
+    // Only Linux looks for that. Windows and macOS run it when the code that installs or repairs changed.
+    for (const file of ["package.json", "tsconfig.json", ".github/workflows/ci.yml"]) {
+      expect(plan([file], { linux: true }).install, file).toBe(true);
+      expect(plan([file]).install, file).toBe(false);
+    }
+    for (const file of ["package-lock.json", "vitest.config.ts", "tests/setup/no-usage-reports.ts"]) expect(plan([file], { linux: true }).install, file).toBe(false);
+    expect(plan(["package.json", "package-lock.json"], { sameForUsers: true, linux: true })).toMatchObject({ all: "package.json changed more than the version", install: false });
+    for (const file of ["src/browser.ts", "package.json", "tsconfig.json"]) expect(plan(["vitest.config.ts", "package-lock.json", file], { linux: true }).install, file).toBe(true);
+    expect(plan(["vitest.config.ts", "package-lock.json", "src/browser.ts"]).install).toBe(true);
     expect(plan([]).install).toBe(true);
   });
 });
@@ -245,7 +250,7 @@ describe.concurrent("the command, on the merge commit GitHub makes for a pull re
   const dependency = { "package.json": manifest("1.0.0", { dependencies: { y: "2" } }) };
 
   it.each([
-    ["and the install test when users get it", dependency, true],
+    ["and the install test on Linux when users get it", dependency, linux],
     ["without the install test when only this repository uses it", { "package.json": manifest("1.0.1", { devDependencies: { z: "2" } }) }, false],
     ["without the install test when only the lockfile has it", { "package-lock.json": manifest("1.0.0", { packages: { "": {}, "node_modules/y": { version: "2" } } }) }, false],
   ])("runs everything for a new dependency, %s", async (_what, changes, install) => {
@@ -258,7 +263,8 @@ describe.concurrent("the command, on the merge commit GitHub makes for a pull re
     ["a test fails", "TESTS_EXIT", { ran: [""], install: true, failed: null }],
     ["the install test fails", "INSTALL_EXIT", { ran: [""], install: true, failed: ["::error::Failed: npm run test:install"] }],
   ])("fails when %s", async (_what, exit, expected) => {
-    expect(await pullRequest(dependency, { exits: { [exit]: "1" } })).toEqual({ ...expected, status: 1 });
+    // The repair code changes too, so that every system runs the install test.
+    expect(await pullRequest({ ...dependency, "src/repair.ts": "export {};" }, { exits: { [exit]: "1" } })).toEqual({ ...expected, status: 1 });
   });
 
   it("does not run everything when nothing is affected", async () => {

@@ -114,7 +114,8 @@ export function references(file, text, tracked) {
  * `versionOnly` says the manifests changed in nothing but the version number,
  * `sameForUsers` that package.json changed in nothing that installing the
  * package uses, and `linux` that this is the system that runs more: all of
- * ALWAYS, and every test when the PROGRAM changes.
+ * ALWAYS, every test when the PROGRAM changes, and the install test for every
+ * change that can change what users get.
  */
 export function affectedTests({ files, read, changed, versionOnly = false, sameForUsers = versionOnly, linux = true }) {
   if (changed.length === 0) return { all: "no changed file was found", install: true };
@@ -147,7 +148,9 @@ export function affectedTests({ files, read, changed, versionOnly = false, sameF
     return false;
   };
 
-  const install = reachAll.some((file) => !NOT_PACKED.test(file)) || (changed.includes("package.json") && !sameForUsers) || INSTALL.some((file) => isAffected(file));
+  // Next to the tests it takes almost a minute on Windows. So only Linux runs it for what else can change what users get.
+  const getsElse = reachAll.some((file) => !NOT_PACKED.test(file)) || (changed.includes("package.json") && !sameForUsers);
+  const install = (linux && getsElse) || INSTALL.some((file) => isAffected(file));
   if (reachAll.length > 0) return { all: `${reachAll[0]} changed${MANIFESTS.includes(reachAll[0]) ? " more than the version" : ""}`, install };
   const program = linux && changed.find((file) => PROGRAM.test(file));
   if (program) return { all: `${program} is part of the program`, install };
