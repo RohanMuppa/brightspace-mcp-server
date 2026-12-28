@@ -211,6 +211,8 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/api/errors.ts` | API error taxonomy |
 | `src/api/types.ts` | D2L response types |
 
+A successful raw HTTP 204 or 205 with no body remains a null-body response even when it names an HTML content type. The HTML login check still runs first. **Why:** rebuilding that response with an empty string is invalid in Fetch and would turn a successful response into a retryable network error. The caller keeps the original status and headers to classify the download.
+
 **How requests are paced.** Every request the client sends takes one token from the bucket (capacity 100, 40 per second) and one of 12 in-flight slots. Three rules follow.
 
 - **A tool fans out with plain `Promise.all`.** The client starts at most 12 requests at a time and queues the rest, so a tool needs no pool of its own and must not add one.
