@@ -70,6 +70,27 @@ describe("get_dropbox_folders", () => {
     expect(text).toContain("get_my_courses");
   });
 
+  it("distinguishes an unreadable folder listing from a known empty list", async () => {
+    const empty = await folders(() => ({ Objects: [] }));
+    expect(empty.isError).toBeUndefined();
+    expect(body(empty)).toEqual({
+      courseId: COURSE_ID, folders: [], note: "No dropbox folders found for this course.",
+    });
+
+    const outcomes: string[] = [];
+    for (const raw of [{}, { Objects: null }, { Objects: 1 }, null]) {
+      const { call, requested } = courseTool(registerGetDropboxFolders, () => raw);
+      const result = await call({ courseId: COURSE_ID });
+      expect(requested).toEqual([`/d2l/api/le/1.0/${COURSE_ID}/dropbox/folders/`]);
+      outcomes.push(result.isError === true ? result.content[0].text : body(result).note);
+    }
+
+    expect(outcomes).toEqual(Array(4).fill(
+      "Brightspace returned an unreadable assignment folder list. Do not treat this as no folders " +
+      "or as a missing assignment. Check the course in Brightspace."
+    ));
+  });
+
   it("returns an empty list with a note on 404, not a failure", async () => {
     const result = await folders(notFound);
 

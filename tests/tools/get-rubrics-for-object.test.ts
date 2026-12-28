@@ -64,6 +64,28 @@ describe("get_rubrics_for_object", () => {
     expect(text).toContain("get_my_courses");
   });
 
+  it("does not report the folder missing when its listing could not be read", async () => {
+    const empty = await rubrics(() => ({ Objects: [] }));
+    expect(empty.isError).toBeUndefined();
+    expect(body(empty)).toEqual({
+      courseId: COURSE_ID, folderId: FOLDER_ID, folderName: null, rubrics: [],
+      note: `Dropbox folder ${FOLDER_ID} not found in course ${COURSE_ID}.`,
+    });
+
+    const outcomes: string[] = [];
+    for (const raw of [{}, { Objects: null }, { Objects: 1 }, null]) {
+      const { call, requested } = courseTool(registerGetRubricsForObject, () => raw);
+      const result = await call({ courseId: COURSE_ID, folderId: FOLDER_ID });
+      expect(requested).toEqual([`/d2l/api/le/1.0/${COURSE_ID}/dropbox/folders/`]);
+      outcomes.push(result.isError === true ? result.content[0].text : body(result).note);
+    }
+
+    expect(outcomes).toEqual(Array(4).fill(
+      "Brightspace returned an unreadable assignment folder list. Do not treat this as no folders " +
+      "or as a missing assignment. Check the course in Brightspace."
+    ));
+  });
+
   it("returns an empty rubrics list with a note on 404, not a failure", async () => {
     const result = await rubrics(notFound);
 
