@@ -10,6 +10,7 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 - fix: on Windows, the shared server could fail to start with `EPERM` when several chats were waiting for it after the last one had died without cleaning up. It now starts.
 - fix: on Node 22 and 24, the shared server could take 4 seconds to stop after a cancelled question. It now stops as soon as the questions in progress are answered.
+- fix: the shared server could take 3 seconds longer to stop right after it refused a request that was too large. It no longer waits for that connection.
 
 ## 8.3.8 (2026-12-24)
 

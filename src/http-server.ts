@@ -304,12 +304,20 @@ export function startHttpServer({ runtime, token, port, onActiveChange }: HttpSe
     unused.delete(req.socket);
     active += 1;
     reportActive();
+    // A keep-alive connection that just finished its last request would
+    // otherwise hold a closing server open until it timed out.
+    const dropWhenIdle = (): void => {
+      if (closing) setImmediate(() => httpServer.closeIdleConnections());
+    };
     res.once("close", () => {
       active -= 1;
       reportActive();
-      // A keep-alive connection that just finished its last request would
-      // otherwise hold a closing server open until it timed out.
-      if (closing) setImmediate(() => httpServer.closeIdleConnections());
+      dropWhenIdle();
+    });
+    // A body that is refused can still be arriving after its answer went out. While an answer is
+    // still going out, Node already counts the connection as idle and would cut it off.
+    req.once("close", () => {
+      if (res.writableFinished) dropWhenIdle();
     });
     handle(req, res).catch((error) => {
       log("ERROR", "Shared HTTP server failed to handle a request", error);

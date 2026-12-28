@@ -300,6 +300,26 @@ describe("shared localhost HTTP server", { timeout: 30_000 }, () => {
     expect(answer).toMatch(/^HTTP\/1\.1 503 /);
     await closing;
   });
+
+  // The refusal goes out while the body is still coming in. The connection is idle only when all of
+  // it has arrived, and closing waited until the client let go of it: 3 s with fetch (measured 2026-12-28).
+  it("does not wait for the client once the rest of a refused body has arrived", async () => {
+    const server = await listen();
+    const { client } = await openConnection(server);
+    try {
+      let answer = "";
+      client.setEncoding("utf8").on("data", (chunk) => { answer += chunk; });
+      client.write(`POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\nAuthorization: Bearer ${TOKEN}\r\nContent-Type: application/json\r\nContent-Length: ${MAX_BODY_BYTES + 1}\r\n\r\nx`);
+      await vi.waitFor(() => expect(answer).toMatch(/^HTTP\/1\.1 413 /));
+
+      const closing = server.close().then(() => "closed");
+      client.write("x".repeat(MAX_BODY_BYTES));
+      const outcome = await Promise.race([closing, new Promise((resolve) => setTimeout(resolve, 2_000, "still waiting after 2 s"))]);
+      expect(outcome).toBe("closed");
+    } finally {
+      client.destroy();
+    }
+  });
 });
 
 describe("shared HTTP server settings", () => {
