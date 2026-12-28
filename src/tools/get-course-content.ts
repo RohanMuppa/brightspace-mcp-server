@@ -252,14 +252,14 @@ export async function buildContentTree(
       }
 
       if (typeFilter === 'all' || processedChildren.length > 0 || childrenUnavailable || truncated) {
-        const courseFiles = item.Description?.Html ? extractCourseFilePaths(item.Description.Html, courseId, apiClient.origin) : [];
+        const courseFiles = typeof item.Description?.Html === 'string' && item.Description.Html ? extractCourseFilePaths(item.Description.Html, courseId, apiClient.origin) : [];
         return {
           type: 'module',
           id: item.Id,
           title: item.Title,
-          description: item.Description?.Html?.trim()
+          description: typeof item.Description?.Html === 'string' && item.Description.Html.trim()
             ? convertHtmlToMarkdown(item.Description.Html).markdown
-            : item.Description?.Text ?? null,
+            : typeof item.Description?.Text === 'string' ? item.Description.Text : null,
           ...(courseFiles.length > 0 ? { courseFiles } : {}),
           ...(item.ModuleDueDate ? { dueDate: item.ModuleDueDate } : {}),
           ...(item.IsHidden ? { isHidden: item.IsHidden } : {}),
