@@ -99,6 +99,35 @@ describe("get_available_groups", () => {
     }]);
   });
 
+  it("keeps available choices when an omitted full group has an unreadable description", async () => {
+    const { payload, requested } = await available({
+      [categoriesPath(COURSE.Id)]: [category(1), category(2)],
+      [groupsPath(COURSE.Id, 1)]: [
+        group(10, [7, 8], { Description: { Text: 42 } }),
+        group(11, [7], { Description: { Text: "  Readable lab  " } }),
+      ],
+      [groupsPath(COURSE.Id, 2)]: [group(20, [7, 8], { Description: { Text: 42 } })],
+    });
+
+    expect(requested).toEqual([
+      `${LP}/users/whoami`,
+      `${LP}/enrollments/myenrollments/?orgUnitTypeId=3&isActive=true`,
+      categoriesPath(COURSE.Id), groupsPath(COURSE.Id, 1), groupsPath(COURSE.Id, 2),
+    ]);
+    expect(payload).toEqual({
+      coursesChecked: 1,
+      courses: [{
+        courseId: COURSE.Id,
+        courseName: COURSE.Name,
+        categories: [{
+          categoryId: 1, name: "Category 1", signUpCloses: null, maxPerGroup: 2,
+          groups: [{ groupId: 11, name: "Group 11", members: 1, spotsLeft: 1, description: "Readable lab" }],
+        }],
+        alreadyInGroup: [],
+      }],
+    });
+  });
+
   it("names the group instead of listing others when the user already has one in the category", async () => {
     const { payload } = await available({
       [categoriesPath(COURSE.Id)]: [category(1, { Name: "Project Teams" })],

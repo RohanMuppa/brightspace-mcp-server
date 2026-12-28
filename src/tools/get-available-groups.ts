@@ -126,19 +126,20 @@ async function fetchCourseGroups(
 
     const max = category.MaxUsersPerGroup ?? null;
     const showDescriptions = category.DescriptionsVisibleToEnrolees !== false;
-    const open = groups
-      .map((g): OpenGroup => {
-        const members = g.Enrollments?.length ?? 0;
-        const description = showDescriptions ? text(g.Description) : undefined;
-        return {
-          groupId: g.GroupId,
-          name: g.Name,
-          members,
-          spotsLeft: max === null ? null : Math.max(0, max - members),
-          ...(description ? { description } : {}),
-        };
-      })
-      .filter((g) => g.spotsLeft === null || g.spotsLeft > 0);
+    const open = groups.flatMap((g): OpenGroup[] => {
+      const members = g.Enrollments?.length ?? 0;
+      const spotsLeft = max === null ? null : Math.max(0, max - members);
+      if (!(spotsLeft === null || spotsLeft > 0)) return [];
+
+      const description = showDescriptions ? text(g.Description) : undefined;
+      return [{
+        groupId: g.GroupId,
+        name: g.Name,
+        members,
+        spotsLeft,
+        ...(description ? { description } : {}),
+      }];
+    });
     if (open.length === 0) continue;
 
     const description = text(category.Description);

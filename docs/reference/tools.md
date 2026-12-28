@@ -662,6 +662,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `courseId` (optional). Omit it to check courses that started in the last 12 months.
   - `includeOlder` (default `false`). Without `courseId`, also checks older and undated courses. Schools that never close a course keep years of finished courses whose sign-ups still look open.
 - Returns groups the current user can still join themselves, with spots left and when sign-up closes.
+- Group descriptions are formatted only for listed groups, when the category allows descriptions. Unused descriptions on omitted full groups do not affect other available choices.
 - `unreadCategories`: names of open sign-up categories whose groups answered 403 or 404, so any open groups there are not listed. `note` names each one with its course and the reason (refused, 403, or not found, 404), and tells the agent not to report it as full or closed.
   **Why:** a bare `unreadCategories` list read like a sign-up with nothing open (#433).
 - Without `courseId`, `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their groups were not checked. `note` names the settings and tells the agent to call again with that `courseId`, which bypasses the settings.
