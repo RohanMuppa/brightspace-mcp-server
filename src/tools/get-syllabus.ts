@@ -166,7 +166,7 @@ type DiscoveryLookup = "lti-links" | "lti-advantage-links" | "content-toc";
 
 interface UnavailableLookup {
   lookup: DiscoveryLookup;
-  reason: "permission-denied" | "request-failed";
+  reason: "permission-denied" | "request-failed" | "response-unreadable";
   /** HTTP status when the server answered; absent for transport failures. */
   status?: number;
 }
@@ -205,6 +205,9 @@ async function tryLookup<T>(lookup: DiscoveryLookup, fetch: () => Promise<T>): P
 }
 
 function describeUnavailable(u: UnavailableLookup): string {
+  if (u.reason === "response-unreadable") {
+    return `${LOOKUP_LABELS[u.lookup]}: Brightspace did not return a link list`;
+  }
   const why =
     u.reason === "permission-denied"
       ? "permission denied"
@@ -233,7 +236,7 @@ async function discoverExternalSyllabusSources(
   apiClient: D2LApiClient,
   courseId: number
 ): Promise<ExternalDiscovery> {
-  const [lti, advantage, toc] = await Promise.all([
+  const [ltiResult, advantage, toc] = await Promise.all([
     tryLookup("lti-links", () =>
       apiClient.get<LtiLink[]>(apiClient.leGlobal(`/lti/link/${courseId}/`), { ttl: DEFAULT_CACHE_TTLS.courseContent })
     ),
@@ -246,7 +249,12 @@ async function discoverExternalSyllabusSources(
       apiClient.get<{ Modules?: TocModule[] }>(apiClient.le(courseId, "/content/toc"), { ttl: DEFAULT_CACHE_TTLS.courseContent })
     ),
   ]);
-  const ltiLinks = lti.ok ? (Array.isArray(lti.value) ? lti.value : []) : [];
+  // The unpaged LTI links endpoint must return a list. A successful response
+  // with no list does not establish that this lookup found nothing.
+  const lti: LookupOutcome<LtiLink[]> = ltiResult.ok && !Array.isArray(ltiResult.value)
+    ? { ok: false, unavailable: { lookup: "lti-links", reason: "response-unreadable" } }
+    : ltiResult;
+  const ltiLinks = lti.ok ? lti.value : [];
   const modules = toc.ok ? (toc.value?.Modules ?? []) : [];
   const advantageLinks = advantage.ok ? advantage.value : [];
   const sources = findExternalSyllabusSources(ltiLinks, advantageLinks, modules);
