@@ -44,22 +44,20 @@ describe("assignment group links", () => {
     expect(await resolve({ Id: 55, GroupTypeId: 9 })).toMatchObject({ url: `${BASE}/d2l/home/101`, urlKind: "course-home" });
   });
 
-  it("uses course home on denied membership or invalid non-null category", async () => {
-    const api = client([], Object.assign(new Error("Forbidden"), { status: 403 }));
-    const resolve = assignmentLinkResolver(api as any, BASE, 101);
-    expect((await resolve({ Id: 55, GroupTypeId: 9 })).urlNote).toContain("Open Assignments");
-    expect((await resolve({ Id: 56, GroupTypeId: 0 })).urlKind).toBe("course-home");
-  });
-
   it.each([
     { label: "403", error: Object.assign(new Error("Forbidden"), { status: 403 }) },
     { label: "500", error: Object.assign(new Error("Server error"), { status: 500 }) },
     { label: "network", error: new Error("socket hang up") },
-  ])("says the membership couldn't be read, not that there is no group ($label)", async ({ error }) => {
-    const link = await assignmentLinkResolver(client([], error) as any, BASE, 101)({ Id: 55, GroupTypeId: 9 });
+  ])("says the membership couldn't be read, not that there is no group ($label)", async ({ label, error }) => {
+    const resolve = assignmentLinkResolver(client([], error) as any, BASE, 101);
+    const link = await resolve({ Id: 55, GroupTypeId: 9 });
     expect(link).toMatchObject({ url: `${BASE}/d2l/home/101`, urlKind: "course-home", groupMembershipUnavailable: true });
     expect(link.urlNote).toContain("does not mean you have no group");
     expect(link.urlNote).not.toContain("did not identify a unique group");
+    if (label === "403") {
+      expect(link.urlNote).toContain("Open Assignments");
+      expect((await resolve({ Id: 56, GroupTypeId: 0 })).urlKind).toBe("course-home");
+    }
   });
 
   it.each([
