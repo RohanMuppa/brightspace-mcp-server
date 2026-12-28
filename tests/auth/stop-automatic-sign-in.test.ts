@@ -94,13 +94,24 @@ describe.skipIf(process.platform === "win32")("stopAutomaticSignIn", () => {
     expect(signals.some(([, s]) => s === "SIGKILL")).toBe(false);
   });
 
-  // Real time: it waits out the whole 5-second cancel window.
-  it("does not report a process it could not signal (EPERM) as stopped", { timeout: 15_000 }, async () => {
+  it("does not report a process it could not signal (EPERM) as stopped", async () => {
     release = await acquireProcessLock(authLockPath(dir), { mode: "automatic" });
     psShows("/usr/local/bin/node /x/build/auth-cli.js --automatic");
     afterKill = "EPERM";
 
-    expect(await stopAutomaticSignIn(authLockPath(dir))).toBe(false);
+    // It asks again and again until the 5-second cancel window is over.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      let stopped: boolean | undefined;
+      void stopAutomaticSignIn(authLockPath(dir)).then((result) => { stopped = result; });
+      await vi.waitFor(() => expect(signals).toContainEqual([process.pid, "SIGKILL"]));
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(stopped).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(stopped).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does nothing when no sign-in holds the lock", async () => {
