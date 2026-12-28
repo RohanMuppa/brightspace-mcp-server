@@ -1,4 +1,5 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 
 export const STARTUP_TIMEOUT_MS = 4_000;
 export const EXIT_TIMEOUT_MS = 2_000;
@@ -14,8 +15,9 @@ export function watchProcess(child: ChildProcessWithoutNullStreams, startupTimeo
   const exited = new Promise<void>((resolve, reject) => { resolveExit = resolve; rejectExit = reject; });
   const ready = new Promise<string>((resolve, reject) => {
     rejectReady = reject;
+    const decoder = new StringDecoder("utf8");
     const onData = (chunk: Buffer | string) => {
-      output += String(chunk);
+      output += typeof chunk === "string" ? decoder.end() + chunk : decoder.write(chunk);
       const newline = output.indexOf("\n");
       if (newline >= 0) {
         child.stdout.off("data", onData);

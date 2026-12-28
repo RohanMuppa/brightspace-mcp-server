@@ -28,6 +28,28 @@ describe("authentication process fixture", () => {
     expect(child.stdout.listenerCount("data")).toBe(0);
   });
 
+  it("decodes readiness characters across UTF-8 byte boundaries", async () => {
+    const results: boolean[] = [];
+    for (const [suffix, encoded] of [["\u00e9", false], ["\u20ac", false], ["\u{1f989}", false], ["\u20ac", true]] as const) {
+      const child = fakeChild();
+      if (encoded) child.stdout.setEncoding("utf8");
+      const fixture = watchProcess(child as unknown as ChildProcessWithoutNullStreams);
+      try {
+        const label = `locked ${suffix}`;
+        const bytes = Buffer.from(`${label}\n`);
+        const split = Buffer.byteLength("locked ") + 1;
+        child.stdout.write(bytes.subarray(0, split));
+        child.stdout.write(bytes.subarray(split));
+        results.push(await fixture.ready === label);
+        expect(child.stdout.listenerCount("data")).toBe(0);
+      } finally {
+        child.emit("close", 0, null);
+        await fixture.exited;
+      }
+    }
+    expect(results.join("|")).toBe("true|true|true|true");
+  });
+
   it("rejects an early exit with its code and stderr instead of hanging", async () => {
     const child = fakeChild();
     const fixture = watchProcess(child as unknown as ChildProcessWithoutNullStreams);
