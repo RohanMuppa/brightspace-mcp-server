@@ -49,8 +49,12 @@ const KIND_BY_EXTENSION: Record<string, FileKind> = {
 };
 
 export function fileKind(fileName: string): FileKind {
-  const extension = fileName.split(".").pop()?.toLowerCase() ?? "";
-  return KIND_BY_EXTENSION[extension] ?? "other";
+  // A recognized format name alone is not an extension. Only the map's own
+  // suffixes can produce a FileKind.
+  const dot = fileName.lastIndexOf(".");
+  if (dot < 0) return "other";
+  const extension = fileName.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(KIND_BY_EXTENSION, extension) ? KIND_BY_EXTENSION[extension] : "other";
 }
 
 export function describeAttachment(attachment: D2LFileAttachment) {

@@ -255,6 +255,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX, plain text and [Jupyter notebooks](#download_file) (`kind: "ipynb"`).
   - `maxChars` (default 12000, max 100000). The response reports whether the text was truncated.
 - Assignment files currently truncate extracted text without continuation.
+- For assignment and announcement attachments, `kind` comes from the final dot suffix of the filename, case-insensitively (including a leading dot). A filename without a dot or with an unrecognized suffix has `kind: "other"`.
 - Each attachment carries `downloadArgs`. Pass these to `download_file` to save the original handout. See [download_file](#download_file).
 
 ### get_rubrics_for_object

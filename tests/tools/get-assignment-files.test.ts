@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { buildZip } from "../file-fixtures.js";
 import { registerGetAssignmentFiles, fileKind } from "../../src/tools/get-assignment-files.js";
+import { registerGetAnnouncementFiles } from "../../src/tools/get-announcement-files.js";
 import { oversizeBody } from "./oversize-body.js";
 import { attachment, attachmentTool, checkOversize, type FileBody, type ReadOptions } from "./assignment-file-fixtures.js";
 import { BASE, body as parse } from "./course-tool-fixtures.js";
@@ -43,7 +44,7 @@ const setup = attachmentTool(registerGetAssignmentFiles, {
 });
 
 describe("fileKind", () => {
-  it("maps the extensions that matter and defaults to other", () => {
+  it("maps the extensions that matter and defaults to other", async () => {
     expect(fileKind("spec.pdf")).toBe("pdf");
     expect(fileKind("Lab4.DOCX")).toBe("docx");
     expect(fileKind("data.xlsx")).toBe("xlsx");
@@ -52,6 +53,38 @@ describe("fileKind", () => {
     expect(fileKind("notes.md")).toBe("text");
     expect(fileKind("archive.zip")).toBe("other");
     expect(fileKind("noextension")).toBe("other");
+    expect(fileKind(".PDF")).toBe("pdf");
+    const names = ["PDF", "constructor", "lab.constructor", "spec.PDF", ".PDF", "readme", "report."];
+    const files = names.map((name, i) => attachment(101 + i, name));
+    const assignment = setup([folder(1, "Synthetic handouts", files)]);
+    const announcement = attachmentTool(registerGetAnnouncementFiles)([{
+      Id: 1, Title: "Synthetic handouts", IsPublished: true,
+      StartDate: "2026-09-18T00:00:00.000Z", CreatedDate: "2026-09-18T00:00:00.000Z",
+      Attachments: files,
+    }]);
+    const assignmentFiles = parse(await assignment.call({ courseId: COURSE })).assignments[0].attachments;
+    const announcementFiles = parse(await announcement.call({ courseId: COURSE })).announcements[0].attachments;
+    const common = names.map((fileName, i) => ({ fileId: 101 + i, fileName, size: 1024 }));
+    const rest = (rows: any[]) => rows.map(({ kind, ...metadata }) => metadata);
+    expect(rest(assignmentFiles)).toEqual(common.map(metadata => ({
+      ...metadata,
+      downloadArgs: { courseId: COURSE, folderId: 1, fileId: metadata.fileId, source: "assignmentAttachment" },
+    })));
+    expect(rest(announcementFiles)).toEqual(common);
+    const metadataOnly = parse(await assignment.call({
+      courseId: COURSE, folderId: 1, fileId: 102, extractText: false,
+    })).file;
+    const { kind, ...metadata } = metadataOnly;
+    expect(metadata).toEqual({
+      fileId: 102, fileName: "constructor", size: 1024, text: null,
+      note: "Text extraction was not requested.",
+      downloadArgs: { courseId: COURSE, folderId: 1, fileId: 102, source: "assignmentAttachment" },
+    });
+    expect(assignment.rawRequested).toEqual([]);
+    expect(announcement.rawRequested).toEqual([]);
+    const kinds = (rows: any[]) => rows.map(row => row.kind ?? "missing").join("|");
+    const states = [kinds(assignmentFiles), kinds(announcementFiles), kind ?? "missing"];
+    expect(states.join(";")).toBe("other|other|other|pdf|pdf|other|other;other|other|other|pdf|pdf|other|other;other");
   });
 });
 
