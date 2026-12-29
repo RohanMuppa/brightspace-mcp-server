@@ -43,7 +43,7 @@ You can also call `sign_in` yourself to start or finish a sign-in without asking
 | `secureStorage` | The computer's credential store is locked. | Ask the student to unlock their keychain or keyring, then try again. |
 | `failed` | The sign-in did not complete. | Tell the student to run `auth` in a terminal to see why, or `setup` if the school or username is wrong. |
 | `browserInstall` | The sign-in browser is not installed. | Tell the student to run the repair command the answer names. |
-| `dependencyMissing` | A part the sign-in needs is missing. | Tell the student to run the repair command the answer names. |
+| `dependencyMissing` | A part the sign-in needs is missing. | Tell the student to follow the answer in order: restore this installation's declared dependencies as directed, then run the repair command it names. |
 
 The `auth` command is `npx -y brightspace-mcp-server@latest auth`. Tell the student to run it from their home folder, because macOS blocks `npx` in Documents, Desktop and Downloads.
 
