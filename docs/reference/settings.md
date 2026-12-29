@@ -42,6 +42,8 @@ For anyone who needs the exact meaning of a setting or a saved file: every setti
 | `D2L_ACTIVE_ONLY` | `true` | Hide inactive enrollments and courses D2L reports as closed (`CanAccess: false`) |
 | `D2L_CURRENT_ONLY` | `false` | Keep only courses whose `Access.StartDate`–`Access.EndDate` window contains now, like Brightspace's "Current Courses" widget. Courses with neither date are dropped |
 
+- Course-filter environment values use positive decimal IDs no larger than `9007199254740991`, the largest integer JavaScript represents safely. Invalid IDs warn and are ignored; a value with no valid IDs lets the saved filter apply.
+
 ### Downloads
 
 | Variable | Default | What it does |

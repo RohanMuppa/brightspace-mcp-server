@@ -261,7 +261,7 @@ function positiveSeconds(value: string | number | undefined, source: string): nu
  * A comma-separated list of course (org unit) ids. parseInt read "123x" as
  * 123 and dropped "CS180" without a word, so a whitelist of course codes
  * became empty and an empty whitelist filters nothing: every course showed.
- * Each entry must be a positive whole number or it is ignored with a warning,
+ * Each entry must be an exactly representable positive integer or it is ignored with a warning,
  * and a list with no valid id is ignored outright so config.json applies, as
  * positiveSeconds does. Empty entries from a stray comma are skipped quietly.
  */
@@ -270,7 +270,8 @@ function courseIdList(value: string | undefined, source: string): number[] | und
   if (entries.length === 0) return undefined;
   const ids: number[] = [];
   for (const entry of entries) {
-    if (/^\d+$/.test(entry) && Number(entry) > 0) ids.push(Number(entry));
+    const id = Number(entry);
+    if (/^\d+$/.test(entry) && Number.isSafeInteger(id) && id > 0) ids.push(id);
     else console.error(`[config] Ignoring ${JSON.stringify(entry)} in ${source}: expected a numeric course id`);
   }
   if (ids.length > 0) return ids;

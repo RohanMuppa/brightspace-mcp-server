@@ -318,6 +318,33 @@ describe("resolved authentication configuration", () => {
       warn.mockRestore();
     });
 
+    it("keeps exact course ids and warns about a decimal id that would be rounded", async () => {
+      vi.stubEnv("D2L_INCLUDE_COURSES", "123,9007199254740993,9007199254740991");
+      const warn = captureWarnings();
+      try {
+        const config = await loadConfig({ credentials: false });
+        expect(config.courseFilter.includeCourseIds).toEqual([123, Number.MAX_SAFE_INTEGER]);
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('Ignoring "9007199254740993" in D2L_INCLUDE_COURSES'));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("uses the saved course filters when no environment ids can be represented exactly", async () => {
+      vi.stubEnv("D2L_INCLUDE_COURSES", "9007199254740993");
+      vi.stubEnv("D2L_EXCLUDE_COURSES", "9".repeat(400));
+      fake.store = { includeCourses: [111], excludeCourses: [222] };
+      const warn = captureWarnings();
+      try {
+        const config = await loadConfig({ credentials: false });
+        expect(config.courseFilter).toMatchObject({ includeCourseIds: [111], excludeCourseIds: [222] });
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("Ignoring D2L_INCLUDE_COURSES"));
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("Ignoring D2L_EXCLUDE_COURSES"));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     it("treats an empty value as unset", async () => {
       vi.stubEnv("D2L_INCLUDE_COURSES", " , ");
       fake.store = { includeCourses: [111] };
