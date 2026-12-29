@@ -26,7 +26,9 @@ CREATE VIEW IF NOT EXISTS daily_counts AS
 SELECT day, client, os, version, protocol, node_major,
        json_extract(counter.value, '$.kind') AS kind,
        json_extract(counter.value, '$.name') AS name,
-       json_extract(counter.value, '$.outcome') AS outcome,
+       CASE WHEN json_extract(counter.value, '$.outcome') = 'error'
+            AND json_extract(counter.value, '$.reason') IN ('mfaPending', 'automaticPending', 'inProgress')
+         THEN 'pending' ELSE json_extract(counter.value, '$.outcome') END AS outcome,
        json_extract(counter.value, '$.reason') AS reason,
        json_extract(counter.value, '$.duration') AS duration,
        SUM(json_extract(counter.value, '$.count')) AS calls
@@ -49,7 +51,9 @@ SELECT day, school, arch, version, client,
        json_extract(details, '$.access') AS access_method,
        json_extract(counter.value, '$.kind') AS kind,
        json_extract(counter.value, '$.name') AS name,
-       json_extract(counter.value, '$.outcome') AS outcome,
+       CASE WHEN json_extract(counter.value, '$.outcome') = 'error'
+            AND json_extract(counter.value, '$.reason') IN ('mfaPending', 'automaticPending', 'inProgress')
+         THEN 'pending' ELSE json_extract(counter.value, '$.outcome') END AS outcome,
        json_extract(counter.value, '$.count') AS calls,
        json_extract(counter.value, '$.units') AS units
 FROM reports, json_each(reports.counters) AS counter;
