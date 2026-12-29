@@ -71,3 +71,4 @@ describe("parseSetupArgs", () => {
     expect(ok("-h").help).toBe(true);
   });
 });
+
