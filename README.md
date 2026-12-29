@@ -103,7 +103,7 @@ Your AI picks from 32 tools. You never call them yourself. Every argument is in 
 | `get_video_transcript` | Reads what was said in a lecture video |
 | `download_file` | Reads or saves files, including Jupyter notebooks |
 | `download_course_files` | Saves many files from a course |
-| `get_whats_new` | Shows released files you have not saved yet, in one course or all |
+| `get_whats_new` | Shows released files you have not saved yet, in any course |
 | `mark_course_files_saved` | Marks files you already have |
 | `get_roster` | Lists the people in a course |
 | `get_classlist_emails` | Gets class email addresses |
