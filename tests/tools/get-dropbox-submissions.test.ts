@@ -85,29 +85,25 @@ describe("get_dropbox_submissions", () => {
     expect(parsed.submissions.map((s: any) => s.userId)).toEqual(["501"]);
   });
 
-  it("caps returned submissions at limit and reports truncation", async () => {
-    const parsed = body(await list(submissionsBy("S1", "S2", "S3"), { limit: 2 }));
+  it("reports truncation and fetches feedback only for the kept submissions", async () => {
+    const feedbackRequests: string[] = [];
+    const parsed = body(await list(submissionsBy("S1", "S2", "S3"), { limit: 2 }, (path) => {
+      feedbackRequests.push(path);
+      return notFound();
+    }));
     expect(parsed.totalSubmissions).toBe(3);
     expect(parsed.returnedSubmissions).toBe(2);
     expect(parsed.truncated).toBe(true);
     expect(parsed.note).toContain("Showing 2 of 3");
     expect(parsed.submissions).toHaveLength(2);
+    expect(feedbackRequests).toHaveLength(2);
+    expect(feedbackRequests.some((p) => p.includes("/feedback/user/503"))).toBe(false);
   });
 
   it("does not report truncation when total is within limit", async () => {
     const parsed = body(await list([submission()], { limit: 50 }));
     expect(parsed.truncated).toBe(false);
     expect(parsed.note).toBeUndefined();
-  });
-
-  it("fetches feedback only for the kept (post-limit) slice, not the truncated tail", async () => {
-    const feedbackRequests: string[] = [];
-    await list(submissionsBy("S1", "S2", "S3"), { limit: 2 }, (path) => {
-      feedbackRequests.push(path);
-      return notFound();
-    });
-    expect(feedbackRequests).toHaveLength(2);
-    expect(feedbackRequests.some((p) => p.includes("/feedback/user/503"))).toBe(false);
   });
 
   it("activeOnly filters out submissions already graded", async () => {
