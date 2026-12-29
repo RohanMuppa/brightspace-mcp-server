@@ -31,6 +31,11 @@ export async function withClient<T>(
   }
 }
 
+/** Read one tool's advertised schema over MCP, then close both ends of the connection. */
+export function listedTool(name: string, register: (server: McpServer) => void) {
+  return withClient(name, register, async client => (await client.listTools()).tools.find(tool => tool.name === name)!);
+}
+
 export function authTool(
   name: "sign_in" | "sign_out",
   register: (server: McpServer) => void,

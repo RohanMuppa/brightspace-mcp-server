@@ -1,7 +1,5 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { McpServer } from "@modelcontextprotocol/server";
-import { Client } from "@modelcontextprotocol/client";
-import { InMemoryTransport } from "@modelcontextprotocol/client";
+import { listedTool } from "./mcp-fixtures.js";
 import { registerGetAnnouncements } from "../../src/tools/get-announcements.js";
 
 /**
@@ -16,15 +14,8 @@ let countSchema: Record<string, unknown>;
 let toolDescription: string;
 
 beforeAll(async () => {
-  const server = new McpServer({ name: "brightspace-test", version: "0.0.0-test" });
-  registerGetAnnouncements(server, {} as any, { courseFilter: { activeOnly: true } } as any);
-
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "test-client", version: "0.0.0-test" });
-  await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
-
-  const { tools } = await client.listTools();
-  const tool = tools.find((t) => t.name === "get_announcements")!;
+  const tool = await listedTool("get_announcements", server =>
+    registerGetAnnouncements(server, {} as any, { courseFilter: { activeOnly: true } } as any));
   countSchema = (tool.inputSchema.properties as Record<string, Record<string, unknown>>).count;
   toolDescription = tool.description ?? "";
 });
