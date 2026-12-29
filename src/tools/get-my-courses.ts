@@ -8,7 +8,7 @@ import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { D2LApiClient } from "../api/index.js";
-import { readEnrollments } from "../api/enrollments.js";
+import { enrollmentFields, readEnrollments } from "../api/enrollments.js";
 import { GetMyCoursesSchema } from "./schemas.js";
 import { toolResponse, toolResponseWithNotice } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
@@ -33,17 +33,10 @@ export function registerGetMyCourses(server: McpServer, apiClient: D2LApiClient,
     diagnostic()?.begin(activeOnly ? "active" : "all", "enrollments");
 
     const items = await readEnrollments(apiClient, activeOnly);
-    const enrolled = items.map((item) => ({
-      id: item.OrgUnit.Id,
-      name: item.OrgUnit.Name,
-      code: item.OrgUnit.Code,
-      role: item.Access.ClasslistRoleName,
-      isActive: item.Access.IsActive,
-      canAccess: item.Access.CanAccess,
-      startDate: item.Access.StartDate,
-      endDate: item.Access.EndDate,
-      lastAccessed: item.Access.LastAccessed,
-    }));
+    const enrolled = items.map((item) => {
+      const { id, name, code, ...access } = enrollmentFields(item);
+      return { id, name, code, role: item.Access.ClasslistRoleName, ...access, lastAccessed: item.Access.LastAccessed };
+    });
     diagnostic()?.step("filter");
     const courses = applyCourseFilter(enrolled, { ...config.courseFilter, activeOnly });
 

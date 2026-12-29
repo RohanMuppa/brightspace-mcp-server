@@ -5,7 +5,7 @@
  */
 
 import type { D2LApiClient } from "../api/index.js";
-import { readEnrollments, type EnrollmentItem } from "../api/enrollments.js";
+import { enrollmentFields, readEnrollments, type EnrollmentItem } from "../api/enrollments.js";
 import { log } from "../utils/logger.js";
 import { applyCourseFilter, coursesHiddenBySettings, type SettingsHiddenCourses } from "../utils/course-filter.js";
 import type { AppConfig } from "../types/index.js";
@@ -71,15 +71,7 @@ export async function resolveCoursesWithHidden(
     };
   }
 
-  const enrolled = items.map((item) => ({
-    id: item.OrgUnit.Id,
-    name: item.OrgUnit.Name,
-    code: item.OrgUnit.Code,
-    isActive: item.Access.IsActive,
-    canAccess: item.Access.CanAccess,
-    startDate: item.Access.StartDate,
-    endDate: item.Access.EndDate,
-  }));
+  const enrolled = items.map(enrollmentFields);
   const filtered = applyCourseFilter(enrolled, config.courseFilter);
 
   return {
