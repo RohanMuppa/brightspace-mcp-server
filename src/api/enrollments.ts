@@ -44,10 +44,10 @@ export function myEnrollmentsPath(apiClient: Pick<D2LApiClient, "lp">, activeOnl
 }
 
 /** Follow every bookmark. The first page alone can omit entire courses. */
-export function readEnrollments(apiClient: D2LApiClient, activeOnly: boolean) {
+export function readEnrollments(apiClient: D2LApiClient, activeOnly: boolean, onIncomplete?: () => void) {
   return fetchAllItems<EnrollmentItem>(apiClient, myEnrollmentsPath(apiClient, activeOnly), {
     ttl: DEFAULT_CACHE_TTLS.enrollments,
-  });
+  }, onIncomplete);
 }
 
 /** Keep the full list too so a tool can tell the caller which courses its settings hid. */

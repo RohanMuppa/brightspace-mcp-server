@@ -64,6 +64,44 @@ const failingB = (failure: () => Error, items = [news({
 
 const pagination = (result: any) => pageBlock(result).pagination;
 
+describe("announcement coverage with incomplete enrollments", () => {
+  it.each([
+    ["a missing Items list", { PagingInfo: { HasMoreItems: false } }],
+    ["a promised page without its bookmark", { ...enrollments(COURSE_A), PagingInfo: { HasMoreItems: true } }],
+  ])("never confirms none for %s, in either response shape", async (_, firstPage) => {
+    const { call } = setup(path => path.includes("/enrollments/") ? firstPage : []);
+    const legacy = await call({});
+    expect(parse(legacy)).toEqual([]);
+    expect(pageBlock(legacy)).toMatchObject({ enrollmentListIncomplete: true, pagination: { coverageComplete: false } });
+    expect(pageBlock(legacy)).not.toHaveProperty("confirmedNone");
+    expect(notice(legacy)).toContain("Other courses may have announcements");
+
+    const dated = body(await call({ modifiedSince: sept(1) }));
+    expect(dated).toMatchObject({ announcements: [], enrollmentListIncomplete: true, pagination: { coverageComplete: false } });
+    expect(dated).not.toHaveProperty("confirmedNone");
+    expect(dated.notice).toContain("Retry from offset 0");
+  });
+
+  it("keeps known posts and usable offsets without counting repeated courses twice", async () => {
+    const { call, requested } = setup(path => {
+      if (path.includes("/enrollments/")) {
+        return {
+          ...(path.includes("bookmark=") ? enrollments(COURSE_A, COURSE_B) : enrollments(COURSE_A)),
+          PagingInfo: { HasMoreItems: true, Bookmark: "same" },
+        };
+      }
+      if (path.includes(`/le/1.0/${COURSE_A.Id}/`)) return [post(1, "First course", sept(2))];
+      return [post(2, "Second course", sept(1))];
+    });
+    const reply = await call({ count: 1 });
+    expect(parse(reply).map(item => item.id)).toEqual([1]);
+    expect(pageBlock(reply)).toMatchObject({
+      enrollmentListIncomplete: true, pagination: { coverageComplete: false, total: 2, nextOffset: 1 },
+    });
+    expect(requested.filter(path => path.endsWith("/news/"))).toHaveLength(2);
+  });
+});
+
 describe("announcement continuation", () => {
   const posts = Array.from({ length: 61 }, (_, index) => news({
     Id: index + 1, StartDate: sept(index + 1),
