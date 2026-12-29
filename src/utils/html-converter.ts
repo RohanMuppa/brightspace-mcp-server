@@ -47,20 +47,26 @@ function getTurndownService(): TurndownServiceType {
       replacement: (content) => ` ${cellText(content)} |`,
     });
 
+    // Turndown calls the rule once per row. Find the first row once per table,
+    // not by rescanning the whole table on every call. Weak keys let the DOM
+    // go when conversion ends, even though the service itself is reused.
+    const firstRows = new WeakMap<Node, Element>();
     turndownService.addRule("tableRow", {
       filter: "tr",
       replacement: (content, node) => {
         const row = `|${content}`;
         const table = closestTable(node as unknown as Node);
-        const rows = table
-          ? Array.from((table as Element).querySelectorAll("tr")).filter(
-              (candidate) => closestTable(candidate as unknown as Node) === table
-            )
-          : [];
+        let firstRow = table && firstRows.get(table);
+        if (table && !firstRow) {
+          firstRow = Array.from((table as Element).querySelectorAll("tr")).find(
+            (candidate) => closestTable(candidate) === table
+          );
+          if (firstRow) firstRows.set(table, firstRow);
+        }
         // GFM needs a delimiter line after the first row, header row or not:
         // without one the whole block renders as a paragraph and the
         // columns are lost again.
-        if (rows.length > 0 && rows[0] === (node as unknown as Node)) {
+        if (firstRow === (node as unknown as Node)) {
           const columns = cellsOf(node as unknown as Node).length || 1;
           return `\n${row}\n|${" --- |".repeat(columns)}`;
         }
