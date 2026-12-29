@@ -345,6 +345,32 @@ describe("get_syllabus attachment filename (#247)", () => {
     expect(path.basename(out.download.filePath)).toBe(expected);
   });
 
+  it.each([
+    ["ENOSPC", /storage limit is full/], ["EDQUOT", /storage limit is full/],
+    ["EACCES", /permission was denied/], ["EPERM", /permission was denied/],
+    ["EROFS", /read-only drive/], ["EBUSY", /Another program is using/],
+    ["EIO", /^Failed to save attachment to disk\.$/],
+  ])("reports a %s attachment write failure without losing the syllabus result", async (code, advice) => {
+    const failure = Object.assign(new Error("simulated write detail"), { code, syscall: "write" });
+    const write = vi.spyOn(fs, "writeFile").mockRejectedValueOnce(failure);
+    try {
+      const attachment = () => new Response("Synthetic syllabus", {
+        headers: { "Content-Disposition": 'attachment; filename="Syllabus.txt"' },
+      });
+      const result = await raw({ attachment }, { downloadPath: dir() });
+
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(result.isError).toBeUndefined();
+      const out = parse(result);
+      expect(out).toMatchObject({ hasAttachment: true, download: { success: false } });
+      expect(out.download.error).toMatch(advice);
+      expect(out.download.error).not.toContain("simulated write detail");
+      expect(await fs.readdir(dir())).toEqual([]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   it("says a 0-byte attachment is empty on Brightspace, and saves nothing (#436)", async () => {
     const out = await syllabus({
       toc: undefined, ltiLinks: undefined,
