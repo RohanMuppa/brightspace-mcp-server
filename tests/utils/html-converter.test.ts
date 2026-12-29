@@ -182,4 +182,94 @@ describe("convertHtmlToMarkdown", () => {
     );
     expect(markdown).toBe("a\n\nb");
   });
+
+  describe("superscripts, subscripts and math (#809)", () => {
+    it("keeps <sub> and <sup> tags in markdown instead of flattening them", () => {
+      const { markdown } = convertHtmlToMarkdown("<p>H<sub>2</sub>O and x<sup>2</sup></p>");
+      expect(markdown).toBe("H<sub>2</sub>O and x<sup>2</sup>");
+    });
+
+    it("keeps nested superscripts and subscripts intact", () => {
+      const { markdown } = convertHtmlToMarkdown("<p>x<sup>a<sub>1</sub></sup> and SO<sub>4</sub><sup>2-</sup></p>");
+      expect(markdown).toBe("x<sup>a<sub>1</sub></sup> and SO<sub>4</sub><sup>2-</sup>");
+    });
+
+    it("cleans links inside <sup> and drops unsafe hrefs and scripts", () => {
+      const { markdown } = convertHtmlToMarkdown(
+        '<p>Note<sup><a href="https://x.test/ref?d2lSessionVal=SECRET&amp;p=1">1</a></sup> ' +
+          'and<sup><a href="javascript:alert(1)">2</a></sup> ' +
+          'and x<sup><script>alert(1)</script>2</sup></p>'
+      );
+      expect(markdown).toBe("Note<sup>[1](https://x.test/ref?p=1)</sup> and<sup>2</sup> and x<sup>2</sup>");
+      expect(markdown).not.toContain("SECRET");
+      expect(markdown).not.toContain("javascript:");
+      expect(markdown).not.toContain("alert(1)");
+    });
+
+    it("drops empty <sup> and <sub> elements", () => {
+      expect(convertHtmlToMarkdown("<p>a<sup></sup>b<sub> </sub>c</p>").markdown).toBe("ab c");
+      expect(convertHtmlToMarkdown("<p>a<sup></sup>b<sub></sub>c</p>").markdown).toBe("abc");
+    });
+
+    it("keeps <math> formulas intact in markdown instead of concatenating operands", () => {
+      const formula = "<math><msub><mi>x</mi><mn>0</mn></msub><mo>=</mo><mfrac><mn>1</mn><msup><mn>2</mn><mn>3</mn></msup></mfrac></math>";
+      const { markdown } = convertHtmlToMarkdown(`<p>At ${formula} holds</p>`);
+      expect(markdown).toBe(`At ${formula} holds`);
+    });
+
+    it("strips non-content tags, session tokens and unsafe hrefs from <math> in markdown", () => {
+      const { markdown } = convertHtmlToMarkdown(
+        '<p><math><mi href="https://x.test/m?d2lSessionVal=SECRET">x</mi>' +
+          '<mi href="javascript:alert(1)">y</mi><script>alert(1)</script><style>.a{}</style></math></p>'
+      );
+      expect(markdown).toBe('<math><mi href="https://x.test/m">x</mi><mi>y</mi></math>');
+      expect(markdown).not.toContain("SECRET");
+      expect(markdown).not.toContain("javascript:");
+      expect(markdown).not.toContain("alert(1)");
+    });
+
+    it("drops a <math> element that holds only non-content tags", () => {
+      expect(convertHtmlToMarkdown("<p>before <math><script>alert(1)</script></math> after</p>").markdown).toBe("before  after");
+    });
+  });
+
+  describe("cleaned HTML output (#809)", () => {
+    it("strips D2L session params from link, image, embed, srcset and style URLs in html", () => {
+      const raw = [
+        '<p style="color: #ff575a;"><strong>The exam is on campus.</strong></p>',
+        '<a title="Week 1 > Notes" href="/d2l/common/dialogs/quickLink/quickLink.d2l?type=lti&amp;ou=101&amp;d2lSessionVal=S1&amp;d2lSecureSessionVal=S2&amp;_=999">Link</a>',
+        '<img src="https://x.test/img.png?d2lSessionVal=S1" srcset="https://x.test/a.png?d2lSessionVal=S1 1x, https://x.test/b.png?d2lSecureSessionVal=S2&amp;w=2 2x">',
+        '<iframe src="https://x.test/embed?d2lSessionVal=S1"></iframe>',
+        '<object data=\'https://x.test/doc.pdf?ou=5&amp;d2lSessionVal=S1\'></object>',
+        '<div style="background-image: url(\'https://x.test/bg.png?d2lSessionVal=S1&amp;v=1\'); color: red;">hi</div>',
+      ].join("");
+      const { html } = convertHtmlToMarkdown(raw);
+      expect(html).not.toContain("d2lSessionVal");
+      expect(html).not.toContain("d2lSecureSessionVal");
+      expect(html).not.toContain("S1");
+      expect(html).not.toContain("S2");
+      expect(html).not.toContain("_=999");
+      expect(html).toContain('<p style="color: #ff575a;"><strong>The exam is on campus.</strong></p>');
+      expect(html).toContain('href="/d2l/common/dialogs/quickLink/quickLink.d2l?type=lti&amp;ou=101"');
+      expect(html).toContain('src="https://x.test/img.png"');
+      expect(html).toContain('srcset="https://x.test/a.png 1x, https://x.test/b.png?w=2 2x"');
+      expect(html).toContain('src="https://x.test/embed"');
+      expect(html).toContain("data='https://x.test/doc.pdf?ou=5'");
+      expect(html).toContain("background-image: url('https://x.test/bg.png?v=1'); color: red;");
+    });
+
+    it("leaves html untouched when URLs carry no session params or only fragment query strings", () => {
+      const raw = '<p style="color: #ff575a;"><a href="https://x.test/doc?a=1&amp;b=2#sec?d2lSessionVal=keep">doc</a></p>';
+      expect(convertHtmlToMarkdown(raw).html).toBe(raw);
+    });
+
+    it("handles unquoted URL attributes and does not strip session-like text from comments or prose", () => {
+      const raw = '<!-- <a href="https://x.test/c?d2lSessionVal=comment"> --><p>Example: ?d2lSessionVal=prose</p><a href=https://x.test/u?ou=1&d2lSessionVal=SECRET>u</a>';
+      const { html } = convertHtmlToMarkdown(raw);
+      expect(html).toContain("d2lSessionVal=comment");
+      expect(html).toContain("?d2lSessionVal=prose");
+      expect(html).toContain("<a href=https://x.test/u?ou=1>u</a>");
+      expect(html).not.toContain("SECRET");
+    });
+  });
 });

@@ -231,6 +231,7 @@ export async function buildContentTree(
   currentDepth: number = 0,
   parentAvailability?: ContentAvailability,
   now = new Date(),
+  includeHtml: boolean = false,
 ): Promise<any[]> {
   if (progress && "failure" in progress) throw progress.failure;
   const depthLimit = Math.min(maxDepth ?? MAX_CONTENT_DEPTH, MAX_CONTENT_DEPTH);
@@ -272,7 +273,7 @@ export async function buildContentTree(
 
         if (children) {
           processedChildren = await buildContentTree(
-            apiClient, courseId, children, progress, typeFilter, maxDepth, currentDepth + 1, availability, now
+            apiClient, courseId, children, progress, typeFilter, maxDepth, currentDepth + 1, availability, now, includeHtml
           );
         }
       } else if (currentDepth >= MAX_CONTENT_DEPTH) {
@@ -281,13 +282,17 @@ export async function buildContentTree(
 
       if (typeFilter === 'all' || processedChildren.length > 0 || childrenUnavailable || truncated) {
         const courseFiles = item.Description?.Html ? extractCourseFilePaths(item.Description.Html, courseId, apiClient.origin) : [];
+        const descriptionConverted = item.Description?.Html?.trim()
+          ? convertHtmlToMarkdown(item.Description.Html)
+          : null;
         return {
           type: 'module',
           id: item.Id,
           title: item.Title,
-          description: item.Description?.Html?.trim()
-            ? convertHtmlToMarkdown(item.Description.Html).markdown
+          description: descriptionConverted
+            ? descriptionConverted.markdown
             : item.Description?.Text ?? null,
+          ...(includeHtml && descriptionConverted?.html ? { descriptionHtml: descriptionConverted.html } : {}),
           ...(courseFiles.length > 0 ? { courseFiles } : {}),
           ...(item.ModuleDueDate ? { dueDate: item.ModuleDueDate } : {}),
           ...(item.IsHidden ? { isHidden: item.IsHidden } : {}),
@@ -347,9 +352,13 @@ export async function buildContentTree(
         topic.note = 'Embedded media: download_file cannot fetch it. Open it in Brightspace, or use get_video_transcript for its transcript.';
       }
 
-      // HTML content — include body converted to markdown
+      // HTML content — include body converted to markdown (and cleaned HTML when requested)
       if (item.Description?.Html) {
-        topic.content = convertHtmlToMarkdown(item.Description.Html).markdown;
+        const converted = convertHtmlToMarkdown(item.Description.Html);
+        topic.content = converted.markdown;
+        if (includeHtml && converted.html) {
+          topic.contentHtml = converted.html;
+        }
       }
 
       return topic;
@@ -494,13 +503,13 @@ export function registerGetCourseContent(server: McpServer, apiClient: D2LApiCli
         "Fetch the content tree for a course showing modules, topics, files, and links. Use this when the user asks about course materials, lecture slides, uploaded files, content structure, or what's in a course module. Use moduleTitle to return only matching module subtrees at any depth (e.g. 'Labs', 'Staff', 'HW12'); the server still reads the course tree up to the depth limit before selecting matches. Do not use modifiedSince to decide whether a file exists: it filters on when the instructor last edited an item, so early-uploaded files are missed (see its description). Use maxDepth for a shorter outline. A module marked truncated was not expanded. Retry without maxDepth before reporting it empty. A module or topic that isn't currently available carries isAvailable/availabilityStatus/availabilityMessage (and startDate/endDate when known) explaining why; absence of these fields means it's available now. " + FIND_NEW_FILES_GUIDANCE,
       inputSchema: GetCourseContentSchema,
     },
-    async ({ courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince }) => {
+    async ({ courseId, typeFilter = 'all', moduleTitle, maxDepth, modifiedSince, includeHtml = false }) => {
         diagnostic()?.begin(moduleTitle ? "moduleSearch" : "tree", "modules");
 
         const progress: PendingProgress = { result: readProgress(apiClient, courseId) };
         progress.result.catch(error => { progress.failure = error; });
         const treeRead = fetchRootContent(apiClient, courseId).then(roots =>
-          buildContentTree(apiClient, courseId, roots, progress, typeFilter, maxDepth)
+          buildContentTree(apiClient, courseId, roots, progress, typeFilter, maxDepth, 0, undefined, undefined, includeHtml)
         );
         let [contentTree, progressMap] = await Promise.all([treeRead, progress.result]);
 

@@ -342,6 +342,11 @@
           "type": "string",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "includeHtml": {
+          "default": false,
+          "description": "Also return the original HTML (cleaned of D2L session query parameters) alongside the Markdown as bodyHtml on each announcement. Off by default to save tokens.",
+          "type": "boolean"
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#"
@@ -448,6 +453,11 @@
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 9007199254740991
+        },
+        "includeHtml": {
+          "default": false,
+          "description": "Also return the original HTML (cleaned of D2L session query parameters) alongside the Markdown: instructionsHtml on assignments and quizzes, and feedbackHtml on published instructor feedback. Off by default to save tokens.",
+          "type": "boolean"
         }
       },
       "$schema": "http://json-schema.org/draft-07/schema#"
@@ -593,6 +603,11 @@
           "type": "string",
           "format": "date-time",
           "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        },
+        "includeHtml": {
+          "default": false,
+          "description": "Also return the original HTML (cleaned of D2L session query parameters) alongside the Markdown: descriptionHtml on modules and contentHtml on topics. Off by default to save tokens; set true when preserving colors, highlights, styling or exact HTML markup matters.",
+          "type": "boolean"
         }
       },
       "required": [

@@ -153,7 +153,9 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 ### get_assignments
 
 - Code: `src/tools/get-assignments.ts`.
-- Arguments: `courseId` (optional). Omit it for all enrolled courses.
+- Arguments:
+  - `courseId` (optional). Omit it for all enrolled courses.
+  - `includeHtml` (boolean, default `false`). When `true`, adds `instructionsHtml` to assignments and quizzes and `feedbackHtml` to published instructor feedback when HTML is present, with D2L session query parameters stripped from in-content URLs. **Why:** #809.
 - Due dates carry `dueIn` ([Shared behaviour](#duein)) and `url` and `urlKind` ([Links into Brightspace](#links-into-brightspace)).
 - Gradebook-only items: `gradeOnly` rows are gradebook columns that match no assignment or quiz, such as a proctored exam.
 - `assignmentListUnavailable` (`{ status }`) and `assignmentListNote` are added to a course when its dropbox folder list (`/dropbox/folders/`) failed with anything but a 404, or answered without a readable list. **Why:** a failed list used to read as "no assignments due" (#447).
@@ -289,8 +291,9 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `count` (1 to 50, default 10).
   - `offset` (default 0).
   - `modifiedSince` (optional ISO 8601 datetime). See [lastModified and modifiedSince](#lastmodified-and-modifiedsince).
+  - `includeHtml` (boolean, default `false`). When `true`, adds `bodyHtml` alongside `body` for announcements that have HTML, with D2L session query parameters stripped from in-content URLs. **Why:** #809.
 - Each announcement has its `attachments` listed.
-- `body` is the full post as Markdown, converted from D2L's Html. Links, lists, tables and embedded-content addresses are kept. D2L's plain `Text` is used only for a text-only post.
+- `body` is the full post as Markdown, converted from D2L's Html. Links, lists, tables, `<sup>`, `<sub>`, `<math>` and embedded-content addresses are kept. D2L's plain `Text` is used only for a text-only post.
 - `pagination.truncated` means more posts remain. It never means that a body was cut.
 - To page through results, read `pagination.nextOffset` and continue until it is null.
 - Response shape:
@@ -354,6 +357,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `moduleTitle` (optional). A case-insensitive substring match on module titles at any depth. See [moduleTitle at any depth](#moduletitle-at-any-depth).
   - `maxDepth` (1 to 10, optional). Depth 1 returns top-level modules with direct children only. It counts from the course root, also when `moduleTitle` is set, so a nested match deeper than `maxDepth` is not found.
   - `modifiedSince` (optional). See [lastModified and modifiedSince](#lastmodified-and-modifiedsince).
+  - `includeHtml` (boolean, default `false`). When `true`, adds `descriptionHtml` on modules and `contentHtml` on topics when HTML is present, with D2L session query parameters stripped from in-content URLs so colors, highlights and custom styling survive. **Why:** #809.
 - The response and each module the tool stops expanding at `maxDepth` or the safety limit of 12 carry `truncated: true`. A skipped module keeps `children: []` even when it contains topics. A module whose own listing returned an empty array has no truncation flag.
   - The `notice` explains that `topicCount` and `moduleCount` count only returned items. Omit `maxDepth` to expand the outline. If the safety limit still cuts it short, check Brightspace.
   - Both `typeFilter` and `modifiedSince` keep skipped modules because their contents are unknown. A title filter can exclude the skipped module, but the response still warns that deeper titles may match.
@@ -368,7 +372,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   **Why:** `lastModified` is when the instructor last edited an item, not when it became visible. A PDF uploaded weeks before release, then un-hidden, keeps its old date and no `startDate`, so no date filter can return it. An agent told a student HW12 had no problems PDF (course 1632232, 2026-11-19). The tool description and the response `notice` tell an agent never to conclude a file is absent from a `modifiedSince` result.
 - A module or topic that is not available now carries `isAvailable: false`, `availabilityStatus` (`not_yet_open`, `ended`, `hidden` or `locked`), `availabilityMessage`, and `startDate` and `endDate` when known. The release window includes restrictions inherited from enclosing modules. With none of these fields, the item is available now.
 - `ContentService` topics (embedded video) carry `embeddedMedia: true` and a `note`. The note says `download_file` cannot fetch them.
-- Module descriptions are Markdown. Embedded links are kept, with a plain-text fallback.
+- Module descriptions and HTML topic bodies are Markdown, keeping `<sup>`, `<sub>` and `<math>` as inline HTML so formulas and exponents are not flattened. Embedded links are kept, with a plain-text fallback for module descriptions. **Why:** #809.
 - A module that links course files from its description also carries `courseFiles`. These are the paths to pass to `download_file` as `coursePath`.
 - If a module read fails and the parent supplied no children, the module has these fields:
   - `children: null`.
