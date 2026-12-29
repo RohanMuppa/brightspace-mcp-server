@@ -68,7 +68,8 @@ function isReportableFailure(error: unknown): boolean {
 export async function fetchClasslistUsers(
   apiClient: D2LApiClient,
   courseId: number,
-  options?: { roleId?: number; searchTerm?: string }
+  options?: { roleId?: number; searchTerm?: string },
+  onPageCoverage?: (page: { readable: boolean; terminal: boolean }) => void,
 ): Promise<ClasslistUser[]> {
   const params = new URLSearchParams();
 
@@ -78,7 +79,27 @@ export async function fetchClasslistUsers(
 
   return fetchAllObjects<ClasslistUser>(apiClient, path, {
     ttl: DEFAULT_CACHE_TTLS.roster,
+  }, onPageCoverage);
+}
+
+async function readRosterRoute(
+  apiClient: D2LApiClient,
+  courseId: number,
+  options: { roleId?: number; searchTerm?: string },
+) {
+  let unreadPage = false;
+  let reachedTerminal = false;
+  const rows = await fetchClasslistUsers(apiClient, courseId, options, ({ readable, terminal }) => {
+    unreadPage ||= !readable;
+    reachedTerminal ||= terminal;
   });
+  return {
+    unread: unreadPage || !reachedTerminal,
+    // An iterable string in place of the entire array contributes characters,
+    // not users. Keep original row presence solely for deciding the same fallback.
+    hadRows: rows.length > 0,
+    users: unreadPage ? rows.filter((row) => typeof row !== "string") : rows,
+  };
 }
 
 export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): void {
@@ -95,11 +116,13 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
       const allUsers: ClasslistUser[] = [];
       let authFailure: PromiseRejectedResult | undefined;
       let roleFallbackUsed = false;
+      let unreadRoster = false;
+      let unreadRoleList = false;
       let unavailable: StaffRole[] = [];
 
       if (!includeStudents) {
         const results = await Promise.allSettled(
-          STAFF_ROLES.map(({ roleId }) => fetchClasslistUsers(apiClient, courseId, { roleId, searchTerm }))
+          STAFF_ROLES.map(({ roleId }) => readRosterRoute(apiClient, courseId, { roleId, searchTerm }))
         );
 
         // A pending sign-in means that route can't be trusted to have
@@ -115,12 +138,18 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
         );
         if (authFailure) throwIfCredentialRejected(authFailure.reason);
 
+        let hadRoleRows = false;
         for (const [index, result] of results.entries()) {
+          const { name } = STAFF_ROLES[index];
           if (result.status === "fulfilled") {
-            allUsers.push(...result.value);
+            allUsers.push(...result.value.users);
+            hadRoleRows ||= result.value.hadRows;
+            if (result.value.unread) {
+              unreadRoleList = true;
+              unavailable.push(name);
+            }
             continue;
           }
-          const { name } = STAFF_ROLES[index];
           if (!isAuthUnavailable(result.reason) && isReportableFailure(result.reason)) unavailable.push(name);
           log("WARN", `get_roster: Failed to fetch ${name}`, { error: result.reason });
         }
@@ -132,22 +161,20 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
         // A genuine failure of this fetch is intentionally not caught
         // here: it should surface as a tool error rather than silently
         // producing an empty staff list.
-        if (allUsers.length === 0) {
+        unreadRoster = unreadRoleList;
+        if (!hadRoleRows) {
           diagnostic()?.step("roleFallback");
-          const everyone = await fetchClasslistUsers(apiClient, courseId, {
-            searchTerm,
-          });
-          allUsers.push(...everyone.filter(isTeachingRoleByName));
+          const everyone = await readRosterRoute(apiClient, courseId, { searchTerm });
+          allUsers.push(...everyone.users.filter(isTeachingRoleByName));
           roleFallbackUsed = true;
-          // The unfiltered fetch covered every role, so nothing the
-          // failed role routes would have returned is missing any more.
-          unavailable = [];
+          unreadRoster = everyone.unread;
+          // Only a readable fallback covers the roles that did not answer.
+          if (!unreadRoster) unavailable = [];
         }
       } else {
-        // Fetch all users
-        allUsers.push(
-          ...(await fetchClasslistUsers(apiClient, courseId, { searchTerm }))
-        );
+        const everyone = await readRosterRoute(apiClient, courseId, { searchTerm });
+        allUsers.push(...everyone.users);
+        unreadRoster = everyone.unread;
       }
 
       // A very large roster would swamp the response, so it is capped. The
@@ -181,6 +208,11 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
       if (truncated) diagnostic()?.partial("pagination", "truncated");
       if (roleFallbackUsed) diagnostic()?.fallback("roleFallback", "fallback");
       const notices: string[] = [];
+      if (unreadRoster) {
+        notices.push(
+          "Brightspace did not provide a complete readable roster. The total counts only confirmed users. Do not report the missing part as empty."
+        );
+      }
       if (unavailable.length > 0) {
         notices.push(
           `The ${unavailable.join(" and ")} for this course could not be read from ` +
@@ -202,15 +234,17 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
         returned: users.length,
         truncated,
         ...(truncated
-          ? { note: `Showing ${users.length} of ${total}. Raise the limit argument to see more.` }
+          ? { note: `Showing ${users.length} of ${total}${unreadRoster ? " confirmed users" : ""}. Raise the limit argument to see more.` }
           : {}),
         ...(roleFallbackUsed
           ? {
-              roleFilter:
-                "No users matched the default instructor/TA role IDs, so staff were found by matching role display names (instructor, professor, lecturer, teaching assistant, coordinator, grader, TA) instead.",
+              roleFilter: unreadRoleList
+                ? "The default instructor/TA role lists were incomplete, so the fallback matched role display names (instructor, professor, lecturer, teaching assistant, coordinator, grader, TA)."
+                : "No users matched the default instructor/TA role IDs, so staff were found by matching role display names (instructor, professor, lecturer, teaching assistant, coordinator, grader, TA) instead.",
             }
           : {}),
         users,
+        ...(unreadRoster ? { unreadRoster: true } : {}),
         ...(unavailable.length > 0 ? { unavailable } : {}),
         ...(authFailure ? { authPending: true } : {}),
         ...(notices.length > 0 ? { notice: notices.join(" ") } : {}),

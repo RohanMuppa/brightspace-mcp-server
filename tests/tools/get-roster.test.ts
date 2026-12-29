@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { courseTool, parse } from "./tool-fixtures.js";
+import { captureTool, courseTool, le, parse } from "./tool-fixtures.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
 import { ApiError } from "../../src/api/errors.js";
 import { registerGetRoster } from "../../src/tools/get-roster.js";
+import { registerGetClasslistEmails } from "../../src/tools/get-classlist-emails.js";
 
 /**
  * The roster reads the same paged classlist endpoint, so it dropped users past
@@ -45,6 +46,158 @@ describe("get_roster pagination", () => {
 
     expect(payload.users.map((r: { name: string }) => r.name)).toEqual(["ada", "grace"]);
     expect(requested).toHaveLength(2);
+  });
+});
+
+describe("get_roster unread list coverage", () => {
+  const path = "/d2l/api/le/1.0/101/classlist/paged/";
+  const instructor = { ...user("fixtureInstructor"), ClasslistRoleDisplayName: "Instructor" };
+  const notice = /total counts only confirmed users/;
+
+  function wire(respond: (path: string) => unknown, register = registerGetRoster) {
+    const trace: unknown[] = [];
+    const { call } = captureTool(server => register(server, {
+      le,
+      get: async (route: string, options: unknown) => {
+        trace.push([route, options]);
+        return respond(route);
+      },
+    } as any));
+    return {
+      call: (args: object = {}) => call({ courseId: COURSE_ID, ...args }),
+      expectTrace: (...paths: string[]) => expect(trace).toEqual(paths.map(p => [p, { ttl: 3_600_000 }])),
+    };
+  }
+
+  it.each([
+    ["omitted Objects", { Next: null }],
+    ["null Objects", { Objects: null, Next: null }],
+    ["absent page", null],
+    ["string instead of a list", { Objects: "x", Next: null }],
+  ])("reports %s as unread, not as a measured empty roster", async (_, listing) => {
+    const tool = wire(() => listing);
+    const response = await tool.call({ includeStudents: true });
+    tool.expectTrace(path);
+    expect(parse(response)).toEqual({
+      courseId: COURSE_ID, users: [], total: 0, returned: 0, truncated: false,
+      unreadRoster: true, notice: expect.stringMatching(notice),
+    });
+  });
+
+  it.each([
+    ["paged", { Objects: [], Next: null }],
+    ["flat", []],
+  ])("preserves the exact confirmed-empty %s response", async (_, listing) => {
+    const tool = wire(() => listing);
+    const response = await tool.call({ includeStudents: true });
+    tool.expectTrace(path);
+    expect(response.content[0].text).toBe(JSON.stringify({
+      courseId: COURSE_ID, total: 0, returned: 0, truncated: false, users: [],
+    }));
+  });
+
+  it("keeps readable rows on each side of a missing page and follows the same Next chain", async () => {
+    const first = path + "?searchTerm=fixture+query";
+    const second = first + "&bookmark=two";
+    const third = first + "&bookmark=three";
+    const tool = wire(p => p === first ? { Objects: [user("fixtureA")], Next: "two" }
+      : p === second ? { Objects: null, Next: "three" } : page(user("fixtureB")));
+    const response = await tool.call({ includeStudents: true, searchTerm: "fixture query" });
+    tool.expectTrace(first, second, third);
+    expect(parse(response)).toMatchObject({
+      users: [{ name: "fixtureA" }, { name: "fixtureB" }],
+      total: 2, returned: 2, truncated: false, unreadRoster: true, notice: expect.stringMatching(notice),
+    });
+  });
+
+  it("keeps a readable instructor and marks only the malformed TA route unavailable", async () => {
+    const tool = wire(p => p.endsWith("roleId=109") ? page(instructor) : { Objects: null });
+    const response = await tool.call();
+    tool.expectTrace(path + "?roleId=109", path + "?roleId=135");
+    expect(parse(response)).toMatchObject({
+      users: [{ name: "fixtureInstructor" }], total: 1, returned: 1,
+      unavailable: ["TAs"], unreadRoster: true, notice: expect.stringMatching(notice),
+    });
+  });
+
+  it("keeps an incomplete fallback qualified and still excludes students", async () => {
+    const tool = wire(p => p.endsWith("roleId=109") ? { Next: null }
+      : p.endsWith("roleId=135") ? page() : p.endsWith("bookmark=two") ? { Objects: null }
+      : { Objects: [instructor, user("fixtureLearner")], Next: "two" });
+    const response = await tool.call();
+    tool.expectTrace(path + "?roleId=109", path + "?roleId=135", path, path + "?bookmark=two");
+    expect(parse(response)).toMatchObject({
+      users: [{ name: "fixtureInstructor" }], total: 1, returned: 1,
+      unavailable: ["instructors"], unreadRoster: true, notice: expect.stringMatching(notice),
+      roleFilter: expect.stringMatching(/role lists were incomplete/),
+    });
+  });
+
+  it("does not clear earlier unread evidence when fallback pagination repeats Next", async () => {
+    const tool = wire(p => p.endsWith("roleId=109") ? { Next: null }
+      : p.endsWith("roleId=135") ? page() : p.endsWith("bookmark=again") ? { Objects: [], Next: "again" }
+      : { Objects: [instructor, user("fixtureLearner")], Next: "again" });
+    const response = await tool.call();
+    tool.expectTrace(path + "?roleId=109", path + "?roleId=135", path, path + "?bookmark=again");
+    expect(parse(response)).toMatchObject({
+      users: [{ name: "fixtureInstructor" }], total: 1, returned: 1,
+      unavailable: ["instructors"], unreadRoster: true, notice: expect.stringMatching(notice),
+    });
+  });
+
+  it.each([
+    ["paged", page(instructor, user("fixtureLearner"))],
+    ["flat", [instructor, user("fixtureLearner")]],
+  ])("does not leave the roster incomplete after a fully readable %s fallback", async (_, fallback) => {
+    const tool = wire(p => p.endsWith("roleId=109") ? { Next: null }
+      : p.endsWith("roleId=135") ? page() : fallback);
+    const response = await tool.call();
+    tool.expectTrace(path + "?roleId=109", path + "?roleId=135", path);
+    const payload = parse(response);
+    expect(payload.users.map((row: { name: string }) => row.name)).toEqual(["fixtureInstructor"]);
+    expect(payload.total).toBe(1);
+    expect(payload.roleFilter).toMatch(/role lists were incomplete/);
+    expect(payload.unreadRoster).toBeUndefined();
+    expect(payload.unavailable).toBeUndefined();
+    expect(payload.notice).toBeUndefined();
+  });
+
+  it("preserves the exact known-flat fallback result after known-empty role lists", async () => {
+    const tool = wire(p => p.includes("roleId=") ? page() : [instructor, user("fixtureLearner")]);
+    const response = await tool.call();
+    tool.expectTrace(path + "?roleId=109", path + "?roleId=135", path);
+    expect(response.content[0].text).toBe(JSON.stringify({
+      courseId: COURSE_ID, total: 1, returned: 1, truncated: false,
+      roleFilter: "No users matched the default instructor/TA role IDs, so staff were found by matching role display names (instructor, professor, lecturer, teaching assistant, coordinator, grader, TA) instead.",
+      users: [{ name: "fixtureInstructor", email: "fixtureInstructor@example.edu", role: "Instructor" }],
+    }));
+  });
+
+  it("does not manufacture identities or launch a new fallback for a nonempty string page", async () => {
+    const tool = wire(p => p.endsWith("roleId=109") ? page() : { Objects: "invalid", Next: null });
+    const response = await tool.call();
+    tool.expectTrace(path + "?roleId=109", path + "?roleId=135");
+    expect(parse(response)).toMatchObject({
+      users: [], total: 0, returned: 0, unavailable: ["TAs"], unreadRoster: true,
+      notice: expect.stringMatching(notice),
+    });
+  });
+
+  it("preserves a non-iterable list rejection without following its advertised Next", async () => {
+    const tool = wire(p => p === path ? { Objects: {}, Next: "not-followed" } : page(instructor));
+    const response = await tool.call({ includeStudents: true });
+    tool.expectTrace(path);
+    expect(response.isError).toBe(true);
+    expect(response.content[0].text).toBe("An unexpected error occurred. Please try again.");
+  });
+
+  it("leaves the other classlist caller's requests and read-only output unchanged", async () => {
+    const tool = wire(p => p === path ? { Next: "two" } : page(instructor), registerGetClasslistEmails);
+    const response = await tool.call();
+    tool.expectTrace(path, path + "?bookmark=two");
+    expect(response.content).toEqual([{ type: "text", text: JSON.stringify([
+      { name: "fixtureInstructor", email: "fixtureInstructor@example.edu", role: "Instructor" },
+    ]) }]);
   });
 });
 
