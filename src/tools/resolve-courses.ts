@@ -72,9 +72,10 @@ export async function resolveCoursesWithHidden(
     };
   }
 
-  // Even a final, complete page can repeat a course from an earlier page.
-  const enrolled = [...new Map(items.map((item) => [item.OrgUnit.Id, enrollmentFields(item)])).values()];
-  const filtered = applyCourseFilter(enrolled, config.courseFilter);
+  const enrolled = items.map(enrollmentFields);
+  // Even a final, complete page can repeat a course from an earlier page. Filtered first, so a repeat that
+  // says "no access" cannot take the place of the row that has it.
+  const filtered = [...new Map(applyCourseFilter(enrolled, config.courseFilter).map((course) => [course.id, course])).values()];
 
   return {
     courses: filtered.map((course) => ({ id: course.id, name: course.name, startDate: course.startDate })),

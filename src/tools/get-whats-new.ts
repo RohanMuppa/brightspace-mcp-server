@@ -231,17 +231,29 @@ async function checkSyncFolder(syncFolder: string): Promise<ReturnType<typeof er
 
 type CourseOutcome = { course: CourseRef; diff: CourseDiff } | { course: CourseRef; error: unknown };
 
-/** Read every course, at most ALL_COURSES_CONCURRENCY at a time. A course that fails is kept, never dropped. */
+/**
+ * Read every course, at most ALL_COURSES_CONCURRENCY at a time. A course that fails is kept, never dropped.
+ *
+ * Once a sign-in is known to be needed, no more courses are asked: each batch would start another one.
+ * **Why:** with a wrong saved password that is one refused attempt per batch, and schools lock accounts for it
+ * (found in review of #563, 2026-12-29).
+ */
 async function diffCourses(apiClient: D2LApiClient, courses: CourseRef[], extraRoots: string[]): Promise<CourseOutcome[]> {
   const outcomes: CourseOutcome[] = new Array(courses.length);
   let next = 0;
+  let signInError: unknown;
   async function worker(): Promise<void> {
     while (next < courses.length) {
       const index = next++;
       const course = courses[index];
+      if (signInError !== undefined) {
+        outcomes[index] = { course, error: signInError };
+        continue;
+      }
       try {
         outcomes[index] = { course, diff: await diffCourse(apiClient, course.id, undefined, extraRoots) };
       } catch (error) {
+        if (isAuthUnavailable(error)) signInError ??= error;
         outcomes[index] = { course, error };
       }
     }

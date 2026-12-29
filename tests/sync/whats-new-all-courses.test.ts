@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../../src/api/errors.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
-import { MANIFEST_NAME } from "../../src/sync/manifest.js";
+import { MANIFEST_NAME, SyncManifest } from "../../src/sync/manifest.js";
 import { useLedgerFile } from "../../src/sync/saved-topics.js";
 import { registerGetWhatsNew } from "../../src/tools/get-whats-new.js";
 import { registerMarkCourseFilesSaved } from "../../src/tools/mark-course-files-saved.js";
@@ -129,6 +129,22 @@ describe("get_whats_new without a courseId", () => {
     expect(reply.complete).toBe(false);
     expect(reply.unreadCourses).toEqual([{ courseId: 2, courseName: "MA 261", reason: "sign-in to Brightspace was still in progress" }]);
     expect(reply.notice).toMatch(/Sign-in|sign-in|approval/);
+  });
+
+  it("asks for no more courses once a sign-in is needed, so one call cannot start several", async () => {
+    const ids = Array.from({ length: 13 }, (_, i) => i + 1);
+    const failed = new AuthProcessError("mfaPending", "MFA approval pending");
+    const { client, asked } = school(ids.map((id) => enrolled(id, `C ${id}`)), Object.fromEntries(ids.map((id) => [id, failed])), 5);
+    const reply = answer(await tool(registerGetWhatsNew, client, config()).call({}));
+    expect(asked).toEqual([1, 2, 3, 4]);
+    expect(reply.complete).toBe(false);
+    expect(reply.unreadCourses.map((course: any) => course.courseId)).toEqual(ids);
+  });
+
+  it("keeps a course whose repeated row says it has no access", async () => {
+    const closed = enrolled(1, "CS");
+    const { client } = school([enrolled(1, "CS"), { ...closed, Access: { ...closed.Access, CanAccess: false } }] as any, { 1: tocOf(10) });
+    expect(answer(await tool(registerGetWhatsNew, client, config()).call({})).courses.map((c: any) => c.courseId)).toEqual([1]);
   });
 
   it("applies the course settings and names the courses they hid", async () => {
@@ -315,6 +331,49 @@ describe("course-scoped manifest record errors", () => {
     const [affected, independent] = answer(await tool(registerGetWhatsNew, client, config()).call({ syncFolder: root })).courses;
     expect(affected).toMatchObject({ courseId: 42, complete: false, stateUnreadable: [expect.objectContaining({ source: "manifest", where: root })] });
     expect(independent).toMatchObject({ courseId: 43, complete: true, savedCount: 1 });
+  });
+
+  it("keeps a damaged record, and the warning about it, when another file is saved", async () => {
+    const root = path.join(state, "resaved");
+    await fs.mkdir(root);
+    const file = path.join(root, MANIFEST_NAME);
+    const damaged = { 41: "saved", 42: { 10: null, 11: { path: "a.pdf", bytes: 1 } } };
+    await fs.writeFile(file, JSON.stringify({ version: 1, courses: damaged }));
+    const manifest = await SyncManifest.load(root);
+    manifest.set(43, 20, { path: "b.pdf", bytes: 2 } as any);
+    await manifest.save();
+    expect(JSON.parse(await fs.readFile(file, "utf8")).courses).toEqual({ ...damaged, 43: { 20: { path: "b.pdf", bytes: 2 } } });
+    expect((await SyncManifest.load(root)).hasUnreadableContentEntries(42)).toBe(true);
+
+    // Saving the topic again replaces its damaged record, and the warning goes.
+    manifest.set(42, 10, { path: "c.pdf", bytes: 3 } as any);
+    await manifest.save();
+    const repaired = await SyncManifest.load(root);
+    expect([41, 42, 43].map((id) => repaired.hasUnreadableContentEntries(id))).toEqual([true, false, false]);
+    expect(repaired.entries(42).map(([id]) => id)).toEqual([10, 11]);
+  });
+
+  it.each([
+    ["a whole course", { 42: "saved", 43: {} }],
+    ["one topic", { 42: { 10: null }, 43: {} }],
+    ["a topic without a path", { 42: { 10: { size: 5 } }, 43: {} }],
+  ])("flags a saved-topic ledger with %s damaged, and keeps flagging it after another save", async (_, courses) => {
+    const ledger = path.join(state, "saved-topics.json");
+    await fs.writeFile(ledger, JSON.stringify({ version: 1, schools: { [ORIGIN]: { courses, syncRoots: {} } } }));
+    const { client } = school([enrolled(42, "First"), enrolled(43, "Second")], { 42: tocOf(10), 43: tocOf(20) });
+    const get = tool(registerGetWhatsNew, client, config());
+    const mark = tool(registerMarkCourseFilesSaved, client);
+    const flagged = { courseId: 42, complete: false, stateUnreadable: [expect.objectContaining({ source: "ledger", where: ledger })] };
+
+    expect(answer(await get.call({})).courses).toMatchObject([flagged, { courseId: 43, complete: true }]);
+    expect((await mark.call({ courseId: 42, allUnsaved: true })).isError).toBe(true);
+
+    expect((await mark.call({ courseId: 43, topics: [{ topicId: 20 }] })).isError).toBeUndefined();
+    expect(answer(await get.call({})).courses).toMatchObject([flagged, { courseId: 43, complete: true, savedCount: 1 }]);
+
+    // Naming the topic replaces the damaged record.
+    expect((await mark.call({ courseId: 42, topics: [{ topicId: 10 }] })).isError).toBeUndefined();
+    expect(answer(await get.call({})).complete).toBe(true);
   });
 
   it("refuses to mark everything from a partially unreadable remembered manifest", async () => {

@@ -143,8 +143,7 @@ export function coursesHiddenBySettings<T extends FilterableCourse>(
   if (settings.length === 0) return null;
 
   const shownIds = new Set(shown.map((course) => course.id));
-  const ids = applyCourseFilter(enrolled, { activeOnly: config.activeOnly }, now)
-    .map((course) => course.id)
+  const ids = [...new Set(applyCourseFilter(enrolled, { activeOnly: config.activeOnly }, now).map((course) => course.id))]
     .filter((id) => !shownIds.has(id));
   return ids.length > 0 ? { settings, ids } : null;
 }

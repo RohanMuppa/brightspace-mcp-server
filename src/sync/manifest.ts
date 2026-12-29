@@ -145,7 +145,8 @@ function readFeedback(value: unknown, dir: string): FeedbackEntry | undefined {
 export class SyncManifest {
   // No prototype: a course or topic key read from a file must never reach Object.prototype.
   private courses: Record<string, Record<string, ManifestEntry>> = Object.create(null);
-  private readonly unreadableContentCourses = new Set<string>();
+  /** Content records that could not be read, a whole course's or one topic's. Written back as they were until a new save replaces them. */
+  private readonly damaged: Array<{ courseId: string; topicId?: string; raw: unknown }> = [];
   /** What a full-course sync saved beyond the Content area. The Content code never reads it. */
   private extras: Record<string, CourseExtras> = bare();
   /** An older manifest can supply an inferred root; the next real extras sync must persist it once. */
@@ -168,14 +169,14 @@ export class SyncManifest {
         for (const [courseId, topics] of Object.entries(courses)) {
           if (!ID_KEY.test(courseId)) continue;
           if (!isRecord(topics)) {
-            manifest.unreadableContentCourses.add(courseId);
+            manifest.damaged.push({ courseId, raw: topics });
             continue;
           }
           for (const [topicId, raw] of Object.entries(topics)) {
             if (!ID_KEY.test(topicId)) continue;
             const entry = isRecord(raw) ? readEntry(raw) : null;
             if (entry) (manifest.courses[courseId] ??= {})[topicId] = entry;
-            else manifest.unreadableContentCourses.add(courseId);
+            else manifest.damaged.push({ courseId, topicId, raw });
           }
         }
       } else {
@@ -270,7 +271,12 @@ export class SyncManifest {
 
   /** A partially unreadable Content manifest still holds the valid saves. */
   hasUnreadableContentEntries(courseId: number): boolean {
-    return this.unreadableContentCourses.has(String(courseId));
+    return this.damaged.some((record) => record.courseId === String(courseId) && this.stillDamaged(record));
+  }
+
+  private stillDamaged({ courseId, topicId }: { courseId: string; topicId?: string }): boolean {
+    const topics = this.courses[courseId];
+    return topics === undefined || (topicId !== undefined && topics[topicId] === undefined);
   }
 
   /** Every topic recorded for a course, with the entry kept for it. */
@@ -312,7 +318,13 @@ export class SyncManifest {
         ([, c]) => Object.keys(c.assignments).length + Object.keys(c.announcements).length > 0 || c.assignmentsRoot !== undefined || c.announcementsRoot !== undefined
       )
     );
-    const body = Object.keys(extras).length > 0 ? { version: 1, courses: this.courses, extras } : { version: 1, courses: this.courses };
+    // Dropping a damaged record here would also drop the warning that it could not be read.
+    const courses: Record<string, unknown> = Object.assign(bare<unknown>(), this.courses);
+    for (const record of this.damaged.filter((entry) => this.stillDamaged(entry))) {
+      const { courseId, topicId, raw } = record;
+      courses[courseId] = topicId === undefined ? raw : { ...(courses[courseId] as object | undefined), [topicId]: raw };
+    }
+    const body = Object.keys(extras).length > 0 ? { version: 1, courses, extras } : { version: 1, courses };
     try {
       await writeFileAtomic(this.file, `${JSON.stringify(body, null, 1)}\n`, { mode: 0o600 });
     } catch (error) {
