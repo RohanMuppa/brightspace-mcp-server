@@ -265,7 +265,10 @@ export async function runSchedule(argv: string[], io: ScheduleIO, deps: Schedule
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   try {
     if (args.action === "list") {
-      const names = (await deps.fs.readdir(deps.agentsDir).catch(() => [] as string[])).sort();
+      const names = (await deps.fs.readdir(deps.agentsDir).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return [];
+        throw error;
+      })).sort();
       const rows: ListedSchedule[] = [];
       for (const name of names) {
         const match = OUR_PLIST.exec(name);
@@ -348,7 +351,8 @@ export async function runSchedule(argv: string[], io: ScheduleIO, deps: Schedule
     io.stdout(`Scheduled course ${args.courseId} daily at ${String(args.hour).padStart(2, "0")}:${String(args.minute).padStart(2, "0")} into ${args.destination}. Log: ${logFile}\n`);
     return 0;
   } catch (error) {
-    return fail(`Could not change the schedule: ${error instanceof Error ? error.message : "unexpected error"}`);
+    const action = args.action === "list" ? "Could not list scheduled syncs" : "Could not change the schedule";
+    return fail(`${action}: ${error instanceof Error ? error.message : "unexpected error"}`);
   }
 }
 
