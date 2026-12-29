@@ -50,12 +50,13 @@ export async function resolveCourses(
 export async function resolveCoursesWithHidden(
   apiClient: D2LApiClient,
   config: AppConfig,
-  courseId?: number
+  courseId?: number,
+  onIncomplete?: () => void,
 ): Promise<ResolvedCourses> {
   let items: EnrollmentItem[] = [];
 
   try {
-    items = await readEnrollments(apiClient, config.courseFilter.activeOnly);
+    items = await readEnrollments(apiClient, config.courseFilter.activeOnly, onIncomplete);
   } catch (error) {
     // Without enrollments there is no course list to walk, so only the explicit
     // single-course case can continue (with an unnamed course).
@@ -72,7 +73,9 @@ export async function resolveCoursesWithHidden(
   }
 
   const enrolled = items.map(enrollmentFields);
-  const filtered = applyCourseFilter(enrolled, config.courseFilter);
+  // Even a final, complete page can repeat a course from an earlier page. Filtered first, so a repeat that
+  // says "no access" cannot take the place of the row that has it.
+  const filtered = [...new Map(applyCourseFilter(enrolled, config.courseFilter).map((course) => [course.id, course])).values()];
 
   return {
     courses: filtered.map((course) => ({ id: course.id, name: course.name, startDate: course.startDate })),

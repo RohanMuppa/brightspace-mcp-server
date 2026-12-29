@@ -7,6 +7,7 @@ import { useLedgerFile } from "../../src/sync/saved-topics.js";
 import { registerDownloadCourseFiles } from "../../src/tools/download-course-files.js";
 import { registerDownloadFile, settleSavedTopicRecords } from "../../src/tools/download-file.js";
 import { registerGetWhatsNew } from "../../src/tools/get-whats-new.js";
+import { ACTIVE_COURSES } from "./ledger-harness.js";
 import { fakeBrightspace, fileTopic, module_, pdf, tempRoot, type Fake } from "./harness.js";
 
 let root: string;
@@ -29,9 +30,9 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-async function call(register: (server: never, client: never) => void, args = {}) {
+async function call(register: (server: never, client: never, options: never) => void, args = {}) {
   let handler: any;
-  register({ registerTool: (_: string, config: unknown, fn: unknown) => { handler = fn; } } as never, fake.client as never);
+  register({ registerTool: (_: string, config: unknown, fn: unknown) => { handler = fn; } } as never, fake.client as never, (register === registerGetWhatsNew ? ACTIVE_COURSES : undefined) as never);
   const reply = await handler({ courseId, ...args });
   await settleSavedTopicRecords();
   expect(reply.isError).toBeUndefined();

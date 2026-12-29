@@ -26,7 +26,7 @@ import { log } from "../utils/logger.js";
 import { isNetworkOrDevicePath } from "../utils/sensitive-paths.js";
 import { CLOCK_SLACK_MS, alive, beingWritten, createLock, removeLock, retryTransient, withGuard } from "./lock.js";
 import { SavedFileChecks, readFileId } from "./saved-files.js";
-import { MANIFEST_NAME, SyncManifest, bare, idEntries, isRecord } from "./manifest.js";
+import { MANIFEST_NAME, SyncManifest, bare, isRecord } from "./manifest.js";
 
 export const LEDGER_NAME = "saved-topics.json";
 /** A damaged ledger is moved to `<ledger>.corrupt-<time>`; readers report any such file until it is removed. */
@@ -92,7 +92,16 @@ function describeReadError(error: unknown): { message: string; corrupt: boolean 
 
 const emptyLedger = (): LedgerFile => ({ version: 1, schools: bare() });
 
-async function readLedgerFile(file: string): Promise<LedgerFile> {
+/** A record in a readable ledger that could not be read: a whole school's, a whole course's or one topic's. */
+interface DamagedRecord {
+  origin: string;
+  courseId?: string;
+  topicId?: string;
+  raw: unknown;
+}
+
+/** Read the ledger. Records that could not be read are left out of it and added to `damaged`. */
+async function readLedgerFile(file: string, damaged: DamagedRecord[] = []): Promise<LedgerFile> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(await fs.readFile(file, "utf8"));
@@ -108,12 +117,25 @@ async function readLedgerFile(file: string): Promise<LedgerFile> {
   }
   const schools = bare<SchoolRecord>();
   for (const [origin, raw] of Object.entries(parsed.schools)) {
-    if (!isRecord(raw)) continue;
+    if (!isRecord(raw)) {
+      damaged.push({ origin, raw });
+      continue;
+    }
     const record: SchoolRecord = { courses: bare(), syncRoots: bare() };
-    for (const [courseId, topics] of idEntries(raw.courses)) {
-      for (const [topicId, entry] of idEntries(topics)) {
-        const { path: saved, marked, size, savedAt, lastModified, fileId } = entry as Partial<SavedTopic>;
+    for (const [courseId, topics] of Object.entries(isRecord(raw.courses) ? raw.courses : {})) {
+      if (!ID_KEY.test(courseId)) continue;
+      if (!isRecord(topics)) {
+        damaged.push({ origin, courseId, raw: topics });
+        continue;
+      }
+      for (const [topicId, entry] of Object.entries(topics)) {
+        if (!ID_KEY.test(topicId)) continue;
+        const { path: saved, marked, size, savedAt, lastModified, fileId } = (isRecord(entry) ? entry : {}) as Partial<SavedTopic>;
         const markedOnly = saved === undefined && marked === true;
+        if (!markedOnly && typeof saved !== "string") {
+          damaged.push({ origin, courseId, topicId, raw: entry });
+          continue;
+        }
         // A network or device path is dropped on load: re-statting one on every call would contact that host.
         if (!markedOnly && (typeof saved !== "string" || !path.isAbsolute(saved) || saved.includes("\u0000") || isNetworkOrDevicePath(saved))) continue;
         (record.courses[courseId] ??= bare())[topicId] = {
@@ -224,13 +246,23 @@ let queue: Promise<unknown> = Promise.resolve();
 /** A change returns false when it left the ledger as it was: then nothing is written. */
 type Change = (school: SchoolRecord) => void | boolean | Promise<void | boolean>;
 
+/** Put back what could not be read, unless this change replaced it. Dropping it would also drop the warning about it. */
+function keepDamaged(ledger: LedgerFile, damaged: DamagedRecord[]): void {
+  for (const { origin, courseId, topicId, raw } of damaged) {
+    if (courseId === undefined) ledger.schools[origin] ??= raw as SchoolRecord;
+    else if (topicId === undefined) ledger.schools[origin].courses[courseId] ??= raw as Record<string, SavedTopic>;
+    else (ledger.schools[origin].courses[courseId] ??= bare())[topicId] ??= raw as SavedTopic;
+  }
+}
+
 async function update(change: Change, origin: string, options: LedgerWriteOptions = {}): Promise<void> {
   const file = ledgerPath();
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await withLedgerLock(file, async () => {
     let ledger: LedgerFile;
+    const damaged: DamagedRecord[] = [];
     try {
-      ledger = await readLedgerFile(file);
+      ledger = await readLedgerFile(file, damaged);
     } catch (error) {
       // Not a ledger at all: moved aside, never overwritten, then a fresh one starts. Reads report the
       // aside file until the student removes it, because the saves it held are now unknown.
@@ -246,7 +278,9 @@ async function update(change: Change, origin: string, options: LedgerWriteOption
       ledger = emptyLedger();
     }
     const unchanged = (await change((ledger.schools[origin] ??= { courses: bare(), syncRoots: bare() }))) === false;
-    if (!unchanged) await writeFileAtomic(file, `${JSON.stringify(ledger, null, 1)}\n`, { mode: 0o600 });
+    if (unchanged) return;
+    keepDamaged(ledger, damaged);
+    await writeFileAtomic(file, `${JSON.stringify(ledger, null, 1)}\n`, { mode: 0o600 });
   }, options.lockWaitMs ?? LOCK_WAIT_MS);
 }
 
@@ -411,7 +445,14 @@ export interface SavedState {
   topics: Map<number, SavedCandidate[]>;
   /** Each source of state that exists but could not be read. Never silently empty. */
   unreadable: Unreadable[];
+  /**
+   * Topics with a record that could not be read. The caller, who knows the course's topics, reports the ones
+   * that matter: a topic that left the course, or that another record covers, would warn forever.
+   */
+  damagedTopics: Array<{ topicId: number; source: Unreadable }>;
 }
+
+const UNREADABLE_RECORDS = "one or more saved topic records for this course could not be read";
 
 /**
  * Everything recorded as saved for one course: the ledger, and the manifest of
@@ -419,7 +460,11 @@ export interface SavedState {
  * read is named in `unreadable`; it is not treated as holding nothing.
  */
 export async function readSavedState(origin: string, courseId: number, extraRoots: string[] = [], checks = new SavedFileChecks()): Promise<SavedState> {
-  const state: SavedState = { topics: new Map(), unreadable: [] };
+  const state: SavedState = { topics: new Map(), unreadable: [], damagedTopics: [] };
+  const damage = (source: Unreadable, topicIds: Array<string | undefined>): void => {
+    if (topicIds.includes(undefined)) state.unreadable.push(source);
+    else for (const topicId of topicIds) state.damagedTopics.push({ topicId: Number(topicId), source });
+  };
   const add = (topicId: number, candidate: SavedCandidate): void => {
     checks.record(candidate);
     const list = state.topics.get(topicId) ?? [];
@@ -434,7 +479,12 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
   }
   const file = ledgerPath();
   try {
-    const school = (await readLedgerFile(file)).schools[origin];
+    const damaged: DamagedRecord[] = [];
+    const school = (await readLedgerFile(file, damaged)).schools[origin];
+    damage(
+      { source: "ledger", where: file, reason: UNREADABLE_RECORDS },
+      damaged.filter((record) => record.origin === origin && (record.courseId === undefined || record.courseId === String(courseId))).map((record) => record.topicId),
+    );
     for (const [topicId, entry] of Object.entries(school?.courses[String(courseId)] ?? {})) {
       add(Number(topicId), { source: "download_file", path: entry.path, marked: entry.marked, size: entry.size, savedAt: entry.savedAt, fileId: entry.fileId });
     }
@@ -488,6 +538,7 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
       state.unreadable.push({ source: "manifest", where: root, reason: manifest.unreadable });
       continue;
     }
+    damage({ source: "manifest", where: root, reason: UNREADABLE_RECORDS }, manifest.damagedTopicIds(courseId));
     for (const [topicId, entry] of manifest.entries(courseId)) {
       const file = path.join(root, ...entry.path.split("/"));
       add(topicId, { path: file, source: "download_course_files", size: entry.size, mtimeMs: entry.mtimeMs, fileId: entry.fileId });
