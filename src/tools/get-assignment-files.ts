@@ -39,6 +39,14 @@ export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiC
   async ({ courseId, folderId, fileId, extractText, maxChars }) => {
     diagnostic()?.begin(fileId === undefined ? "list" : extractText ? "extract" : "metadata", "listing");
 
+    if (fileId !== undefined && folderId === undefined) {
+      diagnostic()?.fail("invalidInput");
+      return toolResponse({
+        courseId,
+        error: "folderId is required when fileId is given.",
+      });
+    }
+
     const raw = await apiClient.get<FolderList | null>(apiClient.le(courseId, "/dropbox/folders/"), {
       ttl: DEFAULT_CACHE_TTLS.assignments,
     });
@@ -58,13 +66,6 @@ export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiC
 
     // Read one file.
     if (fileId !== undefined) {
-      if (folderId === undefined) {
-        diagnostic()?.fail("invalidInput");
-        return toolResponse({
-          courseId,
-          error: "folderId is required when fileId is given.",
-        });
-      }
       const folder = folders[0];
       const attachment = (folder.Attachments ?? []).find((a) => a.FileId === fileId);
       if (!attachment) {

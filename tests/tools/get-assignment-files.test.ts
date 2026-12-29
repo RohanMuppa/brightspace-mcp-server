@@ -3,7 +3,9 @@ import { buildZip } from "../file-fixtures.js";
 import { registerGetAssignmentFiles, fileKind } from "../../src/tools/get-assignment-files.js";
 import { oversizeBody } from "./oversize-body.js";
 import { attachment, attachmentTool, checkOversize, type FileBody, type ReadOptions } from "./assignment-file-fixtures.js";
-import { BASE, body as parse } from "./course-tool-fixtures.js";
+import { BASE, body as parse, captureTool, le } from "./course-tool-fixtures.js";
+import { CallDiagnostic } from "../../src/utils/diagnostics.js";
+import { trackToolActivity } from "../../src/utils/dev-activity.js";
 
 /**
  * Reading the spec document attached to an assignment was the one student
@@ -211,10 +213,76 @@ describe("get_assignment_files reading one file", () => {
     expect(payload.error).toMatch(/no visible assignment with id 42/i);
   });
 
-  it("requires folderId when fileId is given", async () => {
-    const { call } = setup([folder(1, "Lab 4", [attachment(11, "a.pdf")])]);
+  it("requires folderId before reading an assignment file or listing", async () => {
+    const message = "Fictional attachment text.";
+    const file = attachment(11, "a.txt", Buffer.byteLength(message));
+    const item = folder(1, "Fictional assignment", [file]);
+    const listing = ["get", le(COURSE, "/dropbox/folders/"), { ttl: 600_000 }];
+    const download = ["getRaw", le(COURSE, "/dropbox/folders/1/attachments/11")];
+    const requiredWire = JSON.stringify({ content: [{ type: "text", text: JSON.stringify({
+      courseId: COURSE, error: "folderId is required when fileId is given.",
+    }) }] });
+    const genericWire = JSON.stringify({
+      content: [{ type: "text", text: "An unexpected error occurred. Please try again." }], isError: true,
+    });
+    const observations: string[] = [];
+    for (const unreadable of [false, true]) {
+      const events: unknown[][] = [];
+      const reasons: string[] = [];
+      const api = {
+        le,
+        async get(route: string, options: unknown) {
+          events.push(["get", route, options]);
+          if (unreadable) throw new Error("fictional listing read unavailable");
+          return [item];
+        },
+        async getRaw(route: string) {
+          events.push(["getRaw", route]);
+          return new Response(message);
+        },
+      };
+      const { call } = captureTool(server => {
+        trackToolActivity(server, () => {
+          const diagnostic = new CallDiagnostic("get_assignment_files", row =>
+            reasons.push([row.stage, row.reason, row.outcome].join("/")));
+          return { diagnostic, finish: (outcome: "success" | "error", _ms: number, kind: unknown) =>
+            diagnostic.finish(outcome, kind) } as never;
+        });
+        registerGetAssignmentFiles(server, api as never, BASE);
+      });
+      const invalid = JSON.stringify(await call({ courseId: COURSE, fileId: 11 }));
+      const request = events.length === 0 ? "none"
+        : JSON.stringify(events) === JSON.stringify([listing]) ? "listing" : "unexpected";
+      const wire = invalid === requiredWire ? "required" : invalid === genericWire ? "generic" : "unexpected";
+      observations.push([request, wire, reasons.join(",")].join("/"));
 
-    const payload = parse(await call({ courseId: COURSE, fileId: 11 }));
-    expect(payload.error).toMatch(/folderId is required/i);
+      // A valid read still fetches the list, then the selected file, or reports a real listing failure.
+      events.length = 0;
+      reasons.length = 0;
+      const valid = await call({ courseId: COURSE, folderId: 1, fileId: 11 });
+      if (unreadable) {
+        expect(JSON.stringify(valid)).toBe(genericWire);
+        expect(events).toEqual([listing]);
+        expect(reasons).toEqual(["listing/unknown/error"]);
+      } else {
+        const url = BASE + "/d2l/lms/dropbox/user/folder_submit_files.d2l?db=1&grpid=0&ou=" + COURSE;
+        const downloadArgs = { courseId: COURSE, folderId: 1, fileId: 11, source: "assignmentAttachment" };
+        expect(parse(valid)).toEqual({
+          courseId: COURSE, folderId: 1, folderName: item.Name, url, urlKind: "assignment",
+          file: { fileId: 11, fileName: "a.txt", size: file.Size, kind: "text",
+            bytes: file.Size, text: message, truncated: false, downloadArgs },
+        });
+        expect(events).toEqual([listing, download]);
+
+        events.length = 0;
+        const discovery = await call({ courseId: COURSE });
+        expect(parse(discovery)).toEqual({ courseId: COURSE, assignments: [{
+          folderId: 1, folderName: item.Name, dueDate: item.DueDate, url, urlKind: "assignment",
+          attachments: [{ fileId: 11, fileName: "a.txt", size: file.Size, kind: "text", downloadArgs }],
+        }] });
+        expect(events).toEqual([listing]);
+      }
+    }
+    expect(observations.join("|")).toBe("none/required/listing/invalidInput/error|none/required/listing/invalidInput/error");
   });
 });
