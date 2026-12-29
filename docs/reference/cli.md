@@ -16,7 +16,7 @@ Always include `@latest`. Without it, `npx` prefers a copy already on `PATH` and
 | [(no command)](#no-command-the-server) | Run the MCP server. This is what AI apps start |
 | [`http`](#http) | Run one shared server yourself, over HTTP |
 
-An unknown command exits with an error that lists the valid ones (`src/index.ts`).
+An unrecognized subcommand name exits 2 before starting the server and prints the available public commands to stderr (`src/index.ts`).
 
 ## setup
 
