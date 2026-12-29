@@ -128,7 +128,7 @@ Ask your AI or run this command:
 npx -y brightspace-mcp-server@latest sync --course 123456 --dest ~/Courses/ECE-264
 ```
 
-Once signed in, retry missing files. [What's new](docs/reference/tools.md#get_whats_new) recognizes same-folder renames. For moves, give your AI the new path. See [download results](docs/reference/tools.md#download_course_files) and [sync flags](docs/reference/cli.md#sync).
+After sign-in, retry missing files. [What's new](docs/reference/tools.md#get_whats_new) recognizes same-folder renames. For moves, give your AI the new path. See [download results](docs/reference/tools.md#download_course_files) and [sync flags](docs/reference/cli.md#sync).
 
 ## Signing in
 
@@ -155,13 +155,13 @@ These [settings](docs/reference/settings.md) are optional.
 
 ## Something not working?
 
-Run this first. It checks your setup and tells you what to fix:
+Run this first. It checks your setup and says what to fix:
 
 ```bash
 npx -y brightspace-mcp-server@latest doctor
 ```
 
-Still stuck? See [troubleshooting](docs/troubleshooting.md). [Report bugs](docs/troubleshooting.md#logs-and-bug-reports) with the version and relevant error, omitting private details.
+Still stuck? See [troubleshooting](docs/troubleshooting.md). [Report bugs](docs/troubleshooting.md#logs-and-bug-reports) with the version and error, omitting private details.
 
 ## More
 
