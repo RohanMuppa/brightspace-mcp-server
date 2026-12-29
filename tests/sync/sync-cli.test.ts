@@ -109,6 +109,43 @@ describe("runSync", () => {
     expect(JSON.parse(out)).toMatchObject({ skippedExisting: 2, downloaded: [] });
   });
 
+  it.each([
+    ["ENOSPC", /storage limit is full/, true],
+    ["EDQUOT", /storage limit is full/, true],
+    ["EACCES", /permission was denied/, true],
+    ["EPERM", /permission was denied/, true],
+    ["EROFS", /read-only drive/, true],
+    ["EBUSY", /another program/i, true],
+    ["EIO", /unexpected error/i, true],
+    ["EROFS", /read-only drive/, false],
+  ] as const)("reports %s (%s) before starting a sync (JSON=%s)", async (code, guidance, json) => {
+    const missing = path.join(disk.parent, "new-course");
+    const mkdir = vi.spyOn(fs, "mkdir").mockRejectedValueOnce(
+      Object.assign(new Error("synthetic raw mkdir detail"), { code, syscall: "mkdir" }),
+    );
+    const createClient = vi.fn(async () => { throw new Error("client must not start"); });
+    const notify = vi.fn(async () => {});
+    const argv = ["--course", "42", "--dest", missing, ...(json ? ["--json", "--notify"] : [])];
+
+    expect(await runSync(argv, io, { createClient, notify })).toBe(1);
+    expect(mkdir).toHaveBeenCalledTimes(1);
+    expect(mkdir).toHaveBeenCalledWith(missing, { recursive: true });
+    expect(createClient).not.toHaveBeenCalled();
+    expect(err).toMatch(guidance);
+    expect(err + out).not.toContain("synthetic raw mkdir detail");
+    if (json) {
+      expect(out.trimEnd().split("\n")).toHaveLength(1);
+      expect(JSON.parse(out)).toEqual({ error: err.trimEnd() });
+      expect(notify.mock.calls).toEqual([[
+        { title: "Brightspace", message: "Course 42: could not check for new files" },
+      ]]);
+    } else {
+      expect(out).toBe("");
+      expect(notify).not.toHaveBeenCalled();
+    }
+    await expect(fs.lstat(missing)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("a dry run exits 0, lists the plan and writes nothing, even to a destination that does not exist yet", async () => {
     const missing = path.join(disk.parent, "later");
     expect(await go(["--course", "42", "--dest", missing, "--dry-run", "--json"], {})).toBe(0);
