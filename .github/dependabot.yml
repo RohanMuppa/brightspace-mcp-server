@@ -16,9 +16,17 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
+      # The MCP SDK decides what every AI app sees from the server, so its bumps need a PR of their
+      # own and unchanged snapshots in tests/contract/. Why: 2.6.0 in the weekly group rewords the
+      # error texts and kept five harmless updates waiting (#782, 2026-12-29).
+      mcp-sdk:
+        patterns:
+          - "@modelcontextprotocol/*"
       minor-and-patch:
         patterns:
           - "*"
+        exclude-patterns:
+          - "@modelcontextprotocol/*"
         update-types:
           - minor
           - patch

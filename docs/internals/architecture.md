@@ -82,7 +82,7 @@ Set it up once with an Access application on the Worker's `workers.dev` hostname
 npx wrangler deploy --config telemetry/dashboard.jsonc
 ```
 
-Waiting for approval on a phone is a normal step, so the client reports it as pending. Migration 0003 gives clients before 8.3.4 the same reading: it recreates the `daily_counts` and `report_counts` views so an error with reason `mfaPending`, `automaticPending` or `inProgress` counts as pending. A sign-in that timed out unapproved stays an error. To undo it, recreate the two views from an earlier commit of `telemetry/schema.sql`.
+Waiting for approval on a phone is a normal step, so the client reports it as pending. Migration 0003 gives clients before 8.3.5 the same reading: it recreates the `daily_counts` and `report_counts` views so an error with reason `mfaPending`, `automaticPending` or `inProgress` counts as pending. A sign-in that timed out unapproved stays an error. To undo it, recreate the two views from an earlier commit of `telemetry/schema.sql`.
 
 The client and collector are not proof of a unique human: reports are self-reported, may be lost on exit and can be fabricated. Production uses `telemetry/production.jsonc`, with Worker logs and preview URLs disabled. The write limit is 600 valid requests per minute per Cloudflare location. To make a local snapshot of production with D1 read access, run the following from the repository root.
 

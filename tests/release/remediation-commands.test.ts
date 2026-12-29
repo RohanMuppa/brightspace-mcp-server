@@ -17,7 +17,7 @@ import { resolve, join, relative, sep } from "node:path";
 const repoRoot = resolve(__dirname, "..", "..");
 
 /** Match this package, not a longer package name or a lookalike @latest tag. */
-const UNPINNED = /npx\s+(?:-y\s+)?brightspace-mcp-server(?=$|[\s"'`;&|()<>@])(?!@latest(?=$|[\s"'`;&|()<>]))/;
+const UNPINNED = /npx\s+(?:-y\s+)?brightspace-mcp-server(?![\w-])(?!@latest(?![\w-]))/;
 
 function repoPath(file: string): string {
   return relative(repoRoot, file).split(sep).join("/");
@@ -97,5 +97,8 @@ describe("remediation commands are pinned to @latest", () => {
     expect(UNPINNED.test("`npx -y brightspace-mcp-server@latest`")).toBe(false);
     expect(UNPINNED.test("npx brightspace-mcp-server@latest-old auth")).toBe(true);
     expect(UNPINNED.test("npx brightspace-mcp-server-example auth")).toBe(false);
+    expect(UNPINNED.test("Run npx brightspace-mcp-server.")).toBe(true);
+    expect(UNPINNED.test(String.raw`"npx brightspace-mcp-server\n"`)).toBe(true);
+    expect(UNPINNED.test("npx brightspace-mcp-server@latest.")).toBe(false);
   });
 });
