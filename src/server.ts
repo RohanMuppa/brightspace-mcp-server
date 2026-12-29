@@ -135,7 +135,7 @@ export function createMcpServer(
       return false;
     }
   });
-  tools.registerGetWhatsNew(server, apiClient);
+  tools.registerGetWhatsNew(server, apiClient, config);
   tools.registerMarkCourseFilesSaved(server, apiClient);
   tools.registerGetClasslistEmails(server, apiClient);
   tools.registerGetRoster(server, apiClient);
