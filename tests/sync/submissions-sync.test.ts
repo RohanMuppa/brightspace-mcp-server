@@ -150,6 +150,25 @@ describe("full course pull: unknown is never none", () => {
     expect(result.assignments?.listUnreadable).toBeUndefined();
   });
 
+  it("does not save an assignment with a non-scalar id and continues with a valid assignment", async () => {
+    const result = await run({
+      routes: { [FOLDERS]: [
+        folder(5, "Unreadable", { Id: [5] }),
+        folder(6, "Known", { Id: "6", Attachments: [{ FileId: "21", FileName: "Prompt.pdf" }] }),
+      ] },
+      files: { [attFile(6, 21)]: ok("attachment") },
+    }, { includeSubmissions: false, includeAssignmentFiles: true });
+
+    expect(result.assignments).toMatchObject({
+      foldersListed: 2, folders: 1, foldersUnusable: 1, assignmentFilesDownloaded: 1,
+      unknown: [expect.objectContaining({ folderId: 0, name: "Unreadable", reason: expect.stringContaining("no usable id") })],
+    });
+    const manifest = await SyncManifest.load(disk.root);
+    expect(manifest.findAssignment(42, 5)).toBeUndefined();
+    expect(manifest.findAssignment(42, 6)?.files["asg:21"]?.path).toBe("Assignments/Known/assignment files/Prompt.pdf");
+    expect(course.fake.rawRequests).toEqual([attFile(6, 21)]);
+  });
+
   it("a 404 on mysubmissions is a known not-submitted, written as such", async () => {
     const result = await run({ routes: { [FOLDERS]: [folder(5, "Essay 2")], [subsRoute(5)]: status(404), [fbRoute(5)]: status(404) } });
     expect(result.assignments).toMatchObject({ notSubmitted: 1, unknown: [] });
@@ -216,6 +235,19 @@ describe("full course pull: unknown is never none", () => {
     setup.routes[FOLDERS] = [folder(5, "Essay 2", { Attachments: "oops" })];
     const result = await run(setup, { includeAssignmentFiles: true });
     expect(result.assignments?.unknown).toEqual(expect.arrayContaining([expect.objectContaining({ what: "attachments" })]));
+  });
+
+  it("reports an attachment with a non-scalar id as unknown and keeps saving other file groups", async () => {
+    const setup = essay();
+    setup.routes[FOLDERS] = [folder(5, "Essay 2", { Attachments: [{ FileId: [21], FileName: "Prompt.pdf" }] })];
+    const result = await run(setup, { includeAssignmentFiles: true });
+
+    expect(result.assignments).toMatchObject({
+      assignmentFilesDownloaded: 0, submissionFilesDownloaded: 1, feedbackFilesDownloaded: 1,
+      unknown: [expect.objectContaining({ folderId: 5, what: "attachments" })],
+    });
+    expect(course.fake.rawRequests).not.toContain(attFile(5, 21));
+    expect(await read(mdPath)).toContain("## Assignment files\nunknown (");
   });
 
   it("one file refused is failed by name, the others are saved", async () => {
