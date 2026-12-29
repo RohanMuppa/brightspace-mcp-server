@@ -13,7 +13,8 @@ const tsconfig = JSON.parse(
 // `npm run build` is CI's type-check step, so these flags are what make dead
 // code (like the never-read D2LApiClient cacheTTLs option, #390) fail CI.
 describe("tsconfig unused-code checks", () => {
-  it("fails the build on unused locals", () => {
+  it("keeps type checking enabled and fails the build on unused locals", () => {
+    expect(tsconfig.compilerOptions.noCheck ?? false, "noCheck skips unused-code diagnostics").toBe(false);
     expect(tsconfig.compilerOptions.noUnusedLocals).toBe(true);
   });
 
