@@ -36,6 +36,14 @@ export async function folderProblem(dir: string, tool: "download" | "submission"
         if (diagnose) diagnostic()?.fail("missingDirectory");
         return errorResponse(`Download directory does not exist: ${dir}. Create it, then retry, or choose an existing directory.`, "destination");
       }
+      if (error?.code === "EACCES" || error?.code === "EPERM") {
+        if (diagnose) diagnostic()?.fail("diskPermission");
+        return errorResponse("Could not access the download directory. Choose an existing directory you have permission to access.", "destination");
+      }
+      if (error?.code === "ENOTDIR") {
+        if (diagnose) diagnostic()?.fail("notDirectory");
+        return errorResponse("Part of the download path is not a directory. Choose an existing directory.", "destination");
+      }
       throw error;
     }
   }
