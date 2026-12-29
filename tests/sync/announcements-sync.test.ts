@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import { syncCourse, type SyncOptions } from "../../src/sync/course-sync.js";
 import { SyncManifest } from "../../src/sync/manifest.js";
 import { expectContains, listTree, ok } from "./harness.js";
-import { cancelAfterDownload, news, NEWS, route, status, useCourse, type Extras } from "./extras-harness.js";
+import { cancelAfterDownload, markManifestTime, news, NEWS, route, status, useCourse, type Extras } from "./extras-harness.js";
 
 const course = useCourse({ includeAnnouncementFiles: true });
 const { disk } = course;
@@ -92,9 +92,11 @@ describe("full course pull: announcement attachments", () => {
     const routes = { [NEWS]: [news(8, "Slides", [{ FileId: 41, FileName: "A.pdf" }])] };
     const files = { [attachment(8, 41)]: ok() };
     await run(routes, files);
+    const manifestUnchanged = await markManifestTime(disk.root);
     const second = await syncCourse(course.fake.client, { courseId: 42, destination: disk.root, sleep: async () => {}, includeAnnouncementFiles: true });
     expect(second.downloaded).toEqual([]);
     expect(second.skippedExisting).toBe(1);
+    expect(await manifestUnchanged()).toBe(true);
     await fs.rm(disk.root, { recursive: true });
     await fs.mkdir(disk.root);
     const dry = await syncCourse(course.fake.client, { courseId: 42, destination: disk.root, sleep: async () => {}, includeAnnouncementFiles: true, dryRun: true });
