@@ -43,6 +43,43 @@ describe("get_dropbox_feedback", () => {
     expect(parsed.feedback.rubricAssessments[0]).toMatchObject({ rubricId: 7, criteria: [{ criterionId: 1, points: 5 }] });
   });
 
+  it("renders HTML-only rubric comments without replacing supplied plain text", async () => {
+    const result = await feedback(() => ({
+      Score: 0,
+      Feedback: null,
+      IsGraded: true,
+      RubricAssessments: [{
+        RubricId: 7,
+        Name: "Lab rubric",
+        TotalPoints: 0,
+        Criteria: [
+          { CriterionId: 1, LevelId: 2, Points: 0, Comments: { Text: "", Html: "<p>Use <strong>two</strong> examples.</p>" } },
+          { CriterionId: 2, LevelId: 2, Points: 0, Comments: { Text: "  Already plain.  ", Html: "<p>Different HTML</p>" } },
+          { CriterionId: 3, LevelId: null, Points: null, Comments: { Text: " ", Html: "<p> </p>" } },
+          { CriterionId: 4, LevelId: null, Points: null, Comments: null },
+        ],
+      }],
+    }), student);
+
+    expect(result.isError).toBeUndefined();
+    expect(body(result).feedback).toMatchObject({
+      score: 0,
+      isGraded: true,
+      feedbackText: null,
+      feedbackMarkdown: null,
+      rubricAssessments: [{
+        rubricId: 7,
+        totalPoints: 0,
+        criteria: [
+          { criterionId: 1, selectedLevelId: 2, points: 0, comments: "Use **two** examples." },
+          { criterionId: 2, selectedLevelId: 2, points: 0, comments: "  Already plain.  " },
+          { criterionId: 3, selectedLevelId: null, points: null, comments: " " },
+          { criterionId: 4, selectedLevelId: null, points: null, comments: null },
+        ],
+      }],
+    });
+  });
+
   it("returns a clear instructor/TA note on 403, not a generic error", async () => {
     const result = await feedback(forbidden, student);
 

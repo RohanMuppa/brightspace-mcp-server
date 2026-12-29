@@ -15,6 +15,7 @@ import { D2LApiClient, ApiError } from "../api/index.js";
 import { GetDropboxFeedbackSchema } from "./schemas.js";
 import { toolResponse, errorResponse } from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
+import { feedbackText } from "../utils/feedback.js";
 import { log } from "../utils/logger.js";
 import { fetchCurrentUserId } from "./group-membership.js";
 
@@ -110,12 +111,15 @@ export function registerGetDropboxFeedback(server: McpServer, apiClient: D2LApiC
       totalPoints: ra.TotalPoints,
       // Adapted from get-rubrics-for-object.ts's defensive ?? [] — some
       // tenants return a null Criteria array on an unscored assessment.
-      criteria: (ra.Criteria ?? []).map((c) => ({
-        criterionId: c.CriterionId,
-        selectedLevelId: c.LevelId,
-        points: c.Points,
-        comments: c.Comments?.Text ?? null,
-      })),
+      criteria: (ra.Criteria ?? []).map((c) => {
+        const plain = c.Comments?.Text ?? null;
+        return {
+          criterionId: c.CriterionId,
+          selectedLevelId: c.LevelId,
+          points: c.Points,
+          comments: plain?.trim() ? plain : feedbackText(c.Comments) ?? plain,
+        };
+      }),
     })) ?? [];
 
     log(
