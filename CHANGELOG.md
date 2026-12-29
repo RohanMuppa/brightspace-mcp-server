@@ -10,26 +10,6 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 
 - test: the base of the replayed pull request.
 
-## 8.3.12 (2026-12-25)
-
-- fix: saving a course's files takes less work on the disk, most of all on Windows. Where files may be saved has not changed.
-
-## 8.3.11 (2026-12-25)
-
-- fix: on Windows, the shared server could fail to start with `EPERM` when several chats were waiting for it after the last one had died without cleaning up. It now starts.
-- fix: on Node 22 and 24, the shared server could take 4 seconds to stop after a cancelled question. It now stops as soon as the questions in progress are answered.
-- fix: the shared server could take 3 seconds longer to stop right after it refused a request that was too large. It no longer waits for that connection.
-
-## 8.3.10 (2026-12-25)
-
-- fix: when two of your AI apps saved course files at the same moment, one file was now and then forgotten without a word, and `get_whats_new` listed it as not saved. That no longer happens.
-- fix: two course downloads that start at the same moment into the same folder no longer both run. The second is told that one is already running.
-- fix: on Windows, a course download that starts just as another one into the same folder ends no longer fails with an `EPERM` error.
-
-## 8.3.9 (2026-12-25)
-
-- chore: the server is now compiled with TypeScript 7. Nothing should look different: the compiled files are identical.
-
 ## 8.3.8 (2026-12-24)
 
 - feat: install it in Gemini CLI as an extension, with the six skills ([how](docs/troubleshooting.md#common-problems)). It will show up in the [Gemini CLI extension gallery](https://geminicli.com/extensions/browse/).

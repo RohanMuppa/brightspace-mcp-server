@@ -30,7 +30,7 @@
 
 import { describe, it, expect } from "vitest";
 import { authFailureKinds, registeredTools, read, listFiles, parse, sourceFiles, walk } from "./source.js";
-import * as ts from "typescript/ast";
+import ts from "typescript";
 import { SCHOOL_PRESETS } from "../../src/setup/presets.js";
 
 /** Env names the server sees but a user never sets. Each needs a reason. */

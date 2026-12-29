@@ -6,7 +6,7 @@ How a change reaches users, for anyone merging a PR or touching `.github/workflo
 
 1. Bump `version` in `package.json`. Keep `package-lock.json` (two fields), `server.json` (every version field) and `gemini-extension.json` on the same number.
 2. Add a new section for that version at the top of [CHANGELOG.md](../../CHANGELOG.md), headed with the version and today's date, with a line written for someone who uses the server. `tests/docs/doc-structure.test.ts` fails when the version in `package.json` has no entry.
-3. Merge to `main` once CI passes on the head commit. GitHub insists only on `pr-rules`, so look at the test jobs yourself: a failure that is merged holds up every release until it is fixed ([CI](#ci)).
+3. Merge to `main` once CI passes on the head commit. GitHub insists only on `pr-rules`, so look at the test jobs yourself: a failure that is merged holds up every release until it is fixed ([CI](#ci)). Merge the next version when `publish.yml` is done with this one.
 
 Every PR that ships takes its own version number. If another PR merged first and took the number you chose, merge `main` into your branch and take the next one. Never add your line to a version that is already on `main`: that version is already published.
 
@@ -65,7 +65,7 @@ To confirm a release:
 
 ## Rules the publish step obeys
 
-- **Publishing is serialized.** The workflow uses `concurrency: publish-npm` with no cancelling.
+- **Publishing is serialized.** The workflow uses `concurrency: publish-npm`, and a run that has started always finishes. But GitHub keeps only the newest waiting run and cancels the others, so after three quick merges the version in the middle may never reach npm. The newest one contains its changes. **Why:** four merges within 41 seconds on 2026-12-03 cancelled the two runs in the middle.
 - **`latest` moves only to a version that can be downloaded.** A stable version is never published as `latest`. The tag is moved afterwards, and only once the tarball answers 200.
 - **Only a newer version is published.** `npm publish` runs only when `package.json`'s version is semver-greater than npm's `latest`. The comparison is full semver precedence (`.github/scripts/semver-newer.mjs`).
 - **`latest` never moves backwards.** The script reads `latest` again after the tarball wait, right before moving it. If a newer version took `latest` in the meantime, it leaves the tag alone and ends with a warning and `published=false`.

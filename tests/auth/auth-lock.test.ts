@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as os from "node:os";
 import { spawn } from "node:child_process";
-import { API, ModuleKind, ScriptTarget } from "typescript/sync";
+import ts from "typescript";
 import { acquireProcessLock, AuthenticationInProgressError, lockOps } from "../../src/auth/auth-lock.js";
 import { watchProcess, waitForExit, stopProcess, STARTUP_TIMEOUT_MS, EXIT_TIMEOUT_MS, type ProcessFixture } from "./process-fixture.js";
 
@@ -15,9 +15,7 @@ let processScope: ProcessScope;
 
 beforeAll(async () => {
   const source = await fs.readFile(new URL("../../src/auth/auth-lock.ts", import.meta.url), "utf8");
-  const typescript = new API();
-  const compiled = typescript.transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ES2022 } }).outputText;
-  typescript.close();
+  const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
   moduleUrl = `data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`;
 });
 

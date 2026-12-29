@@ -1,8 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript/ast";
-import { API } from "typescript/sync";
+import ts from "typescript";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -24,16 +23,14 @@ export function sourceFiles(): string[] {
   return listFiles("src", (file) => file.endsWith(".ts") && !file.endsWith(".d.ts"));
 }
 
-const typescript = new API();
-
 export function parse(relative: string): ts.SourceFile {
-  return typescript.createSourceFile(relative, read(relative)).sourceFile;
+  return ts.createSourceFile(relative, read(relative), ts.ScriptTarget.Latest, true);
 }
 
 /** Calls `visit` on every node under `node`, depth first. */
 export function walk(node: ts.Node, visit: (node: ts.Node) => void): void {
   visit(node);
-  node.forEachChild((child) => walk(child, visit));
+  ts.forEachChild(node, (child) => walk(child, visit));
 }
 
 export function authFailureKinds(): { kind: string; file: string }[] {
@@ -61,7 +58,7 @@ export function registeredTools(): { name: string; file: string }[] {
       if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
       if (node.expression.name.text !== "registerTool") return;
       const first = node.arguments[0];
-      if (first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) {
+      if (first && ts.isStringLiteralLike(first)) {
         tools.push({ name: first.text, file });
       }
     });
