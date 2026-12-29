@@ -34,6 +34,21 @@ const OWNER_LOCK = "owner.lock";
 export const CLIENT_ELICITATION_HEADER = "x-brightspace-client-elicitation";
 
 /**
+ * What a log line calls a request: its method, and for a tool call the tool's
+ * name (`tools/call download_course_files`). Never its arguments.
+ */
+export function describeCall(message: unknown): string {
+  const { method, params } = (message ?? {}) as { method?: unknown; params?: { name?: unknown } };
+  if (typeof method !== "string") return "a message";
+  return method === "tools/call" && typeof params?.name === "string" ? `${method} ${params.name}` : method;
+}
+
+/** Whole seconds since `startedAt`, for a log line. */
+export function secondsSince(startedAt: number): number {
+  return Math.round((Date.now() - startedAt) / 1000);
+}
+
+/**
  * The directory one shared runtime lives in: one per account (inside its
  * session directory), settings, and package version. Two chats share a
  * runtime only when they would have built the same one themselves, and an
