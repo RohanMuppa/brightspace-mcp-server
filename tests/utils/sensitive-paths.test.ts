@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { realpath } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -297,6 +298,58 @@ describe("D2L_DOWNLOAD_ROOTS", () => {
   it("no longer drops temp, var, opt or private folders: they are allowed anyway", async () => {
     expect(await downloadRootsFromEnv(work, home)).toEqual([work]);
     expect(await check(path.join(work, "x"))).toBeNull();
+  });
+});
+
+describe("where the system folders really are", () => {
+  const usr = path.resolve("/usr");
+  let freshCheck: typeof check;
+  /** Every folder looked up so far, without the test's own. */
+  let lookups: string[];
+  /** Folders whose lookup ends with this path or this error instead. */
+  let instead: Map<string, string | Error>;
+
+  // A copy of the module that has looked up nothing yet.
+  beforeEach(async () => {
+    lookups = [];
+    instead = new Map();
+    const real = realpath.native;
+    vi.spyOn(realpath, "native").mockImplementation(((name: string, done: (error: Error | null, found?: string) => void) => {
+      if (!name.startsWith(work) && !name.startsWith(home)) lookups.push(name);
+      const answer = instead.get(name);
+      if (answer === undefined) real(name, done);
+      else if (answer instanceof Error) done(answer);
+      else done(null, answer);
+    }) as typeof realpath.native);
+    vi.resetModules();
+    const fresh = await import("../../src/utils/sensitive-paths.js");
+    freshCheck = (dir) => fresh.sensitiveDestination(dir, { home, allowRoots: [] });
+  });
+  // That copy keeps the lookup from above, so no other test may get it.
+  afterEach(() => void vi.resetModules());
+
+  it("is looked up for the first saved file only", async () => {
+    expect(await freshCheck(path.join(work, "one"))).toBeNull();
+    expect(lookups).toContain(usr);
+    lookups = [];
+    expect(await freshCheck(path.join(work, "two"))).toBeNull();
+    expect(lookups).toEqual([]);
+  });
+
+  it("is refused for every saved file", async () => {
+    instead.set(usr, path.join(work, "moved"));
+    for (const dir of [path.join(work, "moved"), path.join(work, "moved", "courses"), path.join(usr, "courses")]) {
+      expect(await freshCheck(dir), dir).toMatch(/inside \/usr, a system folder/);
+    }
+  });
+
+  it("is looked up again after a lookup that failed", async () => {
+    instead.set(usr, new Error("the disk is gone"));
+    await expect(freshCheck(path.join(work, "one"))).rejects.toThrow("the disk is gone");
+    instead.clear();
+    lookups = [];
+    expect(await freshCheck(path.join(work, "one"))).toBeNull();
+    expect(lookups).toContain(usr);
   });
 });
 

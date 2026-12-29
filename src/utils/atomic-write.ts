@@ -22,6 +22,13 @@ import * as fsSync from "node:fs";
  *
  * On Windows a rename can fail transiently while antivirus or an indexer
  * holds the target open, so those errors are retried a few times.
+ *
+ * Windows also cannot replace a file while any handle to it is open. A file
+ * that other processes read in a loop (the shared runtime's address) never
+ * has a long enough gap, and the retries run out. `discardExisting` removes
+ * the old file first, which an open reader does not prevent, so the rename
+ * lands on a name nothing can hold. Use it only when the old content is dead:
+ * a crash between the removal and the rename leaves no file, not the old one.
  */
 
 const TRANSIENT_RENAME_ERRORS = new Set(["EPERM", "EBUSY", "EACCES"]);
@@ -30,6 +37,8 @@ const RENAME_BASE_DELAY_MS = 50;
 
 export interface AtomicWriteOptions {
   mode?: number;
+  /** Remove the file at `target` before the rename, so readers cannot keep the rename from replacing it. */
+  discardExisting?: boolean;
   /** Injection seam for tests. */
   renameImpl?: (from: string, to: string) => Promise<void>;
   /** Injection seam for tests. */
@@ -52,6 +61,7 @@ export async function writeFileAtomic(
 ): Promise<void> {
   const {
     mode,
+    discardExisting = false,
     renameImpl = (from, to) => fs.rename(from, to),
     sleep = (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   } = options;
@@ -76,6 +86,7 @@ export async function writeFileAtomic(
 
     for (let attempt = 1; ; attempt++) {
       try {
+        if (discardExisting) await fs.rm(target, { force: true });
         await renameImpl(tmp, target);
         return;
       } catch (error) {
