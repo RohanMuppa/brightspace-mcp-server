@@ -268,7 +268,10 @@ export class TaskStore {
     this.prune();
     const record = this.tasks.get(id);
     if (!record) return false;
-    this.stop(record, STOPPING_MESSAGE);
+    if (this.stop(record, STOPPING_MESSAGE)) {
+      // The task ID is a bearer token; do not log it or the tool arguments.
+      log("INFO", "Background task cancellation requested by the client");
+    }
     return true;
   }
 
@@ -332,12 +335,13 @@ export class TaskStore {
     this.notify();
   }
 
-  private stop(record: TaskRecord, message: string): void {
-    if (record.status !== "working" || record.stopping || record.done) return;
+  private stop(record: TaskRecord, message: string): boolean {
+    if (record.status !== "working" || record.stopping || record.done) return false;
     record.stopping = true;
     record.statusMessage = message;
     record.lastUpdatedAt = this.now();
     record.abort.abort("cancelled");
+    return true;
   }
 
   private finish(record: TaskRecord, status: Exclude<TaskStatus, "working">, fields: { result?: CallToolResult; error?: TaskError; statusMessage?: string }): void {
