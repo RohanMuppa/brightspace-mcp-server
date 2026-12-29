@@ -19,7 +19,9 @@ export default defineConfig({
     setupFiles: ["tests/setup/fresh-process.ts", "tests/setup/ledger-isolation.ts", "tests/setup/git-isolation.ts", "tests/setup/no-usage-reports.ts", "tests/setup/memory-version-cache.ts", "tests/setup/busy-machine.ts"],
     include: ["tests/**/*.test.ts"],
     // The usual 5 seconds are too short for a test that starts processes on a busy machine.
-    testTimeout: 15_000,
+    // Why 30 on Windows: a cold first import can stall there for several seconds, and two
+    // 20 ms tests that did so blocked the 8.3.6 publish (2026-12-22).
+    testTimeout: process.platform === "win32" ? 30_000 : 15_000,
     // The CI machines have 3 or 4 cores. Many tests wait for a process or a timer, so more workers
     // than cores finish sooner. 10 took longer: on Windows and macOS for all tests, on Linux for the
     // ones of a usual pull request (2026-12-26).
