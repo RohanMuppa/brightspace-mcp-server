@@ -19,7 +19,7 @@ import { coursesHiddenBySettings } from "../utils/course-filter.js";
 import { contentTopicUrl, gradebookUrl, quizUrl, submissionHistoryUrl } from "../utils/deep-links.js";
 import { assignmentLinkResolver } from "./assignment-links.js";
 import { dueIn } from "../utils/due-in.js";
-import { feedbackText, FEEDBACK_UNAVAILABLE_NOTE } from "../utils/feedback.js";
+import { feedbackText, FEEDBACK_UNAVAILABLE_NOTE, objectRows } from "../utils/feedback.js";
 import { toOutputAssessment, type RubricDto } from "./get-assignment-rubric.js";
 import type { AppConfig } from "../types/index.js";
 
@@ -758,7 +758,7 @@ async function fetchCourseInventory(
 
       // Build assignment object
       const overallFeedback = feedbackText(feedback?.Feedback);
-      const rubricAssessments = (feedback?.RubricAssessments ?? []).map((assessment) => {
+      const rubricAssessments = objectRows(feedback?.RubricAssessments).map((assessment) => {
         const rubric = folder.Assessment?.Rubrics?.find((r) => r.RubricId === assessment.RubricId);
         return {
           rubricId: assessment.RubricId,

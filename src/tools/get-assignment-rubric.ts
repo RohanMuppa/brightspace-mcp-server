@@ -10,7 +10,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetAssignmentRubricSchema } from "./schemas.js";
 import { toolResponse, throwIfCredentialRejected } from "./tool-helpers.js";
-import { feedbackText } from "../utils/feedback.js";
+import { feedbackText, objectRows } from "../utils/feedback.js";
 import { log } from "../utils/logger.js";
 
 // D2L rubric API types. Two shapes are read because tenants disagree on
@@ -298,7 +298,7 @@ export function toOutputAssessment(
     if (feedback) out.feedback = feedback;
   }
 
-  out.criteria = (Array.isArray(assessment.CriteriaOutcome) ? assessment.CriteriaOutcome : []).map((outcome) => {
+  out.criteria = objectRows(assessment.CriteriaOutcome).map((outcome) => {
     const entry: OutputCriterionOutcome = {
       criterionName: criterionNames.get(outcome.CriterionId) ?? `Criterion ${outcome.CriterionId}`,
     };
@@ -422,7 +422,7 @@ export async function fetchAssignmentRubrics(
       apiClient.le(courseId, `/dropbox/folders/${assignmentId}/feedback/myFeedback/`),
       { ttl: DEFAULT_CACHE_TTLS.assignments }
     );
-    for (const assessment of feedback?.RubricAssessments ?? []) {
+    for (const assessment of objectRows(feedback?.RubricAssessments)) {
       if (typeof assessment?.RubricId === "number") {
         assessmentsByRubricId.set(assessment.RubricId, assessment);
       }

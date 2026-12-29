@@ -24,7 +24,7 @@ This release is about honest answers: when Brightspace does not answer, or answe
 
 **Downloads and course sync**
 
-- fix: a course download or other call that takes longer than 5 minutes is no longer cut off with "Could not reach the shared Brightspace runtime: terminated". Your app and the download can still have their own time limits. If the shared server freezes, the call moves to a fresh one after a few minutes.
+- fix: a course download or other call that takes longer than 5 minutes is no longer cut off with "Could not reach the shared Brightspace runtime: terminated". Your app and the download can still have their own time limits. If the shared server freezes, a fresh one takes over within about a minute. A call that was already running may be started again or end with an error that says to call again.
 - fix: when two downloads pick the same file name at the same moment, both files are kept.
 - fix: when a file cannot be saved, the answer says why: the disk is full, the folder is locked or not yours to write to, or the drive is read-only. This covers every tool that saves a file, `sync`, and the folders and feedback files it makes.
 - fix: a download folder you may not open, or a path that runs through a file, gets advice instead of "An unexpected error occurred".

@@ -206,6 +206,7 @@ describe("full course pull: unknown is never none", () => {
 
   it.each([
     ["comment", { Feedback: { Html: { unexpected: true }, Text: 42 } }, "## Feedback\nunknown (Brightspace sent a comment"],
+    ["comment that is a list", { Feedback: ["Good thesis"] }, "## Feedback\nunknown (Brightspace sent a comment"],
     ["comment that is only a string", { Feedback: "Good thesis" }, "## Feedback\nunknown (Brightspace sent a comment"],
     ["rubric criterion comment", { RubricAssessments: [{ RubricId: 1, CriteriaOutcome: [{ CriterionId: 2, Score: 4, Feedback: { Html: 7, Text: null } }] }] }, "| 4 | unknown (Brightspace sent a comment"],
     ["overall rubric comment", { RubricAssessments: [{ RubricId: 1, OverallScore: 4, OverallFeedback: { Html: ["x"], Text: "" } }] }, "> unknown (Brightspace sent a comment"],
@@ -221,9 +222,13 @@ describe("full course pull: unknown is never none", () => {
     expect(md).not.toContain("No written feedback");
   });
 
-  it("a rubric whose criteria are not a list costs nothing else", async () => {
+  it.each([
+    ["criteria that are not a list", [{ RubricId: 1, OverallScore: 4, CriteriaOutcome: {} }]],
+    ["an empty criterion row", [{ RubricId: 1, OverallScore: 4, CriteriaOutcome: [null] }]],
+    ["an empty rubric row", [null, { RubricId: 1, OverallScore: 4 }]],
+  ])("a rubric with %s costs nothing else", async (_, RubricAssessments) => {
     const setup = essay();
-    setup.routes[fbRoute(5)] = { ...(setup.routes[fbRoute(5)] as object), RubricAssessments: [{ RubricId: 1, OverallScore: 4, CriteriaOutcome: {} }] };
+    setup.routes[fbRoute(5)] = { ...(setup.routes[fbRoute(5)] as object), RubricAssessments };
     const result = await run(setup);
     expect(result.assignments).toMatchObject({ submissionFilesDownloaded: 1, feedbackFilesDownloaded: 1, feedbackWritten: 1, unknown: [] });
     expect(await read(mdPath)).toContain("> Overall: score 4");

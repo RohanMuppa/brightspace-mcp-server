@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import type { JSONRPCMessage } from "@modelcontextprotocol/server";
 import { publishRuntimeAddress, STATE_FILE } from "../../src/runtime-address.js";
-import { relaySharedRuntime } from "../../src/runtime-relay.js";
+import { relaySharedRuntime, type RelayOptions } from "../../src/runtime-relay.js";
 
 /**
  * A runtime whose process is suspended, or whose event loop is blocked, still
@@ -58,7 +58,7 @@ describe("a runtime that stops answering", { timeout: 15_000 }, () => {
     res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(ANSWER));
   };
 
-  async function chat(startRuntime: () => void): Promise<{ send: (message: JSONRPCMessage) => Promise<void>; received: JSONRPCMessage[] }> {
+  async function chat(startRuntime: RelayOptions["startRuntime"]): Promise<{ send: (message: JSONRPCMessage) => Promise<void>; received: JSONRPCMessage[] }> {
     const [clientSide, relaySide] = InMemoryTransport.createLinkedPair();
     const received: JSONRPCMessage[] = [];
     clientSide.onmessage = (message) => { received.push(message as JSONRPCMessage); };
@@ -68,8 +68,19 @@ describe("a runtime that stops answering", { timeout: 15_000 }, () => {
     return { send: (message) => clientSide.send(message), received };
   }
 
+  /** A runtime that serves its first check, then freezes once `onPost` has seen a call. */
+  const freezesOn = (onPost: (res: ServerResponse) => void) => {
+    let frozen = false;
+    return (req: IncomingMessage, res: ServerResponse) => {
+      if (frozen) return;
+      if (req.method !== "POST") { res.writeHead(405).end(); return; }
+      frozen = true;
+      onPost(res);
+    };
+  };
+
   it("is replaced by a fresh one, which answers the call that was waiting", async () => {
-    await publish("frozen", () => {});
+    await publish("frozen", freezesOn(() => {}));
     const startRuntime = vi.fn(() => { void publish("fresh", answers); });
     const { send, received } = await chat(startRuntime);
     await send(CALL);
@@ -78,17 +89,42 @@ describe("a runtime that stops answering", { timeout: 15_000 }, () => {
     expect(errors.some((line) => /did not answer \(it stopped answering\)/.test(line))).toBe(true);
   });
 
-  it("ends the call with an error when it freezes halfway through an answer", async () => {
-    await publish("frozen", (req, res) => {
-      if (req.method === "POST") res.writeHead(200, { "Content-Type": "text/event-stream" }).write(": started\n\n");
-    });
-    const startRuntime = vi.fn();
+  it("is not sent a new chat's first call, which would outlast the app's patience", async () => {
+    let posts = 0;
+    await publish("frozen", (req) => { if (req.method === "POST") posts++; });
+    const startRuntime = vi.fn(() => { void publish("fresh", answers); });
+    const { send, received } = await chat(startRuntime);
+    await send(CALL);
+    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 5_000 });
+    expect(posts).toBe(0);
+    expect(startRuntime).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a call it froze halfway through answering, and the next call gets a fresh one", async () => {
+    await publish("frozen", freezesOn((res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" }).write(": started\n\n");
+    }));
+    const startRuntime = vi.fn(() => { void publish("fresh", answers); });
     const { send, received } = await chat(startRuntime);
     await send(CALL);
     await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 5_000 });
-    expect(received[0]).toMatchObject({ id: 1, error: { message: expect.stringContaining("it stopped answering") } });
+    expect(received[0]).toMatchObject({ id: 1, error: { message: expect.stringContaining("it stopped answering. Call again") } });
     // The call may have done something already, so it is not sent a second time.
     expect(startRuntime).not.toHaveBeenCalled();
+
+    await send(CALL);
+    await vi.waitFor(() => expect(received).toHaveLength(2), { timeout: 5_000 });
+    expect(received[1]).toEqual(ANSWER);
+    expect(startRuntime).toHaveBeenCalledTimes(1);
+  });
+
+  it("is used after all when it answers again before a fresh one could take its place", async () => {
+    let awake = false;
+    await publish("slow", (req, res) => { if (awake) answers(req, res); });
+    // What a runtime does when it finds the old one alive: it exits with 0.
+    const { send, received } = await chat(async () => { awake = true; return { code: 0 }; });
+    await send(CALL);
+    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 5_000 });
   });
 
   it("is left alone while it answers the checks, however long the call takes", async () => {
@@ -112,6 +148,7 @@ describe("a runtime that stops answering", { timeout: 15_000 }, () => {
     let owed: (() => void) | undefined;
     await publish("closing", (req, res) => {
       if (req.method === "POST") owed = () => answers(req, res);
+      else answers(req, res);
     });
     const { send, received } = await chat(vi.fn());
     await send(CALL);

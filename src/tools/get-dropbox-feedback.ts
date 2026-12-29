@@ -15,7 +15,7 @@ import { D2LApiClient, ApiError } from "../api/index.js";
 import { GetDropboxFeedbackSchema } from "./schemas.js";
 import { toolResponse, errorResponse } from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
-import { feedbackText, type FeedbackText } from "../utils/feedback.js";
+import { feedbackText, objectRows, type FeedbackText } from "../utils/feedback.js";
 import type { RubricAssessmentDto } from "./get-assignment-rubric.js";
 import { log } from "../utils/logger.js";
 import { fetchCurrentUserId } from "./group-membership.js";
@@ -112,25 +112,25 @@ export function registerGetDropboxFeedback(server: McpServer, apiClient: D2LApiC
       ? convertHtmlToMarkdown(feedback.Feedback.Html).markdown
       : null;
 
-    const rubricAssessments = feedback.RubricAssessments?.map((ra) => ({
+    const rubricAssessments = objectRows(feedback.RubricAssessments).map((ra) => ({
       rubricId: ra.RubricId,
       rubricName: ra.Name,
       totalPoints: ra.TotalPoints ?? ra.OverallOutcome?.Score ?? ra.OverallScore ?? null,
       // Some tenants return a null Criteria array on an unscored assessment.
-      criteria: ra.Criteria?.length
-        ? ra.Criteria.map((c) => ({
+      criteria: objectRows(ra.Criteria).length
+        ? objectRows(ra.Criteria).map((c) => ({
             criterionId: c.CriterionId,
             selectedLevelId: c.LevelId,
             points: c.Points,
             comments: commentText(c.Comments),
           }))
-        : (Array.isArray(ra.CriteriaOutcome) ? ra.CriteriaOutcome : []).map((c) => ({
+        : objectRows(ra.CriteriaOutcome).map((c) => ({
             criterionId: c.CriterionId,
             selectedLevelId: c.LevelId ?? null,
             points: c.Score ?? null,
             comments: commentText(c.Feedback),
           })),
-    })) ?? [];
+    }));
 
     log(
       "INFO",

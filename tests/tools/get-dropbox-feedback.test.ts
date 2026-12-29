@@ -133,6 +133,20 @@ describe("get_dropbox_feedback", () => {
     expect(parsed.feedback.rubricAssessments[0]).toMatchObject({ rubricId: 7, criteria: [] });
   });
 
+  it("keeps the grade when a rubric or criterion row is empty", async () => {
+    const result = await feedback(() => ({
+      Score: 80,
+      Feedback: null,
+      IsGraded: true,
+      RubricAssessments: [null, { RubricId: 7, Name: "Lab rubric", CriteriaOutcome: [null, { CriterionId: 2, Score: 4 }] }],
+    }), student);
+    expect(result.isError).toBeUndefined();
+    const { score, rubricAssessments } = body(result).feedback;
+    expect(score).toBe(80);
+    expect(rubricAssessments).toHaveLength(1);
+    expect(rubricAssessments[0].criteria).toEqual([expect.objectContaining({ criterionId: 2, points: 4 })]);
+  });
+
   it("supports entityType group", async () => {
     const requested: string[] = [];
     await feedback((path) => {

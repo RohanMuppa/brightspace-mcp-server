@@ -110,7 +110,8 @@ export async function serveSharedRuntime(
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
       clearTimeout(idleTimer);
-      await fs.unlink(stateFile).catch(() => {});
+      // Only its own address: a runtime that was frozen may wake up after another one took its place.
+      if ((await readRuntimeAddress(dir))?.token === token) await fs.unlink(stateFile).catch(() => {});
       await server?.close();
       await releaseLock();
       markStopped();
@@ -175,7 +176,7 @@ async function claimOwnership(dir: string): Promise<(() => Promise<void>) | unde
  * refused or timed-out connection, or a 401 from another server now on that
  * port, counts: a runtime that is shutting down (503) is still alive.
  */
-async function answers(address: RuntimeAddress): Promise<boolean> {
+export async function answers(address: RuntimeAddress): Promise<boolean> {
   try {
     const response = await fetch(address.url, {
       headers: { Authorization: `Bearer ${address.token}` },
