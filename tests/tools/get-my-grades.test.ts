@@ -460,6 +460,35 @@ describe("get_my_grades public instructor feedback", () => {
     expect(grades.map((row: { comments: string | null }) => row.comments)).toEqual(["First", "Second", null]);
   });
 
+  it("keeps grades and usable public text when a comment field is not a string", async () => {
+    const rows = [
+      { ...grade("Plain fallback"), Comments: { Html: { unexpected: true }, Text: "  Public text  " } },
+      { ...grade("HTML preferred"), Comments: { Html: "<p><strong>Public</strong></p>", Text: 42 } },
+      { ...grade("Unreadable"), Comments: { Html: 7, Text: ["unexpected"] }, PrivateComments: { Text: "synthetic-private-marker" } },
+      { ...grade("Blank HTML"), Comments: { Html: "<p> </p>", Text: { unexpected: true } } },
+    ];
+    const { call, requested } = setup(path => path.includes("/quizzes/") ? [] : rows);
+
+    const result = await call({ courseId: COURSE_A.Id });
+    expect(result.isError).toBeUndefined();
+    const { grades } = body(result);
+    expect(grades.map((row: any) => [row.name, row.pointsNumerator, row.comments, row.feedbackStatus])).toEqual([
+      ["Plain fallback", 95, "  Public text  ", "retrieved"],
+      ["HTML preferred", 95, "**Public**", "retrieved"],
+      ["Unreadable", 95, null, "unavailable"],
+      ["Blank HTML", 95, null, "unavailable"],
+    ]);
+    expect(grades[0].feedbackStatusNote).toBeUndefined();
+    expect(grades[1].feedbackStatusNote).toBeUndefined();
+    expect(grades[2].feedbackStatusNote).toContain("do not interpret null as no feedback");
+    expect(grades[3].feedbackStatusNote).toContain("do not interpret null as no feedback");
+    expect(JSON.stringify(result)).not.toContain("synthetic-private-marker");
+    expect(requested).toEqual([
+      `/d2l/api/le/1.0/${COURSE_A.Id}/quizzes/`,
+      `/d2l/api/le/1.0/${COURSE_A.Id}/grades/values/myGradeValues/`,
+    ]);
+  });
+
   it("does not confuse absent public comments with absent published feedback or expose private comments", async () => {
     const { call } = setup(() => [{ ...grade("Quiz"), PrivateComments: { Text: "private", Html: "<p>private</p>" } }]);
     const result = body(await call({ courseId: COURSE_A.Id }));
