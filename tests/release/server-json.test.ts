@@ -26,10 +26,12 @@ describe("server.json", () => {
     expect(manifest.name, "server.json name must match package.json mcpName").toBe(pkg.mcpName);
   });
 
-  it("carries the same version on the npm package entry", () => {
+  it("carries the npm package identity, version and stdio transport", () => {
     expect(manifest.packages).toHaveLength(1);
+    expect(manifest.packages[0].registryType).toBe("npm");
     expect(manifest.packages[0].identifier).toBe(pkg.name);
     expect(manifest.packages[0].version).toBe(pkg.version);
+    expect(manifest.packages[0].transport?.type).toBe("stdio");
   });
 
   it("matches package-lock.json in both of its version fields", () => {
