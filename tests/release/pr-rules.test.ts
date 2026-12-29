@@ -124,7 +124,7 @@ describe("AI attribution (rule:no-ai-attribution)", () => {
 });
 
 describe("version bump (rule:version-bump)", () => {
-  it.each([["src/server.ts"], ["README.md"], ["package.json"]])("fails when %s changes and the version does not", (file) => {
+  it.each(["src/server.ts", "skills/grade-check/SKILL.md", "scripts/install-browser.cjs", "README.md", "LICENSE", "package.json"])("fails when %s changes and the version does not", (file) => {
     const { failures } = run({ changed: [file] });
     expect(rulesOf(failures)).toEqual(["rule:version-bump"]);
     expect(failures[0].message).toContain("1.0.0");
@@ -139,7 +139,7 @@ describe("version bump (rule:version-bump)", () => {
   });
 
   it("does not ask for a bump on changes that do not ship", () => {
-    expect(run({ changed: ["tests/a.test.ts", "docs/sign-in.md", ".github/workflows/ci.yml", "CHANGELOG.md"] }).failures).toEqual([]);
+    expect(run({ changed: ["tests/a.test.ts", "docs/sign-in.md", "scripts/install-smoke.mjs", ".github/workflows/ci.yml", "CHANGELOG.md"] }).failures).toEqual([]);
   });
 
   it("leaves a dependency bot's PR alone, including its Bump titles", () => {
