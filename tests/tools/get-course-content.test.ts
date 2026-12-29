@@ -161,7 +161,7 @@ function broken(rootModule: unknown, args?: object) {
 }
 
 describe("get_course_content embedded structure fallback", () => {
-  it("keeps the children the root listing already carried when /structure/ fails", async () => {
+  it("keeps embedded children without an unavailable notice when /structure/ fails", async () => {
     const body = await broken(MODULE_WITH_EMBEDDED_STRUCTURE);
 
     expect(body.topicCount).toBe(1);
@@ -170,6 +170,8 @@ describe("get_course_content embedded structure fallback", () => {
       topicType: "file",
       title: "Lecture 1 slides",
     });
+    expect(body.contentTree[0]).not.toHaveProperty("childrenUnavailable");
+    expect(body).not.toHaveProperty("notice");
   });
 
   it("does not drop the module under a typeFilter when /structure/ fails", async () => {
@@ -188,13 +190,6 @@ describe("get_course_content embedded structure fallback", () => {
     expect(body.contentTree[0].childrenUnavailable.reason).toMatch(/refused/);
     expect(body.notice).toMatch(/1 module\(s\) couldn't be read/);
     expect(body.notice).toMatch(/Do not report those modules as empty/);
-  });
-
-  it("omits childrenUnavailable and the notice when the embedded structure covered the failure", async () => {
-    const body = await broken(MODULE_WITH_EMBEDDED_STRUCTURE);
-
-    expect(body.contentTree[0]).not.toHaveProperty("childrenUnavailable");
-    expect(body).not.toHaveProperty("notice");
   });
 });
 
