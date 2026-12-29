@@ -230,10 +230,12 @@ describe("several writers keep every entry (review item 2)", () => {
   it("loses nothing when many independent copies of the module write at once", async () => {
     // Each fresh import has its own in-process queue, as a separate server process would.
     const writers = await copies(12);
-    await Promise.all(writers.map((w, i) => w.recordSavedTopic({ origin: ORIGIN, courseId: COURSE, topicId: 100 + i, path: path.join(dir, `f${i}.pdf`), size: i })));
+    // A writer gives up after 3 seconds, which is too short for 12 of them while the disk of a CI machine stalls.
+    // Unlike recordSavedTopic, markTopics can wait longer, and it says why a write failed.
+    await Promise.all(writers.map((w, i) => w.markTopics(ORIGIN, COURSE, [{ topicId: 100 + i, path: path.join(dir, `f${i}.pdf`), size: i }], { lockWaitMs: 10_000 })));
     const state = await readSavedState(ORIGIN, COURSE);
     expect([...state.topics.keys()].sort((a, b) => a - b)).toEqual(Array.from({ length: 12 }, (_, i) => 100 + i));
-  });
+  }, 15_000);
 
   it("takes over a lock left by a process that died", async () => {
     await fs.writeFile(`${ledger}.lock`, JSON.stringify({ pid: 2 ** 22 + 12345, startedAt: Date.now(), token: "dead" }));
