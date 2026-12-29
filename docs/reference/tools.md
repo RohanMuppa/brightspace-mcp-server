@@ -705,6 +705,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 - Returns every dropbox (assignment) folder in a course, with its due dates, submission type, visibility, and whether rubrics are attached. `submissionType` is `file`, `text`, `on_paper` or `observed_in_person`; a missing or unrecognised type is returned as `unknown`, not inferred from the other fields.
 - Use it to find the `folderId` values that the other dropbox tools need.
 - A 404 returns `folders: []` with the note "No dropbox folders found for this course."
+- Both this tool and `get_rubrics_for_object` accept a flat list or an `Objects` array. A successful response without a readable list is an error, not a finding that folders are absent.
 - Students can read this list, so the tool is not gated to staff. A 403 is a `permission` error that names the likely causes: the student is not enrolled in that course, or the course hides its Assignments tool from their role. See [Instructor and TA access](#instructor-and-ta-access).
 
 ### get_dropbox_submissions
