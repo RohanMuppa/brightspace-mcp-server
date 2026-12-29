@@ -445,7 +445,14 @@ export interface SavedState {
   topics: Map<number, SavedCandidate[]>;
   /** Each source of state that exists but could not be read. Never silently empty. */
   unreadable: Unreadable[];
+  /**
+   * Topics with a record that could not be read. The caller, who knows the course's topics, reports the ones
+   * that matter: a topic that left the course, or that another record covers, would warn forever.
+   */
+  damagedTopics: Array<{ topicId: number; source: Unreadable }>;
 }
+
+const UNREADABLE_RECORDS = "one or more saved topic records for this course could not be read";
 
 /**
  * Everything recorded as saved for one course: the ledger, and the manifest of
@@ -453,7 +460,11 @@ export interface SavedState {
  * read is named in `unreadable`; it is not treated as holding nothing.
  */
 export async function readSavedState(origin: string, courseId: number, extraRoots: string[] = [], checks = new SavedFileChecks()): Promise<SavedState> {
-  const state: SavedState = { topics: new Map(), unreadable: [] };
+  const state: SavedState = { topics: new Map(), unreadable: [], damagedTopics: [] };
+  const damage = (source: Unreadable, topicIds: Array<string | undefined>): void => {
+    if (topicIds.includes(undefined)) state.unreadable.push(source);
+    else for (const topicId of topicIds) state.damagedTopics.push({ topicId: Number(topicId), source });
+  };
   const add = (topicId: number, candidate: SavedCandidate): void => {
     checks.record(candidate);
     const list = state.topics.get(topicId) ?? [];
@@ -470,9 +481,10 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
   try {
     const damaged: DamagedRecord[] = [];
     const school = (await readLedgerFile(file, damaged)).schools[origin];
-    if (damaged.some((record) => record.origin === origin && (record.courseId === undefined || record.courseId === String(courseId)))) {
-      state.unreadable.push({ source: "ledger", where: file, reason: "one or more saved topic records for this course could not be read" });
-    }
+    damage(
+      { source: "ledger", where: file, reason: UNREADABLE_RECORDS },
+      damaged.filter((record) => record.origin === origin && (record.courseId === undefined || record.courseId === String(courseId))).map((record) => record.topicId),
+    );
     for (const [topicId, entry] of Object.entries(school?.courses[String(courseId)] ?? {})) {
       add(Number(topicId), { source: "download_file", path: entry.path, marked: entry.marked, size: entry.size, savedAt: entry.savedAt, fileId: entry.fileId });
     }
@@ -526,9 +538,7 @@ export async function readSavedState(origin: string, courseId: number, extraRoot
       state.unreadable.push({ source: "manifest", where: root, reason: manifest.unreadable });
       continue;
     }
-    if (manifest.hasUnreadableContentEntries(courseId)) {
-      state.unreadable.push({ source: "manifest", where: root, reason: "one or more saved topic records for this course could not be read" });
-    }
+    damage({ source: "manifest", where: root, reason: UNREADABLE_RECORDS }, manifest.damagedTopicIds(courseId));
     for (const [topicId, entry] of manifest.entries(courseId)) {
       const file = path.join(root, ...entry.path.split("/"));
       add(topicId, { path: file, source: "download_course_files", size: entry.size, mtimeMs: entry.mtimeMs, fileId: entry.fileId });

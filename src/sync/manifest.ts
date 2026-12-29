@@ -269,9 +269,9 @@ export class SyncManifest {
     return this.courses[String(courseId)]?.[String(topicId)];
   }
 
-  /** A partially unreadable Content manifest still holds the valid saves. */
-  hasUnreadableContentEntries(courseId: number): boolean {
-    return this.damaged.some((record) => record.courseId === String(courseId) && this.stillDamaged(record));
+  /** The topics of a course whose Content record could not be read. One `undefined` stands for the whole course. */
+  damagedTopicIds(courseId: number): Array<string | undefined> {
+    return this.damaged.filter((record) => record.courseId === String(courseId) && this.stillDamaged(record)).map((record) => record.topicId);
   }
 
   private stillDamaged({ courseId, topicId }: { courseId: string; topicId?: string }): boolean {

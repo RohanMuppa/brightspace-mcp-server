@@ -88,6 +88,8 @@ export async function diffCourse(apiClient: D2LApiClient, courseId: number, modu
   const plan = planFiles(toc, moduleId, new Map());
   const checks = new SavedFileChecks();
   const state = await readSavedState(apiClient.origin, courseId, extraRoots, checks);
+  const uncovered = state.damagedTopics.filter(({ topicId }) => !state.topics.has(topicId) && plan.files.some((file) => file.topicId === topicId));
+  state.unreadable.push(...new Set(uncovered.map(({ source }) => source)));
 
   const diff: CourseDiff = { plan, state, unsaved: [], savedFileMissing: [], couldNotCheck: [], savedCount: 0, markedSavedCount: 0, markedTopicIds: [] };
   const results = new Map<number, Presence>();

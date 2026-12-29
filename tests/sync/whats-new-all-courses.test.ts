@@ -343,13 +343,13 @@ describe("course-scoped manifest record errors", () => {
     manifest.set(43, 20, { path: "b.pdf", bytes: 2 } as any);
     await manifest.save();
     expect(JSON.parse(await fs.readFile(file, "utf8")).courses).toEqual({ ...damaged, 43: { 20: { path: "b.pdf", bytes: 2 } } });
-    expect((await SyncManifest.load(root)).hasUnreadableContentEntries(42)).toBe(true);
+    expect((await SyncManifest.load(root)).damagedTopicIds(42)).toEqual(["10"]);
 
     // Saving the topic again replaces its damaged record, and the warning goes.
     manifest.set(42, 10, { path: "c.pdf", bytes: 3 } as any);
     await manifest.save();
     const repaired = await SyncManifest.load(root);
-    expect([41, 42, 43].map((id) => repaired.hasUnreadableContentEntries(id))).toEqual([true, false, false]);
+    expect([41, 42, 43].map((id) => repaired.damagedTopicIds(id))).toEqual([[undefined], [], []]);
     expect(repaired.entries(42).map(([id]) => id)).toEqual([10, 11]);
   });
 
@@ -374,6 +374,18 @@ describe("course-scoped manifest record errors", () => {
     // Naming the topic replaces the damaged record.
     expect((await mark.call({ courseId: 42, topics: [{ topicId: 10 }] })).isError).toBeUndefined();
     expect(answer(await get.call({})).complete).toBe(true);
+  });
+
+  it("stops warning once the topic is marked, or when it has left the course", async () => {
+    const root = path.join(state, "cleared");
+    await fs.mkdir(root);
+    await fs.writeFile(path.join(root, MANIFEST_NAME), JSON.stringify({ courses: { 42: { 10: null, 99: null } } }));
+    const { client } = school([enrolled(42, "First")], { 42: tocOf(10) });
+    const get = tool(registerGetWhatsNew, client, config());
+    expect(answer(await get.call({ syncFolder: root })).courses[0].stateUnreadable).toHaveLength(1);
+    expect((await tool(registerMarkCourseFilesSaved, client).call({ courseId: 42, topics: [{ topicId: 10 }] })).isError).toBeUndefined();
+    // 99 is not in the course any more, so nothing could ever clear a warning about it.
+    expect(answer(await get.call({ syncFolder: root }))).toMatchObject({ complete: true, courses: [{ courseId: 42, savedCount: 1 }] });
   });
 
   it("refuses to mark everything from a partially unreadable remembered manifest", async () => {
