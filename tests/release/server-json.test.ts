@@ -21,6 +21,11 @@ describe("server.json", () => {
     expect(manifest.version).toBe(pkg.version);
   });
 
+  it("uses the same MCP name in the npm package and registry manifest", () => {
+    expect(pkg.mcpName, "package.json mcpName must not be blank").toMatch(/\S/);
+    expect(manifest.name, "server.json name must match package.json mcpName").toBe(pkg.mcpName);
+  });
+
   it("carries the same version on the npm package entry", () => {
     expect(manifest.packages).toHaveLength(1);
     expect(manifest.packages[0].identifier).toBe(pkg.name);
