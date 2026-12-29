@@ -7,6 +7,7 @@ import { headings } from "../../telemetry/dashboard-html.mjs";
 
 const team = "team.example.cloudflareaccess.com";
 const aud = "app-tag";
+const owner = "owner@example.test";
 const today = new Date().toISOString().slice(0, 10);
 const keys = await crypto.subtle.generateKey(
   { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
@@ -16,7 +17,7 @@ const jwk = { ...(await crypto.subtle.exportKey("jwk", keys.publicKey)), kid: "k
 
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 async function token(claims: object = {}, signer = keys.privateKey, header: object = { alg: "RS256", kid: "k1" }) {
-  const body = `${encode(header)}.${encode({ iss: `https://${team}`, aud: [aud], exp: Date.now() / 1000 + 600, ...claims })}`;
+  const body = `${encode(header)}.${encode({ iss: `https://${team}`, aud: [aud], email: owner, exp: Date.now() / 1000 + 600, ...claims })}`;
   const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", signer, new TextEncoder().encode(body));
   return `${body}.${Buffer.from(signature).toString("base64url")}`;
 }
@@ -31,7 +32,7 @@ function database() {
   return { db, DB };
 }
 
-const env = (DB: unknown) => ({ DB, ACCESS_TEAM: team, ACCESS_AUD: aud });
+const env = (DB: unknown) => ({ DB, ACCESS_TEAM: team, ACCESS_AUD: aud, OWNER_EMAIL: owner });
 const get = (headers: Record<string, string> = {}, method = "GET", path = "/") =>
   new Request("https://dashboard.example.test" + path, { method, headers });
 
@@ -74,7 +75,7 @@ describe("private dashboard page", () => {
       ["expired", { "cf-access-jwt-assertion": await token({ exp: Date.now() / 1000 - 5 }) }],
       ["not yet valid", { "cf-access-jwt-assertion": await token({ nbf: Date.now() / 1000 + 3600 }) }],
       ["unsigned", { "cf-access-jwt-assertion": `${encode({ alg: "none" })}.${body}.` }],
-      ["tampered claims", { "cf-access-jwt-assertion": `${head}.${encode({ iss: `https://${team}`, aud: [aud], exp: 9e9, email: "x" })}.${good.split(".")[2]}` }],
+      ["tampered claims", { "cf-access-jwt-assertion": `${head}.${encode({ iss: `https://${team}`, aud: [aud], exp: 9e9, email: owner })}.${good.split(".")[2]}` }],
     ];
     for (const [name, headers] of cases) {
       const response = await dashboard.fetch(get(headers), env(DB));
@@ -84,11 +85,30 @@ describe("private dashboard page", () => {
     db.close();
   });
 
+  it("refuses everyone but the owner, even when Access signed them in", async () => {
+    const { db, DB } = database();
+    const open = async (claims: object, OWNER_EMAIL = owner) =>
+      (await dashboard.fetch(get({ "cf-access-jwt-assertion": await token(claims) }), { ...env(DB), OWNER_EMAIL })).status;
+    expect(await open({ email: "Owner@Example.test" })).toBe(200);
+    expect(await open({}, " Owner@example.test\n")).toBe(200);
+    for (const email of ["someone@example.test", `x${owner}`, `${owner}.evil.test`, "", null, [owner], { [owner]: true }, undefined]) {
+      expect(await open({ email }), JSON.stringify(email)).toBe(403);
+    }
+    // A service token carries a common name and no email.
+    expect(await open({ email: undefined, sub: "", common_name: owner })).toBe(403);
+    for (const unset of ["", " \n"]) {
+      expect(await open({}, unset)).toBe(403);
+      expect(await open({ email: unset }, unset)).toBe(403);
+    }
+    db.close();
+  });
+
   it("stays closed when Access is not configured and serves nothing else", async () => {
     const { db, DB } = database();
     const headers = { "cf-access-jwt-assertion": await token() };
     expect((await dashboard.fetch(get(headers), { DB })).status).toBe(403);
     expect((await dashboard.fetch(get(headers), { DB, ACCESS_TEAM: team })).status).toBe(403);
+    expect((await dashboard.fetch(get(headers), { DB, ACCESS_TEAM: team, ACCESS_AUD: aud })).status).toBe(403);
     expect((await dashboard.fetch(get(headers, "POST"), env(DB))).status).toBe(404);
     expect((await dashboard.fetch(get(headers, "GET", "/v1/counts"), env(DB))).status).toBe(404);
     db.close();

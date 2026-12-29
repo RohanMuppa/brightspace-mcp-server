@@ -19,7 +19,7 @@
   ],
   "vars": {
     "ACCESS_TEAM": "raspy-darkness-801d.cloudflareaccess.com",
-    // The audience tag of the Access application. While it is empty the page answers 403 to everyone.
+    // The audience tag of the Access application. While this or the OWNER_EMAIL secret is empty, the page answers 403 to everyone.
     "ACCESS_AUD": ""
   }
 }
