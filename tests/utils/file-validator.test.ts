@@ -38,22 +38,16 @@ describe("validateFileType: legacy Office containers", () => {
     await expect(office("ESSAY.DOC")).resolves.toMatchObject({ mime: "application/msword" });
   });
 
-  it("still refuses an installer wearing the same container", async () => {
-    // .msi is also CFB. Allowing application/x-cfb outright would have let
-    // this through, which is the whole reason the allowlist exists.
-    await expect(office("setup.msi")).rejects.toBeInstanceOf(DownloadError);
-  });
-
   it("refuses a CFB with no extension to reconcile against", async () => {
     await expect(office("mystery")).rejects.toBeInstanceOf(DownloadError);
     await expect(validateFileType(cfbBuffer())).rejects.toBeInstanceOf(DownloadError);
   });
 
-  it("throws a typed error carrying the detected type", async () => {
-    const error = await office("setup.msi").catch((e) => e);
-    expect(error).toBeInstanceOf(DownloadError);
-    expect(error.kind).toBe("unsupportedType");
-    expect(error.detail).toBe("application/x-cfb");
+  it("rejects an unsupported container with a typed error and detected format", async () => {
+    // An installer uses the same container as legacy Office files but must stay blocked.
+    const result = office("setup.msi");
+    await expect(result).rejects.toBeInstanceOf(DownloadError);
+    await expect(result).rejects.toMatchObject({ kind: "unsupportedType", detail: "application/x-cfb" });
   });
 
   it("reconciles against the original name when the caller's name is not a legacy Office one (#280)", async () => {
