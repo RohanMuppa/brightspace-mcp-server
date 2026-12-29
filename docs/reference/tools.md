@@ -318,7 +318,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Code: `src/tools/get-discussions.ts`.
 - Arguments:
-  - `courseId` (required).
+  - `courseId` (required). When supplied on its own, lists forums and their topics without reading posts.
   - `forumId` (optional). Returns topics and posts for that forum. Omit it for all forums.
   - `topicId` (optional, requires `forumId`). Returns posts for that topic.
 - Returns discussion forums and recent posts.
