@@ -646,7 +646,9 @@ With no `courseId`, the courses are the same ones `get_upcoming_due_dates` and `
 - `unreadCourses`: `{ courseId, courseName, reason, status? }` for every course that could not be read (a refused or failed table of contents, or a sign-in still in progress). Such a course is never in `courses` with an empty `unsaved`. `complete` is `false` while there is one, and the `notice` says not to report those courses as having nothing new.
 - A course that was read only in part has `complete: false` in its entry, which also makes the top-level `complete` `false`.
 - `hiddenByCourseSettings`: `{ settings, ids }`, present when the course settings removed enrolled courses. They were not checked; the `notice` says to call again with their `courseId`.
-- If Brightspace omits an enrollment page's list, promises another page but supplies no usable new bookmark, or the page limit is reached, `enrollmentListIncomplete: true` and `complete: false` mean more courses may exist. Known courses are still listed once. Retry or check a known course by its id; zero courses here is not proof that the student has none.
+- `enrollmentListIncomplete: true`, with `complete: false`, means more courses may exist: Brightspace omitted an enrollment page's list, promised another page without a usable new bookmark, or the page limit was reached. Known courses are still listed once, and zero courses here is not proof that the student has none.
+  - The list is cached for up to an hour, so check a missing course by its id, or ask again later.
+- The answer has no size limit: 13 courses with 540 unsaved files came to 149 KB. If an app cuts it off, call once per course instead; the description says so.
 - If the course list itself cannot be read, the call is an error answer, as for one course.
 - With no courses left to check, `courses` is empty and the `notice` says nothing was read.
 

@@ -72,7 +72,8 @@ export async function resolveCoursesWithHidden(
     };
   }
 
-  const enrolled = items.map(enrollmentFields);
+  // Even a final, complete page can repeat a course from an earlier page.
+  const enrolled = [...new Map(items.map((item) => [item.OrgUnit.Id, enrollmentFields(item)])).values()];
   const filtered = applyCourseFilter(enrolled, config.courseFilter);
 
   return {

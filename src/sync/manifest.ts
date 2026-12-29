@@ -165,7 +165,12 @@ export class SyncManifest {
       const parsed = JSON.parse(await fs.readFile(manifest.file, "utf8"));
       const courses = parsed?.courses;
       if (isRecord(courses)) {
-        for (const [courseId, topics] of idEntries(courses)) {
+        for (const [courseId, topics] of Object.entries(courses)) {
+          if (!ID_KEY.test(courseId)) continue;
+          if (!isRecord(topics)) {
+            manifest.unreadableContentCourses.add(courseId);
+            continue;
+          }
           for (const [topicId, raw] of Object.entries(topics)) {
             if (!ID_KEY.test(topicId)) continue;
             const entry = isRecord(raw) ? readEntry(raw) : null;

@@ -172,6 +172,8 @@ describe("get_whats_new without a courseId", () => {
     expect(reply.courses.map((c: any) => c.courseId)).toEqual(expected);
     expect(asked).toEqual(expected);
     expect(reply.notice).toMatch(/Some courses may be missing/);
+    // The incomplete list is cached, so "try again" would send the agent in circles.
+    expect(reply.notice).toMatch(/kept for up to an hour/);
     expect(reply.notice).not.toMatch(/none are active/);
   });
 
@@ -189,6 +191,10 @@ describe("get_whats_new without a courseId", () => {
     expect(reply.enrollmentListIncomplete).toBeUndefined();
     expect(reply.courses.map((c: any) => c.courseId)).toEqual([1, 2, 3]);
     expect(asked).toEqual([1, 2, 3]);
+
+    // A repeated course that the settings hide is named once too.
+    const hidden = answer(await tool(registerGetWhatsNew, client, config({ excludeCourseIds: [2] })).call({}));
+    expect(hidden.hiddenByCourseSettings.ids).toEqual([2]);
   });
 
   it("fails the call when the course list itself cannot be read", async () => {
@@ -298,6 +304,17 @@ describe("course-scoped manifest record errors", () => {
     expect(repaired.courses[0]).toMatchObject({ complete: true, savedCount: 1 });
     expect(repaired.courses[0].stateUnreadable).toBeUndefined();
     expect(repaired.courses[0].unsaved.map((topic: any) => topic.topicId)).toEqual([10, 13]);
+  });
+
+  it.each([["null", null], ["a list", []], ["text", "saved"]])("flags a course whose whole record is %s", async (_, record) => {
+    const root = path.join(state, "whole");
+    await fs.mkdir(root);
+    await fs.writeFile(path.join(root, "other.pdf"), "y");
+    await fs.writeFile(path.join(root, MANIFEST_NAME), JSON.stringify({ courses: { 42: record, 43: { 10: { path: "other.pdf", bytes: 1 } }, note: null } }));
+    const { client } = school([enrolled(42, "First"), enrolled(43, "Second")], { 42: tocOf(10), 43: tocOf(10) });
+    const [affected, independent] = answer(await tool(registerGetWhatsNew, client, config()).call({ syncFolder: root })).courses;
+    expect(affected).toMatchObject({ courseId: 42, complete: false, stateUnreadable: [expect.objectContaining({ source: "manifest", where: root })] });
+    expect(independent).toMatchObject({ courseId: 43, complete: true, savedCount: 1 });
   });
 
   it("refuses to mark everything from a partially unreadable remembered manifest", async () => {

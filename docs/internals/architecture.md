@@ -304,7 +304,7 @@ What each tool takes and returns is in [docs/reference/tools.md](../reference/to
 | `src/tools/download-course-files.ts` | The `download_course_files` tool, a thin wrapper over `src/sync/course-sync.ts` |
 | `src/tools/export-due-dates-calendar.ts` | The `export_due_dates_calendar` tool: unfinished deadlines from `readUpcomingItems`, saved as one `.ics` file |
 | `src/utils/ics.ts` | The RFC 5545 writer: text escaping, 75-octet line folding, stable UIDs |
-| `src/tools/get-whats-new.ts` | The `get_whats_new` tool: the course's file topics, minus what is recorded as saved |
+| `src/tools/get-whats-new.ts` | The `get_whats_new` tool: one course's file topics, or every active course's, minus what is recorded as saved |
 | `src/tools/attachment-reader.ts` | Reads an attached file as text, for assignments and announcements |
 | `src/tools/content-availability.ts` | Shared release-window logic (hidden, locked, not yet open, ended) |
 | `src/tools/topic-availability.ts` | Explains a `download_file` failure using topic and table-of-contents availability data |

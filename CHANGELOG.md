@@ -6,6 +6,14 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.4.0 (2026-12-29)
+
+- feat: ask "what's new in all my classes?" and get every active course's new files in one answer. `get_whats_new` now works without a `courseId`: it lists each course in `courses`, and names any course it could not read in `unreadCourses` instead of calling it empty. Your course settings still apply, and a course they hide is named so your AI app can ask for it. A call with a `courseId` works as before.
+- "What's new in my classes?" warns when Brightspace returns an incomplete course list (`enrollmentListIncomplete`), and still lists the courses it knows about.
+- fix: a course that Brightspace lists twice is read and counted once in answers that cover all courses: what's new, due dates, calendar events and open group sign-ups.
+- fix: when the record of what you saved is damaged for one course, `get_whats_new` says so for that course and keeps the records it can read. `mark_course_files_saved` refuses to mark everything in that course until its records can be read.
+- The text your AI app reads now says that `get_whats_new` only lists new files, that `download_file` pulls them, and that `mark_course_files_saved` pulls nothing.
+
 ## 8.3.10 (2026-12-29)
 
 This release is about honest answers: when Brightspace does not answer, or answers with something unreadable, the server says so instead of saying there is nothing.
