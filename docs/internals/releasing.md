@@ -140,16 +140,19 @@ If a newer version ships before a stuck release is finished, re-running the stuc
 | Every push to `main`, before anything is published | `publish.yml`, job `verify` | Linux on x64, Windows and macOS, each with Node 22 and 24 | Every test. With Node 24 also `npm run test:install` |
 | By hand: `gh workflow run ci.yml --ref <branch>` | `ci.yml` itself | The same | The same |
 
-- **One machine does as much as fits.** GitHub counts each job in whole minutes (free while this repository is public), and a job spends 8 to 15 seconds on getting ready. So before a release, each system tests with both versions of Node one after the other.
+- **One machine does as much as fits.** GitHub counts each job in whole minutes (free while this repository is public). Each also waits 3 to 5 seconds for its machine and spends 5 to 9 on everything but the tests (2026-12-26). So before a release, each system tests with both versions of Node one after the other.
 - **`ci.yml` asks for `contents: read` and nothing more.** GitHub refuses to run `publish.yml` at all when the workflow it calls wants a permission that it does not have itself.
 - Pull requests use both versions of Node. Windows and Linux get Node 24, which runs the same tests a sixth faster on Windows (2026-12-25) and a little faster on Linux. Neither version finds clearly more: from October to December 2026, CI failed 38 times only with Node 24 on Windows and 30 times only with Node 22, often by chance.
 - A new push to a pull request stops the checks of the push before it.
 - The machines have both versions of Node ready, so `ci.yml` runs `actions/setup-node` only when one is missing, or for a change to `.github/actions/setup-node`, such as a bump. **Why:** on Windows it takes 4 to 9 seconds, and waited 90 for its own download on 2026-12-26.
 - On Windows the step that checks out the code also reads all of `node.exe`, in eight parts at once, and git does not ask whether GitHub's certificate was withdrawn. **Why:** programs there are on a slow disk and are read bit by bit while they run, which costs almost 2 seconds before the first test. That question costs another one (2026-12-26). Git still checks the certificate itself, and on the other systems it never asks.
-- `npm run test:install` also runs on a pull request that changes what users install, or the code that installs or repairs the server. What users install is `package.json` without the version and `devDependencies`. The lockfile alone does not count, because the package ships without it. A change to `tsconfig.json`, `.gitattributes`, the picker or the workflows that test pull requests counts too.
+- `npm run test:install` also runs on a pull request:
+  - on every system, when the code that installs or repairs the server changes;
+  - on Linux only, when what users install changes. That is `package.json` without the version and `devDependencies`. The lockfile alone does not count, because the package ships without it. A change to `tsconfig.json`, `.gitattributes`, the picker or the workflows that test pull requests counts too.
+  - **Why only Linux:** next to the tests it takes almost a minute on Windows and 45 seconds on macOS (2026-12-26). It runs on all three before a release.
 - Packages are installed with `npm ci --ignore-scripts`, so no Chromium is downloaded and no test in the default suite may need a browser. Browser tests run only with `BRIGHTSPACE_TEST_BROWSER=1`.
 - Linux uses an ARM machine on pull requests. It starts in 4 seconds, where the x64 one takes 8, and runs the same tests a quarter faster (2026-12-25). The release check stays on x64, which most users have.
-- Every job restores `node_modules` from a cache while git downloads the code: in 3 seconds on Windows, 2 on macOS and 1.5 on Linux. Installing takes about 12, 6 and 4. Only x64 Linux always installs, because nothing saves a copy for it.
+- Every job restores `node_modules` from a cache while git downloads the code. That takes 4 seconds on Windows and macOS and 1.5 on Linux. Installing starts only after git, and takes about 10, 5 and 2 (2026-12-26). Only x64 Linux always installs, because nothing saves a copy for it.
   - The name of a copy ends with a hash of `package-lock.json` and `package.json` without the package's own version. A job takes the newest copy, before it has these files, and installs when the copy is not the one that fits. So pull requests take 10 seconds longer on Windows after `main` goes back to older dependencies.
   - **Why `package.json` too:** only an install notices a lockfile that does not fit it.
   - Only `main` saves it, and only after every test passed. Pull requests read it. **Why:** `npm ci` also succeeds when it could not download an optional package, and vitest cannot run without some of them.
@@ -161,7 +164,7 @@ If a newer version ships before a stuck release is finished, re-running the stuc
   - **Use `vi.spyOn`** to replace something on an npm package, on a prototype or inside a built-in object. vitest undoes that after each file. A plain assignment there stays for the files after it.
   - **Put back a setting that you make through a function or a setter,** such as `process.umask`, `dns.setDefaultResultOrder`, `http.globalAgent` or `events.defaultMaxListeners`.
   - **Why:** with a process for each of the 264 files, starting them and loading the same packages was half of a full run (2026-12-25).
-- **No test sees your git repository or your git settings.** `tests/setup/git-isolation.ts` hides them, so a test that makes a repository needs no settings for it. **Why:** started by `git rebase --exec` in a linked worktree, such tests committed to the branch they were run on (2026-12-26).
+- **Tests do not use your git settings, or a repository that git names in variables such as `GIT_DIR`.** `tests/setup/git-isolation.ts` removes both. Give every git command of a test the `cwd` of its own repository: without that, git works on yours. **Why:** started by `git rebase --exec` in a linked worktree, tests committed to the branch they were run on (2026-12-26).
 
 **When `verify` fails**, nothing is published and `main` stays red. Read which test failed, on which system, and with which Node version.
 
@@ -185,7 +188,7 @@ For other changes, and on Windows and macOS, `.github/scripts/affected-tests.mjs
 **What shows only after the merge,** when the release check runs every test:
 
 - a failure on x64 Linux, or with the Node version that pull requests do not use on that system;
-- a failure of `npm run test:install` that comes from anything but what users install or the code that installs and repairs;
+- a failure of `npm run test:install` that comes from anything but what users install or the code that installs and repairs, and on Windows and macOS any that does not come from that code, such as a new dependency that installs on Linux alone;
 - a failure on Windows or macOS alone, in a test that the picker leaves out there: one that reaches a changed tool only through a started server, one in `tests/docs/` or `tests/release/` whose own code did not change, or any when only docs changed;
 - on Windows and macOS, and on Linux when the program did not change, a test that the picker misses, or one that leaves something behind and so breaks a file that runs after it in the same process.
 
@@ -193,7 +196,7 @@ These turn `main` red and hold the release, so they do not reach npm.
 
 **Checked** on 2026-12-26 against 40 past CI runs in which a test failed on several machines or for a Windows-only bug. In 39 the picker runs that test on the same systems, in 23 of them because it runs everything there. In the other a flaky test failed, which its docs-only change could not reach.
 
-**Why:** every push used to run every test on all six combinations. The 96 pushes to pull requests from 2026-12-22 to 2026-12-25 took 134 seconds each and 14 minutes of machine time in 12 jobs. Replayed with these workflows and TypeScript 7, the same pushes take 25 seconds each and 1 minute of machine time in two to four jobs.
+**Why:** every push used to run every test on all six combinations, in 12 jobs. From 2026-12-01 to 2026-12-25 a push to a pull request took 139 seconds, and all that CI did counted as 7,211 minutes. Made again with these workflows and TypeScript 7, the same pushes take 26 seconds each, and all of it counts as about 1,350 minutes.
 
 ## Pull request checks
 

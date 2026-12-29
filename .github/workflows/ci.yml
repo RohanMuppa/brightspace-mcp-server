@@ -48,9 +48,8 @@ jobs:
       run:
         shell: bash
     steps:
-      # Installing takes about 12 seconds on Windows, 6 on macOS and 4 on Linux. This takes
-      # 3, 2 and 1.5, and it runs while git downloads the code, so it can only take the newest
-      # copy. The step after the wait looks whether that copy fits.
+      # Faster than installing, most of all on Windows. It runs while git downloads the code,
+      # so it can only take the newest copy. The step after the wait looks whether that copy fits.
       - name: Restore node_modules
         id: cache
         background: true

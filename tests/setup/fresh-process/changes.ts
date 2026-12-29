@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs, { linkSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { createRequire, syncBuiltinESMExports } from "node:module";
@@ -20,8 +21,9 @@ const functions = Object.entries({ process, console, Date, JSON, Math, vi, fileH
 const isAsNew: Record<string, () => boolean> = {
   "an added environment variable": () => !("ADDED_BY_A_TEST" in process.env),
   "a changed environment variable": () => process.env.D2L_NOTIFY === "0",
-  // git-isolation.ts removes the one that the test sets for the whole run.
-  "the git repository of whoever runs the tests": () => !("GIT_DIR" in process.env),
+  // git-isolation.ts hides these two, which the test sets for the whole run.
+  "the git repository of whoever runs the tests": () => !Object.values(process.env).includes("yours"),
+  "their git settings": () => spawnSync("git", ["config", "--list"], { cwd: os.tmpdir(), encoding: "utf8" }).stdout === "maintenance.auto=false\nsafe.directory=*\n",
   "the home folder": () => fs.existsSync(process.env.HOME!),
   "the current folder": () => fs.existsSync("vitest.config.ts"),
   "the platform": () => process.platform !== ("changed" as string),
@@ -52,7 +54,7 @@ it(`process ${process.pid} looks like a new one`, async () => {
 it("changes everything", () => {
   Object.assign(process.env, { ADDED_BY_A_TEST: "1", STUBBED_BY_A_TEST: "1" });
   process.env.D2L_NOTIFY = "1";
-  process.env.GIT_DIR = "changed";
+  Object.assign(process.env, { GIT_DIR: "yours", GIT_CONFIG_COUNT: "0" });
   process.env.HOME = "changed";
   process.chdir(os.tmpdir());
   Object.defineProperty(process, "platform", { value: "changed" });

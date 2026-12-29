@@ -1,5 +1,6 @@
 // Prints "true" when version A is newer than version B by full semver
-// precedence, "false" otherwise. Used by npm-release.sh.
+// precedence, "false" otherwise. Used by npm-release.sh, and by check-pr.mjs,
+// which imports it.
 //   node semver-newer.mjs <A> <B>
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";

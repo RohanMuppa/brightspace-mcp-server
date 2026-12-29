@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { streamClient } from "./stream-client.js";
 
 /**
@@ -40,7 +40,12 @@ const clientServing = (body: (signal: AbortSignal) => ReadableStream<Uint8Array>
   );
 
 describe("getRaw body timeout", () => {
+  // Real timers are late on a busy machine, and then a piece that should be in time is not.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
   afterEach(() => {
+    vi.useRealTimers();
     global.fetch = originalFetch;
   });
 
@@ -48,7 +53,9 @@ describe("getRaw body timeout", () => {
     const client = await clientServing(signal => slowBody(signal, 6, TIMEOUT_MS / 2));
 
     const response = await client.getRaw("/d2l/api/le/1.96/1/content/topics/2/file");
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const body = response.arrayBuffer();
+    await vi.advanceTimersByTimeAsync(3 * TIMEOUT_MS);
+    const bytes = new Uint8Array(await body);
 
     expect(bytes.length).toBe(6 * 1024);
     expect(bytes[bytes.length - 1]).toBe(6);
@@ -59,6 +66,8 @@ describe("getRaw body timeout", () => {
 
     const response = await client.getRaw("/d2l/api/le/1.96/1/content/topics/2/file");
 
-    await expect(response.arrayBuffer()).rejects.toThrow();
+    const failed = expect(response.arrayBuffer()).rejects.toThrow("aborted due to timeout");
+    await vi.advanceTimersByTimeAsync(2 * TIMEOUT_MS);
+    await failed;
   });
 });
