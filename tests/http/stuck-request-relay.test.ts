@@ -88,10 +88,11 @@ describe("cancelling a stuck call over the relay", { timeout: 30_000 }, () => {
       expect(errors.filter((line) => /\[INFO\] .*cancelled by the client/.test(line))).toHaveLength(1);
       expect(errors.filter((line) => /\[INFO\] .*ended before it was answered/.test(line))).toHaveLength(1);
     }, { timeout: 5_000 });
-    const relayLine = errors.find((line) => /cancelled by the client/.test(line))!;
-    expect(relayLine).toContain("tools/call download_course_files");
-    expect(errors.find((line) => /ended before it was answered/.test(line))).toContain("tools/call download_course_files");
-    expect(errors.filter((line) => /Relaying to the shared runtime failed/.test(line))).toEqual([]);
+    const relayLine = errors.find((line) => /cancelled by the client/.test(line));
+    const runtimeLine = errors.find((line) => /ended before it was answered/.test(line));
+    expect(relayLine).toMatch(/\(tools\/call download_course_files\) cancelled by the client after \d+s$/);
+    expect(runtimeLine).toMatch(/\(tools\/call download_course_files\) ended before it was answered after \d+s:/);
+    expect(errors.filter((line) => /to the shared runtime failed/.test(line))).toEqual([]);
 
     // The stuck read ignores its signal, so it still holds its own folder; another folder is served.
     stuck = false;

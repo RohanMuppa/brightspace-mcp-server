@@ -83,6 +83,6 @@ describe("a long call over the relay", { timeout: 30_000 }, () => {
     const result = await client.callTool({ name: "download_course_files", arguments: { courseId: 42, downloadPath: dest } });
     expect((result.content as Array<{ text: string }>)[0].text).toMatch(/1 downloaded/);
     expect(fake.client.getRaw).toHaveBeenCalledTimes(1);
-    expect(errors.filter((line) => /did not answer|Relaying to the shared runtime failed/.test(line))).toEqual([]);
+    expect(errors.filter((line) => /did not answer|to the shared runtime failed/.test(line))).toEqual([]);
   });
 });
