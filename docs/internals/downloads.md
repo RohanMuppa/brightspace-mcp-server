@@ -278,9 +278,26 @@ The modes are `skip`, `replace` and `keep_both`. The CLI flag is `--existing`.
 - The lock holds `pid`, `startedAt` and a random token. Release removes the file only if the token still matches.
 - A second sync into the same folder fails with "Another sync into this folder is already running (process N)." That is `invalidInput` in the tool and exit 2 in the CLI.
 - A running sync renews `startedAt` every 5 minutes (`LOCK_HEARTBEAT_MS`, an unref'd interval, the file replaced by rename). A run may last two hours (`maxMinutes`), so without it a second sync would take over the lock of a live one after an hour. The age rule stays, because a pid can be reused by an unrelated process after a crash. The interval stops when the lock is released.
-- A lock is stale when its process is gone, when it is older than 1 hour without a renewal, when it cannot be read, when it has no start time, or when its start time is in the future.
-- Only one process may remove a stale lock. It does so through a guard file, `.brightspace-sync.lock.takeover`, which is created exclusively. A guard older than 30 seconds is treated as stale. The lock is read again before it is removed. There are up to 60 attempts.
+- A lock is stale when its process is gone, when it is older than 1 hour without a renewal, when it has no start time, or when its start time is more than 10 seconds in the future (`CLOCK_SLACK_MS`).
+  **Why the 10 seconds:** two processes on Windows that read the clock at the same moment can differ by a millisecond. A lock made just now then seemed to come from the future, and a second process removed it while its owner was running. That happened 203 times in a stress run (51808443124 on 2026-12-25), and 8 times two processes held the lock. With the 10 seconds it never happened.
+- A lock that is empty or half-written is held while the file is young, and stale once its modification time is more than 10 seconds old, or more than 10 seconds in the future (`UNWRITTEN_STALE_MS`, `beingWritten`). Until then a second sync pauses 25 ms and looks again, inside its 60 attempts, and ends with "already running" if the lock never becomes readable. The re-read under the guard follows the same rule. The saved-topic ledger's lock uses the same function.
+  **Why:** a lock is created and then written, in two steps. A reader in between saw an empty file, took it for a dead owner's and removed it, so both processes held the lock. The ledger lost one of 12 entries that way in CI (run 49632578364 on 2026-12-15, runs 50979551680 and 51158604161 on 2026-12-22). The age rule stays for a process that dies between the two steps.
+  - A time in the future counts as stale because a clock that was ahead at the crash would otherwise keep the leftover held until that time comes.
+  - A process that makes its lock or guard and cannot write it, as on a full disk, removes it again (`createLock`). Otherwise the next try would say that another sync is running, and not that the disk is full.
+- Windows refuses a lock file for a moment (`EPERM`, `EACCES` or `EBUSY`) when another process has just removed it, or a virus scanner has it open. Creating, reading and removing a lock or its guard is therefore tried 5 times within 200 ms (`retryTransient`). Before every try of a removal, the file is looked at again (`removeLock`, `withGuard`): by then its owner can have released it, and another process can have made its own.
+  **Why:** a sync that started just as another one ended failed with `EPERM: operation not permitted`, 45 times in the stress run below, and 22 ledger writes failed the same way.
+- Only one process may remove a stale lock: the one that holds its guard, `.brightspace-sync.lock.takeover`, which is created exclusively (`withGuard`). It reads the lock again before it removes it. There are up to 60 attempts.
   **Why:** "two running together would plan the same names and race each other's writes and manifest."
+  - A guard dated more than 30 seconds from now was left by a process that died while holding it. It is removed the same way, by the one process that holds a guard of its own for it, `.brightspace-sync.lock.takeover.takeover`.
+    **Why:** two processes can find the same old guard. The slower one then removed the new guard of the faster one, and both removed the lock. In a stress run (51825445022 on 2026-12-25) that let two syncs into the folder 13 times.
+- **Known limits:** two syncs can still both get in when
+  - a process stops at a bad moment: 10 seconds while it creates the lock, 30 seconds in a takeover, or an hour while it syncs, as on a laptop that sleeps;
+  - the computer's clock is put back by more than 10 seconds, or the disk has a clock of its own that is off by that much;
+  - two computers use one shared folder, because the lock names a process and not its computer.
+- **Checked** on 2026-12-25 by a stress run on eight machines with all three systems (51858909123): four processes on one folder, and four on one ledger. After one turn in ten a process left what a dead one leaves: its lock, and half of the time an old guard.
+  - The code of 8.3.8 let two syncs hold the folder 180 times in 164,000 turns, and forgot 16 of 118,000 ledger entries without a word.
+  - This code did neither in 257,000 turns and 213,000 ledger writes, and had no `EPERM`. Three ledger writes gave up after their 3 seconds and said so.
+  - `tests/sync/lock-orders.test.ts` tries random orders of the same file operations on a pretend disk. After a change here, run more of them: `LOCK_SEEDS=20000 npx vitest run tests/sync/lock-orders.test.ts`.
 
 ### Partial files
 
@@ -459,6 +476,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 - `recordSavedTopic` and `recordSyncRoot` catch every error and log a warning. The save is reported as it happened. A record that could not be written shows later as unsaved, which errs toward downloading again, never toward claiming a file is saved.
 - Every read-modify-write holds a cross-process lock, `saved-topics.json.lock`, taken like the sync's folder lock (`src/sync/lock.ts`): an exclusive create with a random token, and a stale owner (dead process, or older than 30 seconds) removed only by the holder of a short-lived `.takeover` guard. A writer waits up to 3 seconds; past that it logs and skips.
   **Why:** two servers (Claude Desktop and Cursor) or a server and the `sync` command write the same file. Each would read the old file, and the later rename would drop the other's entry. Writers in one process also take turns in a queue.
+  - An empty or half-written lock, a clock that differs a little and a file Windows refuses for a moment are handled as [in the folder lock](#lock). Only creating the ledger's own lock differs: on Windows it is tried until the 3 seconds are over.
 - A ledger that is not valid JSON, or not a ledger, is moved aside to `saved-topics.json.corrupt-<time>` under the lock, and a new one starts.
 - A ledger with a `version` other than 1, or one that cannot be read for another reason (permissions), is never rewritten and never moved aside. Reads report it as unreadable.
 
@@ -514,7 +532,10 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 | Manifest path length | 4096 characters | `validRelativePath` in `src/sync/manifest.ts` |
 | Manifest mtime match | 1 ms | `unchangedSinceSync` in `src/sync/manifest.ts` |
 | Stale lock | 1 hour | `STALE_LOCK_MS` in `src/sync/lock.ts` |
-| Takeover guard | Stale after 30 seconds; up to 60 attempts | `TAKEOVER_STALE_MS` and the attempt loop in `src/sync/lock.ts` |
+| Empty or half-written lock, sync and ledger | Stale after 10 seconds | `UNWRITTEN_STALE_MS` in `src/sync/lock.ts` |
+| Lock from the future, sync and ledger | Stale when more than 10 seconds ahead | `CLOCK_SLACK_MS` in `src/sync/lock.ts` |
+| Lock file that Windows refuses | 5 tries within 200 ms | `retryTransient` in `src/sync/lock.ts` |
+| Takeover guard | Stale after 30 seconds, the ledger's after 10; up to 60 attempts | `TAKEOVER_STALE_MS` and the attempt loop in `src/sync/lock.ts`, `GUARD_STALE_MS` in `src/sync/saved-topics.ts` |
 | Stale partial file | Older than 1 hour | `PARTIAL_MAX_AGE_MS` in `src/sync/cleanup.ts` |
 | Partial-file walk | 64 levels; 50,000 entries | `MAX_DEPTH`, `MAX_VISITED` in `src/sync/cleanup.ts` |
 | Link resolutions before a loop | 40 | `MAX_LINK_DEPTH` in `src/utils/sensitive-paths.ts` |

@@ -40,7 +40,7 @@ const TRANSIENT = new Set(["EPERM", "EBUSY", "EACCES"]);
 const isTransient = (error: unknown): boolean => TRANSIENT.has((error as NodeJS.ErrnoException)?.code ?? "");
 
 /** Run `attempt` again a few times, briefly apart, while it fails with a transient error. */
-async function retryTransient<T>(attempt: () => Promise<T>): Promise<T> {
+export async function retryTransient<T>(attempt: () => Promise<T>): Promise<T> {
   for (let tried = 1; ; tried++) {
     try {
       return await attempt();
@@ -51,12 +51,81 @@ async function retryTransient<T>(attempt: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Create a lock or guard file, or fail with EEXIST. On a full disk the file is made, but not all of its text can
+ * be written. Then it is removed again: left there, it would look like the lock of another process for a while.
+ */
+export async function createLock(file: string, content: string, mode?: number): Promise<void> {
+  try {
+    await fs.writeFile(file, content, { flag: "wx", mode });
+  } catch (error) {
+    // Any error but one from opening the file comes after this process made it.
+    if ((error as NodeJS.ErrnoException).syscall !== "open") {
+      const written = await fs.readFile(file, "utf8").catch(() => null);
+      if (written !== null && content.startsWith(written)) await removeLock(file, written).catch(() => {});
+    }
+    throw error;
+  }
+}
+
+/**
+ * Remove a lock or guard file while it still holds `content`. Looked at before every try: until Windows
+ * allows the removal, the file's owner can release it and another process can create its own.
+ */
+export const removeLock = (file: string, content: string): Promise<void> =>
+  retryTransient(async () => {
+    try {
+      if ((await fs.readFile(file, "utf8")) === content) await fs.rm(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; // gone: nothing to remove
+    }
+  });
+
+/**
+ * Run `remove` as the only process that does so now: while holding the guard of `file`, `<file>.takeover`.
+ * False when another process holds the guard: pause, then look at `file` again.
+ *
+ * A guard older than `staleMs` was left by a process that died while holding it. It is removed in the same way,
+ * under a guard of its own. Without that, two processes find the same old guard, and the slower one removes the
+ * new guard that the faster one has made by then.
+ */
+export async function withGuard(file: string, staleMs: number, now: () => number, remove: () => Promise<void>): Promise<boolean> {
+  const guard = `${file}.takeover`;
+  const token = randomBytes(12).toString("hex");
+  try {
+    await retryTransient(() => createLock(guard, token));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const abandoned = async (): Promise<boolean> => {
+      const stat = await fs.stat(guard).catch(() => null);
+      return stat !== null && Math.abs(now() - stat.mtimeMs) > staleMs;
+    };
+    // Looked at again under its own guard, and before every try, for the same reason as in removeLock.
+    const removeAbandoned = () => retryTransient(async () => { if (await abandoned()) await fs.rm(guard, { force: true }); });
+    if (await abandoned()) await withGuard(guard, staleMs, now, removeAbandoned);
+    return false;
+  }
+  try {
+    await remove();
+    return true;
+  } finally {
+    await removeLock(guard, token);
+  }
+}
+
+/**
+ * How far in the future a lock's times may lie. Two processes that read the clock at the same moment
+ * can differ by some milliseconds on Windows. Further ahead is a damaged or planted lock, or one left
+ * by a crash while the clock was wrong.
+ */
+export const CLOCK_SLACK_MS = 10_000;
+
 const alreadyRunning = (pid?: unknown): SyncInputError =>
   new SyncInputError(
     `Another sync into this folder is already running${typeof pid === "number" ? ` (process ${pid})` : ""}. Wait for it to finish, or choose a different folder.`,
   );
 
-/** Whether a lock file's content is a dead or too old owner's (an unreadable one counts as dead), and its pid. */
+/** Whether a lock file's content is a dead or too old owner's (an unreadable one counts as dead: ask beingWritten first), and its pid. */
 function judge(content: string, now: number): { stale: boolean; pid?: unknown } {
   let held: { pid?: unknown; startedAt?: unknown } = {};
   try {
@@ -65,8 +134,7 @@ function judge(content: string, now: number): { stale: boolean; pid?: unknown } 
     // Unreadable or half-written: judged like a dead owner's.
   }
   const age = typeof held.startedAt === "number" ? now - held.startedAt : Infinity;
-  // A start time in the future is a damaged or planted lock, not a fresh one: never stale-proof.
-  return { stale: !(alive(held.pid) && age >= 0 && age < STALE_LOCK_MS), pid: held.pid };
+  return { stale: !(alive(held.pid) && age > -CLOCK_SLACK_MS && age < STALE_LOCK_MS), pid: held.pid };
 }
 
 /**
@@ -82,6 +150,25 @@ async function sweepStaging(root: string): Promise<void> {
     }
   } catch {
     // The folder's own problems are reported by the sync.
+  }
+}
+
+/** An unreadable lock older than this was left by a process that died before writing it. */
+const UNWRITTEN_STALE_MS = 10_000;
+
+/**
+ * Whether a lock that cannot be parsed may still get its content. Creating the file and writing it
+ * are two steps, so a reader in between sees an empty or half-written lock whose owner is alive.
+ * A file that is gone by now was released: also not one to remove, only to look at again.
+ */
+export async function beingWritten(file: string, content: string, now: number): Promise<boolean> {
+  try {
+    JSON.parse(content);
+    return false;
+  } catch {
+    const stat = await fs.stat(file).catch(() => null);
+    // Either way from now: a clock that was ahead at a crash must not keep an empty lock held until it is right.
+    return !stat || Math.abs(now - stat.mtimeMs) <= UNWRITTEN_STALE_MS;
   }
 }
 
@@ -105,13 +192,12 @@ export async function acquireSyncLock(
   heartbeatMs: number = LOCK_HEARTBEAT_MS,
 ): Promise<() => Promise<void>> {
   const file = path.join(root, LOCK_NAME);
-  const guard = `${file}.takeover`;
   const token = randomBytes(12).toString("hex");
   const body = JSON.stringify({ pid: process.pid, startedAt: now(), token });
 
   const create = async (): Promise<(() => Promise<void>) | null> => {
     try {
-      await fs.writeFile(file, body, { flag: "wx" });
+      await retryTransient(() => createLock(file, body));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return null;
       throw error;
@@ -143,8 +229,8 @@ export async function acquireSyncLock(
       // lock back, with a fresh start time and a live pid, after this removed it.
       await inFlight;
       try {
-        const held = JSON.parse(await retryTransient(() => fs.readFile(file, "utf8")));
-        if (held.token === token) await retryTransient(() => fs.rm(file, { force: true }));
+        const held = await retryTransient(() => fs.readFile(file, "utf8"));
+        if (JSON.parse(held).token === token) await removeLock(file, held);
       } catch {
         // Already gone, or someone else's now: not ours to remove.
       }
@@ -164,29 +250,22 @@ export async function acquireSyncLock(
       if (isTransient(error)) throw alreadyRunning();
       throw error;
     }
+    if (await beingWritten(file, judged, now())) {
+      await pause(25);
+      continue;
+    }
     const verdict = judge(judged, now());
     if (!verdict.stale) throw alreadyRunning(verdict.pid);
 
-    // Stale: only the holder of the guard may remove it.
-    try {
-      await fs.writeFile(guard, token, { flag: "wx" });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const guardStat = await fs.stat(guard).catch(() => null);
-      if (guardStat && now() - guardStat.mtimeMs > TAKEOVER_STALE_MS) await fs.rm(guard, { force: true });
-      else await pause(25);
-      continue;
-    }
-    try {
-      const again = await fs.readFile(file, "utf8").catch(() => null);
-      if (again !== null) {
-        const recheck = judge(again, now());
-        if (!recheck.stale) throw alreadyRunning(recheck.pid);
-        await fs.rm(file, { force: true });
-      }
-    } finally {
-      await fs.rm(guard, { force: true });
-    }
+    // Stale: only the holder of the guard may remove it, after reading it again.
+    const guarded = await withGuard(file, TAKEOVER_STALE_MS, now, async () => {
+      const again = await retryTransient(() => fs.readFile(file, "utf8")).catch(() => null);
+      if (again === null || (await beingWritten(file, again, now()))) return;
+      const recheck = judge(again, now());
+      if (!recheck.stale) throw alreadyRunning(recheck.pid);
+      await removeLock(file, again);
+    });
+    if (!guarded) await pause(25);
   }
   throw alreadyRunning();
 }
