@@ -196,7 +196,7 @@ These turn `main` red and hold the release, so they do not reach npm.
 
 **Checked** on 2026-12-26 against 40 past CI runs in which a test failed on several machines or for a Windows-only bug. In 39 the picker runs that test on the same systems, in 23 of them because it runs everything there. In the other a flaky test failed, which its docs-only change could not reach.
 
-**Why:** every push used to run every test on all six combinations, in 12 jobs. From 2026-12-01 to 2026-12-25 a push to a pull request took 139 seconds, and all that CI did counted as 7,211 minutes. Made again with these workflows and TypeScript 7, the same pushes take 26 seconds each, and all of it counts as about 1,350 minutes.
+**Why:** every push used to run every test on all six combinations, in 12 jobs. From 2026-12-01 to 2026-12-25 a push to a pull request took 139 seconds, and all that CI did counted as 7,211 minutes. Made again with these workflows and TypeScript 7, the same pushes take 27 seconds each, and all of it counts as about 1,330 minutes.
 
 ## Pull request checks
 
