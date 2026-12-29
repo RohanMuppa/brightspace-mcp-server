@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { registerGetCourseContent } from "../../src/tools/get-course-content.js";
+import { content } from "./content-fixtures.js";
 
 const mod = (Id: number, Structure?: unknown[]) => ({
   Id, Title: `Module ${Id}`, Type: 0, Structure, LastModifiedDate: "2025-01-01T00:00:00Z",
@@ -8,25 +8,15 @@ const file = (Id: number) => ({ Id, Title: `File ${Id}`, Type: 1, TopicType: 1 }
 
 async function read(roots: unknown[], structures: Record<number, unknown[] | Error>, args = {}) {
   const reads: number[] = [];
-  const client = {
-    le: (_course: number, path: string) => path,
-    async get(path: string) {
-      if (path === "/content/userprogress/") return [];
-      if (path === "/content/root/") return roots;
-      const id = Number(path.match(/modules\/(\d+)\/structure/)![1]);
-      reads.push(id);
-      const result = structures[id];
-      if (result instanceof Error) throw result;
-      return result;
-    },
-  };
-  let handler: (args: unknown) => Promise<any>;
-  const server = {
-    registerTool(_name: string, _metadata: unknown, fn: typeof handler) { handler = fn; },
-  };
-  registerGetCourseContent(server as any, client as any);
-  const reply = await handler!({ courseId: 101, ...args });
-  return { ...JSON.parse(reply.content[0].text), reads };
+  const { read: reply } = content(101, path => {
+    if (path.endsWith("/content/root/")) return roots;
+    const id = Number(path.match(/modules\/(\d+)\/structure/)![1]);
+    reads.push(id);
+    const result = structures[id];
+    if (result instanceof Error) throw result;
+    return result;
+  });
+  return { ...await reply(args), reads };
 }
 
 describe("get_course_content depth limits (#542)", () => {
