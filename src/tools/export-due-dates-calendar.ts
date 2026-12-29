@@ -360,7 +360,11 @@ export function registerExportDueDatesCalendar(
         // Checked again at the moment of writing; a folder is only created for the default location.
         // A file where the default folder should be is reported by the check below.
         diagnostic()?.step("destination");
-        if (downloadPath === undefined) await fs.mkdir(folder, { recursive: true }).catch((error) => { if (error?.code !== "EEXIST") throw error; });
+        if (downloadPath === undefined) {
+          await fs.mkdir(folder, { recursive: true }).catch((error) => {
+            if (error?.code !== "EEXIST") throw diskWriteFailure(error) ?? error;
+          });
+        }
         const stillRefused = await folderProblem(folder, "calendar");
         if (stillRefused) return stillRefused;
 
