@@ -78,10 +78,12 @@ describe("secure configuration", () => {
     expect(fake.save).not.toHaveBeenCalled();
   });
 
-  it("preserves the old config if native storage fails", async () => {
+  it("preserves the old config and releases its lock if native storage fails", async () => {
     fake.set.mockRejectedValue(new Error("vault locked"));
     await expect(saveSecureConfig({ baseUrl: "https://school.example", username: "alice", password: "secret" })).rejects.toThrow("vault locked");
     expect(fake.save).not.toHaveBeenCalled();
+    expect(fake.release).toHaveBeenCalledOnce();
+    expect(fake.locked).toBe(false);
   });
 
   it("never writes credentials embedded in a school URL", async () => {
@@ -174,14 +176,6 @@ describe("secure configuration", () => {
     expect(fake.save).not.toHaveBeenCalled();
     finishWrite();
     await first;
-    expect(fake.release).toHaveBeenCalledOnce();
-    expect(fake.locked).toBe(false);
-  });
-
-  it("releases the config lock when native persistence fails", async () => {
-    fake.set.mockRejectedValue(new Error("vault locked"));
-    await expect(saveSecureConfig({ baseUrl: "https://school.example", username: "alice", password: "secret" }))
-      .rejects.toThrow("vault locked");
     expect(fake.release).toHaveBeenCalledOnce();
     expect(fake.locked).toBe(false);
   });
