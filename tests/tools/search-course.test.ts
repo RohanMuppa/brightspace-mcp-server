@@ -160,6 +160,27 @@ describe("search_course uploaded file names", () => {
   });
 });
 
+describe("search_course file extensions", () => {
+  const search10 = (query: string) => search({
+    moduleStructures: {
+      [MODULE_ID]: [
+        ...Array.from({ length: 12 }, (_, i) => ({ ...topic(300 + i, `Reading ${i}`), Url: `/content/enforced/fixture/page${i}.html` })),
+        { ...topic(400, "Lab one"), Description: { Text: "Introduction to HTML", Html: "" } },
+        { ...topic(401, "Homework answers"), Url: "/content/enforced/fixture/HW12_sol.pdf" },
+      ],
+    },
+    news: [],
+    forums: [],
+  }, { query, limit: 10 });
+
+  it("does not take a file type for a match, so real matches stay inside the limit", async () => {
+    expect(parse(await search10("html")).results.map((r: any) => r.id)).toEqual([400]);
+  });
+  it("still finds a file by its whole name", async () => {
+    expect(parse(await search10("HW12_sol.pdf")).results[0]).toMatchObject({ id: 401, snippet: "HW12_sol.pdf" });
+  });
+});
+
 describe("search_course discussion descriptions (#481)", () => {
   it("finds a forum by a word that appears only in its Html description", async () => {
     const body = parse(await search({

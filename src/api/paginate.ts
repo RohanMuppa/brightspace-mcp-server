@@ -53,26 +53,17 @@ export function fetchAllItems<T>(apiClient: D2LApiClient, firstPath: string, opt
   }, onIncomplete);
 }
 
-export function fetchAllObjects<T>(
-  apiClient: D2LApiClient,
-  firstPath: string,
-  options?: PaginateOptions,
-  onPageCoverage?: (page: { readable: boolean; terminal: boolean }) => void,
-) {
+/** `onIncomplete` is called when a page has no list, or when there are more pages than were read. */
+export function fetchAllObjects<T>(apiClient: D2LApiClient, firstPath: string, options?: PaginateOptions, onIncomplete?: () => void) {
   return fetchPages<T, PagedObjects<T> | T[]>(apiClient, firstPath, options, "next page", (page) => {
     // Some tenants return a bare array containing the entire list.
-    if (Array.isArray(page)) {
-      onPageCoverage?.({ readable: true, terminal: true });
-      return { rows: page };
+    if (Array.isArray(page)) return { rows: page };
+    if (onIncomplete && !Array.isArray(page?.Objects)) {
+      onIncomplete();
+      return { rows: [], next: page?.Next };
     }
-    const rows = page?.Objects;
-    const next = page?.Next;
-    if (onPageCoverage) {
-      const readable = Array.isArray(rows);
-      onPageCoverage({ readable, terminal: readable && (next === undefined || next === null || next === "") });
-    }
-    return { rows: rows ?? [], next };
-  });
+    return { rows: page?.Objects ?? [], next: page?.Next };
+  }, onIncomplete);
 }
 
 async function fetchPages<T, Page>(
@@ -103,6 +94,7 @@ async function fetchPages<T, Page>(
     }
     seen.add(next);
     path = kind === "bookmark" ? withBookmark(firstPath, next) : nextPath(firstPath, next);
+    if (path === null) onIncomplete?.();
   }
   return items;
 }

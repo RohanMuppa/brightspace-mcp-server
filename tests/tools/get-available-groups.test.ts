@@ -228,6 +228,15 @@ describe("get_available_groups", () => {
     expect(empty.note).not.toMatch(/couldn't read groups/i);
   });
 
+  it("does not say that no sign-ups are open while a course waits on sign-in", async () => {
+    const { payload } = await available({
+      [categoriesPath(COURSE.Id)]: [],
+      [categoriesPath(OTHER.Id)]: new ApiError(401, categoriesPath(OTHER.Id), "expired"),
+    }, {});
+    expect(payload).toMatchObject({ courses: [], authPending: true, unavailableCourseIds: [OTHER.Id] });
+    expect(payload.note ?? "").not.toMatch(/No group sign-ups are open/i);
+  });
+
   it("skips courses that started over a year ago or have no start date, and says how many", async () => {
     const { payload, requested } = await available({
       [categoriesPath(COURSE.Id)]: [category(1)],

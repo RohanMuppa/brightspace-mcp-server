@@ -20,6 +20,11 @@ export function feedbackText(value?: FeedbackText | null, renderedHtml?: Map<str
   return typeof value.Text === "string" && value.Text.trim() ? value.Text : null;
 }
 
+/** True when Brightspace sent a comment but none of it is text this server can read. That is not "no comment". */
+export function feedbackUnreadable(value?: FeedbackText | null): boolean {
+  return feedbackText(value) === null && [value?.Html, value?.Text].some((part) => part != null && typeof part !== "string");
+}
+
 export const FEEDBACK_UNAVAILABLE_NOTE =
   "Brightspace did not return instructor comments through this API. Published feedback may still " +
   "be available in Brightspace; do not interpret null as no feedback. Check the source URL.";

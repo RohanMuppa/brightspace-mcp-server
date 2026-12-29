@@ -115,6 +115,27 @@ describe("secureDownload: the disk cannot take the file", () => {
     const error = await secureDownload({ targetDir: dir, filename: "Notes.pdf", data: PDF }).catch((e) => e);
     expect((error as DownloadError).kind).toBe("diskFull");
   });
+
+  it("removes the part of the file that did fit", async () => {
+    const write = fs.writeFile.bind(fs);
+    vi.spyOn(fs, "writeFile").mockImplementationOnce(async (file, _data, options) => {
+      await write(file, PDF.subarray(0, 100), options);
+      throw errno("ENOSPC");
+    });
+    const error = await secureDownload({ targetDir: dir, filename: "Notes.pdf", data: PDF }).catch((e) => e);
+    expect((error as DownloadError).kind).toBe("diskFull");
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
+
+  it("leaves a file alone that another program made under the same name in the meantime", async () => {
+    const write = fs.writeFile.bind(fs);
+    vi.spyOn(fs, "writeFile").mockImplementationOnce(async (file, data, options) => {
+      await write(file, "theirs");
+      return write(file, data, options);
+    });
+    await expect(secureDownload({ targetDir: dir, filename: "Notes.pdf", data: PDF })).rejects.toThrow(/EEXIST/);
+    expect(await fs.readFile(path.join(dir, "Notes.pdf"), "utf8")).toBe("theirs");
+  });
 });
 
 describe("what the student is told", () => {

@@ -62,13 +62,16 @@ const STOP_WORDS: Record<string, string> = {
 
 const folderNote = (folder: string | undefined): string => (folder ? ` Saved in the folder ${quoted(folder)}.` : "");
 
-function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements"], dryRun: boolean): string[] {
+function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements"], { dryRun, stopped }: Pick<SyncResult, "dryRun" | "stopped">): string[] {
   if (!phase) return [];
+  // A preview saves nothing, so after the file cap the same call lists the same files again. These phases
+  // cover the whole course, so a smaller module would not help either.
+  const next = (again: string): string => (dryRun && !stopped ? "raise the file cap to see more" : again);
   const assignment = "folders" in phase;
   const title = assignment ? "Assignments" : "Announcements";
   const item = assignment ? "assignment" : "announcement";
   if (phase.notRun) {
-    return [`${title} were not checked because the run stopped (${STOP_WORDS[phase.notRun] ?? phase.notRun}); nothing was read, so this says nothing about whether there are any. Run it again to get them.`];
+    return [`${title} were not checked because the run stopped (${STOP_WORDS[phase.notRun] ?? phase.notRun}); nothing was read, so this says nothing about whether there are any. ${dryRun && phase.notRun === "max_files" ? "Raise the file cap to see them." : "Run it again to get them."}`];
   }
 
   const lines: string[] = [];
@@ -101,8 +104,8 @@ function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements
   const partial = assignment ? phase.foldersPartlySaved : phase.partlySaved;
   const missed = assignment ? phase.foldersNotReached : phase.notReached;
   const note = assignment ? " (no feedback.md was written for them)" : "";
-  if (partial > 0) lines.push(`${plural(partial, item)} only partly saved because the run stopped${note}; run it again to finish.`);
-  if (missed > 0) lines.push(`${plural(missed, item)} not reached because the run stopped; call it again to continue.`);
+  if (partial > 0) lines.push(`${plural(partial, item)} only partly saved because the run stopped${note}; ${next("run it again to finish")}.`);
+  if (missed > 0) lines.push(`${plural(missed, item)} not reached because the run stopped; ${next("call it again to continue")}.`);
   return lines;
 }
 
@@ -170,7 +173,7 @@ export function summarizeSync(result: SyncResult): string {
   }
   if (result.tocTruncated) lines.push("This course's table of contents is larger than the sync reads, so part of it was ignored.");
 
-  lines.push(...phaseLines(result.assignments, result.dryRun), ...phaseLines(result.announcements, result.dryRun), ...unknownLines(result));
+  lines.push(...phaseLines(result.assignments, result), ...phaseLines(result.announcements, result), ...unknownLines(result));
 
   const listed = [
     ...list("Would download", (result.planned ?? []).map(quoted)),

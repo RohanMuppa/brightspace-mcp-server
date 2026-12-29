@@ -332,7 +332,6 @@ const DOWNLOAD_FAILURE_GUIDANCE: Record<DownloadFailureKind, string> = {
     "Choose a folder such as ~/Documents/Brightspace, or have the person who runs the server add the folder to D2L_DOWNLOAD_ROOTS.",
 };
 
-
 /** Safe message shared by failed downloads and partial attachment results. */
 export function downloadFailureMessage(error: DownloadError): string {
   const detail = error.detail && isSafeDetail(error.detail) ? ` (detected type: ${error.detail})` : "";

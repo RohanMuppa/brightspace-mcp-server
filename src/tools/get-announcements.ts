@@ -296,7 +296,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     // the notice instead of changing content[0].
     const notices: string[] = [];
     if (enrollmentListIncomplete) {
-      notices.push("Brightspace did not return a complete course list, so these announcements cover only the courses it returned. Other courses may have announcements. Retry from offset 0, or request a known course by its courseId.");
+      notices.push("Brightspace did not return a complete course list, so these announcements cover only the courses it returned. Other courses may have announcements. Request a known course by its courseId. The course list is kept for up to an hour, so an immediate retry may give the same answer.");
     }
     if (pending.length > 0) notices.push(pendingNotice("get_announcements", pending));
     if (unreadCourses.length > 0) notices.push(unreadCoursesNotice(unreadCourses));
@@ -313,8 +313,8 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
         "get_announcements again with that courseId, which reads a hidden course."
       );
     }
-    // Only when nothing was left unread, pending or hidden: otherwise "none" is a guess.
-    const confirmedNone = allAnnouncements.length === 0 && notices.length === 0;
+    // Only when at least one course was asked, and nothing was left unread, pending or hidden: otherwise "none" is a guess.
+    const confirmedNone = filteredEnrollments.length > 0 && allAnnouncements.length === 0 && notices.length === 0;
     if (confirmedNone) notices.push(noAnnouncementsNotice("courses"));
     const notice = notices.length > 0 ? notices.join(" ") : undefined;
     if (!modifiedSince) {

@@ -51,15 +51,14 @@ export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiC
       ttl: DEFAULT_CACHE_TTLS.assignments,
     });
     const listedFolders = Array.isArray(raw) ? raw : raw?.Objects;
-    // Keep the existing invalid-argument path when fileId has no folderId.
-    if (!Array.isArray(listedFolders) && (fileId === undefined || folderId !== undefined)) {
+    if (!Array.isArray(listedFolders)) {
       diagnostic()?.fail("unreadable");
       return errorResponse(
         "Brightspace returned an unreadable assignment folder list. Do not treat this as no folders " +
         "or as a missing assignment. Check the course in Brightspace.", "unknown"
       );
     }
-    const folders = (listedFolders ?? [])
+    const folders = listedFolders
       .filter((folder) => folder.IsHidden !== true)
       .filter((folder) => folderId === undefined || folder.Id === folderId);
     const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, courseId);

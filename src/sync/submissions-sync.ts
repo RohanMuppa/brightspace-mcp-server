@@ -12,7 +12,7 @@
 import { ApiError, NetworkError } from "../api/errors.js";
 import { fetchCurrentUserId } from "../tools/group-membership.js";
 import { toOutputAssessment, type RubricDto } from "../tools/get-assignment-rubric.js";
-import { feedbackText } from "../utils/feedback.js";
+import { feedbackText, feedbackUnreadable } from "../utils/feedback.js";
 import { log } from "../utils/logger.js";
 import {
   readMyFeedback,
@@ -294,6 +294,8 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
           feedbackUnknown = `the other feedback route could not be read: ${describeStatus(feedback.fallbackUnknown.status)}`;
         } else if (feedback.feedback === null && !mine.known) {
           feedbackUnknown = "the submission list could not be read, so the other feedback routes were not tried";
+        } else if (hasUnreadableComment(feedback.feedback)) {
+          feedbackUnknown = "Brightspace sent a comment in a shape the sync does not read";
         }
         if (feedbackUnknown) unknown("feedback", feedbackUnknown);
       }
@@ -433,6 +435,16 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
     }
   }
   return out;
+}
+
+/** Whether any comment feedback.md would show came in a shape that cannot be read, and would look like "no comment". */
+function hasUnreadableComment(feedback: DropboxFeedback | null): boolean {
+  if (!feedback) return false;
+  const rubrics = Array.isArray(feedback.RubricAssessments) ? feedback.RubricAssessments : [];
+  return [
+    feedback.Feedback,
+    ...rubrics.flatMap((r) => [r?.OverallFeedback, r?.OverallOutcome?.Feedback, ...(r?.CriteriaOutcome ?? []).map((c) => c?.Feedback)]),
+  ].some(feedbackUnreadable);
 }
 
 /** The student's rubric outcomes, with the rubric's own criterion and level names. */

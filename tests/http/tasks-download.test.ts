@@ -340,7 +340,7 @@ describe("download_course_files as a task", () => {
   });
 
   describe("cancel", () => {
-    it("probe: a normal pre-handle disconnect does not start a detached task", async () => {
+    it("starts no background download when the client cancels during the session check", async () => {
       const ready = deferred();
       session.wait = ready.promise;
       // The fake preflight deliberately ignores caller closure and eventually succeeds only

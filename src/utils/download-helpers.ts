@@ -140,8 +140,10 @@ export async function secureDownload(options: {
 
   // Write file to disk
   try {
-    await fs.writeFile(finalPath, data);
+    await fs.writeFile(finalPath, data, { flag: "wx" });
   } catch (error) {
+    // Any error but one from opening the file comes after this call made it. A full disk leaves part of a file.
+    if ((error as NodeJS.ErrnoException).syscall !== "open") await fs.rm(finalPath, { force: true }).catch(() => {});
     throw diskWriteFailure(error) ?? error;
   }
   currentUsage()?.file?.(size);

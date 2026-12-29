@@ -119,7 +119,7 @@ With `--json`, stdout contains one JSON object: the sync result if one is availa
 |------|---------|
 | 0 | Everything was done |
 | 1 | Something failed or was not attempted, the Content file list could not be read in full, or sign-in was lost partway |
-| 2 | Usage error. An unknown module, a refused destination, or a sync already running into the same folder all count |
+| 2 | Usage error. An unknown module, a `--module` that could not be checked because the file list was unreadable, a refused destination, or a sync already running into the same folder all count |
 | 130 | Stopped by Ctrl-C or SIGTERM, with no partial file left behind |
 
 If the command cannot create `--dest` because its disk is full, locked, or read-only, it reports the reason and exits 1 before reading the course.

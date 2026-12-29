@@ -69,7 +69,7 @@ export async function fetchClasslistUsers(
   apiClient: D2LApiClient,
   courseId: number,
   options?: { roleId?: number; searchTerm?: string },
-  onPageCoverage?: (page: { readable: boolean; terminal: boolean }) => void,
+  onIncomplete?: () => void,
 ): Promise<ClasslistUser[]> {
   const params = new URLSearchParams();
 
@@ -79,27 +79,20 @@ export async function fetchClasslistUsers(
 
   return fetchAllObjects<ClasslistUser>(apiClient, path, {
     ttl: DEFAULT_CACHE_TTLS.roster,
-  }, onPageCoverage);
+  }, onIncomplete);
 }
+
+/** What to add when Brightspace answered but part of the list was missing. The answer is cached like any other. */
+export const CLASSLIST_CACHED_NOTE = "The answer is kept for up to an hour, so asking again sooner may give the same list.";
 
 async function readRosterRoute(
   apiClient: D2LApiClient,
   courseId: number,
   options: { roleId?: number; searchTerm?: string },
 ) {
-  let unreadPage = false;
-  let reachedTerminal = false;
-  const rows = await fetchClasslistUsers(apiClient, courseId, options, ({ readable, terminal }) => {
-    unreadPage ||= !readable;
-    reachedTerminal ||= terminal;
-  });
-  return {
-    unread: unreadPage || !reachedTerminal,
-    // An iterable string in place of the entire array contributes characters,
-    // not users. Keep original row presence solely for deciding the same fallback.
-    hadRows: rows.length > 0,
-    users: unreadPage ? rows.filter((row) => typeof row !== "string") : rows,
-  };
+  let unread = false;
+  const users = await fetchClasslistUsers(apiClient, courseId, options, () => { unread = true; });
+  return { users, unread };
 }
 
 export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): void {
@@ -119,6 +112,8 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
       let unreadRoster = false;
       let unreadRoleList = false;
       let unavailable: StaffRole[] = [];
+      // The roles whose request failed. Only these can come out differently when asked again right away.
+      const failed: StaffRole[] = [];
 
       if (!includeStudents) {
         const results = await Promise.allSettled(
@@ -138,19 +133,20 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
         );
         if (authFailure) throwIfCredentialRejected(authFailure.reason);
 
-        let hadRoleRows = false;
         for (const [index, result] of results.entries()) {
           const { name } = STAFF_ROLES[index];
           if (result.status === "fulfilled") {
             allUsers.push(...result.value.users);
-            hadRoleRows ||= result.value.hadRows;
             if (result.value.unread) {
               unreadRoleList = true;
               unavailable.push(name);
             }
             continue;
           }
-          if (!isAuthUnavailable(result.reason) && isReportableFailure(result.reason)) unavailable.push(name);
+          if (!isAuthUnavailable(result.reason) && isReportableFailure(result.reason)) {
+            unavailable.push(name);
+            failed.push(name);
+          }
           log("WARN", `get_roster: Failed to fetch ${name}`, { error: result.reason });
         }
 
@@ -162,7 +158,7 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
         // here: it should surface as a tool error rather than silently
         // producing an empty staff list.
         unreadRoster = unreadRoleList;
-        if (!hadRoleRows) {
+        if (allUsers.length === 0) {
           diagnostic()?.step("roleFallback");
           const everyone = await readRosterRoute(apiClient, courseId, { searchTerm });
           allUsers.push(...everyone.users.filter(isTeachingRoleByName));
@@ -206,18 +202,23 @@ export function registerGetRoster(server: McpServer, apiClient: D2LApiClient): v
       );
       if (unavailable.length) diagnostic()?.partial("roles");
       if (truncated) diagnostic()?.partial("pagination", "truncated");
+      if (unreadRoster) diagnostic()?.partial("pagination", "unreadable");
       if (roleFallbackUsed) diagnostic()?.fallback("roleFallback", "fallback");
       const notices: string[] = [];
       if (unreadRoster) {
         notices.push(
-          "Brightspace did not provide a complete readable roster. The total counts only confirmed users. Do not report the missing part as empty."
+          "Brightspace did not provide a complete readable roster. The total counts only confirmed users. " +
+            `Do not report the missing part as empty. ${CLASSLIST_CACHED_NOTE}`
         );
       }
       if (unavailable.length > 0) {
         notices.push(
           `The ${unavailable.join(" and ")} for this course could not be read from ` +
             "Brightspace, so they may be missing from this list. Do not report this " +
-            `course as having no ${unavailable.join(" or ")}; call get_roster again to retry.`
+            `course as having no ${unavailable.join(" or ")}` +
+            (failed.length === 0 ? "."
+              : failed.length === unavailable.length ? "; call get_roster again to retry."
+              : `; call get_roster again to retry the ${failed.join(" and ")}.`)
         );
       }
       if (authFailure) {

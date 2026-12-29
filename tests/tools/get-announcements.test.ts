@@ -79,7 +79,7 @@ describe("announcement coverage with incomplete enrollments", () => {
     const dated = body(await call({ modifiedSince: sept(1) }));
     expect(dated).toMatchObject({ announcements: [], enrollmentListIncomplete: true, pagination: { coverageComplete: false } });
     expect(dated).not.toHaveProperty("confirmedNone");
-    expect(dated.notice).toContain("Retry from offset 0");
+    expect(dated.notice).toContain("Request a known course by its courseId");
   });
 
   it("keeps known posts and usable offsets without counting repeated courses twice", async () => {
@@ -654,6 +654,18 @@ describe("get_announcements says when there are none", () => {
   ])("never confirms none with %s", async (_label, run) => {
     const result = await run();
 
+    expect(pageBlock(result).confirmedNone).toBeUndefined();
+    expect(result.content.map((item: any) => item.text).join(" ")).not.toContain("not a failed read");
+  });
+
+  it.each([
+    ["the student is in no course", { Items: [] }],
+    ["every course is closed", { Items: [enrollmentItem(COURSE_A, false)] }],
+  ])("never confirms none when no course was asked because %s", async (_, page) => {
+    const { call, requested } = setup(path => path.includes("/enrollments/") ? page : []);
+    const result = await call({});
+
+    expect(requested.some(path => path.endsWith("/news/"))).toBe(false);
     expect(pageBlock(result).confirmedNone).toBeUndefined();
     expect(result.content.map((item: any) => item.text).join(" ")).not.toContain("not a failed read");
   });

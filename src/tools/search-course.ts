@@ -182,8 +182,9 @@ export function flattenContentTree(tree: any[], moduleTitle?: string, queryTerms
       entries.push(...flattenContentTree(item.children ?? [], item.title, queryTerms));
     } else if (item.type === "topic") {
       const name = contentSearchFileName(item);
-      // Leave the usual snippet alone unless a file-name term contributes to this search.
-      const nameMatches = name && queryTerms.length > 0 && tokenize(name).some((word) => queryTerms.some((term) => word.includes(term)));
+      // Leave the usual snippet alone unless a file-name term contributes to this search. The extension does
+      // not count: "html" would match every web page of the course and push real matches past the limit.
+      const nameMatches = name && queryTerms.length > 0 && tokenize(name.replace(/\.[^.]*$/u, "")).some((word) => queryTerms.some((term) => word.includes(term)));
       const body = [item.description, item.content, nameMatches ? name : undefined].filter(Boolean).join("\n\n");
       entries.push({
         kind: "topic",

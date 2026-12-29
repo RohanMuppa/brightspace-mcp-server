@@ -105,8 +105,11 @@ function stripCaptionTags(text: string): string {
   return out + text.slice(kept);
 }
 
+/** A shorter gap is how rolling captions round their times, not a pause between two sentences. */
+const MIN_GAP_MS = 250;
+
 /**
- * A strict gap between two known positive-duration intervals is evidence
+ * A clear gap between two known positive-duration intervals is evidence
  * that the same words were captioned separately. Missing duration is also
  * represented by a zero-length interval; do not infer a gap from that,
  * inverted ranges or unreadable times.
@@ -114,7 +117,7 @@ function stripCaptionTags(text: string): string {
 function separatedCueTimes(a: TranscriptCue, b: TranscriptCue): boolean {
   return Number.isFinite(a.startMs) && Number.isFinite(a.endMs) && a.startMs < a.endMs &&
     Number.isFinite(b.startMs) && Number.isFinite(b.endMs) && b.startMs < b.endMs &&
-    (b.startMs > a.endMs || b.endMs < a.startMs);
+    (b.startMs - a.endMs >= MIN_GAP_MS || a.startMs - b.endMs >= MIN_GAP_MS);
 }
 
 /**
@@ -124,16 +127,24 @@ function separatedCueTimes(a: TranscriptCue, b: TranscriptCue): boolean {
  */
 function dropRollingRepeats(cues: TranscriptCue[]): TranscriptCue[] {
   const out: TranscriptCue[] = [];
+  // Until when the last line was on screen, dropped repeats included. Without them, the third of three
+  // cues in a row would look as if it came after a pause.
+  let coveredUntil = NaN;
   for (const cue of cues) {
     const previous = out[out.length - 1];
-    if (previous && !separatedCueTimes(previous, cue)) {
-      if (previous.text.endsWith(cue.text)) continue;
+    if (previous && !separatedCueTimes({ ...previous, endMs: coveredUntil }, cue)) {
+      if (previous.text.endsWith(cue.text)) {
+        coveredUntil = Math.max(coveredUntil, cue.endMs);
+        continue;
+      }
       if (cue.text.startsWith(previous.text)) {
         out[out.length - 1] = { ...previous, endMs: cue.endMs, text: cue.text };
+        coveredUntil = cue.endMs;
         continue;
       }
     }
     out.push(cue);
+    coveredUntil = cue.endMs;
   }
   return out;
 }

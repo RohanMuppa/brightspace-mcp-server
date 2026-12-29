@@ -80,6 +80,29 @@ describe("get_dropbox_feedback", () => {
     });
   });
 
+  it("reads the documented rubric block with CriteriaOutcome and OverallScore", async () => {
+    const result = await feedback(() => ({
+      Score: 7,
+      Feedback: null,
+      IsGraded: true,
+      RubricAssessments: [
+        { RubricId: 7, OverallScore: 7, Criteria: [], CriteriaOutcome: [
+          { CriterionId: 1, LevelId: 2, Score: 4, Feedback: { Text: "", Html: "<p>Use <strong>two</strong> examples.</p>" } },
+          { CriterionId: 2, Score: null, Feedback: null },
+        ] },
+        { RubricId: 8, OverallOutcome: { Score: 3 } },
+      ],
+    }), student);
+
+    expect(body(result).feedback.rubricAssessments).toEqual([
+      { rubricId: 7, totalPoints: 7, criteria: [
+        { criterionId: 1, selectedLevelId: 2, points: 4, comments: "Use **two** examples." },
+        { criterionId: 2, selectedLevelId: null, points: null, comments: null },
+      ] },
+      { rubricId: 8, totalPoints: 3, criteria: [] },
+    ]);
+  });
+
   it("returns a clear instructor/TA note on 403, not a generic error", async () => {
     const result = await feedback(forbidden, student);
 

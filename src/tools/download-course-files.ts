@@ -59,6 +59,7 @@ export function registerDownloadCourseFiles(
     else if (result.failed.length) trace?.partial("sync", "fileFailed");
     else if (result.notAttempted) trace?.partial("sync", "fileCap");
     else if (result.tocTruncated) trace?.partial("sync", "truncated");
+    else if (result.tocUnreadEntries) trace?.partial("sync", "unreadable");
     else if (result.assignments?.listUnreadable || result.assignments?.unknown.length || result.assignments?.notRun) trace?.partial("assignments");
     else if (result.announcements?.listUnreadable || result.announcements?.unknown.length || result.announcements?.notRun) trace?.partial("announcements");
     const response = withUpdateNotice([{ type: "text", text: summarizeSync(result) }]);
@@ -136,6 +137,7 @@ export function registerDownloadCourseFiles(
         if (tasks && !dryRun && requestAcceptsTasks(ctx) && await sessionReady().catch(() => false)) {
           // Why: the initiating request can end during readiness, before it has a task ID.
           if (ctx?.mcpReq?.signal?.aborted) {
+            diagnostic()?.fail("cancelled");
             log("INFO", "Course download cancelled before the background task started");
             return errorResponse("The download was cancelled before it started.");
           }

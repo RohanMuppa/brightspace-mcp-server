@@ -303,7 +303,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Without `courseId`, `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their announcements were not read. It sits where `unreadCourses` does, and comes with a notice that tells the agent to call again with that `courseId`, which bypasses the settings.
   - It is present only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`. Hidden courses do not affect `coverageComplete`.
   - **Why:** the agent never sees the settings, so a hidden course read as one with nothing new (#490).
-- `enrollmentListIncomplete: true` means Brightspace did not return the whole course list (for example, a promised next page has no usable bookmark). The known courses still contribute their announcements, but `pagination.coverageComplete` is false. The field sits next to `pagination` in either response shape. Retry from offset 0, or ask for a known course by id.
+- `enrollmentListIncomplete: true` means Brightspace did not return the whole course list (for example, a promised next page has no usable bookmark). The known courses still contribute their announcements, but `pagination.coverageComplete` is false. The field sits next to `pagination` in either response shape. Ask for a known course by id. The course list is cached for up to an hour, so an immediate retry may give the same answer.
 - `confirmedNone: true` means Brightspace answered for everything asked and there are no announcements, and a notice says so in plain words. An empty list alone cannot tell none from could not read. It is never set when a course is unread, pending sign-in or hidden by the course settings, when a post exists but none is newer than `modifiedSince`, or after a failed read.
   - Without `modifiedSince`, `confirmedNone` sits next to `pagination` in the JSON block, and the notice is its own text block. With `modifiedSince`, both are fields of the response object. With no `courseId`, it also needs every course in the list to have answered.
   - **Why:** an empty array reads the same as a failed read, so an agent could report "nothing new" for a course it never read, or hedge about a course that really had none (PR #560).
@@ -391,7 +391,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `query` (2 to 200 characters). For example, `midterm review slides`.
   - `limit` (default 10, max 50). Results are returned highest score first.
 - Searches modules, topics, file names, announcements, and discussion forums and topics, all in one call.
-- For file topics, search uses the uploaded basename from safe course-file paths. Folder names and URL query values are not searched.
+- For file topics, search uses the uploaded basename from safe course-file paths. Folder names and URL query values are not searched. An extension on its own does not match.
 - Forum and topic descriptions are searched in the same form `get_discussions` returns them, so words that exist only in a description's HTML are found (#481).
 - It reuses the fetchers of `get_course_content`, `get_announcements` and `get_discussions`: `fetchRootContent`/`buildContentTree`, `fetchCourseNews`, and `fetchForums`/`fetchForumTopics`. Results share their cache, so the tool does not hit the API a second way.
 - Scoring uses in-memory term matches. Matching is case-insensitive and tokenised on non-alphanumeric characters.
@@ -661,7 +661,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Default staff-only view (`includeStudents=false`): the tool first tries Purdue's own instructor and TA role IDs.
 - If that returns nobody, the tool falls back. It matches `ClasslistRoleDisplayName` case-insensitively against instructor, professor, lecturer, teaching assistant, coordinator, grader, or TA. The response's `roleFilter` field reports that the fallback was used. 
 - The response reports the total and whether the result was truncated.
-- A successful but incomplete roster response has `unreadRoster: true` and a notice that the total counts only confirmed users. An explicitly empty list stays a confirmed empty result. In the staff view, `unavailable` names missing roles unless a readable fallback finishes its list.
+- A successful but incomplete roster response has `unreadRoster: true` and a notice that the total counts only confirmed users. An explicitly empty list stays a confirmed empty result. In the staff view, `unavailable` names missing roles unless a readable fallback finishes its list. The answer is cached for up to an hour, so the notice suggests a retry only for a role whose request failed.
 - If a course's data is still loading in the background, see [Background sign-in](#background-sign-in).
 
 ### get_my_groups
@@ -687,14 +687,14 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Without `courseId`, `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their groups were not checked. `note` names the settings and tells the agent to call again with that `courseId`, which bypasses the settings.
   - `hiddenCourseIds` is present only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`. Courses skipped for being older than 12 months are counted separately in `note`.
   - **Why:** the agent never sees the settings, so a hidden course read as one with no open sign-ups (#499).
-- If an all-courses group read fails with a server error, the note names the unread courses. An empty list of choices in that response does not mean those courses have no open sign-ups.
+- When an all-courses read fails for a course, the note names it. A course still waiting on sign-in is in `unavailableCourseIds`. In both cases the answer does not say that no sign-ups are open.
 - If a course is still loading in the background, the response sets `authPending: true` and `unavailableCourseIds`. See [Background sign-in](#background-sign-in).
 
 ### get_classlist_emails
 
 - Code: `src/tools/get-classlist-emails.ts`.
 - Argument: `courseId` (required).
-- Returns the email addresses Brightspace makes visible to you for classmates and instructors. Entries without a visible email are omitted from the array; when any are omitted, a separate text notice reports their count. An empty array with this notice is not proof the classlist is empty.
+- Returns the email addresses Brightspace makes visible to you for classmates and instructors. Entries without a visible email are omitted from the array; when any are omitted, a separate text notice reports their count. An empty array with this notice is not proof the classlist is empty. When Brightspace did not send the whole class list, the same block says that people may be missing.
 - Read-only.
 
 ## Dropbox (instructors and TAs)
@@ -734,9 +734,8 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `userId` (required). A Brightspace user ID, or a group ID for a group folder.
   - `ignoreFeedback` (default `false`). When true, omits the feedback status from the response.
 - Returns every submission made by one student or group in a dropbox folder.
-- If Brightspace returns no readable submissions list, `submissionsUnavailable: true` and a note distinguish that from a confirmed empty list. No feedback is fetched on that result.
+- `submissionsUnavailable: true` with a note means the submissions could not be confirmed, so the empty list is not "nothing submitted". It is set when Brightspace answers `404` or sends no readable list. After a `404` the user may not have submitted, the lookup may be unavailable for the role or tenant, or the user or folder may not exist. Do not discard other confirmation that the user submitted; for the caller's own work, check `get_assignments` or Brightspace. No feedback is fetched.
 - Staff-only.
-- A `404` from the per-user lookup returns `submissionsUnavailable: true` with an explanatory note, not a confirmed empty list. The lookup may be unavailable for the role or tenant, or the user or folder may not exist. Do not discard other confirmation that the user submitted; for the caller's own work, check `get_assignments` or Brightspace.
 
 ### get_dropbox_feedback
 
@@ -748,7 +747,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `entityId` (optional). The user or group whose feedback to read.
 - Omit both `entityType` and `entityId` to read your own feedback.
 - Returns the saved feedback for a folder: the score, the graded state, the feedback text, and the rubric assessment.
-- Rubric criterion comments keep their plain text when present. If only HTML is present, the tool returns those comments as Markdown.
+- Rubric criterion comments keep their plain text when present. If only HTML is present, the tool returns those comments as Markdown. The criteria and the total are also read from the `CriteriaOutcome` and `OverallScore` or `OverallOutcome` that other Brightspace servers send.
 - Own feedback comes from `feedback/user/{whoami id}`. D2L documents it as visible to the learner once it is released.
 - A 403 on your own read returns an error. Its text says Brightspace refused the read. It says the feedback has not been released yet, or that this course does not expose it through the API. It asks you to check the assignment in Brightspace.
 - A 404 on your own read returns `feedback: null`. The note says the submission has not been graded yet, or its feedback has not been released.
@@ -906,7 +905,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 - `get_dropbox_folders` and `get_rubrics_for_object` read the same folder listing that a student's own client reads. They are not gated up front.
   - A 403 from that list is a `permission` error, but it does not say "Instructor or TA access required". It says Brightspace refused to list the course's assignment folders. It names the likely causes (not enrolled in that course, or Assignments hidden from the student's role) and points to `get_my_courses` (`readFolders` in `src/tools/dropbox.ts`).
     - **Why:** students can read this list, so the staff-only message sent them the wrong way (#437).
-- A 404 (no folders, no submissions, folder not found) returns an empty list or null with an explanatory `note`. It is not a failure.
+- A 404 (no folders, no submissions, folder not found) returns an empty list or null with an explanatory `note`. It is not a failure. `get_dropbox_user_submissions` also sets `submissionsUnavailable: true`, because its 404 does not prove that nothing was submitted.
 - All dropbox tools are read-only. No tool in this server posts a grade or feedback back to Brightspace.
 
 ### Writing to disk

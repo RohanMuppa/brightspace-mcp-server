@@ -324,7 +324,7 @@ describe("resolved authentication configuration", () => {
       try {
         const config = await loadConfig({ credentials: false });
         expect(config.courseFilter.includeCourseIds).toEqual([123, Number.MAX_SAFE_INTEGER]);
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('Ignoring "9007199254740993" in D2L_INCLUDE_COURSES'));
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('Ignoring "9007199254740993" in D2L_INCLUDE_COURSES: this id is too large'));
       } finally {
         warn.mockRestore();
       }

@@ -178,8 +178,8 @@ const COURSES_PER_CALENDAR_REQUEST = 25;
  * 13 calendar requests were about 1.6 s of a 7.8 s `get_upcoming_due_dates`.
  *
  * Nothing is guessed when that request fails, answers with no events at all
- * (a tenant that ignored `orgUnitIdsCSV` looks just like that), or has an
- * event without an `OrgUnitId` to file it under: each course in the batch is
+ * (a tenant that ignored `orgUnitIdsCSV` looks just like that), or has a null
+ * row or an event without an `OrgUnitId` to file it under: each course in the batch is
  * then read on its own route, so its answer, and its failure, are what the
  * per-course read gives. Each promise settles for its own course.
  */

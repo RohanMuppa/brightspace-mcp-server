@@ -204,6 +204,26 @@ describe("full course pull: unknown is never none", () => {
     expect(await listTree(disk.root)).toEqual([]);
   });
 
+  it.each([
+    ["comment", { Feedback: { Html: { unexpected: true }, Text: 42 } }],
+    ["rubric criterion comment", { Feedback: null, RubricAssessments: [{ RubricId: 1, CriteriaOutcome: [{ CriterionId: 2, Feedback: { Html: 7, Text: null } }] }] }],
+    ["overall rubric comment", { Feedback: null, RubricAssessments: [{ RubricId: 1, OverallFeedback: { Html: ["x"], Text: "" } }] }],
+  ])("a %s in a shape that cannot be read is unknown, never \"no written feedback\"", async (_, fields) => {
+    const setup = essay();
+    setup.routes[fbRoute(5)] = { IsGraded: true, Score: 18, Files: [], ...fields };
+    const result = await run(setup);
+    expect(result.assignments?.unknown).toEqual([expect.objectContaining({ folderId: 5, what: "feedback", reason: expect.stringContaining("shape") })]);
+    expect(await read(mdPath)).not.toContain("No written feedback");
+  });
+
+  it("an empty comment is still no written feedback", async () => {
+    const setup = essay();
+    setup.routes[fbRoute(5)] = { IsGraded: true, Score: 18, Feedback: { Html: "", Text: "" }, Files: [] };
+    const result = await run(setup);
+    expect(result.assignments?.unknown).toEqual([]);
+    expect(await read(mdPath)).toContain("No written feedback");
+  });
+
   it("a group folder saves files, names the submitter, and marks the skipped student feedback route as unknown", async () => {
     const setup = essay();
     setup.routes[FOLDERS] = [folder(5, "Group project", { GroupTypeId: 9 })];

@@ -10,7 +10,7 @@ const rendered = (format: CaptionFormat, ...cues: TranscriptCue[]) => JSON.strin
 const snapshot = (raw: string) => JSON.stringify(parseCaptions(raw));
 
 const gapVtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nSynthetic phrase\n\n"
-  + "00:00:02.001 --> 00:00:03.000\nSynthetic phrase\n";
+  + "00:00:03.000 --> 00:00:04.000\nSynthetic phrase\n";
 const gapSrt = "1\n00:00:01,000 --> 00:00:02,000\nSynthetic suffix\n\n"
   + "2\n00:00:08,000 --> 00:00:09,000\nsuffix\n";
 const gapTimed = '<timedtext><p t="1000" d="1000">Synthetic</p>'
@@ -56,7 +56,7 @@ async function readTranscript(caption: string, offset = 0, maxChars = 12000) {
   return parse(result);
 }
 
-const gapText = "[0:00:01] Synthetic phrase\n[0:00:02] Synthetic phrase";
+const gapText = "[0:00:01] Synthetic phrase\n[0:00:03] Synthetic phrase";
 const rolledText = "[0:00:01] Synthetic extension\n[0:00:03] Next cue";
 function toolPage(text: string, cueCount: number, offset = 0, maxChars = 12000) {
   const truncated = offset + maxChars < text.length;
@@ -70,8 +70,8 @@ function toolPage(text: string, cueCount: number, offset = 0, maxChars = 12000) 
 }
 
 describe("caption repeats with known separate intervals", () => {
-  it("retains identical WebVTT text after a one millisecond gap", () => {
-    expect(snapshot(gapVtt)).toBe(rendered("vtt", cue(1000, 2000, "Synthetic phrase"), cue(2001, 3000, "Synthetic phrase")));
+  it("retains identical WebVTT text after a pause", () => {
+    expect(snapshot(gapVtt)).toBe(rendered("vtt", cue(1000, 2000, "Synthetic phrase"), cue(3000, 4000, "Synthetic phrase")));
   });
   it("retains an SRT suffix spoken in a separate cue window", () => {
     expect(snapshot(gapSrt)).toBe(rendered("srt", cue(1000, 2000, "Synthetic suffix"), cue(8000, 9000, "suffix")));
@@ -87,6 +87,20 @@ describe("caption repeats with known separate intervals", () => {
   });
   it("retains exact contiguous and overlapping rolling normalization", () => {
     expect(snapshot(rollingVtt)).toBe(rendered("vtt", cue(1000, 3000, "Synthetic extension"), cue(3000, 4000, "Next cue")));
+  });
+  it("takes a gap of a millisecond for rounding, not for a pause", () => {
+    const raw = "1\n00:00:01,000 --> 00:00:02,000\nSynthetic phrase\n\n2\n00:00:02,001 --> 00:00:03,000\nSynthetic phrase\n";
+    expect(snapshot(raw)).toBe(rendered("srt", cue(1000, 2000, "Synthetic phrase")));
+  });
+  it("merges a line that rolls on after a short hold of the same line", () => {
+    const raw = "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nFirst line\n\n"
+      + "00:00:03.000 --> 00:00:03.010\nFirst line\n\n00:00:03.010 --> 00:00:05.000\nFirst line\nsecond line\n";
+    expect(snapshot(raw)).toBe(rendered("vtt", cue(1000, 5000, "First line second line")));
+  });
+  it("keeps one of three equal cues that touch each other", () => {
+    const raw = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nSynthetic\n\n"
+      + "00:00:02.000 --> 00:00:03.000\nSynthetic\n\n00:00:03.000 --> 00:00:04.000\nSynthetic\n";
+    expect(snapshot(raw)).toBe(rendered("vtt", cue(1000, 2000, "Synthetic")));
   });
   it("does not infer a gap from a missing or zero timed-text duration", () => {
     const raw = '<timedtext><p t="1000">Synthetic</p><p t="5000" d="0">Synthetic extension</p>'

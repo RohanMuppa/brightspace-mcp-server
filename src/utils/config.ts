@@ -272,6 +272,7 @@ function courseIdList(value: string | undefined, source: string): number[] | und
   for (const entry of entries) {
     const id = Number(entry);
     if (/^\d+$/.test(entry) && Number.isSafeInteger(id) && id > 0) ids.push(id);
+    else if (/^\d+$/.test(entry) && id > 0) console.error(`[config] Ignoring ${JSON.stringify(entry)} in ${source}: this id is too large. Is a comma missing between two ids?`);
     else console.error(`[config] Ignoring ${JSON.stringify(entry)} in ${source}: expected a numeric course id`);
   }
   if (ids.length > 0) return ids;

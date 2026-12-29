@@ -38,6 +38,7 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
       const raw = await apiClient.get<Submissions | null>(submissionsPath);
       const rows = Array.isArray(raw) ? raw : raw?.Objects;
       if (!Array.isArray(rows)) {
+        diagnostic()?.partial("submissions");
         return toolResponse({
           courseId,
           folderId,
@@ -64,7 +65,7 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
           submissions: [],
           submissionsUnavailable: true,
           note: "Brightspace returned 404 for this user's submission lookup. " +
-            "The lookup may not be available for this role or tenant, or the user or folder may not exist. " +
+            "The user may not have submitted, the lookup may not be available for this role or tenant, or the user or folder may not exist. " +
             "Do not report this as no submission or discard a submission confirmed elsewhere. " +
             "For your own work, check get_assignments or Brightspace.",
         });

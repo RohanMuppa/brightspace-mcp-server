@@ -71,7 +71,7 @@ describe("get_dropbox_user_submissions", () => {
       submissions: [],
       submissionsUnavailable: true,
       note: "Brightspace returned 404 for this user's submission lookup. " +
-        "The lookup may not be available for this role or tenant, or the user or folder may not exist. " +
+        "The user may not have submitted, the lookup may not be available for this role or tenant, or the user or folder may not exist. " +
         "Do not report this as no submission or discard a submission confirmed elsewhere. " +
         "For your own work, check get_assignments or Brightspace.",
     });

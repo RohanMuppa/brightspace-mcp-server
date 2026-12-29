@@ -3,7 +3,6 @@ import { captureTool, courseTool, le, parse } from "./tool-fixtures.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
 import { ApiError } from "../../src/api/errors.js";
 import { registerGetRoster } from "../../src/tools/get-roster.js";
-import { registerGetClasslistEmails } from "../../src/tools/get-classlist-emails.js";
 
 /**
  * The roster reads the same paged classlist endpoint, so it dropped users past
@@ -54,9 +53,9 @@ describe("get_roster unread list coverage", () => {
   const instructor = { ...user("fixtureInstructor"), ClasslistRoleDisplayName: "Instructor" };
   const notice = /total counts only confirmed users/;
 
-  function wire(respond: (path: string) => unknown, register = registerGetRoster) {
+  function wire(respond: (path: string) => unknown) {
     const trace: unknown[] = [];
-    const { call } = captureTool(server => register(server, {
+    const { call } = captureTool(server => registerGetRoster(server, {
       le,
       get: async (route: string, options: unknown) => {
         trace.push([route, options]);
@@ -73,7 +72,8 @@ describe("get_roster unread list coverage", () => {
     ["omitted Objects", { Next: null }],
     ["null Objects", { Objects: null, Next: null }],
     ["absent page", null],
-    ["string instead of a list", { Objects: "x", Next: null }],
+    ["something else than a list", { Objects: {}, Next: null }],
+    ["a next page outside the Brightspace API", { Objects: [], Next: "/d2l/home" }],
   ])("reports %s as unread, not as a measured empty roster", async (_, listing) => {
     const tool = wire(() => listing);
     const response = await tool.call({ includeStudents: true });
@@ -173,31 +173,20 @@ describe("get_roster unread list coverage", () => {
     }));
   });
 
-  it("does not manufacture identities or launch a new fallback for a nonempty string page", async () => {
-    const tool = wire(p => p.endsWith("roleId=109") ? page() : { Objects: "invalid", Next: null });
-    const response = await tool.call();
-    tool.expectTrace(path + "?roleId=109", path + "?roleId=135");
-    expect(parse(response)).toMatchObject({
-      users: [], total: 0, returned: 0, unavailable: ["TAs"], unreadRoster: true,
-      notice: expect.stringMatching(notice),
+  it("asks for a retry only when a request failed, because an incomplete answer is cached", async () => {
+    const incomplete = wire(p => p.endsWith("roleId=109") ? page(instructor) : { Objects: null });
+    const { notice: cached } = parse(await incomplete.call());
+    expect(cached).toContain("kept for up to an hour");
+    expect(cached).toContain("having no TAs.");
+    expect(cached).not.toContain("call get_roster again");
+
+    const failed = wire(p => {
+      if (p.endsWith("roleId=135")) throw new ApiError(500, p, "Server error");
+      return { Objects: [instructor], Next: "/d2l/home" };
     });
-  });
-
-  it("preserves a non-iterable list rejection without following its advertised Next", async () => {
-    const tool = wire(p => p === path ? { Objects: {}, Next: "not-followed" } : page(instructor));
-    const response = await tool.call({ includeStudents: true });
-    tool.expectTrace(path);
-    expect(response.isError).toBe(true);
-    expect(response.content[0].text).toBe("An unexpected error occurred. Please try again.");
-  });
-
-  it("leaves the other classlist caller's requests and read-only output unchanged", async () => {
-    const tool = wire(p => p === path ? { Next: "two" } : page(instructor), registerGetClasslistEmails);
-    const response = await tool.call();
-    tool.expectTrace(path, path + "?bookmark=two");
-    expect(response.content).toEqual([{ type: "text", text: JSON.stringify([
-      { name: "fixtureInstructor", email: "fixtureInstructor@example.edu", role: "Instructor" },
-    ]) }]);
+    const payload = parse(await failed.call());
+    expect(payload.unavailable).toEqual(["instructors", "TAs"]);
+    expect(payload.notice).toContain("call get_roster again to retry the TAs.");
   });
 });
 
