@@ -273,7 +273,11 @@ export function planFiles(toc: unknown, moduleId: number | undefined, caps: Name
     for (const { module, folder } of children) walk(module, [...segments, folder], [...sources, module]);
   };
 
-  if (isRecord(toc)) {
+  if (!isRecord(toc) || (toc.Modules == null && toc.Topics == null)) {
+    // An empty list is a valid inventory; an unrecognizable response is not.
+    unreadEntries++;
+    if (moduleId !== undefined) throw new SyncInputError(`Module ${moduleId} could not be checked because the course's table of contents could not be read.`);
+  } else {
     let root = toc;
     if (moduleId !== undefined) {
       const found = findModule(toc, moduleId, 0);
