@@ -161,16 +161,19 @@ export function newsBodyText(body: NewsItem["Body"]): string {
 /**
  * Map a raw D2L news item to a clean announcement object.
  */
-export function mapNewsItem(item: NewsItem) {
+export function mapNewsItem(item: NewsItem, options?: { includeHtml?: boolean }) {
   const attachments = (item.Attachments ?? []).map((file) => ({
     fileId: file.FileId,
     fileName: file.FileName,
     size: file.Size,
   }));
+  const converted = item.Body?.Html ? convertHtmlToMarkdown(item.Body.Html) : null;
+  const body = converted?.markdown.trim() || item.Body?.Text || "";
   return {
     id: item.Id,
     title: item.Title,
-    body: newsBodyText(item.Body),
+    body,
+    ...(options?.includeHtml === true && converted?.html ? { bodyHtml: converted.html } : {}),
     createdBy: item.CreatedBy?.DisplayName ?? "Unknown",
     date: effectiveDate(item),
     isPinned: item.IsPinned,
@@ -187,7 +190,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     description:
       "Fetch announcements from one course with courseId, or all courses when omitted, newest first. count is 1-50 per page. Each body is the full announcement text as markdown (links kept); pagination.truncated only means more announcements remain, never that a body was cut. Continue with offset= pagination.nextOffset until it is null. Pagination metadata is in a separate JSON text block for array responses, or the pagination field with modifiedSince. A false coverageComplete means some courses were not fetched: retry from offset 0 after recovery. Without courseId, courses in unreadCourses could not be read at all; never report them as having no announcements. confirmedNone: true (with a notice) means Brightspace answered for everything asked and there are no announcements: tell the student there are none. Offsets reflect the current filtered list; new posts can shift pages. Attachments are listed per announcement; fetch them with download_file (newsId + fileId) or read them with get_announcement_files.",
   },
-  async ({ courseId, count, offset, modifiedSince }) => {
+  async ({ courseId, count, offset, modifiedSince, includeHtml }) => {
     diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", courseId ? "news" : "enrollments");
     const cutoff = modifiedSince ? new Date(modifiedSince) : null;
 
@@ -197,7 +200,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
         const newsItems = await fetchCourseNews(apiClient, courseId);
 
         // Drop drafts, then map to clean objects
-        const published = newsItems.filter(isPublishedNewsItem).map(mapNewsItem);
+        const published = newsItems.filter(isPublishedNewsItem).map((item) => mapNewsItem(item, { includeHtml }));
         const matched = cutoff
           ? published.filter((a) => matchesModifiedSince(a.lastModified, cutoff))
           : published;
@@ -265,7 +268,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     const { courses, pending, unavailableCourseIds, unreadCourses } = await readCourses(
       "get_announcements", filteredEnrollments, async (course) => {
         const items = await fetchCourseNews(apiClient, course.courseId);
-        return items.filter(isPublishedNewsItem).map((item) => ({ ...mapNewsItem(item), ...course }));
+        return items.filter(isPublishedNewsItem).map((item) => ({ ...mapNewsItem(item, { includeHtml }), ...course }));
       }
     );
     const allAnnouncements = courses.flat();

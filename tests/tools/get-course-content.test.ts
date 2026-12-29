@@ -377,3 +377,69 @@ describe("get_course_content progress read failures", () => {
     expect(result.isError).toBe(true);
   });
 });
+
+describe("get_course_content includeHtml (#809)", () => {
+  const styledModuleHtml =
+    '<p style="color: #ff575a;"><strong>Exam on campus.</strong> ' +
+    '<a href="/d2l/common/dialogs/quickLink/quickLink.d2l?ou=101&amp;d2lSessionVal=SECRET">Details</a></p>';
+  const styledTopicHtml =
+    '<p style="background: yellow;">H<sub>2</sub>O and ' +
+    '<math><msub><mi>x</mi><mn>0</mn></msub><mo>=</mo><mfrac><mn>1</mn><msup><mn>2</mn><mn>3</mn></msup></mfrac></math></p>';
+
+  const courseWithHtml = () => content(COURSE_ID, (path) => {
+    if (path.endsWith("/content/root/")) {
+      return [{
+        ...moduleFields,
+        Id: 10,
+        Title: "Week 1",
+        Type: 0,
+        Description: { Text: "Exam on campus.", Html: styledModuleHtml },
+      }, {
+        ...moduleFields,
+        Id: 11,
+        Title: "Plain Module",
+        Type: 0,
+        Description: { Text: "Plain only", Html: "" },
+      }];
+    }
+    if (path.includes("/content/modules/10/structure/")) {
+      return [{
+        ...contentFields,
+        Id: 20,
+        Title: "Notes",
+        Type: 1,
+        TopicType: 0,
+        Description: { Text: "H2O", Html: styledTopicHtml },
+      }, {
+        ...fileTopic(21, "Slides.pdf"),
+      }];
+    }
+    return [];
+  });
+
+  it("omits descriptionHtml and contentHtml by default while preserving sup/sub/math in markdown", async () => {
+    const body = await courseWithHtml().read();
+    const mod = body.contentTree[0];
+    const topic = mod.children[0];
+
+    expect(mod).not.toHaveProperty("descriptionHtml");
+    expect(topic).not.toHaveProperty("contentHtml");
+    expect(topic.content).toContain("H<sub>2</sub>O");
+    expect(topic.content).toContain("<math><msub><mi>x</mi><mn>0</mn></msub>");
+  });
+
+  it("adds session-cleaned descriptionHtml and contentHtml when includeHtml is true", async () => {
+    const body = await courseWithHtml().read({ includeHtml: true });
+    const [mod, plainMod] = body.contentTree;
+    const [htmlTopic, fileOnlyTopic] = mod.children;
+
+    expect(mod.descriptionHtml).toBe(
+      '<p style="color: #ff575a;"><strong>Exam on campus.</strong> ' +
+      '<a href="/d2l/common/dialogs/quickLink/quickLink.d2l?ou=101">Details</a></p>'
+    );
+    expect(mod.descriptionHtml).not.toContain("SECRET");
+    expect(htmlTopic.contentHtml).toBe(styledTopicHtml);
+    expect(plainMod).not.toHaveProperty("descriptionHtml");
+    expect(fileOnlyTopic).not.toHaveProperty("contentHtml");
+  });
+});

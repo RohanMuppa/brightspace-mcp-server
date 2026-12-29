@@ -115,5 +115,37 @@ describe("get_announcements handler body", () => {
     const [announcement] = body(await call({ courseId: 101 }));
     expect(announcement.body).toContain("https://alliance.rice.edu/rbpc");
     expect(announcement.body).toContain("Questions? Email me.");
+    expect(announcement).not.toHaveProperty("bodyHtml");
+  });
+
+  it("adds session-cleaned bodyHtml when includeHtml is true (#809)", async () => {
+    const styled = item({
+      Text: "Exam on campus.",
+      Html: '<p style="color: #ff575a;"><strong>Exam on campus.</strong> <a href="https://alliance.rice.edu/rbpc?d2lSessionVal=SECRET123&amp;p=1">link</a></p>',
+    });
+    const textOnly = item({ Text: "Plain only", Html: "" }, { Id: 2, Title: "Plain" });
+    const apiClient = {
+      lp: (p: string) => p,
+      le,
+      get: vi.fn(async (path: string) => {
+        if (path.includes("/enrollments/myenrollments/")) {
+          return { Items: [{ OrgUnit: { Id: 101, Name: "CS 180", Code: "cs180" }, Access: { ClasslistRoleName: "Student", IsActive: true, LastAccessed: null } }] };
+        }
+        return [styled, textOnly];
+      }),
+    };
+    const config = { courseFilter: { activeOnly: true } } as AppConfig;
+    const { call } = captureTool(server => registerGetAnnouncements(server, apiClient as any, config));
+    const expectedHtml =
+      '<p style="color: #ff575a;"><strong>Exam on campus.</strong> <a href="https://alliance.rice.edu/rbpc?p=1">link</a></p>';
+
+    const [withHtml, plain] = body(await call({ courseId: 101, includeHtml: true }));
+    expect(withHtml.bodyHtml).toBe(expectedHtml);
+    expect(withHtml.bodyHtml).not.toContain("SECRET123");
+    expect(plain).not.toHaveProperty("bodyHtml");
+
+    // All-courses call forwards includeHtml too
+    const [allWithHtml] = body(await call({ includeHtml: true }));
+    expect(allWithHtml.bodyHtml).toBe(expectedHtml);
   });
 });

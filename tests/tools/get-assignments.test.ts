@@ -760,3 +760,79 @@ describe("fetchCourseAssignments link attachments", () => {
     expect(assignment).not.toHaveProperty("linkAttachments");
   });
 });
+
+describe("get_assignments includeHtml (#809)", () => {
+  const hwHtml = '<p style="color: #ff575a;">Submit H<sub>2</sub>O report via <a href="https://x.test/sub?d2lSessionVal=SECRET&amp;id=1">portal</a>.</p>';
+  const quizHtml = '<p style="background: yellow;">Solve <math><msub><mi>x</mi><mn>0</mn></msub><mo>=</mo><mfrac><mn>1</mn><msup><mn>2</mn><mn>3</mn></msup></mfrac></math></p>';
+  const fbHtml = '<p style="color: green;">Great work on x<sup>2</sup>! <a href="https://x.test/rubric?d2lSecureSessionVal=SECRET2">Rubric</a></p>';
+
+  const makeAssignments = courseTool(registerGetAssignments);
+  function setup() {
+    return makeAssignments((path) => {
+      if (path.includes("/enrollments/myenrollments/")) return enrollments(COURSE_A);
+      if (path.endsWith("/dropbox/folders/")) {
+        return [
+          folder({ Id: 55, Name: "HW 1", CustomInstructions: { Text: "Submit", Html: hwHtml } }),
+          folder({ Id: 56, Name: "HW 2", CustomInstructions: null }),
+        ];
+      }
+      if (path.endsWith("/dropbox/folders/55/submissions/mysubmissions/")) return [];
+      if (path.endsWith("/dropbox/folders/56/submissions/mysubmissions/")) return [];
+      if (path.endsWith("/dropbox/folders/55/feedback/myFeedback/")) {
+        return { Score: 10, Feedback: { Text: "Great work", Html: fbHtml }, RubricAssessments: [], IsGraded: true };
+      }
+      if (path.endsWith("/dropbox/folders/56/feedback/myFeedback/")) return null;
+      if (path.endsWith("/quizzes/")) {
+        return {
+          Objects: [
+            activeQuiz(66, { Description: { Text: { Text: "Solve", Html: quizHtml } } }),
+            activeQuiz(67, { Description: null }),
+          ],
+        };
+      }
+      if (path.includes("/attempts/")) return [];
+      if (path.endsWith("/grades/")) return [];
+      if (path.includes("/content/toc")) return { Modules: [] };
+      return [];
+    });
+  }
+
+  it("omits instructionsHtml and feedbackHtml by default", async () => {
+    const { call } = setup();
+    const res = body(await call({ courseId: COURSE_ID }));
+    const hw = res.assignments.find((a: any) => a.id === 55);
+    const quiz = res.assignments.find((a: any) => a.id === 66);
+
+    expect(hw).not.toHaveProperty("instructionsHtml");
+    expect(hw.feedback).not.toHaveProperty("feedbackHtml");
+    expect(quiz).not.toHaveProperty("instructionsHtml");
+    expect(hw.instructions).toContain("H<sub>2</sub>O");
+    expect(quiz.instructions).toContain("<math><msub><mi>x</mi><mn>0</mn></msub>");
+  });
+
+  it("adds session-cleaned instructionsHtml and feedbackHtml when includeHtml is true", async () => {
+    const { call } = setup();
+    const res = body(await call({ courseId: COURSE_ID, includeHtml: true }));
+    const hw = res.assignments.find((a: any) => a.id === 55);
+    const hwEmpty = res.assignments.find((a: any) => a.id === 56);
+    const quiz = res.assignments.find((a: any) => a.id === 66);
+    const quizEmpty = res.assignments.find((a: any) => a.id === 67);
+
+    expect(hw.instructionsHtml).toBe(
+      '<p style="color: #ff575a;">Submit H<sub>2</sub>O report via <a href="https://x.test/sub?id=1">portal</a>.</p>'
+    );
+    expect(hw.instructionsHtml).not.toContain("SECRET");
+    expect(hw.feedback.feedbackHtml).toBe(
+      '<p style="color: green;">Great work on x<sup>2</sup>! <a href="https://x.test/rubric">Rubric</a></p>'
+    );
+    expect(hw.feedback.feedbackHtml).not.toContain("SECRET2");
+    expect(quiz.instructionsHtml).toBe(quizHtml);
+    expect(hwEmpty).not.toHaveProperty("instructionsHtml");
+    expect(quizEmpty).not.toHaveProperty("instructionsHtml");
+
+    // All-courses call forwards includeHtml too
+    const allRes = body(await call({ includeHtml: true }));
+    const allHw = allRes.courses[0].assignments.find((a: any) => a.id === 55);
+    expect(allHw.instructionsHtml).toBe(hw.instructionsHtml);
+  });
+});

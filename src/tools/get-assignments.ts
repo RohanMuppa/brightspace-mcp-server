@@ -643,9 +643,10 @@ function quizCoverage(answered: {
 export async function fetchCourseAssignments(
   apiClient: D2LApiClient,
   courseId: number,
-  baseUrl?: string
+  baseUrl?: string,
+  options?: { includeHtml?: boolean }
 ): Promise<any[]> {
-  return (await fetchCourseInventory(apiClient, courseId, baseUrl)).assignments;
+  return (await fetchCourseInventory(apiClient, courseId, baseUrl, options)).assignments;
 }
 
 /**
@@ -695,8 +696,10 @@ function assignmentListCoverage(reason: unknown): AssignmentListCoverage {
 async function fetchCourseInventory(
   apiClient: D2LApiClient,
   courseId: number,
-  baseUrl?: string
+  baseUrl?: string,
+  options?: { includeHtml?: boolean }
 ): Promise<{ assignments: any[] } & QuizCoverage & AssignmentListCoverage> {
+  const includeHtml = options?.includeHtml === true;
   const assignments: any[] = [];
   const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, courseId);
 
@@ -767,14 +770,20 @@ async function fetchCourseInventory(
       });
       const commentsRetrieved = Boolean(overallFeedback || rubricAssessments.some((rubric) =>
         rubric.feedback || rubric.criteria.some((criterion) => criterion.feedback)));
+      const instructionsConverted = folder.CustomInstructions?.Html
+        ? convertHtmlToMarkdown(folder.CustomInstructions.Html)
+        : null;
+      const feedbackHtml =
+        includeHtml && typeof feedback?.Feedback?.Html === "string" && feedback.Feedback.Html.trim()
+          ? convertHtmlToMarkdown(feedback.Feedback.Html).html
+          : null;
       const assignment = {
         type: "assignment",
         id: folder.Id,
         name: folder.Name,
         ...await assignmentLink(folder),
-        instructions: folder.CustomInstructions?.Html
-          ? convertHtmlToMarkdown(folder.CustomInstructions.Html).markdown
-          : "",
+        instructions: instructionsConverted?.markdown ?? "",
+        ...(includeHtml && instructionsConverted?.html ? { instructionsHtml: instructionsConverted.html } : {}),
         dueDate: folder.DueDate,
         dueIn: dueIn(folder.DueDate),
         points: folder.Assessment?.ScoreDenominator ?? null,
@@ -823,6 +832,7 @@ async function fetchCourseInventory(
           ? {
               score: feedback.Score,
               feedback: overallFeedback,
+              ...(feedbackHtml ? { feedbackHtml } : {}),
               rubricAssessments,
             }
           : null,
@@ -1005,6 +1015,9 @@ async function fetchCourseInventory(
 
       const timeLimit = quiz.SubmissionTimeLimit ?? quiz.TimeLimit;
       const descriptionHtml = richTextHtml(quiz.Description);
+      const instructionsConverted = descriptionHtml
+        ? convertHtmlToMarkdown(descriptionHtml)
+        : null;
 
       // Build quiz object
       const quizAssignment = {
@@ -1021,9 +1034,8 @@ async function fetchCourseInventory(
         // Which route found this quiz: the course's quiz list, a quiz topic
         // in the course content, or a gradebook column linked to it.
         source,
-        instructions: descriptionHtml
-          ? convertHtmlToMarkdown(descriptionHtml).markdown
-          : "",
+        instructions: instructionsConverted?.markdown ?? "",
+        ...(includeHtml && instructionsConverted?.html ? { instructionsHtml: instructionsConverted.html } : {}),
         dueDate: quiz.DueDate,
         dueIn: dueIn(quiz.DueDate),
         startDate: quiz.StartDate,
@@ -1186,13 +1198,13 @@ export function registerGetAssignments(
         log("DEBUG", "get_assignments tool called", { args });
 
         // Parse and validate input
-        const { courseId } = GetAssignmentsSchema.parse(args);
+        const { courseId, includeHtml } = GetAssignmentsSchema.parse(args);
         diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", courseId ? "inventory" : "enrollments");
 
         // Single course case
         if (courseId) {
           try {
-            const inventory = await fetchCourseInventory(apiClient, courseId, config.baseUrl);
+            const inventory = await fetchCourseInventory(apiClient, courseId, config.baseUrl, { includeHtml });
 
             log("INFO", `get_assignments: Retrieved ${inventory.assignments.length} assignments for course ${courseId}`);
             return toolResponse({ courseId, ...inventory });
@@ -1228,7 +1240,7 @@ export function registerGetAssignments(
         const { courses, pending, unreadCourses } = await readCourses(
           "get_assignments", filteredEnrollments, async (course) => ({
             ...course,
-            ...await fetchCourseInventory(apiClient, course.courseId, config.baseUrl),
+            ...await fetchCourseInventory(apiClient, course.courseId, config.baseUrl, { includeHtml }),
           })
         );
 
