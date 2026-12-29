@@ -185,6 +185,38 @@ describe("fetchCourseAssignments quiz mapping", () => {
     expect(quiz.attemptWarning).toBe("WARNING: Only 1 attempt remaining");
   });
 
+  it("keeps measured attempts without guessing a missing allowance", async () => {
+    const { quizzes, requested } = await listed([
+      activeQuiz(1),
+      activeQuiz(2, { AttemptsAllowed: null }),
+      activeQuiz(3, { AttemptsAllowed: { IsUnlimited: false, NumberOfAttemptsAllowed: null } }),
+      activeQuiz(4, { AttemptsAllowed: { IsUnlimited: true, NumberOfAttemptsAllowed: null } }),
+      limited(5),
+      activeQuiz(6, { AttemptsAllowed: { IsUnlimited: false, NumberOfAttemptsAllowed: 1 } }),
+      activeQuiz(7, { AttemptsAllowed: { IsUnlimited: "false", NumberOfAttemptsAllowed: null } }),
+      activeQuiz(8, { AttemptsAllowed: { NumberOfAttemptsAllowed: 3 } }),
+      activeQuiz(9, { AttemptsAllowed: { IsUnlimited: false, NumberOfAttemptsAllowed: "Unlimited" } }),
+    ], { Objects: [completed(9, 1, 17)] });
+    expect(requested.filter((p) => p.includes("/attempts/"))).toEqual(
+      [1, 2, 3, 4, 5, 6, 7, 8, 9].map((id) => `/d2l/api/le/1.0/${COURSE_ID}/quizzes/${id}/attempts/`)
+    );
+    expect(quizzes.map((q) => [q.id, q.attemptsAllowed, q.attemptsRemaining, q.attemptWarning])).toEqual([
+      [1, null, null, null],
+      [2, null, null, null],
+      [3, null, null, null],
+      [4, "Unlimited", "Unlimited", null],
+      [5, 2, 1, "WARNING: Only 1 attempt remaining"],
+      [6, 1, 0, "WARNING: No attempts remaining"],
+      [7, null, null, null],
+      [8, 3, 2, null],
+      [9, null, null, null],
+    ]);
+    for (const quiz of quizzes) {
+      expect(quiz).toMatchObject({ attemptsAvailable: true, attemptStatus: "known", attemptsUsed: 1, bestScore: 17 });
+      expect(quiz).not.toHaveProperty("attemptStatusNote");
+    }
+  });
+
   it("leaves bestScore null when no completed attempt has been scored yet (issue #370)", async () => {
     const { quizzes: [quiz] } = await listed([unlimited()], { Objects: [completed(9, 1, null)] });
     expect(quiz.attemptsUsed).toBe(1);
