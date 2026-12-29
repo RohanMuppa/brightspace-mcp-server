@@ -135,7 +135,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `courseId` (optional). Omit it for all enrolled courses.
   - `from` and `to` (ISO 8601 with offset). They default to now and to 7 days after `from`.
   - `includeGenerated` (default `false`).
-- Each event is `{ id, title, courseId, courseName, start, end?, location?, description? (markdown), url, generatedFrom? }`. Events are sorted by `start`.
+- Each event is `{ id, title, courseId, courseName, start, end?, location?, description? (markdown), url, generatedFrom? }`. In a single-course call, `courseName` is `null` if the name could not be resolved from enrollments. Events are sorted by `start`.
 - `generatedFrom: { type, id }` marks an event that Brightspace made from another item. `type` is `assignment`, `quiz`, `discussion`, `module`, `topic`, and so on.
 - Events with `generatedFrom` are hidden unless `includeGenerated` is true.
 - The tool reads `/calendar/events/myEvents/`, the per-user feed that honours event visibility. With several courses it asks the all-courses form of that feed once per 25 courses (`orgUnitIdsCSV`), which tags each event with its course. If that request fails, comes back with no events at all, or has an event with no course, each course is read on its own route instead, so a failure is still named per course.
