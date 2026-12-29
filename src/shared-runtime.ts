@@ -10,9 +10,10 @@ import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { acquireProcessLock, AuthenticationInProgressError } from "./auth/auth-lock.js";
 import type { RunningHttpServer } from "./http-server.js";
+import { publishRuntimeAddress, readRuntimeAddress, STATE_FILE, type RuntimeAddress } from "./runtime-address.js";
 import type { ServerRuntime } from "./server.js";
 import type { AppConfig } from "./types/index.js";
-import { writeFileAtomic, type AtomicWriteOptions } from "./utils/atomic-write.js";
+import type { AtomicWriteOptions } from "./utils/atomic-write.js";
 import { log } from "./utils/logger.js";
 
 /** How long a shared runtime waits with no request in progress before it stops. */
@@ -21,7 +22,6 @@ export const DEFAULT_IDLE_MS = 10 * 60_000;
 const CLAIM_WAIT_MS = 10_000;
 /** How long a published runtime has to answer before it is taken for dead. */
 const PROBE_TIMEOUT_MS = 2_000;
-const STATE_FILE = "state.json";
 const OWNER_LOCK = "owner.lock";
 
 /**
@@ -32,13 +32,6 @@ const OWNER_LOCK = "owner.lock";
  * client can show (see src/tools/mfa-prompt.ts).
  */
 export const CLIENT_ELICITATION_HEADER = "x-brightspace-client-elicitation";
-
-/** Where a running shared runtime listens, published in its state file. */
-export interface RuntimeAddress {
-  pid: number;
-  url: string;
-  token: string;
-}
 
 /**
  * The directory one shared runtime lives in: one per account (inside its
@@ -56,49 +49,6 @@ export function runtimeDirectory(config: AppConfig, version: string): string {
   const identity = JSON.stringify({ version, settings });
   const key = createHash("sha256").update(identity).digest("hex").slice(0, 32);
   return path.join(config.sessionDir, "shared-runtime", key);
-}
-
-/** Errors that mean the file is held open for a moment (antivirus, an indexer, a replace in progress on Windows). */
-const TRANSIENT_FILE_ERRORS = new Set(["EPERM", "EBUSY", "EACCES"]);
-const READ_ATTEMPTS = 6;
-const READ_RETRY_MS = 20;
-
-export interface ReadAddressOptions {
-  /** Injection seam for tests. */
-  readFile?: (file: string) => Promise<string>;
-  /** Injection seam for tests. */
-  sleep?: (ms: number) => Promise<void>;
-}
-
-/**
- * The published address in `dir`, or undefined when no runtime has published one.
- *
- * A file that is momentarily locked (EPERM, EBUSY, EACCES) or caught as
- * unparseable JSON is read again a few times before it counts as unreadable:
- * the runtime replaces this file while relays poll it, and a reader that
- * lost that race must look again, not take it for "no runtime". A missing
- * file, or well-formed JSON of the wrong shape, is an answer and is not retried.
- */
-export async function readRuntimeAddress(
-  dir: string,
-  { readFile = (file) => fs.readFile(file, "utf-8"), sleep = (ms) => delay(ms) }: ReadAddressOptions = {},
-): Promise<RuntimeAddress | undefined> {
-  const file = path.join(dir, STATE_FILE);
-  for (let attempt = 1; attempt <= READ_ATTEMPTS; attempt++) {
-    try {
-      const parsed = JSON.parse(await readFile(file)) as Partial<RuntimeAddress> | null;
-      if (parsed && typeof parsed.pid === "number" && typeof parsed.url === "string" && typeof parsed.token === "string") {
-        return { pid: parsed.pid, url: parsed.url, token: parsed.token };
-      }
-      return undefined;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
-      const retryable = error instanceof SyntaxError || TRANSIENT_FILE_ERRORS.has(code);
-      if (!retryable || attempt >= READ_ATTEMPTS) return undefined;
-      await sleep(READ_RETRY_MS * attempt);
-    }
-  }
-  return undefined;
 }
 
 export interface SharedRuntime {
@@ -167,17 +117,7 @@ export async function serveSharedRuntime(
     const { startHttpServer } = await import("./http-server.js");
     server = await startHttpServer({ runtime, token, port: 0, onActiveChange });
     const address: RuntimeAddress = { pid: process.pid, url: server.url, token };
-    // Written to a temp file and renamed over, so a reader never sees half a
-    // file. On Windows the rename can fail while a relay has the file open;
-    // writeFileAtomic retries that briefly, and a publish that still fails
-    // throws here so the start fails with the reason instead of leaving
-    // relays waiting for an address that will never appear.
-    try {
-      await writeFileAtomic(stateFile, JSON.stringify(address), { mode: 0o600, renameImpl, sleep });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(`Could not publish the shared runtime's address to ${stateFile}: ${reason}`, { cause: error });
-    }
+    await publishRuntimeAddress(stateFile, address, { renameImpl, sleep });
     onActiveChange(0);
     return { address, stopped, stop };
   } catch (error) {
