@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { resolve, join, relative, sep } from "node:path";
 
 /**
  * Guardrail for the failure that motivated all of this.
@@ -16,8 +16,12 @@ import { resolve, join } from "node:path";
 
 const repoRoot = resolve(__dirname, "..", "..");
 
-/** `npx [-y] brightspace-mcp-server` not immediately followed by @latest. */
-const UNPINNED = /npx\s+(?:-y\s+)?brightspace-mcp-server(?!@latest)/g;
+/** Match this package, not a longer package name or a lookalike @latest tag. */
+const UNPINNED = /npx\s+(?:-y\s+)?brightspace-mcp-server(?=$|[\s"'`;&|()<>@])(?!@latest(?=$|[\s"'`;&|()<>]))/;
+
+function repoPath(file: string): string {
+  return relative(repoRoot, file).split(sep).join("/");
+}
 
 function walk(dir: string, exts: string[]): string[] {
   const out: string[] = [];
@@ -36,8 +40,8 @@ function findUnpinned(files: string[]): string[] {
     readFileSync(file, "utf-8")
       .split("\n")
       .forEach((line, i) => {
-        if (new RegExp(UNPINNED.source).test(line)) {
-          hits.push(`${file.replace(repoRoot + "/", "")}:${i + 1}  ${line.trim()}`);
+        if (UNPINNED.test(line)) {
+          hits.push(`${repoPath(file)}:${i + 1}  ${line.trim()}`);
         }
       });
   }
@@ -50,8 +54,8 @@ describe("remediation commands are pinned to @latest", () => {
     expect(hits, `Unpinned commands found:\n${hits.join("\n")}`).toEqual([]);
   });
 
-  it("has no unpinned npx command in user-facing docs", () => {
-    const docs = ["README.md", "LLMs.md", "AGENTS.md", ...walk(resolve(repoRoot, "docs"), [".md"]).map((f) => f.replace(repoRoot + "/", ""))]
+  it("has no unpinned npx command in user-facing docs or bundled skills", () => {
+    const rootDocs = ["README.md", "LLMs.md", "AGENTS.md"]
       .map((f) => resolve(repoRoot, f))
       .filter((f) => {
         try {
@@ -61,7 +65,11 @@ describe("remediation commands are pinned to @latest", () => {
           return false;
         }
       });
-    const hits = findUnpinned(docs);
+    const hits = findUnpinned([
+      ...rootDocs,
+      ...walk(resolve(repoRoot, "docs"), [".md"]),
+      ...walk(resolve(repoRoot, "skills"), [".md"]),
+    ]);
     expect(hits, `Unpinned commands found:\n${hits.join("\n")}`).toEqual([]);
   });
 
@@ -73,17 +81,21 @@ describe("remediation commands are pinned to @latest", () => {
     for (const file of files) {
       readFileSync(file, "utf-8").split("\n").forEach((line, i) => {
         if (!/`brightspace-auth`|Run brightspace-auth/.test(line)) return;
-        hits.push(`${file.replace(repoRoot + "/", "")}:${i + 1}  ${line.trim()}`);
+        hits.push(`${repoPath(file)}:${i + 1}  ${line.trim()}`);
       });
     }
     expect(hits, `Unpinned bare command found:\n${hits.join("\n")}`).toEqual([]);
   });
 
   it("the regex actually catches the form that caused the incident", () => {
-    expect(new RegExp(UNPINNED.source).test("npx brightspace-mcp-server auth")).toBe(true);
-    expect(new RegExp(UNPINNED.source).test("npx -y brightspace-mcp-server setup")).toBe(true);
-    expect(new RegExp(UNPINNED.source).test("npx brightspace-mcp-server@latest auth")).toBe(false);
-    expect(new RegExp(UNPINNED.source).test("npx -y brightspace-mcp-server@latest auth")).toBe(false);
-    expect(new RegExp(UNPINNED.source).test("npx clear-npx-cache")).toBe(false);
+    expect(UNPINNED.test("npx brightspace-mcp-server auth")).toBe(true);
+    expect(UNPINNED.test("npx -y brightspace-mcp-server setup")).toBe(true);
+    expect(UNPINNED.test("npx brightspace-mcp-server@latest auth")).toBe(false);
+    expect(UNPINNED.test("npx -y brightspace-mcp-server@latest auth")).toBe(false);
+    expect(UNPINNED.test("npx clear-npx-cache")).toBe(false);
+    expect(UNPINNED.test("`npx -y brightspace-mcp-server`")).toBe(true);
+    expect(UNPINNED.test("`npx -y brightspace-mcp-server@latest`")).toBe(false);
+    expect(UNPINNED.test("npx brightspace-mcp-server@latest-old auth")).toBe(true);
+    expect(UNPINNED.test("npx brightspace-mcp-server-example auth")).toBe(false);
   });
 });
