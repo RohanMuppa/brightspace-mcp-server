@@ -12,6 +12,7 @@ Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.
 - "What's new in my classes?" warns when Brightspace returns an incomplete course list (`enrollmentListIncomplete`), and still lists the courses it knows about.
 - fix: a course that Brightspace lists twice is read and counted once in answers that cover all courses: what's new, due dates, calendar events and open group sign-ups.
 - fix: when the record of what you saved is damaged for one course, `get_whats_new` says so for that course and keeps the records it can read. `mark_course_files_saved` refuses to mark everything in that course until its records can be read.
+- fix: long tables in course materials, such as syllabi and announcements, take less time to read. The rows, links and column headings stay the same.
 - The text your AI app reads now says that `get_whats_new` only lists new files, that `download_file` pulls them, and that `mark_course_files_saved` pulls nothing.
 
 ## 8.3.10 (2026-12-29)
