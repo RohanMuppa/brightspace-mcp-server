@@ -11,7 +11,7 @@
 
 import { ApiError, NetworkError } from "../api/errors.js";
 import { fetchCurrentUserId } from "../tools/group-membership.js";
-import { toOutputAssessment, type RubricDto } from "../tools/get-assignment-rubric.js";
+import { toOutputAssessment, type RubricAssessmentDto, type RubricDto } from "../tools/get-assignment-rubric.js";
 import { feedbackText, feedbackUnreadable } from "../utils/feedback.js";
 import { log } from "../utils/logger.js";
 import {
@@ -294,10 +294,10 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
           feedbackUnknown = `the other feedback route could not be read: ${describeStatus(feedback.fallbackUnknown.status)}`;
         } else if (feedback.feedback === null && !mine.known) {
           feedbackUnknown = "the submission list could not be read, so the other feedback routes were not tried";
-        } else if (hasUnreadableComment(feedback.feedback)) {
-          feedbackUnknown = "Brightspace sent a comment in a shape the sync does not read";
         }
         if (feedbackUnknown) unknown("feedback", feedbackUnknown);
+        // The rest of the feedback is still good: feedback.md says "unknown" only where the comment would be.
+        else if (hasUnreadableComment(feedback.feedback)) unknown("feedback", UNREADABLE_COMMENT);
       }
 
       let incomplete = false;
@@ -408,6 +408,7 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
                 known: true,
                 score: typeof assessment?.Score === "number" ? assessment.Score : null,
                 text: feedbackText(assessment?.Feedback),
+                ...(feedbackUnreadable(assessment?.Feedback) ? { textUnknown: UNREADABLE_COMMENT } : {}),
                 rubrics: rubricsOf(feedback.feedback, rawFolder),
                 released,
               },
@@ -437,14 +438,17 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
   return out;
 }
 
-/** Whether any comment feedback.md would show came in a shape that cannot be read, and would look like "no comment". */
+const UNREADABLE_COMMENT = "Brightspace sent a comment in a shape the sync does not read";
+
+/** The comments feedback.md shows for one rubric, as toOutputAssessment reads them. */
+const overallComment = (rubric: RubricAssessmentDto) => (rubric.OverallOutcome ?? { Feedback: rubric.OverallFeedback }).Feedback;
+const criterionOutcomes = (rubric: RubricAssessmentDto) => (Array.isArray(rubric.CriteriaOutcome) ? rubric.CriteriaOutcome : []);
+
+/** Whether a comment feedback.md would show came in a shape that cannot be read, and would look like "no comment". */
 function hasUnreadableComment(feedback: DropboxFeedback | null): boolean {
-  if (!feedback) return false;
+  if (!feedback || feedback.IsGraded === false) return false;
   const rubrics = Array.isArray(feedback.RubricAssessments) ? feedback.RubricAssessments : [];
-  return [
-    feedback.Feedback,
-    ...rubrics.flatMap((r) => [r?.OverallFeedback, r?.OverallOutcome?.Feedback, ...(r?.CriteriaOutcome ?? []).map((c) => c?.Feedback)]),
-  ].some(feedbackUnreadable);
+  return [feedback.Feedback, ...rubrics.flatMap((r) => [overallComment(r), ...criterionOutcomes(r).map((c) => c.Feedback)])].some(feedbackUnreadable);
 }
 
 /** The student's rubric outcomes, with the rubric's own criterion and level names. */
@@ -454,10 +458,12 @@ function rubricsOf(feedback: DropboxFeedback | null, folder: Record<string, unkn
   return feedback.RubricAssessments.map((assessment) => {
     const rubric = rubrics.find((r) => r.RubricId === assessment.RubricId);
     const outcome = toOutputAssessment(rubric ?? ({ RubricId: assessment.RubricId, Name: "" } as RubricDto), assessment);
+    const shown = (comment: Parameters<typeof feedbackUnreadable>[0], text?: string) =>
+      feedbackUnreadable(comment) ? `unknown (${UNREADABLE_COMMENT})` : text;
     return {
       name: rubric?.Name || `Rubric ${assessment.RubricId}`,
-      overall: { score: outcome.score, levelName: outcome.levelName, feedback: outcome.feedback },
-      criteria: outcome.criteria,
+      overall: { score: outcome.score, levelName: outcome.levelName, feedback: shown(overallComment(assessment), outcome.feedback) },
+      criteria: outcome.criteria.map((c, i) => ({ ...c, feedback: shown(criterionOutcomes(assessment)[i]?.Feedback, c.feedback) })),
     };
   });
 }

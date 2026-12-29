@@ -298,7 +298,7 @@ export function toOutputAssessment(
     if (feedback) out.feedback = feedback;
   }
 
-  out.criteria = (assessment.CriteriaOutcome ?? []).map((outcome) => {
+  out.criteria = (Array.isArray(assessment.CriteriaOutcome) ? assessment.CriteriaOutcome : []).map((outcome) => {
     const entry: OutputCriterionOutcome = {
       criterionName: criterionNames.get(outcome.CriterionId) ?? `Criterion ${outcome.CriterionId}`,
     };

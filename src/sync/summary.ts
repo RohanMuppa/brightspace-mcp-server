@@ -64,9 +64,9 @@ const folderNote = (folder: string | undefined): string => (folder ? ` Saved in 
 
 function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements"], { dryRun, stopped }: Pick<SyncResult, "dryRun" | "stopped">): string[] {
   if (!phase) return [];
-  // A preview saves nothing, so after the file cap the same call lists the same files again. These phases
-  // cover the whole course, so a smaller module would not help either.
-  const next = (again: string): string => (dryRun && !stopped ? "raise the file cap to see more" : again);
+  // A preview saves nothing, so the same call lists the same files again. These phases cover the whole
+  // course, so a smaller module would not help either.
+  const preview = dryRun && !stopped;
   const assignment = "folders" in phase;
   const title = assignment ? "Assignments" : "Announcements";
   const item = assignment ? "assignment" : "announcement";
@@ -75,13 +75,13 @@ function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements
   }
 
   const lines: string[] = [];
-  const preview = "Dry run: the files that would be saved are listed below.";
+  const listedBelow = "Dry run: the files that would be saved are listed below.";
   if (phase.listUnreadable) {
     const missing = assignment ? item : "announcement attachment";
     lines.push(`${title}: the ${item} list could not be read (${phase.listUnreadable}), so no ${missing} was saved. This is not "the course has no ${item}s".`);
   } else if (assignment) {
     const read = `Assignments: ${plural(phase.folders, item)} read (${phase.hiddenFoldersSkipped} hidden skipped`;
-    if (dryRun) lines.push(`${read}). ${preview}`);
+    if (dryRun) lines.push(`${read}). ${listedBelow}`);
     else {
       const saved = [
         plural(phase.submissionFilesDownloaded, "submitted file"),
@@ -94,7 +94,7 @@ function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements
   } else {
     const qualified = phase.unknown.length > 0 ? " confirmed" : "";
     const read = `Announcements: ${plural(phase.read, item)} read, ${phase.withFiles}${qualified} with files`;
-    lines.push(dryRun ? `${read}. ${preview}` : `${read}, ${plural(phase.filesDownloaded, "file")} saved.${folderNote(phase.folder)}`);
+    lines.push(dryRun ? `${read}. ${listedBelow}` : `${read}, ${plural(phase.filesDownloaded, "file")} saved.${folderNote(phase.folder)}`);
   }
   if (assignment) {
     if (phase.notSubmitted > 0) lines.push(`${plural(phase.notSubmitted, item)} had nothing submitted (Brightspace said so).`);
@@ -104,8 +104,14 @@ function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements
   const partial = assignment ? phase.foldersPartlySaved : phase.partlySaved;
   const missed = assignment ? phase.foldersNotReached : phase.notReached;
   const note = assignment ? " (no feedback.md was written for them)" : "";
-  if (partial > 0) lines.push(`${plural(partial, item)} only partly saved because the run stopped${note}; ${next("run it again to finish")}.`);
-  if (missed > 0) lines.push(`${plural(missed, item)} not reached because the run stopped; ${next("call it again to continue")}.`);
+  if (partial > 0) {
+    lines.push(preview
+      ? `${plural(partial, item)} only partly listed. If the file cap was reached, a higher one shows more.`
+      : `${plural(partial, item)} only partly saved because the run stopped${note}; run it again to finish.`);
+  }
+  if (missed > 0) {
+    lines.push(`${plural(missed, item)} not reached because the run stopped; ${preview ? "raise the file cap to see more" : "call it again to continue"}.`);
+  }
   return lines;
 }
 

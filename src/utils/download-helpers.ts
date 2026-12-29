@@ -133,18 +133,20 @@ export async function secureDownload(options: {
   const { mime } = await validateFileType(data, allowedTypes, safeFilename);
   log("DEBUG", `secureDownload: file type validated as ${mime}`);
 
-  // Resolve filename conflicts
-  const resolvedFilename = await resolveFilenameConflict(targetDir, safeFilename);
-  const finalPath = path.join(targetDir, resolvedFilename);
-  log("DEBUG", `secureDownload: resolved filename to ${resolvedFilename}`);
-
-  // Write file to disk
-  try {
-    await fs.writeFile(finalPath, data, { flag: "wx" });
-  } catch (error) {
-    // Any error but one from opening the file comes after this call made it. A full disk leaves part of a file.
-    if ((error as NodeJS.ErrnoException).syscall !== "open") await fs.rm(finalPath, { force: true }).catch(() => {});
-    throw diskWriteFailure(error) ?? error;
+  // Two calls can pick the same free name at the same moment. The slower one takes the next name.
+  let finalPath: string;
+  for (let attempt = 0; ; attempt++) {
+    finalPath = path.join(targetDir, await resolveFilenameConflict(targetDir, safeFilename));
+    try {
+      await fs.writeFile(finalPath, data, { flag: "wx" });
+      break;
+    } catch (error) {
+      const { code, syscall } = error as NodeJS.ErrnoException;
+      if (code === "EEXIST" && attempt < 100) continue;
+      // Any error but one from opening the file comes after this call made it. A full disk leaves part of a file.
+      if (syscall !== "open") await fs.rm(finalPath, { force: true }).catch(() => {});
+      throw diskWriteFailure(error) ?? error;
+    }
   }
   currentUsage()?.file?.(size);
   log("INFO", `Downloaded file to ${finalPath} (${size} bytes, ${mime})`);

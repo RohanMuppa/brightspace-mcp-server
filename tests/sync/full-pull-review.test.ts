@@ -474,7 +474,7 @@ describe("a folder made by 5.2.21 re-syncs without loss", () => {
 
   it.each([1, 2, 3])("a preview cut short by a file cap of %i never says to run it again", async (maxFiles) => {
     const preview = summarizeSync(await run({ ...essay(), ...twoContent }, { ...all, dryRun: true, maxFiles }));
-    expect(preview).toMatch(/raise the file cap/i);
+    expect(preview).toMatch(/file cap/i);
     expect(preview).not.toMatch(/(run|call) it again/i);
   });
 

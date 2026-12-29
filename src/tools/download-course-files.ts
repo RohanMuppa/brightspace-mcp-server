@@ -14,6 +14,7 @@ import { validateContentId } from "../utils/file-validator.js";
 import { SyncInputError, syncCourse, type SyncOptions, type SyncProgress } from "../sync/course-sync.js";
 import { outsideRequest } from "./mfa-relay.js";
 import { isNetworkOrDevicePath, sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
+import { unusableFolder } from "./download-folder.js";
 import { requestAcceptsTasks, type TaskStore } from "./tasks.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { summarizeSync, CONTENT_ONLY_SCOPE } from "../sync/summary.js";
@@ -106,13 +107,10 @@ export function registerDownloadCourseFiles(
           if (!(await fs.stat(downloadPath)).isDirectory()) {
             return errorResponse(`Download path is not a directory: ${downloadPath}`, "destination");
           }
-        } catch (error: any) {
-          if (error?.code === "ENOENT") {
-            return errorResponse(
-              `Download directory does not exist: ${downloadPath}. Create it, then retry, or choose an existing directory.`, "destination"
-            );
-          }
-          throw error;
+        } catch (error) {
+          const problem = unusableFolder(downloadPath, error);
+          if (!problem) throw error;
+          return errorResponse(problem.message, "destination");
         }
 
         const syncOptions: SyncOptions = {

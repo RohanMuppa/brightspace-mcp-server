@@ -107,6 +107,10 @@ describe("caption repeats with known separate intervals", () => {
       + '<p t="6000" d="1000">Next cue</p></timedtext>';
     expect(snapshot(raw)).toBe(rendered("timedtext", cue(1000, 5000, "Synthetic extension"), cue(6000, 7000, "Next cue")));
   });
+  it("does not take a repeat without a duration for proof of when the line ended", () => {
+    const raw = '<timedtext><p t="1000">A line</p><p t="5000">A line</p><p t="9000" d="1000">A line</p></timedtext>';
+    expect(snapshot(raw)).toBe(rendered("timedtext", cue(1000, 1000, "A line")));
+  });
   it("retains existing normalization for inverted or nonfinite parser times", () => {
     const inverted = "WEBVTT\n\n00:00:04.000 --> 00:00:02.000\nSynthetic\n\n"
       + "00:00:06.000 --> 00:00:07.000\nSynthetic extension\n";

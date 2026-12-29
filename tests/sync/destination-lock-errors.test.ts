@@ -8,6 +8,17 @@ import { fakeBrightspace, registerTool, useDestination, weekOne } from "./harnes
 
 describe("destination lock write failures", () => {
   const disk = useDestination();
+
+  it("sync says so when --dest runs through a file, and exits 2 without asking Brightspace", async () => {
+    await fs.writeFile(path.join(disk.root, "notes.txt"), "mine");
+    const createClient = vi.fn();
+    let cli = "";
+    const io = { stdout: () => {}, stderr: (s: string) => { cli += s; } };
+    expect(await runSync(["--course", "42", "--dest", path.join(disk.root, "notes.txt", "course")], io, { createClient })).toBe(2);
+    expect(cli).toContain("Part of the --dest path is not a directory.");
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["ENOSPC", false, /storage limit is full/],
     ["EDQUOT", true, /storage limit is full/],

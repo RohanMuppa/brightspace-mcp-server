@@ -402,6 +402,7 @@ export function registerGetSyllabus(
             );
             if (contentLength > MAX_FILE_SIZE) {
               diagnostic()?.fail("tooLarge");
+              await response.body?.cancel().catch(() => {});
               return errorResponse(
                 `Attachment too large (${Math.round(contentLength / 1024 / 1024)}MB). Maximum allowed: ${MAX_FILE_SIZE / 1024 / 1024}MB`, "rejectedFile"
               );

@@ -124,7 +124,7 @@ export function registerGetDropboxFeedback(server: McpServer, apiClient: D2LApiC
             points: c.Points,
             comments: commentText(c.Comments),
           }))
-        : (ra.CriteriaOutcome ?? []).map((c) => ({
+        : (Array.isArray(ra.CriteriaOutcome) ? ra.CriteriaOutcome : []).map((c) => ({
             criterionId: c.CriterionId,
             selectedLevelId: c.LevelId ?? null,
             points: c.Score ?? null,

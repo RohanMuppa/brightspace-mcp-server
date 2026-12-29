@@ -134,7 +134,7 @@ function dropRollingRepeats(cues: TranscriptCue[]): TranscriptCue[] {
     const previous = out[out.length - 1];
     if (previous && !separatedCueTimes({ ...previous, endMs: coveredUntil }, cue)) {
       if (previous.text.endsWith(cue.text)) {
-        coveredUntil = Math.max(coveredUntil, cue.endMs);
+        if (cue.endMs > cue.startMs) coveredUntil = Math.max(coveredUntil, cue.endMs);
         continue;
       }
       if (cue.text.startsWith(previous.text)) {

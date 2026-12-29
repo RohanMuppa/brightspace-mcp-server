@@ -127,14 +127,10 @@ describe("secureDownload: the disk cannot take the file", () => {
     expect(await fs.readdir(dir)).toEqual([]);
   });
 
-  it("leaves a file alone that another program made under the same name in the meantime", async () => {
-    const write = fs.writeFile.bind(fs);
-    vi.spyOn(fs, "writeFile").mockImplementationOnce(async (file, data, options) => {
-      await write(file, "theirs");
-      return write(file, data, options);
-    });
-    await expect(secureDownload({ targetDir: dir, filename: "Notes.pdf", data: PDF })).rejects.toThrow(/EEXIST/);
-    expect(await fs.readFile(path.join(dir, "Notes.pdf"), "utf8")).toBe("theirs");
+  it("keeps every file when several are saved under one name at the same moment", async () => {
+    const saved = await Promise.all([1, 2, 3].map(() => secureDownload({ targetDir: dir, filename: "Notes.pdf", data: PDF })));
+    expect(new Set(saved.map((file) => file.path)).size).toBe(3);
+    expect(await fs.readdir(dir)).toHaveLength(3);
   });
 });
 

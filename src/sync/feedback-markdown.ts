@@ -42,7 +42,8 @@ export interface FeedbackDocInput {
   filesUnknown?: string;
   /** Submission files Brightspace listed that were not saved (refused, over a cap, stopped). */
   filesNotSaved?: NotSaved;
-  feedback: Known<{ score: number | null; text: string | null; rubrics: RubricDoc[]; released?: boolean }>;
+  /** `textUnknown`: the comment came, but could not be read, so "No written feedback" would be wrong. */
+  feedback: Known<{ score: number | null; text: string | null; textUnknown?: string; rubrics: RubricDoc[]; released?: boolean }>;
   feedbackFiles: string[] | { known: false; reason: string };
   /** Feedback attachments Brightspace listed that were not saved. */
   feedbackFilesNotSaved?: NotSaved;
@@ -292,6 +293,7 @@ export function renderFeedbackMarkdown(doc: FeedbackDocInput): string {
   if (!feedback.known) text.push(unknownText(feedback.reason));
   else if (!graded) text.push("Not graded yet, or no feedback released.");
   else if (feedback.text && feedback.text.trim() !== "") text.push(...blockquote(feedback.text));
+  else if (feedback.textUnknown) text.push(unknownText(feedback.textUnknown));
   else text.push("No written feedback.");
 
   const rubrics: string[] = [];

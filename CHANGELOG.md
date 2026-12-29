@@ -13,20 +13,23 @@ This release is about honest answers: when Brightspace does not answer, or answe
 **When Brightspace sends no usable answer**
 
 - `get_announcements` and `get_discussions` say when there really is nothing: no announcements, forums, topics or posts. The answer gains `confirmedNone: true` and a short notice. It is never added when something could not be read, is hidden, or needs a sign-in, or when a topic hides posts until you post or a moderator approves them.
-- fix: these no longer look empty or complete when a list could not be read: course downloads and previews, `get_whats_new`, announcements across all courses, announcement and assignment files, assignment folders, quiz attempts, due dates and calendar exports, the syllabus link search, one student's submissions, the class roster and class emails, and open group sign-ups.
-- fix: **Changed behaviour** `sync` exits 1 when the Content file list could not be read in full. It still keeps and reports the files it saved.
+- fix: these no longer look empty or complete when a list could not be read: course downloads and previews, `get_whats_new`, announcements across all courses, announcement and assignment files, assignment folders, quizzes and quiz attempts, assignment due dates (also in calendar exports), the syllabus search of course LTI links, one student's submissions, the class roster and class emails, and open group sign-ups when a course's request fails (a 403 or 404 still counts as no sign-ups). New fields say what was not read: `enrollmentListIncomplete`, `unreadRoster`, `unreadAttachmentLists`, `submissionsUnavailable`, and `tocUnreadEntries` in `sync --json`.
+- fix: **Changed behaviour** `get_dropbox_user_submissions` answers a 404 with `submissionsUnavailable: true`, because a 404 does not prove that nothing was submitted.
+- fix: **Changed behaviour** `sync` exits 1 when the Content file list could not be read in full, or 2 with `--module` when that module could not be checked. It still keeps and reports the files it saved.
 - fix: `get_assignments` keeps the quizzes it did read when a later page is missing, and no longer guesses how many attempts are left when Brightspace gives no limit.
 - fix: one empty row in the combined calendar feed no longer hides a course's events.
-- fix: `get_syllabus` shows an overview that Brightspace sends only as plain text. When the overview is missing, it says the attachment was not checked and nothing was saved.
-- fix: rubric comments that Brightspace sends only as HTML are shown, and rubric scores and comments are read from both forms Brightspace uses. One unreadable comment no longer hides the rest of your grades.
+- fix: `get_syllabus` shows an overview that Brightspace sends only as plain text. When you asked to save the attachment and the overview is missing, it says the attachment was not checked and nothing was saved.
+- fix: `get_dropbox_feedback` shows rubric comments that Brightspace sends only as HTML, and rubric scores and comments are read from both forms Brightspace uses.
+- fix: one unreadable comment no longer hides the rest of your grades. A saved `feedback.md` keeps your score and says "unknown" where that comment would be.
 
 **Downloads and course sync**
 
-- fix: a course download or other call that takes longer than 5 minutes is no longer cut off with "Could not reach the shared Brightspace runtime: terminated". Your app and the download can still have their own time limits.
+- fix: a course download or other call that takes longer than 5 minutes is no longer cut off with "Could not reach the shared Brightspace runtime: terminated". Your app and the download can still have their own time limits. If the shared server freezes, the call moves to a fresh one after a few minutes.
+- fix: when two downloads pick the same file name at the same moment, both files are kept.
 - fix: when a file cannot be saved, the answer says why: the disk is full, the folder is locked or not yours to write to, or the drive is read-only. This covers every tool that saves a file, `sync`, and the folders and feedback files it makes.
 - fix: a download folder you may not open, or a path that runs through a file, gets advice instead of "An unexpected error occurred".
 - fix: cancelling a course download while the server checks your sign-in no longer leaves it running in the background.
-- Cancelling a call leaves a line in the app's server log and in `runtime.log` that says which call it was and how long it ran.
+- Cancelling a call leaves a line in the app's server log and in `runtime.log` that says which call it was and how long it ran. A download running in the background leaves only a general line in `runtime.log`.
 - fix: a preview that reaches the file cap says how to see more, instead of telling you to run the same preview again.
 - fix: `sync --dry-run --notify` sends no desktop notification when sign-in fails.
 - fix: a locked temporary file no longer marks a saved file as failed. A repeat course download that changes nothing no longer rewrites its records. An HTML file that starts with blank space is reported as HTML, and an empty download is no longer called a network failure.
@@ -37,7 +40,7 @@ This release is about honest answers: when Brightspace does not answer, or answe
 - `search_course` finds a file by its uploaded name, even when its title in Brightspace is different.
 - When an attachment ID is wrong, `get_assignment_files` lists what your AI app needs to save each file that does exist.
 - fix: a video transcript keeps a sentence that is said again after a pause.
-- fix: the descriptions of `get_course_content` and `get_video_transcript` name the right filters.
+- fix: the description of `get_video_transcript` names the right filters, and the one of `get_course_content` says that `moduleTitle` still reads the whole tree.
 
 **Setup, sign-in and commands**
 

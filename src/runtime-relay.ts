@@ -34,7 +34,8 @@ const ADDRESS_POLL_MS = 10;
  * bytes, for 300 s. A whole-course download holds one POST open and silent for
  * as long as it runs (up to two hours), so the default cut every call at five
  * minutes, and the student saw "terminated". The relay waits instead: the
- * client's own cancel and the runtime's per-call limits are what end a call.
+ * client's own cancel and the runtime's per-call limits are what end a call,
+ * or watchRuntime when the runtime is frozen.
  * The plain agent comes from its own file, as in src/api/http-agent.ts, so the
  * relay does not load all of undici.
  *
@@ -67,7 +68,16 @@ export interface RelayOptions {
   startRuntime: () => Promise<RuntimeExit> | void;
   startTimeoutMs?: number;
   telemetry?: boolean;
+  /** Injection seam for tests. */
+  watch?: WatchTimes;
 }
+
+/**
+ * How a call that is still waiting checks that the runtime is not frozen: how often, how long it waits for
+ * an answer, and how many checks in a row may go unanswered.
+ */
+interface WatchTimes { everyMs: number; answerWithinMs: number; misses: number }
+const WATCH: WatchTimes = { everyMs: 60_000, answerWithinMs: 10_000, misses: 3 };
 
 /** How a runtime started by this chat exited, and why, when its log says. */
 export interface RuntimeExit {
@@ -93,7 +103,7 @@ class Unreachable extends Error {}
  */
 export async function relaySharedRuntime(
   transport: Transport,
-  { dir, startRuntime, startTimeoutMs = DEFAULT_START_TIMEOUT_MS, telemetry }: RelayOptions,
+  { dir, startRuntime, startTimeoutMs = DEFAULT_START_TIMEOUT_MS, telemetry, watch = WATCH }: RelayOptions,
 ): Promise<void> {
   const disconnected = new AbortController();
   /**
@@ -175,7 +185,7 @@ export async function relaySharedRuntime(
       for (let attempt = 1; ; attempt += 1) {
         const address = await locate(failed);
         try {
-          await post(address, message, signal, reply, forwardedElicitation, headers);
+          await post(address, message, signal, watch, reply, forwardedElicitation, headers);
           if (id !== undefined && !answered) throw new Error("the runtime ended the call without answering it");
           return;
         } catch (error) {
@@ -287,15 +297,66 @@ function failure(id: RequestId, error: unknown): JSONRPCMessage {
 }
 
 /**
- * POST one message and hand every message that comes back to `reply`.
- * Throws Unreachable when the runtime never took the request: nothing
- * listening, shutting down (503), or a different runtime now holding the
- * address (401, a token from a runtime that has since been replaced).
+ * Abort `frozen` when the runtime at `address` stops answering, and return how to stop watching.
+ *
+ * Only an unanswered check counts. A runtime that died closes the call's own connection, and one that is
+ * shutting down refuses new connections but still answers the calls it has.
+ *
+ * **Why:** the patient agent waits forever, so without this a frozen runtime (a suspended process, a blocked
+ * event loop) held every call of every chat, and nothing started a fresh one (2026-12-29).
  */
+function watchRuntime(address: RuntimeAddress, frozen: AbortController, { everyMs, answerWithinMs, misses }: WatchTimes): () => void {
+  let missed = 0;
+  let checking = false;
+  const timer = setInterval(async () => {
+    if (checking) return;
+    checking = true;
+    try {
+      const response = await fetch(address.url, {
+        headers: { Authorization: `Bearer ${address.token}` },
+        signal: AbortSignal.timeout(answerWithinMs),
+      });
+      await response.body?.cancel();
+      missed = 0;
+    } catch (error) {
+      missed = (error as Error).name === "TimeoutError" ? missed + 1 : 0;
+      if (missed >= misses) frozen.abort(new Error("it stopped answering"));
+    } finally {
+      checking = false;
+    }
+  }, everyMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
+/** Send one message as `exchange` does, for as long as the runtime is not frozen. */
 async function post(
   address: RuntimeAddress,
   message: JSONRPCMessage,
   signal: AbortSignal,
+  watch: WatchTimes,
+  ...rest: [reply: (message: JSONRPCMessage) => void, elicitation?: string, extraHeaders?: Record<string, string>]
+): Promise<void> {
+  const frozen = new AbortController();
+  const stopWatching = watchRuntime(address, frozen, watch);
+  try {
+    await exchange(address, message, signal, frozen.signal, ...rest);
+  } finally {
+    stopWatching();
+  }
+}
+
+/**
+ * POST one message and hand every message that comes back to `reply`.
+ * Throws Unreachable when the runtime never took the request: nothing
+ * listening, frozen before it answered, shutting down (503), or a different runtime now holding the
+ * address (401, a token from a runtime that has since been replaced).
+ */
+async function exchange(
+  address: RuntimeAddress,
+  message: JSONRPCMessage,
+  signal: AbortSignal,
+  frozen: AbortSignal,
   reply: (message: JSONRPCMessage) => void,
   elicitation?: string,
   extraHeaders: Record<string, string> = {},
@@ -312,11 +373,12 @@ async function post(
         ...extraHeaders,
       },
       body: JSON.stringify(message),
-      signal,
+      signal: AbortSignal.any([signal, frozen]),
       dispatcher: patientAgent(),
     } as RequestInit);
   } catch (error) {
     if (signal.aborted) throw error;
+    if (frozen.aborted) throw new Unreachable((frozen.reason as Error).message);
     // A request fetch refused to build (a bad header value) is a TypeError with
     // no network cause. It says nothing about the runtime, which must not be respawned for it.
     if (error instanceof TypeError && error.cause === undefined && error.message !== "fetch failed") throw error;

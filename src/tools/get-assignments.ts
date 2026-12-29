@@ -586,7 +586,7 @@ async function readQuizList(apiClient: D2LApiClient, courseId: number) {
   } as unknown as D2LApiClient;
   const rows = await fetchAllObjects<QuizReadData>(reader, apiClient.le(courseId, "/quizzes/"), {
     ttl: DEFAULT_CACHE_TTLS.assignments,
-  });
+  }, () => { continuationMissing = true; });
   return { rows, continuationMissing };
 }
 
@@ -841,7 +841,11 @@ async function fetchCourseInventory(
   const dropboxRead = apiClient.get<{ Objects: DropboxFolder[] } | DropboxFolder[]>(
     apiClient.le(courseId, "/dropbox/folders/"),
     { ttl: DEFAULT_CACHE_TTLS.assignments }
-  );
+  ).then((raw) => {
+    // An answer without a list says nothing about the assignments, so it counts as a failed read.
+    if (!Array.isArray(raw) && !Array.isArray(raw?.Objects)) throw new Error("The assignment folder list was not a list");
+    return raw;
+  });
   // Each folder costs its own submission and feedback reads, so they start the
   // moment the folder list arrives instead of waiting for the slowest of the
   // other three routes (the table of contents, 300 ms on a real course). A

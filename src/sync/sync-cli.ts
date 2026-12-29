@@ -238,6 +238,7 @@ export async function runSync(argv: string[], io: SyncCliIO, deps: SyncCliDeps):
       try {
         await fs.mkdir(args.destination, { recursive: true });
       } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return report("Part of the --dest path is not a directory.", 2);
         throw diskWriteFailure(error) ?? error;
       }
     }

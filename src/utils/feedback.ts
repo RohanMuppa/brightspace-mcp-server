@@ -22,7 +22,9 @@ export function feedbackText(value?: FeedbackText | null, renderedHtml?: Map<str
 
 /** True when Brightspace sent a comment but none of it is text this server can read. That is not "no comment". */
 export function feedbackUnreadable(value?: FeedbackText | null): boolean {
-  return feedbackText(value) === null && [value?.Html, value?.Text].some((part) => part != null && typeof part !== "string");
+  if (value === null || value === undefined) return false;
+  if (typeof value !== "object") return String(value).trim() !== "";
+  return feedbackText(value) === null && [value.Html, value.Text].some((part) => part != null && typeof part !== "string");
 }
 
 export const FEEDBACK_UNAVAILABLE_NOTE =

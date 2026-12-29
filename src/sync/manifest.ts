@@ -13,6 +13,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "../utils/atomic-write.js";
+import { diskWriteFailure } from "../utils/download-errors.js";
 import { log } from "../utils/logger.js";
 import { readFileId } from "./saved-files.js";
 import { foldKey } from "./names.js";
@@ -299,7 +300,11 @@ export class SyncManifest {
       )
     );
     const body = Object.keys(extras).length > 0 ? { version: 1, courses: this.courses, extras } : { version: 1, courses: this.courses };
-    await writeFileAtomic(this.file, `${JSON.stringify(body, null, 1)}\n`, { mode: 0o600 });
+    try {
+      await writeFileAtomic(this.file, `${JSON.stringify(body, null, 1)}\n`, { mode: 0o600 });
+    } catch (error) {
+      throw diskWriteFailure(error) ?? error;
+    }
     this.changed = false;
   }
 }

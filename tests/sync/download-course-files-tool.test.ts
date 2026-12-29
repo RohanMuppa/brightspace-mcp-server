@@ -43,6 +43,20 @@ describe("download_course_files", () => {
     }
   });
 
+  it.each([
+    ["ENOENT", /Download directory does not exist/],
+    ["EACCES", /permission to access/],
+    ["EPERM", /permission to access/],
+    ["ENOTDIR", /Part of the download path is not a directory/],
+  ] as const)("says what is wrong with a folder it cannot look at (%s)", async (code, guidance) => {
+    const { call } = await register();
+    vi.spyOn(fs, "stat").mockRejectedValueOnce(Object.assign(new Error("raw synthetic stat detail"), { code }));
+    const response = await call({ courseId: 42, downloadPath: dir });
+    expect(response.isError).toBe(true);
+    expect(response.content[0].text).toMatch(guidance);
+    expect(response.content[0].text).not.toContain("raw synthetic");
+  });
+
   it("downloads the course and summarises counts, including what was not a file", async () => {
     const { call } = await register();
     const response = await call({ courseId: 42, downloadPath: dir });
