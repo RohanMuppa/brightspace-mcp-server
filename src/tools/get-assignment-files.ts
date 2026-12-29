@@ -9,7 +9,7 @@ import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetAssignmentFilesSchema } from "./schemas.js";
-import { toolResponse } from "./tool-helpers.js";
+import { errorResponse, toolResponse } from "./tool-helpers.js";
 import { describeAttachment, readAttachment } from "./attachment-reader.js";
 import type { FolderList } from "./dropbox.js";
 import { assignmentLinkResolver } from "./assignment-links.js";
@@ -50,7 +50,16 @@ export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiC
     const raw = await apiClient.get<FolderList | null>(apiClient.le(courseId, "/dropbox/folders/"), {
       ttl: DEFAULT_CACHE_TTLS.assignments,
     });
-    const folders = (Array.isArray(raw) ? raw : raw?.Objects ?? [])
+    const listedFolders = Array.isArray(raw) ? raw : raw?.Objects;
+    // Keep the existing invalid-argument path when fileId has no folderId.
+    if (!Array.isArray(listedFolders) && (fileId === undefined || folderId !== undefined)) {
+      diagnostic()?.fail("unreadable");
+      return errorResponse(
+        "Brightspace returned an unreadable assignment folder list. Do not treat this as no folders " +
+        "or as a missing assignment. Check the course in Brightspace.", "unknown"
+      );
+    }
+    const folders = (listedFolders ?? [])
       .filter((folder) => folder.IsHidden !== true)
       .filter((folder) => folderId === undefined || folder.Id === folderId);
     const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, courseId);

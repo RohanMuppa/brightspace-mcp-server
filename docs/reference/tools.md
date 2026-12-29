@@ -250,6 +250,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Code: `src/tools/get-assignment-files.ts`.
 - Reads the files attached to an assignment, such as the spec, rubric or starter workbook, and returns their text.
+- An unreadable assignment-folder list returns an error: do not infer that the course has no attached files or that the selected assignment is missing. A successfully read empty list retains the ordinary empty or not-found result.
 - Arguments:
   - `courseId` (required).
   - `folderId` (optional). Omit it to list assignments in the course that have attachments and are not marked hidden.
