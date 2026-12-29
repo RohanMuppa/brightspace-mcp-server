@@ -60,6 +60,61 @@ describe("get_announcement_files discovery", () => {
     expect(payload.note).toMatch(/no announcement/i);
   });
 
+  it("does not report absent or malformed attachment lists as confirmed empty", async () => {
+    const { call, rawRequested } = setup([
+      news(1, "Omitted", [], { Attachments: undefined }),
+      news(2, "Null", [], { Attachments: null }),
+      news(3, "Wrong shape", [], { Attachments: {} }),
+      news(4, "Known empty"),
+      news(5, "Unpublished", [], { IsPublished: false, Attachments: null }),
+    ]);
+
+    const payload = parse(await call({ courseId: COURSE }));
+    expect(payload.announcements).toEqual([]);
+    expect(payload.unreadAttachmentLists).toEqual([
+      { newsId: 1, title: "Omitted" }, { newsId: 2, title: "Null" }, { newsId: 3, title: "Wrong shape" },
+    ]);
+    expect(payload.note).toMatch(/did not provide readable attachment lists/);
+    expect(payload.note).not.toMatch(/no announcement/);
+    expect(rawRequested).toEqual([]);
+  });
+
+  it("reports an unread list without copying malformed announcement identities", async () => {
+    const { call, rawRequested } = setup([
+      news(1, "Unknown identity", [], { Id: undefined, Attachments: null }),
+      news(2, "Wrong identity", [], { Id: "2", Attachments: {} }),
+      news(0, "Invalid identity", [], { Attachments: undefined }),
+      news(3, "Not a title", [], { Title: { detail: "hidden" }, Attachments: null }),
+      news(4, " ", [], { Attachments: null }),
+      news(5, "Unpublished", [], { IsPublished: false, Attachments: null }),
+    ]);
+
+    const payload = parse(await call({ courseId: COURSE }));
+    expect(payload).toEqual({
+      courseId: COURSE,
+      announcements: [],
+      note: expect.stringMatching(/did not provide readable attachment lists/),
+    });
+    expect(rawRequested).toEqual([]);
+  });
+
+  it("returns confirmed attachments from a mixed response and flags the unread sibling", async () => {
+    const { call, rawRequested } = setup([
+      news(1, "Unknown", [], { Attachments: null }),
+      news(2, "Handout", [attachment(77, "prompts.pdf", 2048)]),
+      news(3, "Unattributed sibling", [], { Id: undefined, Attachments: null }),
+    ]);
+
+    const payload = parse(await call({ courseId: COURSE }));
+    expect(payload.announcements).toEqual([{
+      newsId: 2, title: "Handout", date: "2026-09-18T00:00:00.000Z",
+      attachments: [{ fileId: 77, fileName: "prompts.pdf", size: 2048, kind: "pdf" }],
+    }]);
+    expect(payload.unreadAttachmentLists).toEqual([{ newsId: 1, title: "Unknown" }]);
+    expect(payload.note).toMatch(/did not provide readable attachment lists/);
+    expect(rawRequested).toEqual([]);
+  });
+
   it("reports a missing announcement clearly", async () => {
     const { call } = setup([news(1, "Field notes", [])]);
 
