@@ -67,7 +67,7 @@ The `config.toml` fallback edits only a plain `[mcp_servers.brightspace]` table.
 | `auth --logout --this-computer` | The same local sign-out, without the question |
 | `auth --logout --everywhere` | The local sign-out, then end the saved session on the school's Brightspace server, and print the Microsoft link for other devices. Keeps the password and authenticator key. Exits 1 if it could not confirm the server side, after still signing out locally |
 
-Giving both `--this-computer` and `--everywhere` prints the usage line and exits 2.
+Giving both `--this-computer` and `--everywhere` prints the usage line and exits 2. Each scope flag requires `--logout`; otherwise the command exits 2 with usage rather than starting a sign-in.
 
 The auth CLI re-runs itself through the pinned `@latest` command when it detects that it is a stale copy (`src/utils/self-update.ts`). `D2L_NO_UPDATE_CHECK` turns that off.
 

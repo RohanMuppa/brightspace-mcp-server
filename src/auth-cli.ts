@@ -16,7 +16,7 @@ import { AuthenticationInProgressError } from "./auth/auth-lock.js";
 import { AUTOMATIC_PENDING_MARKER, MFA_HELD_MARKER, challengeMarker, relayedLockLines } from "./auth/mfa-challenge.js";
 import { chooseLogoutScope, LogoutUsageError, runLogout } from "./auth/logout.js";
 import { configureDevActivity } from "./utils/dev-activity.js";
-import { AUTH_COMMAND, SETUP_COMMAND } from "./utils/commands.js";
+import { AUTH_COMMAND, LOGOUT_COMMAND, SETUP_COMMAND } from "./utils/commands.js";
 import { initUpdateChecker, peekUpdateNotice } from "./utils/update-checker.js";
 import { reexecLatestIfStale } from "./utils/self-update.js";
 import { detectSkew } from "./utils/install-sites.js";
@@ -50,6 +50,12 @@ async function askLine(question: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  if (!process.argv.includes("--logout") && (process.argv.includes("--this-computer") || process.argv.includes("--everywhere"))) {
+    console.error(`--this-computer and --everywhere require --logout.\nUsage: ${LOGOUT_COMMAND} [--this-computer | --everywhere]`);
+    process.exitCode = 2;
+    return;
+  }
+
   // No banner, no update check, no hand-off to a newer release. Only
   // --everywhere goes online, to end the session on the school's server.
   if (process.argv.includes("--logout")) {
