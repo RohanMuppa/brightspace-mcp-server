@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMcpServer, type ServerRuntime } from "../../src/server.js";
 import { startHttpServer, type RunningHttpServer } from "../../src/http-server.js";
-import type { AppConfig } from "../../src/types/index.js";
+import { authConfig } from "../tools/mcp-fixtures.js";
 
 /**
  * Freezes the errors a client gets from the MCP layer: what an unknown
@@ -26,15 +26,7 @@ const SNAPSHOTS = join(__dirname, "__snapshots__");
 const render = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
 
 const sessionDir = mkdtempSync(join(tmpdir(), "mcp-errors-"));
-const config: AppConfig = {
-  baseUrl: "https://school.example",
-  sessionDir,
-  tokenTtl: 3600,
-  headless: true,
-  username: "student42",
-  password: "hunter2-secret",
-  courseFilter: { activeOnly: true },
-};
+const config = authConfig(sessionDir);
 const runtime = {
   config,
   version: "0.0.0-contract",

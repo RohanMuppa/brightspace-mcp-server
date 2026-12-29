@@ -6,7 +6,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { registerSignIn } from "../../src/tools/sign-in.js";
 import { relayMfaChallenges } from "../../src/tools/mfa-relay.js";
 import { AuthProcessError } from "../../src/auth/auth-runner.js";
-import type { AppConfig } from "../../src/types/index.js";
+import { authConfig } from "./mcp-fixtures.js";
 
 /**
  * sign_in with a client that can show a prompt, called again after an answer
@@ -14,15 +14,7 @@ import type { AppConfig } from "../../src/types/index.js";
  * instead of answering "approve it and call again". A window the user is
  * already typing in never gets a prompt.
  */
-const config: AppConfig = {
-  baseUrl: "https://school.example",
-  sessionDir: "/tmp/sign-in-prompt-test",
-  tokenTtl: 3600,
-  headless: true,
-  username: "student42",
-  password: "hunter2-secret",
-  courseFilter: { activeOnly: true },
-};
+const config = authConfig("/tmp/sign-in-prompt-test");
 
 describe("sign_in with an approval prompt", () => {
   let client: Client;
