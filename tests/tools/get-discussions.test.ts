@@ -266,3 +266,63 @@ describe("get_discussions descriptions (#481)", () => {
     expect(parse(await call(TOPIC_ARGS)).topic.description).toBe("See the diagram.");
   });
 });
+
+/**
+ * An empty list cannot tell "none" from "could not read". When Brightspace
+ * answered and there is nothing, the answer says so in plain words and sets
+ * confirmedNone, next to the fields callers already read.
+ */
+describe("get_discussions says when there are none", () => {
+  const COURSE_FORUMS = `${LE_PREFIX}/${COURSE_ID}/discussions/forums/`;
+
+  it("confirms a course with no forums", async () => {
+    const payload = parse(await setupWith({ [COURSE_FORUMS]: [] }).call({ courseId: COURSE_ID }));
+
+    expect(payload).toMatchObject({ courseId: COURSE_ID, forumCount: 0, forums: [], confirmedNone: true });
+    expect(payload.notice).toContain("this course has no discussion forums");
+    expect(payload.notice).toContain("not a failed read");
+  });
+
+  it("confirms a forum with no topics", async () => {
+    const payload = parse(await setupWith({ [FORUM_PATH]: FORUM, [TOPICS_PATH]: [] }).call(FORUM_ARGS));
+
+    expect(payload).toMatchObject({ topicCount: 0, topics: [], confirmedNone: true });
+    expect(payload.notice).toContain("this forum has no discussion topics");
+  });
+
+  it("confirms a topic with no posts, and counts deleted posts as none", async () => {
+    const empty = parse(await setupWith({ ...withPosts(), [POSTS_PATH]: [] }).call(TOPIC_ARGS));
+    const deleted = parse(await setupWith({ ...withPosts(), [POSTS_PATH]: [post(1, true)] }).call(TOPIC_ARGS));
+
+    for (const payload of [empty, deleted]) {
+      expect(payload).toMatchObject({ postCount: 0, posts: [], confirmedNone: true });
+      expect(payload.notice).toContain("this topic has no posts");
+    }
+  });
+
+  it("adds nothing when there is something to show", async () => {
+    for (const [args, routes] of [
+      [{ courseId: COURSE_ID }, { [COURSE_FORUMS]: [FORUM], [TOPICS_PATH]: [TOPIC] }],
+      [FORUM_ARGS, withPosts()],
+      [TOPIC_ARGS, withPosts()],
+    ] as const) {
+      const payload = parse(await setupWith(routes).call(args));
+      expect(payload.confirmedNone).toBeUndefined();
+      expect(payload.notice).toBeUndefined();
+    }
+  });
+
+  it("never confirms none for a read that failed", async () => {
+    const refused = parse(await setupWith({ ...withPosts(), [POSTS_PATH]: forbidden(POSTS_PATH) }).call(TOPIC_ARGS));
+    expect(refused).toMatchObject({ posts: null, postCount: null });
+    expect(refused.confirmedNone).toBeUndefined();
+
+    const topicsFailed = parse(await setupWith({ [COURSE_FORUMS]: [FORUM], [TOPICS_PATH]: forbidden(TOPICS_PATH) }).call({ courseId: COURSE_ID }));
+    expect(topicsFailed.forums[0]).toMatchObject({ topics: null });
+    expect(topicsFailed.confirmedNone).toBeUndefined();
+
+    const postsFailed = parse(await setupWith({ [FORUM_PATH]: FORUM, [TOPICS_PATH]: [TOPIC], [POSTS_PATH]: forbidden(POSTS_PATH) }).call(FORUM_ARGS));
+    expect(postsFailed.topics[0]).toMatchObject({ posts: null });
+    expect(postsFailed.confirmedNone).toBeUndefined();
+  });
+});

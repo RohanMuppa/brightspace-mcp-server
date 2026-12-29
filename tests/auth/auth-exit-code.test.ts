@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { authExitCode } from "../../src/auth/auth-exit-code.js";
+import { authExitCode, authFailureAdvice } from "../../src/auth/auth-exit-code.js";
 import { BrowserAuthStuckError, BrowserAuthTransportError } from "../../src/auth/browser-auth.js";
 import { AuthenticationInProgressError } from "../../src/auth/auth-lock.js";
 import { MfaApprovalError, UnsupportedAuthenticationError } from "../../src/auth/sso-flow.js";
@@ -21,5 +21,23 @@ describe("authExitCode", () => {
     expect(authExitCode(new BrowserInstallError(true))).toBe(9);
     expect(authExitCode(new Error("other"))).toBe(1);
     expect(authExitCode(undefined)).toBe(1);
+  });
+
+  it("does not suggest updating credentials for transport or unsettled-page sign-in failures", () => {
+    const errors = [
+      new BrowserAuthTransportError("synthetic offline"),
+      new BrowserAuthStuckError("synthetic unsettled"),
+    ];
+    const hints = errors.map(error => authFailureAdvice(authExitCode(error)));
+    expect(hints.map(hint => `${hint.setup}:${hint.retry}`).join("|")).toBe("false:true|false:true");
+  });
+
+  it("keeps the old retry and credential hints for other failure codes", () => {
+    for (const exitCode of [1, 2, 3, 4, 5, 7]) {
+      expect(authFailureAdvice(exitCode)).toEqual({ setup: true, retry: true });
+    }
+    for (const exitCode of [8, 9]) {
+      expect(authFailureAdvice(exitCode)).toEqual({ setup: false, retry: false });
+    }
   });
 });

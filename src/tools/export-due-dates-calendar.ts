@@ -24,6 +24,7 @@ import { isSubmission, readMySubmissions } from "../utils/dropbox-submissions.js
 import { fetchAllObjects } from "../api/paginate.js";
 import { buildIcs, icsUid, ICS_PRODID, type IcsEvent } from "../utils/ics.js";
 import { writeFileAtomic } from "../utils/atomic-write.js";
+import { diskWriteFailure } from "../utils/download-errors.js";
 import { folderProblem } from "./download-folder.js";
 import { log } from "../utils/logger.js";
 import type { AppConfig } from "../types/index.js";
@@ -359,7 +360,11 @@ export function registerExportDueDatesCalendar(
         // Checked again at the moment of writing; a folder is only created for the default location.
         // A file where the default folder should be is reported by the check below.
         diagnostic()?.step("destination");
-        if (downloadPath === undefined) await fs.mkdir(folder, { recursive: true }).catch((error) => { if (error?.code !== "EEXIST") throw error; });
+        if (downloadPath === undefined) {
+          await fs.mkdir(folder, { recursive: true }).catch((error) => {
+            if (error?.code !== "EEXIST") throw diskWriteFailure(error) ?? error;
+          });
+        }
         const stillRefused = await folderProblem(folder, "calendar");
         if (stillRefused) return stillRefused;
 
@@ -369,7 +374,11 @@ export function registerExportDueDatesCalendar(
         if (fileName === null) return errorResponse(`Every name for ${wanted} in ${folder} is taken by another file. Choose another folder.`, "destination");
         const target = path.join(folder, fileName);
         diagnostic()?.step("publish");
-        await writeFileAtomic(target, ics);
+        try {
+          await writeFileAtomic(target, ics);
+        } catch (error) {
+          throw diskWriteFailure(error) ?? error;
+        }
 
         Object.assign(answer, { exported: true, eventCount: calendarEvents.length, path: target, folder, fileName });
         log("INFO", `export_due_dates_calendar: wrote ${calendarEvents.length} events across ${courses.length} courses${complete ? "" : " (partial)"}`);

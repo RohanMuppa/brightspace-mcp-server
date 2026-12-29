@@ -31,9 +31,7 @@ function systemCode(error: unknown): string {
 
 export function failureReason(error: unknown): Reason {
   if (error instanceof DownloadError) {
-    // A failed disk write also surfaces as "incomplete"; its cause says which.
-    const disk = error.kind === "incomplete" ? DISK_CODES[systemCode(error.cause)] : undefined;
-    return disk ?? (knownReason(error.kind) ? error.kind : "unknown");
+    return knownReason(error.kind) ? error.kind : "unknown";
   }
   const kind = errorKind(error);
   if (kind === "http" && error instanceof ApiError) {

@@ -4,6 +4,19 @@ import { isNetworkOrDevicePath, sensitiveDestination, sensitiveDestinationMessag
 import { errorResponse } from "./tool-helpers.js";
 import { diagnostic } from "../utils/dev-activity.js";
 
+/** What to say when a folder could not be looked at, or undefined for an error that says nothing about the folder. */
+export function unusableFolder(dir: string, error: unknown) {
+  switch ((error as NodeJS.ErrnoException | null)?.code) {
+    case "ENOENT":
+      return { reason: "missingDirectory", message: `Download directory does not exist: ${dir}. Create it, then retry, or choose an existing directory.` } as const;
+    case "EACCES":
+    case "EPERM":
+      return { reason: "diskPermission", message: "Could not access the download directory. Choose an existing directory you have permission to access." } as const;
+    case "ENOTDIR":
+      return { reason: "notDirectory", message: "Part of the download path is not a directory. Choose an existing directory." } as const;
+  }
+}
+
 /**
  * The reason a folder cannot take the file, or null when it can. `diagnose` also names the refusal in
  * the call's anonymous diagnostic, for the tools whose diagnostics distinguish destination problems.
@@ -32,11 +45,10 @@ export async function folderProblem(dir: string, tool: "download" | "submission"
         return errorResponse(`${field} is not a directory: ${dir}`, "destination");
       }
     } catch (error: any) {
-      if (error?.code === "ENOENT") {
-        if (diagnose) diagnostic()?.fail("missingDirectory");
-        return errorResponse(`Download directory does not exist: ${dir}. Create it, then retry, or choose an existing directory.`, "destination");
-      }
-      throw error;
+      const problem = unusableFolder(dir, error);
+      if (!problem) throw error;
+      if (diagnose) diagnostic()?.fail(problem.reason);
+      return errorResponse(problem.message, "destination");
     }
   }
   const protectedReason = await sensitiveDestination(dir);

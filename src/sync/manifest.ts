@@ -13,6 +13,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "../utils/atomic-write.js";
+import { diskWriteFailure } from "../utils/download-errors.js";
 import { log } from "../utils/logger.js";
 import { readFileId } from "./saved-files.js";
 import { foldKey } from "./names.js";
@@ -146,6 +147,8 @@ export class SyncManifest {
   private courses: Record<string, Record<string, ManifestEntry>> = Object.create(null);
   /** What a full-course sync saved beyond the Content area. The Content code never reads it. */
   private extras: Record<string, CourseExtras> = bare();
+  /** An older manifest can supply an inferred root; the next real extras sync must persist it once. */
+  private readonly inferredRoots = new WeakSet<CourseExtras>();
   private changed = false;
   /** Set when the file exists but could not be read: "reads as empty" is then not the same as "records nothing". */
   unreadable?: string;
@@ -190,6 +193,10 @@ export class SyncManifest {
       // the fixed name is adopted when any record of a kind sits directly under it, and only those records are kept.
       if (mine.assignmentsRoot === undefined && anyUnder(record.assignments, "Assignments")) mine.assignmentsRoot = "Assignments";
       if (mine.announcementsRoot === undefined && anyUnder(record.announcements, "Announcements")) mine.announcementsRoot = "Announcements";
+      if (
+        (mine.assignmentsRoot && mine.assignmentsRoot !== record.assignmentsRoot) ||
+        (mine.announcementsRoot && mine.announcementsRoot !== record.announcementsRoot)
+      ) this.inferredRoots.add(mine);
       for (const kind of ["assignments", "announcements"] as const) {
         for (const [id, raw] of idEntries(record[kind])) {
           if (!validDir(raw.dir, mine[`${kind}Root`])) continue;
@@ -210,7 +217,10 @@ export class SyncManifest {
   }
 
   setExtrasRoot(courseId: number, kind: "assignments" | "announcements", name: string): void {
-    this.course(courseId)[`${kind}Root`] = name;
+    const course = this.course(courseId);
+    const inferred = this.inferredRoots.delete(course);
+    if (!inferred && course[`${kind}Root`] === name) return;
+    course[`${kind}Root`] = name;
     this.changed = true;
   }
 
@@ -290,7 +300,11 @@ export class SyncManifest {
       )
     );
     const body = Object.keys(extras).length > 0 ? { version: 1, courses: this.courses, extras } : { version: 1, courses: this.courses };
-    await writeFileAtomic(this.file, `${JSON.stringify(body, null, 1)}\n`, { mode: 0o600 });
+    try {
+      await writeFileAtomic(this.file, `${JSON.stringify(body, null, 1)}\n`, { mode: 0o600 });
+    } catch (error) {
+      throw diskWriteFailure(error) ?? error;
+    }
     this.changed = false;
   }
 }

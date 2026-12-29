@@ -3,7 +3,7 @@ import { TokenBucket } from "../../src/api/rate-limiter.js";
 
 describe("TokenBucket", () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
   });
 
   afterEach(() => {
@@ -69,6 +69,39 @@ describe("TokenBucket", () => {
     // Advance another 1 second - should cap at capacity (10)
     vi.advanceTimersByTime(1000);
     expect(bucket.availableTokens).toBe(10);
+  });
+
+  it("keeps banked tokens when the system clock moves backwards", () => {
+    const bucket = new TokenBucket(2, 1);
+    const elapsed = performance.now();
+    vi.setSystemTime(Date.now() - 60_000);
+    expect(performance.now()).toBe(elapsed);
+
+    expect(bucket.tryConsume(2)).toBe(true);
+    vi.advanceTimersByTime(999);
+    expect(bucket.tryConsume()).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(bucket.tryConsume()).toBe(true);
+  });
+
+  it("does not refill early or reschedule a waiter when the system clock moves forwards", async () => {
+    const bucket = new TokenBucket(2, 1);
+    await bucket.consume(2);
+    let ready = false;
+    const pending = bucket.consume().then(() => { ready = true; });
+
+    await vi.advanceTimersByTimeAsync(250);
+    const elapsed = performance.now();
+    vi.setSystemTime(Date.now() + 60_000);
+    expect(performance.now()).toBe(elapsed);
+    expect(bucket.tryConsume()).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(749);
+    expect(ready).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ready).toBe(true);
+    await pending;
+    expect(bucket.availableTokens).toBe(0);
   });
 
   it("should not exceed capacity after refill", () => {

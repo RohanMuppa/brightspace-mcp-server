@@ -296,6 +296,17 @@ describe("shared runtime behind the default stdio command", { timeout: 30_000 },
     expect(state.pid).toBe(process.pid);
   });
 
+  it("leaves the address of the runtime that took its place when it stops", async () => {
+    // A frozen runtime that wakes up after it was replaced goes idle and stops.
+    const client = await chat();
+    await courseNames(client);
+    const file = join(dir, "state.json");
+    const successor = JSON.stringify({ pid: process.pid, url: "http://127.0.0.1:9/mcp", token: "y".repeat(64) });
+    writeFileSync(file, successor);
+    await served[0].stop();
+    expect(readFileSync(file, "utf-8")).toBe(successor);
+  });
+
   async function replaceAbandonedRuntime(pid: number, port: number) {
     mkdirSync(join(dir, "owner.lock"), { recursive: true });
     writeFileSync(join(dir, "owner.lock", "owner.json"), JSON.stringify({ pid, host: hostname(), nonce: "left-behind", mode: "exclusive" }));

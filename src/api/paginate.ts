@@ -41,18 +41,29 @@ function withBookmark(firstPath: string, bookmark: string): string {
 }
 
 /** Keep bookmark handling separate from Next links, which may be absolute URLs. */
-export function fetchAllItems<T>(apiClient: D2LApiClient, firstPath: string, options?: PaginateOptions) {
-  return fetchPages<T, PagedItems<T>>(apiClient, firstPath, options, "bookmark", (page) => ({
-    rows: page?.Items ?? [],
-    next: page?.PagingInfo?.HasMoreItems ? page.PagingInfo.Bookmark : null,
-  }));
+export function fetchAllItems<T>(apiClient: D2LApiClient, firstPath: string, options?: PaginateOptions, onIncomplete?: () => void) {
+  return fetchPages<T, PagedItems<T>>(apiClient, firstPath, options, "bookmark", (page) => {
+    const more = page?.PagingInfo?.HasMoreItems;
+    const next = more ? page.PagingInfo?.Bookmark : null;
+    if (onIncomplete && (!Array.isArray(page?.Items) || (more && (typeof next !== "string" || !next)))) {
+      onIncomplete();
+      return { rows: Array.isArray(page?.Items) ? page.Items : [], next: typeof next === "string" ? next : null };
+    }
+    return { rows: page?.Items ?? [], next };
+  }, onIncomplete);
 }
 
-export function fetchAllObjects<T>(apiClient: D2LApiClient, firstPath: string, options?: PaginateOptions) {
-  return fetchPages<T, PagedObjects<T> | T[]>(apiClient, firstPath, options, "next page", (page) =>
+/** `onIncomplete` is called when a page has no list, or when there are more pages than were read. */
+export function fetchAllObjects<T>(apiClient: D2LApiClient, firstPath: string, options?: PaginateOptions, onIncomplete?: () => void) {
+  return fetchPages<T, PagedObjects<T> | T[]>(apiClient, firstPath, options, "next page", (page) => {
     // Some tenants return a bare array containing the entire list.
-    Array.isArray(page) ? { rows: page } : { rows: page?.Objects ?? [], next: page?.Next }
-  );
+    if (Array.isArray(page)) return { rows: page };
+    if (onIncomplete && !Array.isArray(page?.Objects)) {
+      onIncomplete();
+      return { rows: [], next: page?.Next };
+    }
+    return { rows: page?.Objects ?? [], next: page?.Next };
+  }, onIncomplete);
 }
 
 async function fetchPages<T, Page>(
@@ -61,6 +72,7 @@ async function fetchPages<T, Page>(
   options: PaginateOptions | undefined,
   kind: "bookmark" | "next page",
   unpack: (page: Page) => { rows: T[]; next?: string | null },
+  onIncomplete?: () => void,
 ): Promise<T[]> {
   const items: T[] = [];
   const seen = new Set<string>();
@@ -68,6 +80,7 @@ async function fetchPages<T, Page>(
 
   for (let pages = 0; path !== null; pages++) {
     if (pages >= MAX_PAGES) {
+      onIncomplete?.();
       log("WARN", `Pagination stopped at the ${MAX_PAGES} page ceiling`, { firstPath });
       break;
     }
@@ -75,11 +88,13 @@ async function fetchPages<T, Page>(
     items.push(...rows);
     if (!next) break;
     if (seen.has(next)) {
+      onIncomplete?.();
       log("WARN", `Pagination stopped: the server repeated a ${kind}`, { firstPath });
       break;
     }
     seen.add(next);
     path = kind === "bookmark" ? withBookmark(firstPath, next) : nextPath(firstPath, next);
+    if (path === null) onIncomplete?.();
   }
   return items;
 }

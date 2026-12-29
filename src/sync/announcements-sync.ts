@@ -86,7 +86,7 @@ export async function syncAnnouncements(ctx: PhaseContext): Promise<Announcement
       const record: AnnouncementRecord = ctx.dryRun
         ? existingRecord ?? { dir: dirRel, files: Object.create(null) }
         : manifest.announcement(courseId, newsId);
-      if (!ctx.dryRun) {
+      if (!ctx.dryRun && record.dir !== dirRel) {
         record.dir = dirRel;
         manifest.touch();
       }

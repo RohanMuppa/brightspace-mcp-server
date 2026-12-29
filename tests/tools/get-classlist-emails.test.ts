@@ -34,6 +34,19 @@ describe("get_classlist_emails pagination", () => {
   });
 });
 
+describe("get_classlist_emails with an incomplete class list", () => {
+  it.each([
+    ["a first page without a list", (path: string) => path.includes("bookmark=") ? { Objects: [user("ada")], Next: null } : { Next: "two" }],
+    ["a next page outside the Brightspace API", () => ({ Objects: [user("ada")], Next: "https://elsewhere.example/page" })],
+  ])("keeps the array and says people may be missing after %s", async (_, respond) => {
+    const result = await setup(respond).call({ courseId: COURSE_ID });
+
+    expect(parse(result)).toEqual([{ name: "ada", email: "ada@example.edu", role: "Student" }]);
+    expect(result.content).toHaveLength(2);
+    expect(result.content[1].text).toContain("people may be missing");
+  });
+});
+
 describe("get_classlist_emails hidden emails", () => {
   const hiddenUser = (name: string) => ({ ...user(name), Email: null });
 

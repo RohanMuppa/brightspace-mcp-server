@@ -16,6 +16,7 @@ import { sanitizeError } from "../tools/tool-helpers.js";
 import { summarizeSync } from "./summary.js";
 import { notify, setApprovalNotificationsSuppressed, type NotifyOptions } from "../utils/notify.js";
 import { AuthError } from "../utils/errors.js";
+import { diskWriteFailure } from "../utils/download-errors.js";
 
 export const SYNC_USAGE = `Usage: brightspace-mcp-server sync --course <id> --dest <dir> [options]
 
@@ -139,7 +140,7 @@ export function cleanLine(text: string): string {
 }
 
 const exitCodeFor = (result: SyncResult): number =>
-  result.failed.length === 0 && result.notAttempted === 0 && !result.authError ? 0 : 1;
+  result.failed.length === 0 && result.notAttempted === 0 && !result.authError && !result.tocUnreadEntries ? 0 : 1;
 
 const MAX_LABEL = 60;
 const NAME_LOOKUP_MS = 5000;
@@ -168,6 +169,7 @@ export function newFileCount(result: SyncResult): number {
 export function leftUnchecked(result: SyncResult): boolean {
   return (
     result.failed.length > 0 || result.notAttempted > 0 || result.stopped !== undefined || result.tocTruncated === true ||
+    (result.tocUnreadEntries ?? 0) > 0 ||
     Boolean(result.assignments?.listUnreadable) || Boolean(result.announcements?.listUnreadable) ||
     (result.assignments?.unknown.length ?? 0) > 0 || (result.announcements?.unknown.length ?? 0) > 0
   );
@@ -216,7 +218,7 @@ export async function runSync(argv: string[], io: SyncCliIO, deps: SyncCliDeps):
   };
 
   const { json, notify: notifyRequested, ...options } = args;
-  const tell = notifyRequested ? (deps.notify ?? notify) : undefined;
+  const tell = notifyRequested && !args.dryRun ? (deps.notify ?? notify) : undefined;
   const signInNeeded = async (): Promise<void> => {
     await tell?.({ title: "Brightspace", message: "Brightspace sign-in needed" }).catch(() => {});
   };
@@ -232,7 +234,14 @@ export async function runSync(argv: string[], io: SyncCliIO, deps: SyncCliDeps):
     const existing = await fs.stat(args.destination).catch(() => null);
     if (existing && !existing.isDirectory()) return report(cleanLine(`Destination is not a directory: ${args.destination}`), 2);
     // A real run may create the destination; a dry run creates nothing.
-    if (!args.dryRun) await fs.mkdir(args.destination, { recursive: true });
+    if (!args.dryRun) {
+      try {
+        await fs.mkdir(args.destination, { recursive: true });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return report("Part of the --dest path is not a directory.", 2);
+        throw diskWriteFailure(error) ?? error;
+      }
+    }
     const client = await deps.createClient();
     const result = await syncCourse(client, {
       ...options,

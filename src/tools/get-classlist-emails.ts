@@ -8,7 +8,7 @@ import { diagnostic } from "../utils/dev-activity.js";
 import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { D2LApiClient } from "../api/index.js";
-import { fetchClasslistUsers } from "./get-roster.js";
+import { CLASSLIST_CACHED_NOTE, fetchClasslistUsers } from "./get-roster.js";
 import { GetClasslistEmailsSchema } from "./schemas.js";
 import { toolResponse, toolResponseWithNotice } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
@@ -25,7 +25,8 @@ export function registerGetClasslistEmails(server: McpServer, apiClient: D2LApiC
   },
   async ({ courseId }) => {
     diagnostic()?.begin("classlist", "classlist");
-    const users = await fetchClasslistUsers(apiClient, courseId);
+    let incomplete = false;
+    const users = await fetchClasslistUsers(apiClient, courseId, undefined, () => { incomplete = true; });
 
     // Extract emails, filtering out nulls (privacy-hidden)
     const emails = users
@@ -38,6 +39,15 @@ export function registerGetClasslistEmails(server: McpServer, apiClient: D2LApiC
 
     log("INFO", `get_classlist_emails: ${emails.length} emails from ${users.length} users in course ${courseId}`);
 
+    // The list itself stays a bare array, so what is missing from it is said in a block of its own.
+    const notices: string[] = [];
+    if (incomplete) {
+      diagnostic()?.partial("classlist", "unreadable");
+      notices.push(
+        "Brightspace did not provide the complete class list, so people may be missing. " +
+        `Do not report this as everyone in the course. ${CLASSLIST_CACHED_NOTE}`
+      );
+    }
     // People whose email Brightspace hides are left out of the list. Say
     // so, or a partial list reads as the whole class and an all-hidden
     // course reads as an empty one.
@@ -46,12 +56,11 @@ export function registerGetClasslistEmails(server: McpServer, apiClient: D2LApiC
       diagnostic()?.partial("emailAvailability", "filtered");
       const who = hidden === 1 ? "person" : "people";
       const has = hidden === 1 ? "has" : "have";
-      return toolResponseWithNotice(
-        emails,
+      notices.push(
         `${hidden} of ${users.length} ${who} in this course ${has} no email visible to you ` +
         `(Brightspace hides it), so they are not listed.`
       );
     }
-    return toolResponse(emails);
+    return notices.length > 0 ? toolResponseWithNotice(emails, notices.join(" ")) : toolResponse(emails);
   });
 }

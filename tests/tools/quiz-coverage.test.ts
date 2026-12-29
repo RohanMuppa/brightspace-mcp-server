@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { registerGetAssignments } from "../../src/tools/get-assignments.js";
 import {
-  COURSE_A, enrollments, forbidden, notFound, body, courseTool,
+  COURSE_A, enrollments, forbidden, notFound, mfaPending, body, courseTool,
 } from "./course-tool-fixtures.js";
 
 /**
@@ -166,5 +166,74 @@ describe("get_assignments tool description", () => {
 
   it("explains that a gradeOnly row named like a quiz is a quiz whose details could not be read", () => {
     expect(text()).toMatch(/gradeOnly row named like a quiz is a quiz whose details could not be read/i);
+  });
+});
+
+describe("get_assignments quiz list continuation", () => {
+  const first = `${LE}/quizzes/`;
+  const next = `${first}?bookmark=second`;
+
+  async function readPages(initialError?: Error, laterError?: Error) {
+    const { call, requested } = setup(path => {
+      if (path === first) {
+        if (initialError) throw initialError;
+        return { Objects: [{ QuizId: 66, Name: "First quiz", IsActive: true }], Next: "second" };
+      }
+      if (path === next) {
+        if (laterError) throw laterError;
+        return { Objects: [{ QuizId: 67, Name: "Second quiz", IsActive: true }], Next: null };
+      }
+      if (path === `${LE}/dropbox/folders/`) return [{ Id: 9, Name: "Readable assignment", IsHidden: false }];
+      if (path === `${LE}/dropbox/folders/9/submissions/mysubmissions/`) return [];
+      if (path === `${LE}/dropbox/folders/9/feedback/myFeedback/`) return null;
+      if (path === `${LE}/grades/`) return [];
+      if (path === TOC_DATED) return { Modules: [] };
+      if (path === `${LE}/quizzes/66/attempts/` || path === `${LE}/quizzes/67/attempts/`) return [];
+      throw new Error("Unexpected fixture request");
+    });
+    const result = body(await call({ courseId: COURSE_A.Id }));
+    const listRequests = requested.filter(path => path === first || path.startsWith(`${first}?`));
+    return { result, listRequests };
+  }
+
+  it("keeps readable assignments and quizzes when a continuation returns 404", async () => {
+    const { result, listRequests } = await readPages(undefined, notFound());
+    expect(listRequests).toEqual([first, next]);
+    expect.soft(result.assignments.map((row: any) => row.id)).toEqual([9, 66]);
+    expect.soft(result.quizCoverage).toBe("incomplete");
+    expect(result.quizCoverageNote ?? "").toContain("the rest of the course's quiz list");
+    expect(namedSources(result.quizCoverageNote)).not.toMatch(/gradebook|course content/);
+    expect(result).not.toHaveProperty("assignmentListUnavailable");
+  });
+
+  it("keeps an initial quiz list 404 known empty", async () => {
+    const { result, listRequests } = await readPages(notFound());
+    expect(listRequests).toEqual([first]);
+    expect(result.assignments.map((row: any) => row.id)).toEqual([9]);
+    expect(result.quizCoverage).toBe("complete");
+    expect(result).not.toHaveProperty("quizCoverageNote");
+  });
+
+  it("keeps the order from both readable quiz list pages", async () => {
+    const { result, listRequests } = await readPages();
+    expect(listRequests).toEqual([first, next]);
+    expect(result.assignments.map((row: any) => row.id)).toEqual([9, 66, 67]);
+    expect(result.quizCoverage).toBe("complete");
+    expect(result).not.toHaveProperty("quizCoverageNote");
+  });
+
+  it("keeps other continuation errors as ordinary unread quiz-list failures", async () => {
+    const { result, listRequests } = await readPages(undefined, serverError());
+    expect(listRequests).toEqual([first, next]);
+    expect(result.assignments.map((row: any) => row.id)).toEqual([9]);
+    expect(result.quizCoverage).toBe("incomplete");
+    expect(result.quizCoverageNote).toMatch(/^Brightspace did not return the course's quiz list, so /);
+  });
+
+  it("does not turn a continuation sign-in error into a partial success", async () => {
+    const { result, listRequests } = await readPages(undefined, mfaPending());
+    expect(listRequests).toEqual([first, next]);
+    expect(result).toMatchObject({ authPending: true, assignments: [] });
+    expect(result).not.toHaveProperty("quizCoverage");
   });
 });

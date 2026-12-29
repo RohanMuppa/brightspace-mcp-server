@@ -11,8 +11,8 @@
 
 import { ApiError, NetworkError } from "../api/errors.js";
 import { fetchCurrentUserId } from "../tools/group-membership.js";
-import { toOutputAssessment, type RubricDto } from "../tools/get-assignment-rubric.js";
-import { feedbackText } from "../utils/feedback.js";
+import { toOutputAssessment, type RubricAssessmentDto, type RubricDto } from "../tools/get-assignment-rubric.js";
+import { feedbackText, feedbackUnreadable, objectRows } from "../utils/feedback.js";
 import { log } from "../utils/logger.js";
 import {
   readMyFeedback,
@@ -97,8 +97,9 @@ export const NO_FILE_LIST = "Brightspace's answer had no file list";
 const ODD_FILE_LIST = "Brightspace listed a file in a shape the sync does not read";
 
 export const positiveId = (value: unknown): number | null => {
+  if (typeof value !== "number" && typeof value !== "string") return null;
   const id = Number(value);
-  return typeof value !== "boolean" && value !== null && value !== "" && Number.isSafeInteger(id) && id > 0 ? id : null;
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
 };
 
 /** One short reason, from a fixed vocabulary: nothing from a response body is echoed. */
@@ -270,7 +271,7 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
       const dirRel = existingRecord?.dir || `${root}/${dirNames.add(sanitizeComponent(name, `Assignment ${folderId}`, caps.dir), true, caps.dir)}`;
       const dirSegments = dirRel.split("/");
       const record: AssignmentRecord = ctx.dryRun ? existingRecord ?? { dir: dirRel, files: Object.create(null) } : manifest.assignment(courseId, folderId);
-      if (!ctx.dryRun) {
+      if (!ctx.dryRun && record.dir !== dirRel) {
         record.dir = dirRel;
         ctx.manifest.touch();
       }
@@ -295,6 +296,8 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
           feedbackUnknown = "the submission list could not be read, so the other feedback routes were not tried";
         }
         if (feedbackUnknown) unknown("feedback", feedbackUnknown);
+        // The rest of the feedback is still good: feedback.md says "unknown" only where the comment would be.
+        else if (hasUnreadableComment(feedback.feedback)) unknown("feedback", UNREADABLE_COMMENT);
       }
 
       let incomplete = false;
@@ -405,6 +408,7 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
                 known: true,
                 score: typeof assessment?.Score === "number" ? assessment.Score : null,
                 text: feedbackText(assessment?.Feedback),
+                ...(feedbackUnreadable(assessment?.Feedback) ? { textUnknown: UNREADABLE_COMMENT } : {}),
                 rubrics: rubricsOf(feedback.feedback, rawFolder),
                 released,
               },
@@ -434,17 +438,31 @@ export async function syncAssignments(ctx: PhaseContext, options: AssignmentsOpt
   return out;
 }
 
+const UNREADABLE_COMMENT = "Brightspace sent a comment in a shape the sync does not read";
+
+/** The comments feedback.md shows for one rubric, as toOutputAssessment reads them. */
+const overallComment = (rubric: RubricAssessmentDto) => (rubric.OverallOutcome ?? { Feedback: rubric.OverallFeedback }).Feedback;
+
+/** Whether a comment feedback.md would show came in a shape that cannot be read, and would look like "no comment". */
+function hasUnreadableComment(feedback: DropboxFeedback | null): boolean {
+  if (!feedback || feedback.IsGraded === false) return false;
+  const rubrics = objectRows(feedback.RubricAssessments);
+  return [feedback.Feedback, ...rubrics.flatMap((r) => [overallComment(r), ...objectRows(r.CriteriaOutcome).map((c) => c.Feedback)])].some(feedbackUnreadable);
+}
+
 /** The student's rubric outcomes, with the rubric's own criterion and level names. */
 function rubricsOf(feedback: DropboxFeedback | null, folder: Record<string, unknown>): RubricDoc[] {
-  if (!feedback || !Array.isArray(feedback.RubricAssessments)) return [];
-  const rubrics = isRecord(folder.Assessment) && Array.isArray(folder.Assessment.Rubrics) ? (folder.Assessment.Rubrics as RubricDto[]) : [];
-  return feedback.RubricAssessments.map((assessment) => {
+  if (!feedback) return [];
+  const rubrics = isRecord(folder.Assessment) ? objectRows(folder.Assessment.Rubrics as RubricDto[]) : [];
+  return objectRows(feedback.RubricAssessments).map((assessment) => {
     const rubric = rubrics.find((r) => r.RubricId === assessment.RubricId);
     const outcome = toOutputAssessment(rubric ?? ({ RubricId: assessment.RubricId, Name: "" } as RubricDto), assessment);
+    const shown = (comment: Parameters<typeof feedbackUnreadable>[0], text?: string) =>
+      feedbackUnreadable(comment) ? `unknown (${UNREADABLE_COMMENT})` : text;
     return {
       name: rubric?.Name || `Rubric ${assessment.RubricId}`,
-      overall: { score: outcome.score, levelName: outcome.levelName, feedback: outcome.feedback },
-      criteria: outcome.criteria,
+      overall: { score: outcome.score, levelName: outcome.levelName, feedback: shown(overallComment(assessment), outcome.feedback) },
+      criteria: outcome.criteria.map((c, i) => ({ ...c, feedback: shown(objectRows(assessment.CriteriaOutcome)[i]?.Feedback, c.feedback) })),
     };
   });
 }

@@ -112,6 +112,14 @@ AI app ──stdio──▶ relay (src/runtime-relay.ts)
 ```
 
 - **The relay and the runtime are separate processes.** Every chat window starts its own relay, and they all share one runtime, so closing one chat never interrupts another. Details for users: [docs/shared-server.md](../shared-server.md).
+- **The relay's POST has no response timeout.** It sends with an undici agent whose `headersTimeout` and `bodyTimeout` are 0 (`patientAgent()` in `src/runtime-relay.ts`). Node's own fetch ends a request after 300 s without response headers or body bytes, and a whole-course download holds one POST open and silent for as long as it runs.
+  - The client's `notifications/cancelled` aborts that POST. The app and tool can also impose their own deadlines.
+  - While a POST waits, `watchRuntime` asks the runtime for a cheap answer (an authorized GET) every 15 s. Four in a row with no answer within 10 s mean it is frozen, which is known within 55 s because many apps give up on a call after 60 s.
+  - A frozen runtime is dropped and a fresh one started. A call with no response headers yet is sent again, so its tool can run twice. A call whose answer had begun ends with an error that says to call again.
+  - A refused or broken connection does not count: a runtime that is shutting down refuses new connections and still answers the calls it has.
+  - A new chat asks once before it trusts the address in `state.json`, so its first call does not go to a frozen runtime. A frozen runtime that wakes up later removes only its own address when it stops.
+  - **Why:** with no timeout, a frozen runtime (a suspended process, a blocked event loop) held every call of every chat until its process was ended (found in review, 2026-12-29; `tests/http/frozen-runtime-relay.test.ts`).
+  - **Why:** the relay failed every call past five minutes with `terminated` and no line that said why (found 2026-12-10; reproduced 2026-12-15 by `tests/http/long-request-relay.test.ts`, which shrinks the limit to 400 ms). A cancelled call logs `cancelled by the client` in the relay and `ended before it was answered` in `runtime.log` (`tests/http/stuck-request-relay.test.ts`).
 - **The runtime publishes its address with `publishRuntimeAddress`.** The runtime holds the owner lock, so any `state.json` already there is a dead runtime's. It is written to a temp file, the old file is removed (`discardExisting`), and the temp file is renamed into place, retrying EPERM/EBUSY/EACCES. A publish that still fails stops the start with the reason.
   - **Why:** a relay polls `state.json` every 10 ms (`ADDRESS_POLL_MS`), and Windows cannot replace a file while any process has it open. The bare rename threw, the runtime exited, and the relay waited out its 30 s start timeout (Windows CI timeout, 2026-11-19, PR #474).
   - The retries added then (five tries, about 500 ms) were not enough. With several chats polling there was no gap, and a rename over the file still failed the 8.1.6 publish twice (run 49397998745 on 2026-12-14, PR #560) and 12 CI runs from 2026-12-14 to 2026-12-25 (the last is 51715831071), all on Windows.
@@ -230,7 +238,7 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/api/version-discovery.ts` | Resolves per-product API versions |
 | `src/api/version-cache.ts` | `api-versions-<hash>.json`: the discovered versions kept on disk for 24 hours, checked before use |
 | `src/api/paginate.ts` | Bookmark pagination, bounded by a page ceiling |
-| `src/api/enrollments.ts` | `readEnrollments` follows every bookmark. The tools and warm-up share the first page, grade and news paths so their cache keys match |
+| `src/api/enrollments.ts` | `readEnrollments` follows every bookmark. The tools and warm-up share the first page, grade and news paths so their cache keys match. `enrollmentFields` keeps course identity and filter fields consistent across these readers |
 | `src/api/retry.ts` | Retry with backoff, jitter and Retry-After |
 | `src/api/cache.ts` | In-memory response cache |
 | `src/api/rate-limiter.ts` | Token-bucket limiter, a wide backstop for long jobs |
@@ -239,7 +247,9 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/api/errors.ts` | API error taxonomy |
 | `src/api/types.ts` | D2L response types |
 
-**How requests are paced.** Every request the client sends takes one token from the bucket (capacity 100, 40 per second) and one of 12 in-flight slots. Three rules follow.
+A successful raw HTTP 204 or 205 with no body remains a null-body response even when it names an HTML content type. The HTML login check still runs first. **Why:** rebuilding that response with an empty string is invalid in Fetch and would turn a successful response into a retryable network error. The caller keeps the original status and headers to classify the download.
+
+**How requests are paced.** Every request the client sends takes one token from the bucket (capacity 100, 40 per second) and one of 12 in-flight slots. The bucket refills by elapsed time, so system clock changes do not take away or add tokens. Three rules follow.
 
 - **A tool fans out with plain `Promise.all`.** The client starts at most 12 requests at a time and queues the rest, so a tool needs no pool of its own and must not add one.
 - **A 429 pauses every request that has not started** for its `Retry-After` (1 s when it names none, nothing when it is longer than the retry layer waits). The 429 request itself is retried by `src/api/retry.ts`. A request already waiting out a pause looks again when its sleep ends, so a longer pause set meanwhile by another 429 is waited out too.
@@ -280,7 +290,7 @@ What each tool takes and returns is in [docs/reference/tools.md](../reference/to
 | `src/tools/schemas.ts` | Zod input schemas for every tool |
 | `src/tools/get-*.ts`, `src/tools/search-course.ts`, `src/tools/sign-in.ts`, `src/tools/sign-out.ts` | One file per tool |
 | `src/tools/read-tools.ts` | Registers read-only handlers with typed input, debug logging and the standard error response |
-| `src/tools/course-reads.ts` | Keeps enrollment order and separates successful, pending and failed course reads for assignments, announcements and grades |
+| `src/tools/course-reads.ts` | Keeps enrollment order and separates successful, pending and failed course reads for assignments, announcements and grades; grades still logs failures as they arrive, even while another course is reading |
 | `src/tools/dropbox.ts` | Assignment folder responses, permission errors and submission details for the instructor tools |
 | `src/tools/download-folder.ts` | Checks the destination of a single file or calendar export |
 | `src/tools/tool-helpers.ts` | Shared helpers, and the text a tool answers with when sign-in is pending or failed |

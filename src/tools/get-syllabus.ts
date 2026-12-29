@@ -9,7 +9,9 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, ApiError, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { fetchAllItems, fetchAllObjects } from "../api/paginate.js";
 import { GetSyllabusSchema } from "./schemas.js";
-import { toolResponse, sanitizeError, errorResponse, isAuthUnavailable, throwIfCredentialRejected } from "./tool-helpers.js";
+import {
+  toolResponse, sanitizeError, errorResponse, isAuthUnavailable, throwIfCredentialRejected, downloadFailureMessage,
+} from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
 import { stripD2lSessionParams } from "../utils/session-params.js";
 import { secureDownload, readBodyCapped } from "../utils/download-helpers.js";
@@ -69,6 +71,21 @@ const SIMPLE_SYLLABUS_NOTE =
 
 function simpleSyllabusRead(fields: Record<string, unknown>): boolean {
   return (fields.simpleSyllabus as SimpleSyllabusResult | undefined)?.status === "found";
+}
+
+function attachmentSaveError(error: unknown): string {
+  if (error instanceof DownloadError) {
+    switch (error.kind) {
+      case "empty":
+        return "The syllabus attachment is empty (0 bytes) on Brightspace, so nothing was saved.";
+      case "diskFull":
+      case "diskPermission":
+      case "readOnly":
+      case "fileBusy":
+        return downloadFailureMessage(error);
+    }
+  }
+  return "Failed to save attachment to disk.";
 }
 
 // D2L enrollment (/enrollments/myenrollments/), trimmed to what the syllabus lookup reads
@@ -166,7 +183,7 @@ type DiscoveryLookup = "lti-links" | "lti-advantage-links" | "content-toc";
 
 interface UnavailableLookup {
   lookup: DiscoveryLookup;
-  reason: "permission-denied" | "request-failed";
+  reason: "permission-denied" | "request-failed" | "response-unreadable";
   /** HTTP status when the server answered; absent for transport failures. */
   status?: number;
 }
@@ -205,6 +222,9 @@ async function tryLookup<T>(lookup: DiscoveryLookup, fetch: () => Promise<T>): P
 }
 
 function describeUnavailable(u: UnavailableLookup): string {
+  if (u.reason === "response-unreadable") {
+    return `${LOOKUP_LABELS[u.lookup]}: Brightspace did not return a link list`;
+  }
   const why =
     u.reason === "permission-denied"
       ? "permission denied"
@@ -233,7 +253,7 @@ async function discoverExternalSyllabusSources(
   apiClient: D2LApiClient,
   courseId: number
 ): Promise<ExternalDiscovery> {
-  const [lti, advantage, toc] = await Promise.all([
+  const [ltiResult, advantage, toc] = await Promise.all([
     tryLookup("lti-links", () =>
       apiClient.get<LtiLink[]>(apiClient.leGlobal(`/lti/link/${courseId}/`), { ttl: DEFAULT_CACHE_TTLS.courseContent })
     ),
@@ -246,7 +266,12 @@ async function discoverExternalSyllabusSources(
       apiClient.get<{ Modules?: TocModule[] }>(apiClient.le(courseId, "/content/toc"), { ttl: DEFAULT_CACHE_TTLS.courseContent })
     ),
   ]);
-  const ltiLinks = lti.ok ? (Array.isArray(lti.value) ? lti.value : []) : [];
+  // The unpaged LTI links endpoint must return a list. A successful response
+  // with no list does not establish that this lookup found nothing.
+  const lti: LookupOutcome<LtiLink[]> = ltiResult.ok && !Array.isArray(ltiResult.value)
+    ? { ok: false, unavailable: { lookup: "lti-links", reason: "response-unreadable" } }
+    : ltiResult;
+  const ltiLinks = lti.ok ? lti.value : [];
   const modules = toc.ok ? (toc.value?.Modules ?? []) : [];
   const advantageLinks = advantage.ok ? advantage.value : [];
   const sources = findExternalSyllabusSources(ltiLinks, advantageLinks, modules);
@@ -336,15 +361,19 @@ export function registerGetSyllabus(
                   ? "No syllabus/overview found for this course."
                   : "No course overview found, but external syllabus discovery was incomplete (the course navbar, for one, cannot be checked), so the course may still have a syllabus elsewhere.",
               ...discovery.fields,
+              ...(downloadPath ? {
+                download: { success: false, error: "The course overview was not found in Brightspace, so the syllabus attachment was not checked and nothing was saved. Check the course in Brightspace." },
+              } : {}),
             });
           }
           throw error;
         }
 
-        // Convert description HTML to markdown
+        // Prefer HTML for formatting; some overviews only supply plain text.
+        const plainText = overview?.Description?.Text;
         const description = overview?.Description?.Html
           ? convertHtmlToMarkdown(overview.Description.Html).markdown
-          : null;
+          : (typeof plainText === "string" && plainText.trim() ? plainText : null);
 
         // Always attempt to fetch the attachment so we can extract PDF text
         let attachmentBuffer: Buffer | null = null;
@@ -373,6 +402,7 @@ export function registerGetSyllabus(
             );
             if (contentLength > MAX_FILE_SIZE) {
               diagnostic()?.fail("tooLarge");
+              await response.body?.cancel().catch(() => {});
               return errorResponse(
                 `Attachment too large (${Math.round(contentLength / 1024 / 1024)}MB). Maximum allowed: ${MAX_FILE_SIZE / 1024 / 1024}MB`, "rejectedFile"
               );
@@ -446,9 +476,7 @@ export function registerGetSyllabus(
             log("ERROR", "Failed to save syllabus attachment", error);
             download = {
               success: false,
-              error: error instanceof DownloadError && error.kind === "empty"
-                ? "The syllabus attachment is empty (0 bytes) on Brightspace, so nothing was saved."
-                : "Failed to save attachment to disk.",
+              error: attachmentSaveError(error),
             };
           }
         } else if (downloadPath && !attachmentBuffer) {

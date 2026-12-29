@@ -85,6 +85,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - Calendar events: `type: "event"`. `dueDate` is the event start. `endDate` is the event end or `null` if no end is set; `location` is added when set. All-day events follow the [calendar window rules](#get_calendar_events).
 - Brightspace makes a calendar event for every dated assignment, quiz and discussion. An event made from an item already in the list is dropped, so each deadline appears once. Hand-made events (exams, labs) always stay.
 - The tool makes no submission, feedback or attempt requests.
+- If Brightspace answers without a readable assignment deadline list, the assignments are not counted as empty. The other deadlines still come back, and a notice in `content[1]` names the unread assignment source.
 - Each due date has `dueIn` ([Shared behaviour](#duein)). Each item has `url` ([Links into Brightspace](#links-into-brightspace)).
 - Without `courseId`, enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed are named by id in a notice in `content[1]`, which tells the agent to call again with that `courseId`, which bypasses the settings. The response stays a bare array.
   - The notice appears only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`.
@@ -100,6 +101,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `courseId` (optional, one course only).
   - `reminderMinutesBefore` (optional, 0 to 40320). Adds a display alert before each deadline. 0 alerts at the due time. Omitted, there is no alert.
   - `downloadPath` (optional). An absolute path to a folder that exists. Without it the file goes in `~/Documents/Brightspace`, which the tool creates when it has something to write. This is the one place a tool creates a folder for the student.
+    If creating it fails because the disk is full, read-only or locked, the answer gives the same [disk guidance as a failed file write](#download_file).
 - Which items: assignments, quizzes and graded discussion topics, read by the same code as [`get_upcoming_due_dates`](#get_upcoming_due_dates) (`readUpcomingItems`), minus calendar events.
   - An assignment with a submission is left out. A quiz with a completed attempt is left out. Both are listed in `skippedAlreadyDone`.
   - An item whose submission list or attempts could not be read is kept, with `done: "unknown"`, and listed in `statusUnknown`. "Could not read it" is never "done". That includes a submissions entry with no submission date and no files (a wrapper whose submission list is missing), an attempts answer that is not a list, and a later page of attempts that failed. Every page of attempts is read, and neither check is answered from the cache.
@@ -139,7 +141,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Each event is `{ id, title, courseId, courseName, start, end?, location?, description? (markdown), url, generatedFrom? }`. In a single-course call, `courseName` is `null` if the name could not be resolved from enrollments. Events are sorted by `start`.
 - `generatedFrom: { type, id }` marks an event that Brightspace made from another item. `type` is `assignment`, `quiz`, `discussion`, `module`, `topic`, and so on.
 - Events with `generatedFrom` are hidden unless `includeGenerated` is true.
-- The tool reads `/calendar/events/myEvents/`, the per-user feed that honours event visibility. With several courses it asks the all-courses form of that feed once per 25 courses (`orgUnitIdsCSV`), which tags each event with its course. If that request fails, comes back with no events at all, or has an event with no course, each course is read on its own route instead, so a failure is still named per course.
+- The tool reads `/calendar/events/myEvents/`, the per-user feed that honours event visibility. With several courses it asks the all-courses form of that feed once per 25 courses (`orgUnitIdsCSV`), which tags each event with its course. If that request fails, comes back with no events at all, or contains a null row or an event with no course, each course is read on its own route instead, so a failure is still named per course.
   - **Why:** one request per course meant one round trip per course, queued behind the 12 requests the API client lets run at once. The all-courses feed returned the same events as the per-course feeds on a 13-course account, over 14 and 120 day windows (checked 2026-12-07). `get_upcoming_due_dates` reads its calendar events the same way.
 - A course whose calendar fails does not stop the others. A second text block in `content[1]` names the failed course id, so the list is not read as complete.
 - Without `courseId`, enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed are named by id in a notice in `content[1]`, which tells the agent to call again with that `courseId`, which bypasses the settings. The response stays a bare array.
@@ -154,7 +156,10 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Arguments: `courseId` (optional). Omit it for all enrolled courses.
 - Due dates carry `dueIn` ([Shared behaviour](#duein)) and `url` and `urlKind` ([Links into Brightspace](#links-into-brightspace)).
 - Gradebook-only items: `gradeOnly` rows are gradebook columns that match no assignment or quiz, such as a proctored exam.
-- `assignmentListUnavailable` (`{ status }`) and `assignmentListNote` are added to a course when its dropbox folder list (`/dropbox/folders/`) failed with anything but a 404. `status` is the HTTP status, or `null` for a network failure. The course's assignments are then missing, not absent; quizzes and gradebook rows still appear. A 404 counts as a course without the Assignments tool, the same rule as the quiz list. **Why:** a failed list used to read as "no assignments due" (#447).
+- `assignmentListUnavailable` (`{ status }`) and `assignmentListNote` are added to a course when its dropbox folder list (`/dropbox/folders/`) failed with anything but a 404, or answered without a readable list. **Why:** a failed list used to read as "no assignments due" (#447).
+  - `status` is the HTTP status, or `null` for a network failure or an unreadable answer.
+  - The course's assignments are then missing, not absent; quizzes and gradebook rows still appear.
+  - A 404 counts as a course without the Assignments tool, the same rule as the quiz list.
 - Without `courseId`, a course whose inventory could not be read at all is left out of `courses` and named in `unreadCourses: [{ courseId, courseName, status }]`, with a sentence in `notice`. Both are omitted when every course answered. A course whose sign-in is still pending is reported through `authPending` instead ([Background sign-in](#background-sign-in)). **Why:** such a course used to vanish with no trace (#447).
 - Without `courseId`, `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their assignments were not read. It comes with a `notice` that names the settings and tells the agent to call again with that `courseId`, which bypasses the settings.
 - `hiddenCourseIds` is present only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`. **Why:** the agent never sees the settings, so a hidden course read as one with nothing due (#488).
@@ -186,18 +191,20 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - If the page lists a submission ID, the row says `"submitted"` with `submissionSource: "feedbackPage"`. `submission` stays `null`, because the page gives no file details.
   - Otherwise the status stays `"unknown"`.
 - Quiz rows carry `attemptStatus` (`"known"` or `"unknown"`). `attemptStatusNote` is set only when it is `"unknown"`.
+- A successful attempts request without a readable list is `"unknown"`. A readable empty list is `"known"` with zero attempts.
 - On the Purdue tenant, students cannot read quiz attempt counts. `/quizzes/{id}/attempts/` answers 403. Those quizzes carry `attemptsAvailable: false` and null counts, not a fabricated zero.
 - A 404 from the attempts route counts as zero attempts only for a quiz that the course's quiz list returned.
 - Quizzes found without the quiz API carry no attempt data (`attemptStatus: "unknown"`). Their attempt count is never inferred as zero.
 
 **Quiz rows: extra fields**
 
+- If Brightspace omits a quiz's attempt allowance or gives no numeric count for a limited quiz, its allowance, remaining attempts, and warning are null. A readable attempt list still provides the used count and any score. Only an explicitly unlimited allowance is shown as unlimited.
 - `availability` is `notYetOpen`, `open` or `closed`. It comes from the quiz's own start and end dates. It is omitted when the quiz has neither.
 - `detailsStatus: "unavailable"` and `detailsStatusNote` mean the row was built from course-content metadata alone. Brightspace would not return the quiz's details. This happens for closed, not-yet-open or special-access quizzes. It also happens for content quizzes past the cap in [Quiz discovery](#quiz-discovery).
 - `exempt: true` marks a quiz the user is exempt from.
 - `quizCoverage` is `"complete"` or `"incomplete"` for each course. `quizCoverageNote` is set when it is `"incomplete"`.
   - `incomplete` means a source could not be read. This includes the content table of contents falling back to the default date-restricted view.
-  - A 404 on the quiz list (a course without the quiz tool) counts as answered and empty.
+  - A 404 on the first quiz list page (a course without the quiz tool) counts as answered and empty. If a later page returns 404, the earlier quizzes still appear and quiz coverage is incomplete.
   - `complete` means every source answered. It does not mean every quiz is listed. A quiz absent from all three routes is invisible to this tool. An absent quiz must never be reported as missed or not taken.
 
 #### Quiz discovery
@@ -249,14 +256,15 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Code: `src/tools/get-assignment-files.ts`.
 - Reads the files attached to an assignment, such as the spec, rubric or starter workbook, and returns their text.
+- An unreadable assignment-folder list returns an error: do not infer that the course has no attached files or that the selected assignment is missing. A successfully read empty list retains the ordinary empty or not-found result.
 - Arguments:
   - `courseId` (required).
   - `folderId` (optional). Omit it to list assignments in the course that have attachments and are not marked hidden.
-  - `fileId` (optional, requires `folderId`). Omit it to list files without reading them.
+  - `fileId` (optional, requires `folderId`). Omit it to list files without reading them. If `fileId` is given without `folderId`, the tool returns the argument error without reading the assignment list.
   - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX, plain text and [Jupyter notebooks](#download_file) (`kind: "ipynb"`).
   - `maxChars` (default 12000, max 100000). The response reports whether the text was truncated.
 - Assignment files currently truncate extracted text without continuation.
-- Each attachment carries `downloadArgs`. Pass these to `download_file` to save the original handout. See [download_file](#download_file).
+- Each attachment carries `downloadArgs`, including the `available` alternatives returned for an unknown `fileId`. Pass these to `download_file` to save the original handout. See [download_file](#download_file).
 
 ### get_rubrics_for_object
 
@@ -298,6 +306,10 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Without `courseId`, `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their announcements were not read. It sits where `unreadCourses` does, and comes with a notice that tells the agent to call again with that `courseId`, which bypasses the settings.
   - It is present only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`. Hidden courses do not affect `coverageComplete`.
   - **Why:** the agent never sees the settings, so a hidden course read as one with nothing new (#490).
+- `enrollmentListIncomplete: true` means Brightspace did not return the whole course list (for example, a promised next page has no usable bookmark). The known courses still contribute their announcements, but `pagination.coverageComplete` is false. The field sits next to `pagination` in either response shape. Ask for a known course by id. The course list is cached for up to an hour, so an immediate retry may give the same answer.
+- `confirmedNone: true` means Brightspace answered for everything asked and there are no announcements, and a notice says so in plain words. An empty list alone cannot tell none from could not read. It is never set when a course is unread, pending sign-in or hidden by the course settings, when a post exists but none is newer than `modifiedSince`, or after a failed read.
+  - Without `modifiedSince`, `confirmedNone` sits next to `pagination` in the JSON block, and the notice is its own text block. With `modifiedSince`, both are fields of the response object. With no `courseId`, it also needs every course in the list to have answered.
+  - **Why:** an empty array reads the same as a failed read, so an agent could report "nothing new" for a course it never read, or hedge about a course that really had none (PR #560).
 - Offsets apply after filtering and after the global newest-first sort.
 - New or edited posts can shift offsets between calls. Use the same course and filter arguments on every call. Reconcile announcement IDs when archiving.
 - If a course's data is still loading in the background, see [Background sign-in](#background-sign-in).
@@ -313,6 +325,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX, plain text and [Jupyter notebooks](#download_file) (`kind: "ipynb"`).
   - `maxChars` (default 12000, max 100000).
 - Read-only.
+- In discovery responses, an omitted, null or non-list attachment value is reported in `unreadAttachmentLists` (IDs and titles for announcements that can be identified), with a note. If an unread list cannot be tied to an announcement, the note still appears without naming it. Announcements with readable files are still listed; an unread list does not mean no files.
 - To download an attachment, use `download_file` with `newsId` and `fileId`.
 
 ### get_discussions
@@ -323,6 +336,9 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `forumId` (optional). Returns topics and posts for that forum. Omit it for all forums.
   - `topicId` (optional, requires `forumId`). Returns posts for that topic.
 - Returns discussion forums and recent posts.
+- An empty posts list in a post-first or moderated topic means no posts are visible to this account, not necessarily that nobody posted. The topic answer (or its row in a forum) carries a notice rather than `confirmedNone: true`. `posts: []` and `postCount: 0` still count only the posts returned. [Brightspace’s discussion settings](https://community.d2l.com/brightspace/kb/articles/3454-create-and-manage-discussions) explain these restrictions.
+- `confirmedNone: true` and a `notice` mean Brightspace answered and there is nothing at that level: no forums in the course, no topics in the forum, or no posts in the topic (a topic whose posts were all deleted counts). It is added next to the fields the answer already has, and never when a read failed: those say `topicsUnavailable` or `postsUnavailable`, with `null` for the list.
+  **Why:** an empty list could mean "none" or "could not read" (PR #560).
 - Every forum and topic `description` is the description's HTML as markdown, so links keep their URLs. When the HTML is missing or has no text, it is Brightspace's plain-text form.
   **Why:** #481. Forum descriptions, and topic descriptions in the course-wide list, used only the plain-text form. It has no link targets and can be empty while the HTML holds the text.
 - A 403 on discussions does not fail [search_course](#search_course). That tool skips the source and names it in `note`.
@@ -378,6 +394,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `query` (2 to 200 characters). For example, `midterm review slides`.
   - `limit` (default 10, max 50). Results are returned highest score first.
 - Searches modules, topics, file names, announcements, and discussion forums and topics, all in one call.
+- For file topics, search uses the uploaded basename from safe course-file paths. Folder names and URL query values are not searched. An extension on its own does not match.
 - Forum and topic descriptions are searched in the same form `get_discussions` returns them, so words that exist only in a description's HTML are found (#481).
 - It reuses the fetchers of `get_course_content`, `get_announcements` and `get_discussions`: `fetchRootContent`/`buildContentTree`, `fetchCourseNews`, and `fetchForums`/`fetchForumTopics`. Results share their cache, so the tool does not hit the API a second way.
 - Scoring uses in-memory term matches. Matching is case-insensitive and tokenised on non-alphanumeric characters.
@@ -392,9 +409,10 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `courseId` (required).
   - `downloadPath` (optional). An absolute path to an existing directory where the attachment is saved. See [Writing to disk](#writing-to-disk).
 - Returns the syllabus document for a course.
-  - `description`: the course overview as markdown, or `null`.
+  - `description`: the course overview as Markdown. If Brightspace supplies no HTML, the overview is returned as plain text, or `null` if there is no text.
   - `syllabusText` and `totalPages`: the text of a PDF syllabus attachment, when there is one. Otherwise `hasAttachment`. If the attachment request failed for any reason but a 404, `attachmentUnreadable` is `true` and `hasAttachment: false` is not proof there is no file.
   - `externalSyllabusSources`: syllabus links that live in an external LTI tool, as `{ title, location, url }`, with launch tokens stripped. `externalSyllabusNote` explains them. `externalSyllabusDiscovery` appears when a lookup failed or a place could not be checked (the course navbar, which no Brightspace API exposes), and says an empty result is then not proof of no syllabus.
+    - An unreadable successful course LTI link response (not a list) is named in `unavailable` with `reason: "response-unreadable"`. An explicitly empty list is still a completed lookup. Other sources that were read are kept.
   - `simpleSyllabus`: present when one of those sources is a Simple Syllabus link. It is an object whose `status` is one of the following. Only `found` carries text.
     - `found`: `markdown` is the syllabus, `source` is `{ title, term, url }` (the page a person can open), and `matchConfidence` is `exact` (the library document carries this Brightspace course's id or code) or `likely` (it matched on subject, number, section and term only, so the agent should tell the student to confirm it).
     - `ambiguous`: several library documents fit and none names this course. `candidates` lists them as `{ title, term, url }`. No text is returned.
@@ -403,7 +421,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
     - `unmatched`: the course's code and name do not name a subject, number and section.
     - `unavailable`: a request failed. `reason` is `course-info`, `search-failed`, `document-failed` or `response-too-large`, and `httpStatus` is set when the site answered.
     - Every status carries a `note`. None of the statuses besides `found` is proof the course has no syllabus.
-  - `download`: set when `downloadPath` was given.
+  - `download`: set in a non-error tool result when `downloadPath` was given. It reports `success: false` if nothing was saved. A missing course overview (404) means the attachment was not checked; it is not proof that the attachment does not exist.
 - The Simple Syllabus lookup (`src/utils/simple-syllabus.ts`):
   - The site comes from the Simple Syllabus link itself, so any school on Simple Syllabus works. It is used only when the link's host is `simplesyllabus.com` or a subdomain over https, because an instructor can edit that link.
   - It reads the school's public library without a sign-in: `GET /api2/doc-library-search?search=<SUBJECT number section>` for candidates, then `GET /api2/doc-full-page-get?code=<code>` for each one that fits. Nothing else leaves the machine: no course id, no name of the student, no cookies. It follows no redirects and gives up after 15 seconds per request.
@@ -418,11 +436,11 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Code: `src/tools/get-video-transcript.ts`.
 - Arguments:
   - `courseId` (optional). Required with `topicId` unless `videoUrl` is given.
-  - `topicId` (optional, requires `courseId`). The content topic id from `get_course_content`.
+  - `topicId` (optional, requires `courseId`). The content topic id from `get_course_content`. Use `typeFilter: "video"` for recognizable video links, or `"all"` for embedded topics the video filter missed.
   - `videoUrl` (optional). A direct video URL, for example the `url` field that `get_course_content` returned.
   - `offset` (default 0). A character offset to resume from. Pass back `nextOffset` as `offset`.
   - `maxChars` (default 12000, max 100000).
-- Returns a transcript of a video embedded in course content, with timestamps.
+- Returns a transcript of a video embedded in course content, with timestamps. Repeated words in separate positive-duration cue windows stay at their own timestamps; contiguous or overlapping rolling captions can still be collapsed.
 - Maximum per call: `maxChars` is capped at 100000 per call. Pass back `nextOffset` as `offset` until `truncated` is false to read the whole transcript.
 - Supported platforms:
   - Kaltura, for example Purdue's BoilerCast. The tool uses an anonymous widget session against the Kaltura API. No Brightspace session is needed or used for the transcript itself.
@@ -481,6 +499,8 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - It never sends an MCP `EmbeddedResource`.
   - Limits: 10MB of file and 400,000 characters of extracted text. Each limit has an explicit truncation or oversize message. Ask where to save the file and retry with an absolute `downloadPath`. If the reported size exceeds 2 GB, open it in Brightspace in a browser instead.
 - Disk result: a streamed download, up to 2GB.
+- A file the disk cannot take is reported as that, and nothing is saved. The answer begins "Could not save the file." and says which: the disk or its storage limit is full (`ENOSPC`, `EDQUOT`), the folder is not writable or is locked (`EACCES`, `EPERM`), it is on a read-only drive (`EROFS`), or another program is using it (`EBUSY`). It never says the connection closed.
+  - The same text answers `download_dropbox_submission_file` and `export_due_dates_calendar`. With a save folder, `get_syllabus` still returns the syllabus overview and puts the save message in `download.error`.
 - A content file that answers 403 or 404 is checked against the topic's metadata and the course table of contents. A confirmed restriction returns `{ success: false, available: false, reason, message, startDate, endDate }`, so the caller can say when the content opens or why it closed. An unexplained 404, and a server or network failure, keep their original errors.
 - A content topic (`topicId`) saved to disk is recorded by topic id, with its absolute path, in the saved-topic ledger, wherever `downloadPath` and `customFilename` put it. [`get_whats_new`](#get_whats_new) reads it. Recording never fails the download. Inline results, and every other target (`coursePath`, dropbox, announcements), record nothing.
 - Instructor handouts (`source: "assignmentAttachment"`):
@@ -556,6 +576,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - A lost session (401) stops the run with sign-in guidance. The rest count as not attempted. When sign-in blocks the file list itself, the answer gives no file count, including for a dry run.
 - Locked or unreleased topics count as `unavailable`, not as failures.
 - Text result: the answer counts downloaded, already on disk, failed and not attempted. It also says what was not a file (links, embedded media, broken, other).
+- If the Content file list cannot be read in full, the download and preview say so. They report what could be read without implying that no other files exist.
 - Extra result blocks, set only when the matching option was on. Their files also appear in `downloaded`, `failed` and `planned` with their `Assignments/...` and `Announcements/...` paths. `included` says which phases ran.
   - `assignments`: `folder`, `notRun`, `foldersListed`, `folders`, `foldersUnusable`, `hiddenFoldersSkipped`, `groupFolders`, `foldersNotReached`, `foldersPartlySaved`, `submissionFilesDownloaded`, `assignmentFilesDownloaded`, `feedbackFilesDownloaded`, `feedbackWritten`, `feedbackRefreshed`, `feedbackUnchanged`, `feedbackEditedNotRefreshed`, `notSubmitted`, `listUnreadable` and `unknown`.
   - `assignments.unknown` is a list of `{ folderId, name, what, reason }`, where `what` is `submissions`, `feedback`, `feedbackFiles` or `attachments`.
@@ -602,7 +623,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `tableOfContents`: what the table held, so the counters can be checked.
     - `topics`: every topic it lists. `topics` equals `fileTopicCount` plus the four `nonFileCounts`.
     - `modules`: the modules it lists.
-    - `unreadEntries`: entries that were not objects, or a list that was not a list. They are in no counter, so `complete` is `false` when this is above 0.
+    - `unreadEntries`: entries that were not objects, a list that was not a list, or a response with no recognizable table of contents. They are in no counter, so `complete` is `false` when this is above 0.
     - `topicTypes`: topics by Brightspace's `TypeIdentifier` (the kind of item, such as `File` or `Link`) and its numeric `TopicType`. The key is `File/1` when the table gives both, `File` when it gives only the identifier, and `unknown` (or `unknown/5`) when it gives no identifier. A value that is not a string or number counts as missing. The names come from the course, so each part is cut to plain characters and a short length, and past 50 distinct keys the rest count under `other`.
     - `note`: for the whole table, if `get_course_content` shows more topics than `topics`, Brightspace's table of contents does not include them. With `moduleId`, it says the counts are for that module only.
   - `notice`: what to tell the user when any of the above is set.
@@ -642,7 +663,8 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `limit` (default 100, max 1000).
 - Default staff-only view (`includeStudents=false`): the tool first tries Purdue's own instructor and TA role IDs.
 - If that returns nobody, the tool falls back. It matches `ClasslistRoleDisplayName` case-insensitively against instructor, professor, lecturer, teaching assistant, coordinator, grader, or TA. The response's `roleFilter` field reports that the fallback was used. 
-- The response reports the true total and whether the result was truncated.
+- The response reports the total and whether the result was truncated.
+- A successful but incomplete roster response has `unreadRoster: true` and a notice that the total counts only confirmed users. An explicitly empty list stays a confirmed empty result. In the staff view, `unavailable` names missing roles unless a readable fallback finishes its list. The answer is cached for up to an hour, so the notice suggests a retry only for a role whose request failed.
 - If a course's data is still loading in the background, see [Background sign-in](#background-sign-in).
 
 ### get_my_groups
@@ -668,13 +690,14 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Without `courseId`, `hiddenCourseIds: number[]` lists enrolled courses that `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removed, so their groups were not checked. `note` names the settings and tells the agent to call again with that `courseId`, which bypasses the settings.
   - `hiddenCourseIds` is present only when those settings hid a course. Courses removed only by `activeOnly` are not counted, as in `get_my_courses`. Courses skipped for being older than 12 months are counted separately in `note`.
   - **Why:** the agent never sees the settings, so a hidden course read as one with no open sign-ups (#499).
+- When an all-courses read fails for a course with anything but a 403 or 404, the note names it. A course still waiting on sign-in is in `unavailableCourseIds`. In both cases the answer does not say that no sign-ups are open.
 - If a course is still loading in the background, the response sets `authPending: true` and `unavailableCourseIds`. See [Background sign-in](#background-sign-in).
 
 ### get_classlist_emails
 
 - Code: `src/tools/get-classlist-emails.ts`.
 - Argument: `courseId` (required).
-- Returns the email addresses Brightspace makes visible to you for classmates and instructors. Entries without a visible email are omitted from the array; when any are omitted, a separate text notice reports their count. An empty array with this notice is not proof the classlist is empty.
+- Returns the email addresses Brightspace makes visible to you for classmates and instructors. Entries without a visible email are omitted from the array; when any are omitted, a separate text notice reports their count. An empty array with this notice is not proof the classlist is empty. When Brightspace did not send the whole class list, the same block says that people may be missing.
 - Read-only.
 
 ## Dropbox (instructors and TAs)
@@ -688,6 +711,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 - Returns every dropbox (assignment) folder in a course, with its due dates, submission type, visibility, and whether rubrics are attached. `submissionType` is `file`, `text`, `on_paper` or `observed_in_person`; a missing or unrecognised type is returned as `unknown`, not inferred from the other fields.
 - Use it to find the `folderId` values that the other dropbox tools need.
 - A 404 returns `folders: []` with the note "No dropbox folders found for this course."
+- Both this tool and `get_rubrics_for_object` accept a flat list or an `Objects` array. A successful response without a readable list is an error, not a finding that folders are absent.
 - Students can read this list, so the tool is not gated to staff. A 403 is a `permission` error that names the likely causes: the student is not enrolled in that course, or the course hides its Assignments tool from their role. See [Instructor and TA access](#instructor-and-ta-access).
 
 ### get_dropbox_submissions
@@ -713,6 +737,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `userId` (required). A Brightspace user ID, or a group ID for a group folder.
   - `ignoreFeedback` (default `false`). When true, omits the feedback status from the response.
 - Returns every submission made by one student or group in a dropbox folder.
+- `submissionsUnavailable: true` with a note means the submissions could not be confirmed, so the empty list is not "nothing submitted". It is set when Brightspace answers `404` or sends no readable list. After a `404` the user may not have submitted, the lookup may be unavailable for the role or tenant, or the user or folder may not exist. Do not discard other confirmation that the user submitted; for the caller's own work, check `get_assignments` or Brightspace. No feedback is fetched.
 - Staff-only.
 
 ### get_dropbox_feedback
@@ -725,6 +750,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `entityId` (optional). The user or group whose feedback to read.
 - Omit both `entityType` and `entityId` to read your own feedback.
 - Returns the saved feedback for a folder: the score, the graded state, the feedback text, and the rubric assessment.
+- Rubric criterion comments keep their plain text when present. If only HTML is present, the tool returns those comments as Markdown. The criteria and the total are also read from the `CriteriaOutcome` and `OverallScore` or `OverallOutcome` that other Brightspace servers send.
 - Own feedback comes from `feedback/user/{whoami id}`. D2L documents it as visible to the learner once it is released.
 - A 403 on your own read returns an error. Its text says Brightspace refused the read. It says the feedback has not been released yet, or that this course does not expose it through the API. It asks you to check the assignment in Brightspace.
 - A 404 on your own read returns `feedback: null`. The note says the submission has not been graded yet, or its feedback has not been released.
@@ -743,7 +769,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `customFilename` (optional, max 255 characters). The default is the original submission filename.
 - Always saves to disk.
 - It streams through `secureStreamDownload` (`src/utils/download-helpers.ts`).
-- The 2GB cap is `DISK_MAX_FILE_SIZE` (`src/utils/file-validator.ts`). The cap is checked against three values: the listed size, the `Content-Length`, and the bytes actually received.
+- The 2GB cap is `DISK_MAX_FILE_SIZE` (`src/utils/file-validator.ts`). The cap is checked against three values: the listed size, the `Content-Length`, and the bytes actually received. When the header exceeds the cap, the server attempts to cancel the response body and does not call the file writer.
 - Staff-only.
 
 ## Account and sign-in
@@ -868,6 +894,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `feedbackUrl` is the quiz's `feedbackUrl` when the row is linked to a quiz. Otherwise it is the gradebook URL.
 - Assignment rows carry `feedbackCommentsStatus`. It is `retrieved` when overall or rubric comments were returned, and `unavailable` otherwise. A score-only record never implies that comments were retrieved.
 - Both tools add `feedbackStatusNote` when comments were not returned.
+- Malformed, non-text public comment fields are not treated as comments. Another usable public text representation is kept when available; otherwise comments remain unavailable, not confirmed absent.
 - Assignments also carry a course gradebook `feedbackUrl`.
 - The feedback URLs point to a place where published feedback can be checked. They are not per-evaluation links.
 - A null comment, a missing feedback record, or a permission failure does not prove that published feedback is absent in Brightspace.
@@ -881,7 +908,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 - `get_dropbox_folders` and `get_rubrics_for_object` read the same folder listing that a student's own client reads. They are not gated up front.
   - A 403 from that list is a `permission` error, but it does not say "Instructor or TA access required". It says Brightspace refused to list the course's assignment folders. It names the likely causes (not enrolled in that course, or Assignments hidden from the student's role) and points to `get_my_courses` (`readFolders` in `src/tools/dropbox.ts`).
     - **Why:** students can read this list, so the staff-only message sent them the wrong way (#437).
-- A 404 (no folders, no submissions, folder not found) returns an empty list or null with an explanatory `note`. It is not a failure.
+- A 404 (no folders, no submissions, folder not found) returns an empty list or null with an explanatory `note`. It is not a failure. `get_dropbox_user_submissions` also sets `submissionsUnavailable: true`, because its 404 does not prove that nothing was submitted.
 - All dropbox tools are read-only. No tool in this server posts a grade or feedback back to Brightspace.
 
 ### Writing to disk
@@ -927,11 +954,12 @@ Only `download_course_files` answers with a task, and only a 2026-07-28 client t
 - **Which AI apps:** Claude Code 2.1.304 or newer in a terminal, the Agent SDK or GitHub Actions. The VS Code extension, local desktop sessions and subagents need 2.1.331 or newer. An app running with `MCP_PROTOCOL_NEGOTIATION=v1` or `legacy` does not speak 2026-07-28 and gets the plain answer. [Claude Code: MCP tasks](https://code.claude.com/docs/en/mcp) has the full list.
 - **Start:** `tools/call` answers `{resultType: "task", taskId, status: "working", statusMessage, createdAt, lastUpdatedAt, ttlMs, pollIntervalMs}`. `ttlMs` is counted from creation: while the task works it is the call's time limit (`maxMinutes`) plus one hour, and once it has finished it is the hour from then. `pollIntervalMs` is 5000.
   - Before it makes a task, the server reads who you are from Brightspace once, inside the call. If you need to sign in (or the saved session was revoked), that sign-in happens in the call, with the usual approval prompt, and the task is made as soon as it has finished.
+  - If the client cancels during that read, no background download starts. Once a task is returned, the client can poll it after reconnecting.
   - No task is made when a `dryRun` is asked for, when all 32 slots are working, when the runtime is shutting down, or when that read still fails. Those calls run to the end, as for any other client.
 - **`tasks/get {taskId}`:** the same fields with `resultType: "complete"`. `statusMessage` is the progress while `working`.
   - A `completed` task carries `result` (the tool answer). A `failed` task carries `error: {code, message}`; it is used when the work stopped unexpectedly or did not finish within its time limit plus 5 minutes ("stopped: did not finish within N minutes").
   - A `cancelled` task says the files already saved are kept.
-- **`tasks/cancel {taskId}`:** acknowledged at once with an empty result. The task keeps reading `working`, "Stopping…", until the pull has actually stopped (and the folder's lock is released), and then reads `cancelled`. A task that already finished is left as it is.
+- **`tasks/cancel {taskId}`:** acknowledged at once with an empty result. The task keeps reading `working`, "Stopping…", until the pull has actually stopped (and the folder's lock is released), and then reads `cancelled`. A task that already finished is left as it is. The server logs the first request to stop a running download locally, without the task ID or download details. This does not require anonymous diagnostics.
 - **`tasks/update {taskId, inputResponses}`:** acknowledged with an empty result and otherwise ignored. No task here ever asks its client for input, so nothing is outstanding.
 - **An unknown or expired `taskId`** is JSON-RPC error -32602 ("Failed to retrieve task: Task not found"). A client that did not list the extension and calls `tasks/get`, `tasks/cancel` or `tasks/update` gets -32021.
 - **Sign-in during a task:** if the session ends mid-run and the sign-in needs your phone, the task ends `completed` with an `isError` result that has the approval number in its text, the same as a client that cannot be asked gets. Relay the number, wait for the approval, and call `download_course_files` again: files already saved are skipped.

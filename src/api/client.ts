@@ -862,6 +862,9 @@ export class D2LApiClient {
           throw new ApiError(401, path, `Session expired. Please re-authenticate via ${AUTH_COMMAND}.`);
         }
         idle.clear();
+        // Fetch forbids a body (even an empty string) on these successful
+        // statuses. Keep the original null-body response after the login check.
+        if ((status === 204 || status === 205) && response.body === null) return response;
         return new Response(body, { status, statusText: response.statusText, headers: response.headers });
       }
 

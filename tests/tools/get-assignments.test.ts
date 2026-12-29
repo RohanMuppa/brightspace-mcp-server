@@ -185,6 +185,38 @@ describe("fetchCourseAssignments quiz mapping", () => {
     expect(quiz.attemptWarning).toBe("WARNING: Only 1 attempt remaining");
   });
 
+  it("keeps measured attempts without guessing a missing allowance", async () => {
+    const { quizzes, requested } = await listed([
+      activeQuiz(1),
+      activeQuiz(2, { AttemptsAllowed: null }),
+      activeQuiz(3, { AttemptsAllowed: { IsUnlimited: false, NumberOfAttemptsAllowed: null } }),
+      activeQuiz(4, { AttemptsAllowed: { IsUnlimited: true, NumberOfAttemptsAllowed: null } }),
+      limited(5),
+      activeQuiz(6, { AttemptsAllowed: { IsUnlimited: false, NumberOfAttemptsAllowed: 1 } }),
+      activeQuiz(7, { AttemptsAllowed: { IsUnlimited: "false", NumberOfAttemptsAllowed: null } }),
+      activeQuiz(8, { AttemptsAllowed: { NumberOfAttemptsAllowed: 3 } }),
+      activeQuiz(9, { AttemptsAllowed: { IsUnlimited: false, NumberOfAttemptsAllowed: "Unlimited" } }),
+    ], { Objects: [completed(9, 1, 17)] });
+    expect(requested.filter((p) => p.includes("/attempts/"))).toEqual(
+      [1, 2, 3, 4, 5, 6, 7, 8, 9].map((id) => `/d2l/api/le/1.0/${COURSE_ID}/quizzes/${id}/attempts/`)
+    );
+    expect(quizzes.map((q) => [q.id, q.attemptsAllowed, q.attemptsRemaining, q.attemptWarning])).toEqual([
+      [1, null, null, null],
+      [2, null, null, null],
+      [3, null, null, null],
+      [4, "Unlimited", "Unlimited", null],
+      [5, 2, 1, "WARNING: Only 1 attempt remaining"],
+      [6, 1, 0, "WARNING: No attempts remaining"],
+      [7, null, null, null],
+      [8, 3, 2, null],
+      [9, null, null, null],
+    ]);
+    for (const quiz of quizzes) {
+      expect(quiz).toMatchObject({ attemptsAvailable: true, attemptStatus: "known", attemptsUsed: 1, bestScore: 17 });
+      expect(quiz).not.toHaveProperty("attemptStatusNote");
+    }
+  });
+
   it("leaves bestScore null when no completed attempt has been scored yet (issue #370)", async () => {
     const { quizzes: [quiz] } = await listed([unlimited()], { Objects: [completed(9, 1, null)] });
     expect(quiz.attemptsUsed).toBe(1);
@@ -255,8 +287,8 @@ describe("get_assignments across all courses", () => {
   it("still returns the other courses when one course fails for a non-auth reason", async () => {
     const { call } = setupTool((path) => {
       if (path.includes("/enrollments/")) return enrollments(COURSE_A, COURSE_B);
-      // A malformed dropbox payload makes this course's fetch throw a TypeError.
-      if (path.endsWith(`/le/1.0/${COURSE_B.Id}/dropbox/folders/`)) return null;
+      // A malformed folder makes this course's fetch throw a TypeError.
+      if (path.endsWith(`/le/1.0/${COURSE_B.Id}/dropbox/folders/`)) return [null];
       return courseWork(path);
     });
 
@@ -270,6 +302,38 @@ describe("get_assignments across all courses", () => {
     expect(parsed.notice).toContain(`"${COURSE_B.Name}" ${COURSE_B.Id}`);
     expect(parsed.notice).toContain("Do not tell the user those courses have nothing due");
     expect(parsed.authPending).toBeUndefined();
+  });
+
+  it.each([
+    ["nothing", null],
+    ["an object without a list", { Objects: null }],
+    ["a web page", "<html>Sign in</html>"],
+  ])("says the assignment list was not read when Brightspace answers it with %s", async (_, answer) => {
+    const { call } = setupTool((path) => {
+      if (path.includes("/enrollments/")) return enrollments(COURSE_A, COURSE_B);
+      if (path.endsWith(`/le/1.0/${COURSE_B.Id}/dropbox/folders/`)) return answer;
+      return courseWork(path);
+    });
+
+    const parsed = body(await call({}));
+
+    // The course keeps what its other lists said, and none of it reads as "no assignments".
+    expect(parsed.courses.map((c: any) => c.courseId)).toEqual([COURSE_A.Id, COURSE_B.Id]);
+    expect(parsed.courses[0].assignmentListUnavailable).toBeUndefined();
+    expect(parsed.courses[1].assignmentListUnavailable).toEqual({ status: null });
+    expect(parsed.courses[1].assignmentListNote).toEqual(expect.any(String));
+  });
+
+  it("does not call the quizzes complete when a page of the quiz list was not a list", async () => {
+    const { call } = setupTool((path) => {
+      if (path.includes("/enrollments/")) return enrollments(COURSE_A);
+      if (path.endsWith(`/le/1.0/${COURSE_A.Id}/quizzes/`)) return { Objects: null };
+      return courseWork(path);
+    });
+
+    const [course] = body(await call({})).courses;
+    expect(course.quizCoverage).toBe("incomplete");
+    expect(course.quizCoverageNote).toContain("quiz list");
   });
 
   it("leaves unreadCourses out when every course answered", async () => {

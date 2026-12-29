@@ -17,11 +17,13 @@ export class TokenBucket {
     this.capacity = capacity;
     this.refillRate = refillRate;
     this.tokens = capacity; // Start with full bucket
-    this.lastRefill = Date.now();
+    this.lastRefill = Math.floor(performance.now());
   }
 
   private refill(): void {
-    const now = Date.now();
+    // A wall-clock correction is not elapsed time. Keep whole milliseconds
+    // for the same resolution as setTimeout and the previous clock.
+    const now = Math.floor(performance.now());
     const elapsedMs = now - this.lastRefill;
     const elapsedSeconds = elapsedMs / 1000;
 

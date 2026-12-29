@@ -19,7 +19,7 @@ import { coursesHiddenBySettings } from "../utils/course-filter.js";
 import { contentTopicUrl, gradebookUrl, quizUrl, submissionHistoryUrl } from "../utils/deep-links.js";
 import { assignmentLinkResolver } from "./assignment-links.js";
 import { dueIn } from "../utils/due-in.js";
-import { feedbackText, FEEDBACK_UNAVAILABLE_NOTE } from "../utils/feedback.js";
+import { feedbackText, FEEDBACK_UNAVAILABLE_NOTE, objectRows } from "../utils/feedback.js";
 import { toOutputAssessment, type RubricDto } from "./get-assignment-rubric.js";
 import type { AppConfig } from "../types/index.js";
 
@@ -565,6 +565,31 @@ function availabilityField(
   return { availability: "open" };
 }
 
+async function readQuizList(apiClient: D2LApiClient, courseId: number) {
+  let pageRead = false;
+  let continuationMissing = false;
+  const reader = {
+    get: async (path: string, options?: Parameters<D2LApiClient["get"]>[1]) => {
+      try {
+        const page = await apiClient.get(path, options);
+        pageRead = true;
+        return page;
+      } catch (error) {
+        if (isAuthUnavailable(error) || !pageRead || (error as { status?: unknown } | null)?.status !== 404) throw error;
+
+        // A missing continuation is not a missing quiz tool. Stop this pager
+        // without dropping its accumulated rows, but keep coverage incomplete.
+        continuationMissing = true;
+        return [];
+      }
+    },
+  } as unknown as D2LApiClient;
+  const rows = await fetchAllObjects<QuizReadData>(reader, apiClient.le(courseId, "/quizzes/"), {
+    ttl: DEFAULT_CACHE_TTLS.assignments,
+  }, () => { continuationMissing = true; });
+  return { rows, continuationMissing };
+}
+
 /** Whether a course's quiz list can be read as the whole of its quizzes. */
 type QuizCoverage =
   | { quizCoverage: "complete" }
@@ -576,7 +601,7 @@ type QuizCoverage =
  * complete when all three did.
  */
 function quizCoverage(answered: {
-  quizList: boolean;
+  quizList: "full" | "partial" | "failed";
   /** "full" read with date restrictions ignored; "dateRestricted" only the default view. */
   content: "full" | "dateRestricted" | "failed";
   gradebook: boolean;
@@ -584,7 +609,8 @@ function quizCoverage(answered: {
   contentRecovery?: { considered: number; read: number };
 }): QuizCoverage {
   const unread = [
-    answered.quizList ? null : "the course's quiz list",
+    answered.quizList === "full" ? null
+      : answered.quizList === "partial" ? "the rest of the course's quiz list" : "the course's quiz list",
     answered.content === "full" ? null
       : answered.content === "dateRestricted"
         ? "the course content with date-restricted items included (quizzes whose module or access window has not opened or has closed are hidden from the default view)"
@@ -732,7 +758,7 @@ async function fetchCourseInventory(
 
       // Build assignment object
       const overallFeedback = feedbackText(feedback?.Feedback);
-      const rubricAssessments = (feedback?.RubricAssessments ?? []).map((assessment) => {
+      const rubricAssessments = objectRows(feedback?.RubricAssessments).map((assessment) => {
         const rubric = folder.Assessment?.Rubrics?.find((r) => r.RubricId === assessment.RubricId);
         return {
           rubricId: assessment.RubricId,
@@ -815,7 +841,11 @@ async function fetchCourseInventory(
   const dropboxRead = apiClient.get<{ Objects: DropboxFolder[] } | DropboxFolder[]>(
     apiClient.le(courseId, "/dropbox/folders/"),
     { ttl: DEFAULT_CACHE_TTLS.assignments }
-  );
+  ).then((raw) => {
+    // An answer without a list says nothing about the assignments, so it counts as a failed read.
+    if (!Array.isArray(raw) && !Array.isArray(raw?.Objects)) throw new Error("The assignment folder list was not a list");
+    return raw;
+  });
   // Each folder costs its own submission and feedback reads, so they start the
   // moment the folder list arrives instead of waiting for the slowest of the
   // other three routes (the table of contents, 300 ms on a real course). A
@@ -829,10 +859,7 @@ async function fetchCourseInventory(
   // cannot be made until they have answered.
   const [dropboxResult, quizResult, gradebookResult, contentResult] = await Promise.allSettled([
     dropboxRead,
-    // Quizzes are paged; a course with many of them spills past page one.
-    fetchAllObjects<QuizReadData>(apiClient, apiClient.le(courseId, "/quizzes/"), {
-      ttl: DEFAULT_CACHE_TTLS.assignments,
-    }),
+    readQuizList(apiClient, courseId),
     apiClient.get<GradeObject[]>(apiClient.le(courseId, "/grades/"), {
       ttl: DEFAULT_CACHE_TTLS.assignments,
     }),
@@ -865,7 +892,7 @@ async function fetchCourseInventory(
   // forbidden or unavailable, so a failed list starts from an empty set.
   const quizzes: FoundQuiz[] = [];
   if (quizResult.status === "fulfilled") {
-    quizzes.push(...quizResult.value.map((quiz): FoundQuiz => ({ quiz, source: "quizList" })));
+    quizzes.push(...quizResult.value.rows.map((quiz): FoundQuiz => ({ quiz, source: "quizList" })));
   } else {
     if (quizResult.reason?.status !== 404) diagnostic()?.caught("quizzes", quizResult.reason);
     log("DEBUG", `Failed to fetch quizzes for course ${courseId}`, quizResult.reason);
@@ -937,8 +964,9 @@ async function fetchCourseInventory(
             apiClient.le(courseId, `/quizzes/${quiz.QuizId}/attempts/`),
             { ttl: DEFAULT_CACHE_TTLS.assignments }
           );
-          // D2L attempts endpoint may return paged { Objects: [...] } or flat array
-          attempts = Array.isArray(attemptsRaw) ? attemptsRaw : (attemptsRaw as any).Objects ?? [];
+          // An unreadable envelope is not an empty attempt list.
+          const rows = Array.isArray(attemptsRaw) ? attemptsRaw : attemptsRaw?.Objects;
+          if (Array.isArray(rows)) attempts = rows;
         } catch (error: any) {
           if (isAuthUnavailable(error)) throw error;
           if (error?.status === 404) {
@@ -957,24 +985,21 @@ async function fetchCourseInventory(
         }
       }
 
-      // Calculate remaining attempts
+      // The attempt count and the quiz's allowance are separate measurements.
       const completedAttempts = attempts?.filter((a) => a.IsCompleted) ?? null;
-      let attemptsRemaining: number | string | null = null;
+      const limit = quiz.AttemptsAllowed?.NumberOfAttemptsAllowed;
+      const attemptsAllowed = quiz.AttemptsAllowed?.IsUnlimited === true
+        ? "Unlimited"
+        : typeof limit === "number" ? limit : null;
+      const attemptsRemaining = completedAttempts === null || attemptsAllowed === null
+        ? null
+        : attemptsAllowed === "Unlimited" ? attemptsAllowed : attemptsAllowed - completedAttempts.length;
       let attemptWarning: string | null = null;
-
-      if (completedAttempts) {
-        attemptsRemaining = "Unlimited";
-
-        if (quiz.AttemptsAllowed && !quiz.AttemptsAllowed.IsUnlimited) {
-          const allowed = quiz.AttemptsAllowed.NumberOfAttemptsAllowed ?? 0;
-          attemptsRemaining = allowed - completedAttempts.length;
-
-          // Generate warning for low attempts
-          if (attemptsRemaining <= 0) {
-            attemptWarning = "WARNING: No attempts remaining";
-          } else if (attemptsRemaining === 1) {
-            attemptWarning = "WARNING: Only 1 attempt remaining";
-          }
+      if (typeof attemptsRemaining === "number") {
+        if (attemptsRemaining <= 0) {
+          attemptWarning = "WARNING: No attempts remaining";
+        } else if (attemptsRemaining === 1) {
+          attemptWarning = "WARNING: Only 1 attempt remaining";
         }
       }
 
@@ -1004,9 +1029,7 @@ async function fetchCourseInventory(
         startDate: quiz.StartDate,
         endDate: quiz.EndDate,
         timeLimit: timeLimit?.IsEnforced ? timeLimit.TimeLimitValue : null,
-        attemptsAllowed: quiz.AttemptsAllowed?.IsUnlimited
-          ? "Unlimited"
-          : quiz.AttemptsAllowed?.NumberOfAttemptsAllowed ?? null,
+        attemptsAllowed,
         // False when the tenant refused the attempts endpoint, in which case
         // every count below is null rather than a guess of zero.
         attemptsAvailable: completedAttempts !== null,
@@ -1059,8 +1082,10 @@ async function fetchCourseInventory(
   return {
     assignments,
     ...quizCoverage({
-      // A 404 on the list means the course has no quiz tool: answered, and empty.
-      quizList: quizResult.status === "fulfilled" || (quizResult.reason as any)?.status === 404,
+      // Only an initial 404 means the course has no quiz tool.
+      quizList: quizResult.status === "fulfilled"
+        ? quizResult.value.continuationMissing ? "partial" : "full"
+        : (quizResult.reason as { status?: unknown } | null)?.status === 404 ? "full" : "failed",
       content: contentResult.status !== "fulfilled"
         ? "failed"
         : contentResult.value.datesIncluded ? "full" : "dateRestricted",

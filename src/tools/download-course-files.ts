@@ -14,6 +14,7 @@ import { validateContentId } from "../utils/file-validator.js";
 import { SyncInputError, syncCourse, type SyncOptions, type SyncProgress } from "../sync/course-sync.js";
 import { outsideRequest } from "./mfa-relay.js";
 import { isNetworkOrDevicePath, sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
+import { unusableFolder } from "./download-folder.js";
 import { requestAcceptsTasks, type TaskStore } from "./tasks.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { summarizeSync, CONTENT_ONLY_SCOPE } from "../sync/summary.js";
@@ -59,6 +60,7 @@ export function registerDownloadCourseFiles(
     else if (result.failed.length) trace?.partial("sync", "fileFailed");
     else if (result.notAttempted) trace?.partial("sync", "fileCap");
     else if (result.tocTruncated) trace?.partial("sync", "truncated");
+    else if (result.tocUnreadEntries) trace?.partial("sync", "unreadable");
     else if (result.assignments?.listUnreadable || result.assignments?.unknown.length || result.assignments?.notRun) trace?.partial("assignments");
     else if (result.announcements?.listUnreadable || result.announcements?.unknown.length || result.announcements?.notRun) trace?.partial("announcements");
     const response = withUpdateNotice([{ type: "text", text: summarizeSync(result) }]);
@@ -105,13 +107,10 @@ export function registerDownloadCourseFiles(
           if (!(await fs.stat(downloadPath)).isDirectory()) {
             return errorResponse(`Download path is not a directory: ${downloadPath}`, "destination");
           }
-        } catch (error: any) {
-          if (error?.code === "ENOENT") {
-            return errorResponse(
-              `Download directory does not exist: ${downloadPath}. Create it, then retry, or choose an existing directory.`, "destination"
-            );
-          }
-          throw error;
+        } catch (error) {
+          const problem = unusableFolder(downloadPath, error);
+          if (!problem) throw error;
+          return errorResponse(problem.message, "destination");
         }
 
         const syncOptions: SyncOptions = {
@@ -134,6 +133,12 @@ export function registerDownloadCourseFiles(
         // (the request is over by then). A dry run only lists, so it answers
         // directly. When the store has no room the call just runs to the end.
         if (tasks && !dryRun && requestAcceptsTasks(ctx) && await sessionReady().catch(() => false)) {
+          // Why: the initiating request can end during readiness, before it has a task ID.
+          if (ctx?.mcpReq?.signal?.aborted) {
+            diagnostic()?.fail("cancelled");
+            log("INFO", "Course download cancelled before the background task started");
+            return errorResponse("The download was cancelled before it started.");
+          }
           const task = tasks.create((run) =>
             // No request's prompt or announcer: nothing may be asked of, or sent
             // to, a call that has already returned.

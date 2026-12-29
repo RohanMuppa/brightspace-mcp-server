@@ -86,6 +86,65 @@ describe("runSync", () => {
     expect(err).toMatch(/Week 1\/A\.pdf/);
   });
 
+  it.each([
+    { contents: { Topics: [] }, partial: false },
+    { contents: null, partial: true },
+  ])("distinguishes unchecked Content from no new files in JSON and notifications: $partial", async ({ contents, partial }) => {
+    const client = (await fakeBrightspace(contents, {})).client;
+    const notify = vi.fn(async () => {});
+    const code = await runSync(args("--json", "--notify"), io, {
+      createClient: async () => client,
+      notify,
+      wait: async () => {},
+    });
+    expect(code).toBe(partial ? 1 : 0);
+    expect(out.trim().split("\n")).toHaveLength(1);
+    const result = JSON.parse(out);
+    expect(result).toMatchObject({ downloaded: [], failed: [], notAttempted: 0 });
+    if (partial) {
+      expect(result.tocUnreadEntries).toBe(1);
+      expect(err).toMatch(/could not read the full Content file list/i);
+      expect(notify).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledWith({
+        title: "Brightspace",
+        message: "Course 42: could not check everything for new files",
+      });
+    } else {
+      expect(result).not.toHaveProperty("tocUnreadEntries");
+      expect(err).not.toMatch(/could not read the full Content file list/i);
+      expect(notify).not.toHaveBeenCalled();
+    }
+  });
+
+  it("keeps the saved bytes and counts when part of the Content list is unreadable", async () => {
+    const inventory = weekOne();
+    const one = inventory.Modules[0];
+    const fixture = { Modules: [{ ...one, Topics: [one.Topics[0], null] }] };
+    const fake = await fakeBrightspace(fixture, { 10: ok("a") });
+    const notify = vi.fn(async () => {});
+    const code = await runSync(args("--json", "--notify"), io, {
+      createClient: async () => fake.client,
+      notify,
+      wait: async () => {},
+    });
+
+    expect(code).toBe(1);
+    expect(JSON.parse(out)).toMatchObject({
+      downloaded: [{ path: "Week 1/A.pdf", bytes: pdf("a").length }],
+      failed: [],
+      notAttempted: 0,
+      tocUnreadEntries: 1,
+      tocTopicCount: 1,
+    });
+    expect(fake.requests.get(10)).toBe(1);
+    expect(await fs.readFile(path.join(disk.root, "Week 1", "A.pdf"))).toEqual(pdf("a"));
+    expect(notify).toHaveBeenCalledWith({
+      title: "Brightspace",
+      message: "Course 42: 1 new file; some could not be checked",
+      openPath: disk.root,
+    });
+  });
+
   it("exits 1 when a file failed", async () => {
     expect(await go(args("--json"), { 10: { body: pdf("a") }, 11: { status: 404 } })).toBe(1);
     expect(JSON.parse(out).failed).toHaveLength(1);
@@ -107,6 +166,43 @@ describe("runSync", () => {
     out = "";
     expect(await go(args("--json"), {})).toBe(0);
     expect(JSON.parse(out)).toMatchObject({ skippedExisting: 2, downloaded: [] });
+  });
+
+  it.each([
+    ["ENOSPC", /storage limit is full/, true],
+    ["EDQUOT", /storage limit is full/, true],
+    ["EACCES", /permission was denied/, true],
+    ["EPERM", /permission was denied/, true],
+    ["EROFS", /read-only drive/, true],
+    ["EBUSY", /another program/i, true],
+    ["EIO", /unexpected error/i, true],
+    ["EROFS", /read-only drive/, false],
+  ] as const)("reports %s (%s) before starting a sync (JSON=%s)", async (code, guidance, json) => {
+    const missing = path.join(disk.parent, "new-course");
+    const mkdir = vi.spyOn(fs, "mkdir").mockRejectedValueOnce(
+      Object.assign(new Error("synthetic raw mkdir detail"), { code, syscall: "mkdir" }),
+    );
+    const createClient = vi.fn(async () => { throw new Error("client must not start"); });
+    const notify = vi.fn(async () => {});
+    const argv = ["--course", "42", "--dest", missing, ...(json ? ["--json", "--notify"] : [])];
+
+    expect(await runSync(argv, io, { createClient, notify })).toBe(1);
+    expect(mkdir).toHaveBeenCalledTimes(1);
+    expect(mkdir).toHaveBeenCalledWith(missing, { recursive: true });
+    expect(createClient).not.toHaveBeenCalled();
+    expect(err).toMatch(guidance);
+    expect(err + out).not.toContain("synthetic raw mkdir detail");
+    if (json) {
+      expect(out.trimEnd().split("\n")).toHaveLength(1);
+      expect(JSON.parse(out)).toEqual({ error: err.trimEnd() });
+      expect(notify.mock.calls).toEqual([[
+        { title: "Brightspace", message: "Course 42: could not check for new files" },
+      ]]);
+    } else {
+      expect(out).toBe("");
+      expect(notify).not.toHaveBeenCalled();
+    }
+    await expect(fs.lstat(missing)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("a dry run exits 0, lists the plan and writes nothing, even to a destination that does not exist yet", async () => {

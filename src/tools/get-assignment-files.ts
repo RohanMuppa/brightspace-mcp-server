@@ -9,7 +9,7 @@ import { readTools } from "./read-tools.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { D2LApiClient, DEFAULT_CACHE_TTLS } from "../api/index.js";
 import { GetAssignmentFilesSchema } from "./schemas.js";
-import { toolResponse } from "./tool-helpers.js";
+import { errorResponse, toolResponse } from "./tool-helpers.js";
 import { describeAttachment, readAttachment } from "./attachment-reader.js";
 import type { FolderList } from "./dropbox.js";
 import { assignmentLinkResolver } from "./assignment-links.js";
@@ -39,10 +39,26 @@ export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiC
   async ({ courseId, folderId, fileId, extractText, maxChars }) => {
     diagnostic()?.begin(fileId === undefined ? "list" : extractText ? "extract" : "metadata", "listing");
 
+    if (fileId !== undefined && folderId === undefined) {
+      diagnostic()?.fail("invalidInput");
+      return toolResponse({
+        courseId,
+        error: "folderId is required when fileId is given.",
+      });
+    }
+
     const raw = await apiClient.get<FolderList | null>(apiClient.le(courseId, "/dropbox/folders/"), {
       ttl: DEFAULT_CACHE_TTLS.assignments,
     });
-    const folders = (Array.isArray(raw) ? raw : raw?.Objects ?? [])
+    const listedFolders = Array.isArray(raw) ? raw : raw?.Objects;
+    if (!Array.isArray(listedFolders)) {
+      diagnostic()?.fail("unreadable");
+      return errorResponse(
+        "Brightspace returned an unreadable assignment folder list. Do not treat this as no folders " +
+        "or as a missing assignment. Check the course in Brightspace.", "unknown"
+      );
+    }
+    const folders = listedFolders
       .filter((folder) => folder.IsHidden !== true)
       .filter((folder) => folderId === undefined || folder.Id === folderId);
     const assignmentLink = assignmentLinkResolver(apiClient, baseUrl, courseId);
@@ -58,13 +74,6 @@ export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiC
 
     // Read one file.
     if (fileId !== undefined) {
-      if (folderId === undefined) {
-        diagnostic()?.fail("invalidInput");
-        return toolResponse({
-          courseId,
-          error: "folderId is required when fileId is given.",
-        });
-      }
       const folder = folders[0];
       const attachment = (folder.Attachments ?? []).find((a) => a.FileId === fileId);
       if (!attachment) {
@@ -74,7 +83,10 @@ export function registerGetAssignmentFiles(server: McpServer, apiClient: D2LApiC
           folderId,
           fileId,
           error: `No attachment with id ${fileId} on assignment "${folder.Name}".`,
-          available: (folder.Attachments ?? []).map(describeAttachment),
+          available: (folder.Attachments ?? []).map((attachment) => ({
+            ...describeAttachment(attachment),
+            downloadArgs: { courseId, folderId, fileId: attachment.FileId, source: "assignmentAttachment" },
+          })),
         });
       }
       const file = await readAttachment(

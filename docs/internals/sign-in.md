@@ -534,6 +534,7 @@ Each kind's answer text is its entry in `AUTH_FAILURE_GUIDANCE` in `src/tools/to
 - `AuthRunner` retries a `stuck` child once by itself. It does this only if that child never showed a number, an automatic-code notice, or a held prompt.
   - **Why:** a retry must never send a second MFA prompt.
 - Exit codes live in `src/auth/auth-exit-code.ts`.
+- Terminal `auth` keeps its explicit retry advice for exits 6 and 10, but does not suggest updating saved credentials with `setup`: neither failure tells us the credentials are wrong.
 - The `Authentication failed:` line in `src/auth-cli.ts` is followed by one `caused by:` line per cause.
   - Each cause is its first line, with URLs cut to their origin (`src/auth/error-cause.ts`).
 

@@ -12,6 +12,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { LOCK_NAME } from "./manifest.js";
 import { SyncInputError } from "./errors.js";
+import { diskWriteFailure } from "../utils/download-errors.js";
 import { writeFileAtomic } from "../utils/atomic-write.js";
 
 /** A lock older than this is a sync that died without cleaning up. */
@@ -200,7 +201,7 @@ export async function acquireSyncLock(
       await retryTransient(() => createLock(file, body));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return null;
-      throw error;
+      throw diskWriteFailure(error) ?? error;
     }
     // Renew the start time while the sync runs. The age rule stays in force (it is what ends a
     // lock whose owner's pid was reused by an unrelated process), so the owner must keep proving
@@ -264,7 +265,7 @@ export async function acquireSyncLock(
       const recheck = judge(again, now());
       if (!recheck.stale) throw alreadyRunning(recheck.pid);
       await removeLock(file, again);
-    });
+    }).catch((error: unknown) => { throw diskWriteFailure(error) ?? error; });
     if (!guarded) await pause(25);
   }
   throw alreadyRunning();

@@ -20,7 +20,7 @@ import {
 } from "./file-validator.js";
 import type { CallDiagnostic } from "./diagnostics.js";
 import { currentUsage } from "./dev-activity.js";
-import { DownloadError } from "./download-errors.js";
+import { DownloadError, diskWriteFailure } from "./download-errors.js";
 import { log } from "./logger.js";
 import { sensitiveDestination } from "./sensitive-paths.js";
 
@@ -133,13 +133,21 @@ export async function secureDownload(options: {
   const { mime } = await validateFileType(data, allowedTypes, safeFilename);
   log("DEBUG", `secureDownload: file type validated as ${mime}`);
 
-  // Resolve filename conflicts
-  const resolvedFilename = await resolveFilenameConflict(targetDir, safeFilename);
-  const finalPath = path.join(targetDir, resolvedFilename);
-  log("DEBUG", `secureDownload: resolved filename to ${resolvedFilename}`);
-
-  // Write file to disk
-  await fs.writeFile(finalPath, data);
+  // Two calls can pick the same free name at the same moment. The slower one takes the next name.
+  let finalPath: string;
+  for (let attempt = 0; ; attempt++) {
+    finalPath = path.join(targetDir, await resolveFilenameConflict(targetDir, safeFilename));
+    try {
+      await fs.writeFile(finalPath, data, { flag: "wx" });
+      break;
+    } catch (error) {
+      const { code, syscall } = error as NodeJS.ErrnoException;
+      if (code === "EEXIST" && attempt < 100) continue;
+      // Any error but one from opening the file comes after this call made it. A full disk leaves part of a file.
+      if (syscall !== "open") await fs.rm(finalPath, { force: true }).catch(() => {});
+      throw diskWriteFailure(error) ?? error;
+    }
+  }
   currentUsage()?.file?.(size);
   log("INFO", `Downloaded file to ${finalPath} (${size} bytes, ${mime})`);
 
@@ -163,8 +171,8 @@ function verbatimComponent(targetDir: string, name: string): string {
  * secureDownload for a response body that is streamed to disk rather than
  * held in memory, so a file's size is bounded by `maxBytes` instead of by
  * MAX_FILE_SIZE. The body is written to a hidden temporary file in targetDir,
- * type-checked there, and only then published under its final name; a refused or
- * failed download leaves nothing behind.
+ * type-checked there, and only then published under its final name. Removing
+ * the temporary file must not change the result of that download.
  *
  * With `expectedBytes` (the response's Content-Length, see expectedLength), a
  * body that ends short of it fails and leaves nothing behind: a dropped
@@ -263,6 +271,9 @@ export async function secureStreamDownload(options: {
       );
     } catch (error) {
       file?.measure(size, "lowerBound");
+      // A full or locked disk stops the body short too, but the connection is fine.
+      const disk = diskWriteFailure(error);
+      if (disk) throw disk;
       // fetch reports a connection cut mid-body as a bare "terminated".
       if (expectedBytes !== undefined && size < expectedBytes && !(error instanceof DownloadError)) {
         throw incomplete(error);
@@ -290,8 +301,14 @@ export async function secureStreamDownload(options: {
     log("INFO", `Downloaded file to ${finalPath} (${size} bytes, ${mime})`);
     currentUsage()?.file?.(size);
     return { path: finalPath, size, mime };
+  } catch (error) {
+    throw diskWriteFailure(error) ?? error;
   } finally {
-    await fs.rm(partialPath, { force: true });
+    // Another program may still hold the temp file. Report what happened to
+    // the download itself, not a second error that would hide that result.
+    await fs.rm(partialPath, { force: true }).catch(() => {
+      log("WARN", "Could not remove a temporary download file.");
+    });
   }
 }
 

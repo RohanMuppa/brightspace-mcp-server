@@ -335,9 +335,8 @@ async function allowTextTypeOfFile(
       if (bytes.includes(0)) throw undetectableText();
       const text = decoder.decode(bytes, { stream: true });
       if (head.length < TEXT_HEAD_CHARS) {
-        // Leading whitespace is dropped by the sniff anyway; trimming it here
-        // keeps a file of nothing but whitespace from growing `head` unbounded.
-        head = (head + text.slice(0, TEXT_HEAD_CHARS)).trimStart();
+        const prefix = head === "" ? text.trimStart() : text;
+        head += prefix.slice(0, TEXT_HEAD_CHARS - head.length);
       }
     }
     head += decoder.decode();

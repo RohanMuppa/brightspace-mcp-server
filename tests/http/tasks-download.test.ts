@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from "@modelcontextprotocol/server";
@@ -28,6 +28,26 @@ vi.mock("../../src/sync/course-sync.js", async (importOriginal) => ({
   syncCourse: (_api: unknown, options: SyncOptions) => synced.fake!(options),
 }));
 
+const transportProbe = vi.hoisted(() => ({ active: undefined as undefined | { signal?: AbortSignal; ended: boolean } }));
+vi.mock("../../src/tools/download-course-files.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/tools/download-course-files.js")>();
+  return { ...actual, registerDownloadCourseFiles: (server: any, ...args: any[]) => {
+    const register = server.registerTool;
+    const wrap = vi.spyOn(server, "registerTool").mockImplementation((...registration: any[]) => {
+      if (registration[0] === "download_course_files") {
+        const handler = registration[2];
+        registration[2] = async (params: any, ctx: any) => {
+          const observed = transportProbe.active;
+          if (observed) observed.signal = ctx?.mcpReq?.signal;
+          try { return await handler(params, ctx); } finally { if (observed) observed.ended = true; }
+        };
+      }
+      return register.apply(server, registration);
+    });
+    try { return (actual.registerDownloadCourseFiles as any)(server, ...args); } finally { wrap.mockRestore(); }
+  }};
+});
+
 const TOKEN = "k".repeat(40);
 const EMPTY_RESULT: Omit<SyncResult, "emptyOnBrightspace"> = {
   courseId: 42, destination: "/d", existing: "skip", dryRun: false, downloaded: [], skippedExisting: 0, failed: [], notAttempted: 0,
@@ -46,7 +66,7 @@ const active: number[] = [];
  * Otherwise it fails (a revoked token's 401, or a sign-in that did not finish), unless `signsIn`:
  * the call's own sign-in finishes inside the read, as it does for a call that can wait for the phone.
  */
-let session: { ready: boolean; signsIn: boolean; reads: number; prompts: unknown[] };
+let session: { ready: boolean; signsIn: boolean; reads: number; prompts: unknown[]; wait?: Promise<void> };
 
 /** Every gate a test made, opened in afterEach so a failed test never leaves a sync waiting forever. */
 const gates: Array<() => void> = [];
@@ -110,6 +130,7 @@ async function start(tasks: TaskStore | undefined, telemetry?: ServerRuntime["te
       get: async () => {
         session.reads += 1;
         session.prompts.push(currentApprovalPrompt());
+        if (session.wait) await session.wait;
         if (session.signsIn && !session.ready) session.ready = true;
         if (!session.ready) throw new Error("Brightspace answered 401");
         return { Identifier: 1 };
@@ -122,11 +143,12 @@ async function start(tasks: TaskStore | undefined, telemetry?: ServerRuntime["te
 interface Reply { status: number; body: any }
 
 /** One 2026-07-28 request, as the HTTP binding asks for it (headers mirroring the body). */
-async function modern(method: string, params: Record<string, unknown>, options: { tasks?: boolean; capabilities?: Record<string, unknown>; meta?: Record<string, unknown> } = {}): Promise<Reply> {
+async function modern(method: string, params: Record<string, unknown>, options: { tasks?: boolean; capabilities?: Record<string, unknown>; meta?: Record<string, unknown>; signal?: AbortSignal } = {}): Promise<Reply> {
   const capabilities = options.capabilities ?? (options.tasks === false ? {} : { extensions: { [TASKS_EXTENSION]: {} } });
   const name = typeof params.taskId === "string" ? params.taskId : typeof params.name === "string" ? params.name : undefined;
   const response = await fetch(running!.url, {
     method: "POST",
+    signal: options.signal,
     headers: {
       Authorization: `Bearer ${TOKEN}`,
       "Content-Type": "application/json",
@@ -160,6 +182,8 @@ async function modern(method: string, params: Record<string, unknown>, options: 
 const pull = (extra: Record<string, unknown> = {}) => ({ name: "download_course_files", arguments: { courseId: 42, downloadPath: dest, ...extra } });
 const start1 = async (extra: Record<string, unknown> = {}, options: Parameters<typeof modern>[2] = {}) => (await modern("tools/call", pull(extra), options)).body.result;
 const poll = async (taskId: string) => (await modern("tasks/get", { taskId })).body.result;
+const cancellationLogs = () => vi.mocked(console.error).mock.calls.filter(([message]) =>
+  typeof message === "string" && message.includes("Background task cancellation requested by the client"));
 /** Poll until the task reads `status`, and return that reading (an answer with an approval number is handed over once). */
 async function until(taskId: string, status: string): Promise<any> {
   let seen: any;
@@ -252,6 +276,18 @@ describe("download_course_files as a task", () => {
     expect(done.result.content[0].text).toMatch(/37 downloaded/);
   });
 
+  it("retains the unread Content notice when the result is polled", async () => {
+    synced.fake = async () => ({ ...finished(1), tocTopicCount: 1, tocUnreadEntries: 1 });
+    const task = await start1();
+    const done = await until(task.taskId, "completed");
+    const direct = await start1({}, { tasks: false });
+
+    expect(done.result.content).toEqual(direct.content);
+    expect(done.result.isError).toEqual(direct.isError);
+    expect(done.result.content[0].text).toMatch(/could not read the full Content file list/i);
+    expect(done.result.content[0].text).toMatch(/1 downloaded/);
+  });
+
   it("does not put file names in the status message", async () => {
     const gate = deferred();
     let report!: () => void;
@@ -304,6 +340,42 @@ describe("download_course_files as a task", () => {
   });
 
   describe("cancel", () => {
+    it("starts no background download when the client cancels during the session check", async () => {
+      const ready = deferred();
+      session.wait = ready.promise;
+      // The fake preflight deliberately ignores caller closure and eventually succeeds only
+      // after the test independently proves the SDK provided normal cancellation.
+      const probe: NonNullable<typeof transportProbe.active> = { ended: false };
+      transportProbe.active = probe;
+      const sync = vi.fn(async (options: SyncOptions) => { writeFileSync(join(options.destination, "probe.synthetic"), "synthetic probe only"); return finished(1); });
+      synced.fake = sync;
+      const create = vi.spyOn(store, "create");
+      const caller = new AbortController();
+      const reply = start1({}, { signal: caller.signal }).then(
+        value => ({ value }), error => ({ error }),
+      );
+      try {
+        await vi.waitFor(() => expect(session.reads).toBe(1));
+        expect(probe.signal, "Handler must expose the normal MCP request signal").toBeDefined();
+        expect(probe.signal!.aborted).toBe(false);
+        caller.abort();
+        expect(await reply).toMatchObject({ error: { name: "AbortError" } });
+        await vi.waitFor(() => expect(probe.signal!.aborted, "NORMAL_SERVER_ABORT_NOT_OBSERVED while readiness was pending").toBe(true), { timeout: 1_000 });
+        expect(probe.ended).toBe(false);
+        expect(create).not.toHaveBeenCalled();
+        expect(sync).not.toHaveBeenCalled();
+        ready.resolve();
+        await vi.waitFor(() => expect(probe.ended).toBe(true));
+        expect(vi.mocked(console.error).mock.calls.filter(([line]) =>
+          typeof line === "string" && line.includes("Course download cancelled before the background task started"))).toHaveLength(1);
+        expect({ detachedTaskCreates: create.mock.calls.length, syncStarts: sync.mock.calls.length, destinationFiles: readdirSync(dest) }).toEqual({ detachedTaskCreates: 0, syncStarts: 0, destinationFiles: [] });
+      } finally {
+        // Never supply successful readiness when the transport abort was not observed.
+        session.ready = false;
+        ready.resolve();
+        transportProbe.active = undefined;
+      }
+    });
     it("acknowledges at once; the task reads working (Stopping…) until the sync has ended, then cancelled", async () => {
       const release = deferred();
       let signal!: AbortSignal;
@@ -320,9 +392,20 @@ describe("download_course_files as a task", () => {
       expect(cancelled.body.result).toMatchObject({ resultType: "complete" });
       await vi.waitFor(() => expect(signal.aborted).toBe(true));
 
-      // Still stopping: the folder is locked, and the task does not say it is over.
+      // The default fixture has no telemetry. The log keeps no task ID or arguments.
+      expect(cancellationLogs()).toEqual([
+        [expect.stringMatching(/^\[[^\]]+\] \[INFO\] Background task cancellation requested by the client$/)],
+      ]);
+      const firstStopping = await poll(task.taskId);
+      expect(firstStopping).toMatchObject({ status: "working", statusMessage: "Stopping…" });
+      clock += 1000;
+      expect((await modern("tasks/cancel", { taskId: task.taskId })).body.result).toMatchObject({ resultType: "complete" });
+      expect(cancellationLogs()).toHaveLength(1);
+      // The duplicate cancel did not restart the stop or touch its reported time.
       const stopping = await poll(task.taskId);
-      expect(stopping).toMatchObject({ status: "working", statusMessage: "Stopping…" });
+      expect(stopping).toEqual(firstStopping);
+
+      // Still stopping: the folder is locked, and the task does not say it is over.
       synced.fake = locked(async () => finished(1));
       const early = await start1({}, { tasks: false });
       expect(early.isError).toBe(true);
@@ -339,6 +422,7 @@ describe("download_course_files as a task", () => {
       expect(again.content[0].text).toMatch(/1 downloaded/);
       // Cancelling again, or a task that is over, is still acknowledged.
       expect((await modern("tasks/cancel", { taskId: task.taskId })).body.result).toMatchObject({ resultType: "complete" });
+      expect(cancellationLogs()).toHaveLength(1);
     });
 
     it("is cancelled when the cancel arrives as the sync finishes, and completed when the sync finished first", async () => {
@@ -351,8 +435,11 @@ describe("download_course_files as a task", () => {
       synced.fake = async () => finished(1);
       const early = await start1();
       await vi.waitFor(() => expect(store.running).toBe(0));
-      await modern("tasks/cancel", { taskId: early.taskId });
-      expect((await poll(early.taskId)).status).toBe("completed");
+      const completed = await poll(early.taskId);
+      expect(completed.status).toBe("completed");
+      expect((await modern("tasks/cancel", { taskId: early.taskId })).body.result).toMatchObject({ resultType: "complete" });
+      expect(await poll(early.taskId)).toEqual(completed);
+      expect(cancellationLogs()).toHaveLength(1);
     });
   });
 
@@ -361,6 +448,7 @@ describe("download_course_files as a task", () => {
       const { body } = await modern(method, { taskId: "no-such-task" });
       expect(body.error).toMatchObject({ code: -32602, message: expect.stringContaining("Failed to retrieve task: Task not found") });
     }
+    expect(cancellationLogs()).toHaveLength(0);
   });
 
   it("acknowledges tasks/update for a known task, which never has input outstanding, and changes nothing", async () => {
@@ -392,6 +480,7 @@ describe("download_course_files as a task", () => {
     }
     // The refused cancel did nothing.
     expect((await poll(task.taskId)).status).toBe("working");
+    expect(cancellationLogs()).toHaveLength(0);
     gate.resolve();
   });
 
@@ -629,6 +718,7 @@ describe("download_course_files as a task", () => {
       expect(signal.aborted).toBe(true);
       await ended.promise;
       expect(store.running).toBe(0);
+      expect(cancellationLogs()).toHaveLength(0);
     });
   });
 });

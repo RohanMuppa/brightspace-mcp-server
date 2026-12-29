@@ -71,7 +71,7 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
 
 **Where it is enforced:**
 
-- `folderProblem` in `src/tools/download-folder.ts` checks absolute paths, folder existence and the destination policy for single-file downloads and calendar exports. Only the default calendar folder can be created during export.
+- `folderProblem` in `src/tools/download-folder.ts` checks absolute paths, folder existence and the destination policy for single-file downloads and calendar exports. Only the default calendar folder can be created during export. An existing-folder check that cannot proceed because access is refused or a parent is not a directory returns a `destination` error with recovery guidance, without repeating the filesystem error.
 - `assertAllowedDestination` in `src/utils/download-helpers.ts` runs first in `secureDownload` and in `secureStreamDownload`.
   **Why:** every write to disk starts there, so the rule is enforced once for all tools.
 - `export_due_dates_calendar` (the `.ics` file) does not go through these helpers. It calls `folderProblem` before it reads Brightspace and again before it writes with `writeFileAtomic`. Its text is not a course file, but its folder is chosen through the AI client, so the same rule applies.
@@ -99,7 +99,7 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
   - If the name is taken, the next free name is used, with up to 100 attempts. The form is `name(1).ext`, with no space.
   **Why:** `rename` overwrites. Two downloads could pick the same free name. The later rename would then silently replace the earlier file.
 - The temporary file is removed in a `finally`. A refused or failed download leaves nothing behind.
-- A killed process can leave its `.part` file. Only a later course sync removes it. See the sync section.
+- A killed process or failed cleanup can leave a `.part` file. A cleanup error is logged without replacing the download's result. See the sync section for when stale partial files are removed.
 - The cap is 2 GB (`DISK_MAX_FILE_SIZE`). The stream fails with `tooLarge` once the body passes it.
 - **Short body (`incomplete`):**
   - When a Content-Length is known and fewer bytes arrive, the download fails with `incomplete`. Nothing is published.
@@ -171,12 +171,18 @@ Special cases:
   - HTML starts with `<!doctype html` or `<html`.
   - SVG without a prolog starts with `<svg` or `<!doctype svg`.
   - Other valid UTF-8 text, including notebook JSON, defaults to `text/plain`. Invalid UTF-8 or a NUL byte gives `undetectableType`.
-  - On disk, the file is streamed through the same checks. Only the first 64 characters are kept for the sniff.
+  - On disk, the file is streamed through the same checks. The sniff keeps only a short prefix after leading whitespace, matching the in-memory check.
 - **Empty bodies.** The in-memory and on-disk checks refuse a 0-byte body with `empty`. `get_syllabus` then says the attachment is empty on Brightspace.
   **Why:** the UTF-8 fallback would otherwise accept an empty body as `text/plain` and write a zero-byte file. The in-memory check used to say `undetectableType`, so a 0-byte syllabus read as "format could not be identified" (#436).
 - **Legacy names.** A legacy Office file saved under the wrong extension gets its real extension. For example, a `.xls` requested as `Grades.xlsx` is saved as `Grades.xls`. The response then carries a note.
 
-The error kinds are a closed set in `src/utils/download-errors.ts`: `unsupportedType`, `undetectableType`, `badFilename`, `pathTraversal`, `tooLarge`, `incomplete`, `forbiddenDestination` and `empty`.
+The error kinds are a closed set in `src/utils/download-errors.ts`: `unsupportedType`, `undetectableType`, `badFilename`, `pathTraversal`, `tooLarge`, `incomplete`, `forbiddenDestination`, `empty`, `diskFull`, `diskPermission`, `readOnly` and `fileBusy`.
+
+- **A disk that cannot take the file.** `diskWriteFailure` turns a write error into one of the last four kinds by its own `code`: `ENOSPC` and `EDQUOT` are `diskFull`, `EACCES` and `EPERM` are `diskPermission`, `EROFS` is `readOnly`, `EBUSY` is `fileBusy`. `secureStreamDownload`, `secureDownload` and the calendar export apply it. Their text is in `DOWNLOAD_FAILURE_GUIDANCE`, and the error kind is `destination`.
+  - Only the error's own code counts. A cut connection reaches the code as a bare `TypeError` with the network code on its `cause`, and a `connect` failure can also be `EACCES`, so neither is taken for a disk problem.
+  - The sync does not retry these. Its retry list is `incomplete` and a cut stream.
+  - The kind names are the diagnostic reasons of the same names, so a failed write is reported as what it was (see [Diagnostics](diagnostics.md)).
+  **Why:** a full or locked disk stops the body short, and the stream helper called every short body `incomplete`: "the connection closed". A student with a full disk was told to retry, and the sync retried three times. Without a Content-Length it was "An unexpected error occurred" (PR #560).
 
 ## A whole course: download_course_files and sync
 
@@ -250,7 +256,7 @@ The manifest is `.brightspace-sync.json` in the destination root. It is written 
 
 - Shape: `version: 1`, then `courses`, then the course id, then the topic id. An optional `extras` key holds the assignment and announcement files (see [Beyond Content](#beyond-content-assignments-and-announcements)). Each entry has `path`, `bytes`, `size`, `mtimeMs` and an optional [`fileId`](#what-is-already-saved). `path` is relative to the destination, with `/` separators.
 - `size` and `mtimeMs` are recorded from the file as the sync left it.
-- The manifest is written every 25 files or every 2 seconds. It is also written at the end of every run, however the run ends.
+- When the manifest has changed, it is written every 25 files or every 2 seconds, and at the end of the run. A repeat sync that reuses the same assignment and announcement folders and has no new records leaves the manifest untouched.
 - It is read at the start. A missing manifest is empty. A manifest that cannot be read is treated as empty, with a warning.
 - An entry is dropped if its path is absolute, has `\` or a NUL byte, has an empty, `.` or `..` part, or is over 4096 characters.
 - A file is found again by its topic id, not its name.
@@ -288,6 +294,8 @@ The modes are `skip`, `replace` and `keep_both`. The CLI flag is `--existing`.
   - A process that makes its lock or guard and cannot write it, as on a full disk, removes it again (`createLock`). Otherwise the next try would say that another sync is running, and not that the disk is full.
 - Windows refuses a lock file for a moment (`EPERM`, `EACCES` or `EBUSY`) when another process has just removed it, or a virus scanner has it open. Creating, reading and removing a lock or its guard is therefore tried 5 times within 200 ms (`retryTransient`). Before every try of a removal, the file is looked at again (`removeLock`, `withGuard`): by then its owner can have released it, and another process can have made its own.
   **Why:** a sync that started just as another one ended failed with `EPERM: operation not permitted`, 45 times in the stress run below, and 22 ledger writes failed the same way.
+- A disk that cannot create the lock or its guard gives the same disk-specific answer as a failed download, and the sync fetches nothing. The error gets that answer only after `retryTransient` has given up, because the retry reads its code.
+  **Why:** a failure creating the first file comes before the stream writer, so a full disk there looked like an unexpected error (PR #560).
 - Only one process may remove a stale lock: the one that holds its guard, `.brightspace-sync.lock.takeover`, which is created exclusively (`withGuard`). It reads the lock again before it removes it. There are up to 60 attempts.
   **Why:** "two running together would plan the same names and race each other's writes and manifest."
   - A guard dated more than 30 seconds from now was left by a process that died while holding it. It is removed the same way, by the one process that holds a guard of its own for it, `.brightspace-sync.lock.takeover.takeover`.
@@ -303,7 +311,7 @@ The modes are `skip`, `replace` and `keep_both`. The CLI flag is `--existing`.
 
 ### Partial files
 
-- A real run starts by removing `.download-<uuid>.part` files left by a killed run. Only regular files with that exact name, and older than 1 hour by mtime, are removed.
+- A real run starts by removing stale `.download-<uuid>.part` files. Only regular files with that exact name, and older than 1 hour by mtime, are removed.
 - Nothing is followed through a symbolic link. Hidden folders are not walked. The walk stops at 64 levels or 50,000 entries.
 - Each run that removes any file logs a line at INFO.
 
@@ -342,6 +350,8 @@ Each failed file gets one short reason, from `describeFailure`:
 - A network error: "Could not connect to Brightspace".
 - A name or path the filesystem refuses: the path is too long, or the file system does not accept the name.
 - A dropped connection: "The connection to Brightspace dropped".
+- A disk that is full, locked or read-only: the `DownloadError` text above, which names it. This includes a failed `mkdir` for a new module or attachment folder, before any file bytes are written. If the folder check fails after the response has opened, the unused body is cancelled. Other files can still be saved.
+  **Why:** `locateFolder` creates these folders before the stream writer runs. A disk error at that step otherwise reads only “Unexpected error” for the affected file (PR #560).
 - Anything else: "Unexpected error". The raw error is logged as a warning.
 
 Nothing from a response body or header is echoed into the message.
@@ -361,8 +371,9 @@ An explicit `download_file` request with `coursePath` can start one sign-in if t
 
 The answer is text. If sign-in blocks the file list, both the preview and download lead with sign-in guidance and leave the file count unknown. If sign-in interrupts a download later, the answer includes actual progress and tells the student how to continue. A completed download begins with "Course N saved to D: X downloaded, Y already on disk, Z failed, W not attempted."
 
+- The download projects the planner's `unreadEntries` into optional `tocUnreadEntries`. It keeps readable results but does not present their total as a complete inventory.
 - Not-file counts are listed separately: web links, embedded video and media, broken items, other non-file items, empty files, and files that are locked or not yet released. The answer says these Content items are not files, so they are not missing from the Content sync.
-- The answer always ends with a scope line (`CONTENT_ONLY_SCOPE` in `src/sync/summary.ts`): the sync covers the Content area only, and it names the tool for each thing it skipped (`NOT_COVERED`). `download_course_files`, `get_whats_new` and the `sync` command all carry it; `get_whats_new` also returns `NOT_COVERED` as `notCovered`.
+- The scope line (`CONTENT_ONLY_SCOPE` in `src/sync/summary.ts`) names the areas covered and the tools for what was skipped (`NOT_COVERED`). `download_course_files`, `get_whats_new` and the `sync` command all carry it; `get_whats_new` also returns `NOT_COVERED` as `notCovered`.
   **Why:** reported 2026-11-19 from a live course (PR #467). An agent asked to "pull everything" read "These are not missing from the sync" as "the course is saved" and never downloaded the student's own submissions, which this tool does not look at.
 - A 0-byte file is counted as empty. This happens when the response has no body or a Content-Length of 0, and also when the body turns out to be 0 bytes. Empty files are not written, and they are not failures.
 - Names in the answer are JSON-quoted. The answer says once that they come from the course. Each list shows at most 20 names.
@@ -386,7 +397,9 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 - A group folder's student feedback route is not tried, so its feedback is `unknown`, and the files are saved under `submission files/`.
   **Why:** the student route can answer with a groupmate's record, and no file must be called "your submission" when someone else made it.
 - A missing field is unknown: a list that is absent, null or not an array is "Brightspace's answer had no file list", and only a present empty array is none. A submission, folder or announcement with no usable id is counted in `unknown` rather than dropped.
+- If any announcement's attachment list is unknown, the sync summary counts only announcements confirmed to have attachments. It still lists what could not be read.
 - Feedback attachments are fetched only for released feedback (`IsGraded` not false), and the signed-in user lookup for them gets the abort signal.
+- Submission, assignment, announcement and attachment ids must be numbers or numeric strings representing positive safe integers. An array or object is not an id; the sync reports that metadata as unknown.
 - Submission files come from `/dropbox/folders/{folder}/submissions/{submission}/files/{file}`, with no `/download` suffix (2026-11-19: the suffixed route answers 404 on a live school; the plain route was confirmed on a live course). Feedback attachments come from `/dropbox/folders/{folder}/feedback/user/{userId}/attachments/{file}`, listed by the feedback record's `Files`. That route is documented but has not been confirmed on a live school, so a failure there is `unknown`, never "none".
 - Names: every remote name goes through `sanitizeComponent` and a `NameSet`, and is planned inside the path budget: when there is one (Windows), the folder name gets 40% of the room left and the file name the rest, each at least 16 characters, with the extension kept. An assignment's and an announcement's folder is recorded by id in the manifest, so a rename on Brightspace keeps the same folder. A resubmission with the same file name becomes `name (2).ext`.
 - The top-level folders: existing Content is never moved. The extras take the first free name (`Assignments`, else `Assignments (2)`, and so on), judged against the names Content plans, the paths already in the Content manifest, and, the first time a root is chosen, a listing of the destination. Any file, folder or link there counts, compared with `foldKey` (case and Unicode folded) on every platform. The choice is recorded in the manifest and reused.
@@ -410,6 +423,8 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 - Known limit: after an older server dropped `extras`, `existing: keep_both` saves a numbered copy of each extra file on every rerun that is not the same size as the one on disk, since the sync no longer knows the file is its own. Under `skip` and `replace` nothing is duplicated or replaced. The same applies to the extras folder: with no recorded root, the folder already on disk counts as taken, so the next run writes into `Assignments (2)` and leaves the old one untouched.
 - `feedback.md`: the text is rendered, hashed with SHA-256 and compared with the manifest's hash. The same hash writes nothing. A different hash rewrites the file atomically in place, in every `existing` mode, when the file is still as the sync wrote it (`unchangedSinceSync`).
   - Dates are shown in the server's time zone (the same source as `get_server_info`'s `localTimezone`, via `src/utils/timezone.ts`), written with `Intl.DateTimeFormat` and an explicit zone, followed by the instant as received. Only an ISO instant with a `Z` or an offset is read; anything else is written as received. Changing the zone changes the text, so the hash differs and `feedback.md` is rewritten once (if the student has not edited it).
+  - A failed atomic write of `feedback.md` reports the known disk reason for that file without counting it as written or refreshed.
+    **Why:** this generated file bypasses the download stream writer that classifies disk failures (PR #560).
   - If the student edited it, `skip` and `replace` leave it and count it. `keep_both` writes `feedback (2).md`, records that as the tracked file, and refreshes it in place from then on. If the tracked copy is edited too, it is left alone and counted: there is never a third copy.
   - A tracked file the student deleted is written again at the tracked path; an untracked `feedback.md` is never taken for it.
   - Instructor text is a blockquote with every line prefixed. All remote text (feedback, rubric cells, assignment, rubric, file and submitter names, dates, reasons) goes through one rule: characters a viewer could turn into structure, a link or markup are written as character references, and nothing of ours is wrapped around remote text.
@@ -423,11 +438,14 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 ### Dry run
 
 - `dryRun` reads the table of contents and the manifest, then lists the planned names. It writes nothing. It takes no lock, creates no folder and removes no partial file.
+- If the file cap cuts a preview short, raise the cap or preview a smaller module. Repeating the same preview starts from the beginning.
 - The tool needs the folder to exist. The CLI's dry run does not create the folder, so it can name one that does not exist yet.
 
 ### The `sync` command
 
 - A real run creates `--dest` if it is missing. It does this after the destination check, so a refused path leaves no folder behind. The tool does not create its folder.
+- The command classifies errors from the initial `mkdir` before creating its client or taking the sync lock. The error handler reports the reason without changing the exit code.
+  **Why:** a disk failure creating `--dest` came before the download paths covered by PR #560, so it gave only an unexpected error.
 - The CLI applies the 5 GB byte default. It has no time limit.
 - Exit codes:
   - 0: everything done.
@@ -439,7 +457,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 
 `get_whats_new` (`src/tools/get-whats-new.ts`) answers "which content topics do I not have yet?" by topic id. Its state comes from two places, joined in `readSavedState` (`src/sync/saved-topics.ts`).
 
-**The ledger** is `saved-topics.json` next to `config.json`, in `~/.brightspace-mcp/`. It is written atomically with mode `0600`.
+**The ledger** is `saved-topics.json` next to `config.json`, in `~/.brightspace-mcp/`. It is written atomically with mode `0600`. Remembering the same most-recent sync folder leaves the ledger file untouched; reusing an older folder moves it to the end of the list.
 
 - Shape: `version: 1`, then `schools`, then the school's origin, then `courses` (course id, then topic id) and `syncRoots` (course id, then a list of folders). Each topic entry has `path` (absolute), `size`, `savedAt` and, when available, `fileId` and `lastModified`.
 - A topic can also be marked by the student with `mark_course_files_saved` (`src/tools/mark-course-files-saved.ts`). That entry has `marked: true`. With a path it is an ordinary entry plus `marked`. Without one it has no `path`, only `marked`, `size` 0 and `savedAt`.
@@ -502,6 +520,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
   - So `get_whats_new` lists that topic as unsaved until it is downloaded once under a recorded save.
   - The tool text says unsaved means "no record of saving", and tells the agent to ask before downloading everything again.
 - **Counters add up.** `planFiles` counts every module and topic it reads (`modulesSeen`, `topicsSeen`), every entry that was not an object (`unreadEntries`) and topics by `TypeIdentifier/TopicType` (`typeCounts`). Each topic seen is a file in the plan or one of `link`, `media`, `broken`, `other`, so `topicsSeen` = files + those four. `get_whats_new` returns them as `tableOfContents`, and the sync summary prints the total.
+  - A root without either list (including a null or non-object response) counts as one unread entry, not a verified empty course. An empty `Modules` or `Topics` list is valid. A module-scoped request cannot determine whether its module exists when the root is unreadable.
   - A live course (5.2.16) reported 138 files and 4 links for a table that `get_course_content` counted as 153 topics, with 12 quiz quickLinks in one module. Every topic the walk reads lands in a counter, so the missing topics were not in the `/content/toc` response, or were in a shape the walk does not read. The code and the fake cannot say which, or why. `tableOfContents` lets the next live run show it: `topicTypes` names what the table holds, and `unreadEntries` counts what it could not read.
   - The note in the answer says that a topic missing from the table is in none of the lists. It does not claim a cause. With `moduleId` the counters cover that module only, and the note says so.
   - `topicTypes` keys are `TypeIdentifier/TopicType`, or just `TypeIdentifier` when the table has no `TopicType` (/content/toc often omits it), or `unknown` when it has no identifier. The sync summary does not print these keys.
@@ -529,7 +548,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 | Extension kept in a name | 20 characters or fewer | `MAX_EXTENSION_CHARS` in `src/sync/names.ts` |
 | Shortest shortened name | 16 characters | `MIN_NAME_CHARS` in `src/sync/course-sync.ts` |
 | Windows full path | 250 characters (Windows only) | `WINDOWS_PATH_BUDGET` in `src/sync/course-sync.ts` |
-| Manifest save | Every 25 files or 2 seconds, and at the end | `MANIFEST_BATCH_FILES`, `MANIFEST_BATCH_MS` in `src/sync/course-sync.ts` |
+| Manifest save | If changed: every 25 files or 2 seconds, and at the end | `MANIFEST_BATCH_FILES`, `MANIFEST_BATCH_MS` in `src/sync/course-sync.ts` |
 | Sync folders remembered per course | 20 | `MAX_SYNC_ROOTS` in `src/sync/saved-topics.ts` |
 | Manifest path length | 4096 characters | `validRelativePath` in `src/sync/manifest.ts` |
 | Manifest mtime match | 1 ms | `unchangedSinceSync` in `src/sync/manifest.ts` |

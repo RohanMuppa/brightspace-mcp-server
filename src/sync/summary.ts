@@ -29,7 +29,7 @@ export const NOT_COVERED = [
 ] as const;
 
 /** A phase stopped before its first read still belongs in the "did not look at" list. */
-function scopeFor({ included, assignments, announcements }: Pick<SyncResult, "included" | "assignments" | "announcements">): string {
+function scopeFor({ included, assignments, announcements, tocUnreadEntries }: Pick<SyncResult, "included" | "assignments" | "announcements" | "tocUnreadEntries">): string {
   const covered = [
     included?.submissions && !assignments?.notRun && "the student's own submissions, a feedback.md per assignment and feedback attachments",
     included?.assignmentFiles && !assignments?.notRun && NOT_COVERED[1].what,
@@ -37,7 +37,8 @@ function scopeFor({ included, assignments, announcements }: Pick<SyncResult, "in
   ];
   const remaining = NOT_COVERED.filter((_, i) => !covered[i]).map(({ what, tool }) => `${what} (${tool})`);
   const extra = covered.filter(Boolean).join(", ");
-  const scope = extra ? `This covered the Content area plus ${extra}.` : "This covers the Content area only, not the whole course.";
+  const content = tocUnreadEntries ? "the readable part of the Content area" : "the Content area";
+  const scope = extra ? `This covered ${content} plus ${extra}.` : `This covers ${content} only, not the whole course.`;
   return `${scope} It did not look at: ${remaining.join("; ")}.`;
 }
 
@@ -61,23 +62,26 @@ const STOP_WORDS: Record<string, string> = {
 
 const folderNote = (folder: string | undefined): string => (folder ? ` Saved in the folder ${quoted(folder)}.` : "");
 
-function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements"], dryRun: boolean): string[] {
+function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements"], { dryRun, stopped }: Pick<SyncResult, "dryRun" | "stopped">): string[] {
   if (!phase) return [];
+  // A preview saves nothing, so the same call lists the same files again. These phases cover the whole
+  // course, so a smaller module would not help either.
+  const preview = dryRun && !stopped;
   const assignment = "folders" in phase;
   const title = assignment ? "Assignments" : "Announcements";
   const item = assignment ? "assignment" : "announcement";
   if (phase.notRun) {
-    return [`${title} were not checked because the run stopped (${STOP_WORDS[phase.notRun] ?? phase.notRun}); nothing was read, so this says nothing about whether there are any. Run it again to get them.`];
+    return [`${title} were not checked because the run stopped (${STOP_WORDS[phase.notRun] ?? phase.notRun}); nothing was read, so this says nothing about whether there are any. ${dryRun && phase.notRun === "max_files" ? "Raise the file cap to see them." : "Run it again to get them."}`];
   }
 
   const lines: string[] = [];
-  const preview = "Dry run: the files that would be saved are listed below.";
+  const listedBelow = "Dry run: the files that would be saved are listed below.";
   if (phase.listUnreadable) {
     const missing = assignment ? item : "announcement attachment";
     lines.push(`${title}: the ${item} list could not be read (${phase.listUnreadable}), so no ${missing} was saved. This is not "the course has no ${item}s".`);
   } else if (assignment) {
     const read = `Assignments: ${plural(phase.folders, item)} read (${phase.hiddenFoldersSkipped} hidden skipped`;
-    if (dryRun) lines.push(`${read}). ${preview}`);
+    if (dryRun) lines.push(`${read}). ${listedBelow}`);
     else {
       const saved = [
         plural(phase.submissionFilesDownloaded, "submitted file"),
@@ -88,8 +92,9 @@ function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements
         `feedback.md: ${phase.feedbackWritten} written, ${phase.feedbackRefreshed} refreshed, ${phase.feedbackUnchanged} unchanged.${folderNote(phase.folder)}`);
     }
   } else {
-    const read = `Announcements: ${plural(phase.read, item)} read, ${phase.withFiles} with files`;
-    lines.push(dryRun ? `${read}. ${preview}` : `${read}, ${plural(phase.filesDownloaded, "file")} saved.${folderNote(phase.folder)}`);
+    const qualified = phase.unknown.length > 0 ? " confirmed" : "";
+    const read = `Announcements: ${plural(phase.read, item)} read, ${phase.withFiles}${qualified} with files`;
+    lines.push(dryRun ? `${read}. ${listedBelow}` : `${read}, ${plural(phase.filesDownloaded, "file")} saved.${folderNote(phase.folder)}`);
   }
   if (assignment) {
     if (phase.notSubmitted > 0) lines.push(`${plural(phase.notSubmitted, item)} had nothing submitted (Brightspace said so).`);
@@ -99,8 +104,14 @@ function phaseLines(phase: SyncResult["assignments"] | SyncResult["announcements
   const partial = assignment ? phase.foldersPartlySaved : phase.partlySaved;
   const missed = assignment ? phase.foldersNotReached : phase.notReached;
   const note = assignment ? " (no feedback.md was written for them)" : "";
-  if (partial > 0) lines.push(`${plural(partial, item)} only partly saved because the run stopped${note}; run it again to finish.`);
-  if (missed > 0) lines.push(`${plural(missed, item)} not reached because the run stopped; call it again to continue.`);
+  if (partial > 0) {
+    lines.push(preview
+      ? `${plural(partial, item)} only partly listed. If the file cap was reached, a higher one shows more.`
+      : `${plural(partial, item)} only partly saved because the run stopped${note}; run it again to finish.`);
+  }
+  if (missed > 0) {
+    lines.push(`${plural(missed, item)} not reached because the run stopped; ${preview ? "raise the file cap to see more" : "call it again to continue"}.`);
+  }
   return lines;
 }
 
@@ -117,17 +128,21 @@ function unknownLines(result: SyncResult): string[] {
   ];
 }
 
-/** A compact plain-text account of a sync: counts first, then the files that need attention. */
+/** A compact plain-text account of a sync: what could be checked, counts, then files. */
 export function summarizeSync(result: SyncResult): string {
-  const { nonFiles } = result;
+  const { nonFiles, tocUnreadEntries = 0 } = result;
   const lines: string[] = [];
+  if (tocUnreadEntries > 0) {
+    lines.push(`Could not read the full Content file list from Brightspace (${plural(tocUnreadEntries, "unread part")}). More files may exist.`);
+  }
   if (result.authError && result.tocTopicCount === undefined) {
     lines.push(result.authError);
     lines.push(`The file list for course ${result.courseId} could not be read. Nothing was downloaded. Retry after signing in.`);
   } else if (result.dryRun) {
-    lines.push(`Dry run for course ${result.courseId}: ${plural(result.planned?.length ?? 0, "file")} would be downloaded to ${result.destination}. Nothing was downloaded or created.`);
+    const action = tocUnreadEntries > 0 ? "confirmed for download" : "would be downloaded";
+    lines.push(`Dry run for course ${result.courseId}: ${plural(result.planned?.length ?? 0, "file")} ${action} to ${result.destination}. Nothing was downloaded or created.`);
   } else {
-    const status = result.authError ? "download interrupted in" : "saved to";
+    const status = result.authError ? "download interrupted in" : tocUnreadEntries > 0 ? "partial results for" : "saved to";
     lines.push(`Course ${result.courseId} ${status} ${result.destination}: ${result.downloaded.length} downloaded, ${result.skippedExisting} already on disk, ${result.failed.length} failed, ${result.notAttempted} not attempted.`);
   }
   if (result.authError && result.tocTopicCount !== undefined) {
@@ -140,7 +155,10 @@ export function summarizeSync(result: SyncResult): string {
   } else if (result.stopped === "max_total_bytes") {
     lines.push(`Stopped at the download size limit with ${plural(result.notAttempted, "file")} not attempted. Call it again to continue, or raise the size limit.`);
   } else if (result.notAttempted > 0) {
-    lines.push(`${plural(result.notAttempted, "file")} not attempted because of the file cap. Run it again to continue: files already on disk are skipped.`);
+    const guidance = result.dryRun
+      ? "Raise the file cap or preview a smaller module to see more."
+      : "Run it again to continue: files already on disk are skipped.";
+    lines.push(`${plural(result.notAttempted, "file")} not attempted because of the file cap. ${guidance}`);
   }
 
   const skipped: string[] = [];
@@ -152,13 +170,16 @@ export function summarizeSync(result: SyncResult): string {
   if (nonFiles.unavailable) skipped.push(`${plural(nonFiles.unavailable, "file")} locked or not yet released`);
   if (skipped.length > 0) lines.push(`Not files, so not downloaded: ${skipped.join("; ")}. These Content items are not files, so they are not missing from the Content sync.`);
 
-  if (result.tocTopicCount !== undefined) {
+  if (result.tocTopicCount !== undefined && (tocUnreadEntries === 0 || result.tocTopicCount > 0)) {
     const files = result.tocTopicCount - nonFiles.link - nonFiles.media - nonFiles.broken - nonFiles.other;
-    lines.push(`The table of contents lists ${result.tocTopicCount} topics: ${files} files and ${result.tocTopicCount - files} that are not files. If the course page shows more topics than that, Brightspace's table of contents does not include them.`);
+    const counts = `${result.tocTopicCount} topics: ${files} files and ${result.tocTopicCount - files} that are not files.`;
+    lines.push(tocUnreadEntries > 0
+      ? `The part of the table of contents that could be read lists ${counts}`
+      : `The table of contents lists ${counts} If the course page shows more topics than that, Brightspace's table of contents does not include them.`);
   }
   if (result.tocTruncated) lines.push("This course's table of contents is larger than the sync reads, so part of it was ignored.");
 
-  lines.push(...phaseLines(result.assignments, result.dryRun), ...phaseLines(result.announcements, result.dryRun), ...unknownLines(result));
+  lines.push(...phaseLines(result.assignments, result), ...phaseLines(result.announcements, result), ...unknownLines(result));
 
   const listed = [
     ...list("Would download", (result.planned ?? []).map(quoted)),

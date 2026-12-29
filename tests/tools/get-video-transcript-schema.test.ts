@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { listedTool } from "./mcp-fixtures.js";
 import { registerGetVideoTranscript } from "../../src/tools/get-video-transcript.js";
+import { GetCourseContentSchema } from "../../src/tools/schemas.js";
+import { content, contentFields } from "./content-fixtures.js";
 
 /**
  * Some MCP clients drop JSON Schema keywords such as `maximum`, so a caller can
@@ -23,6 +25,26 @@ describe("get_video_transcript — advertised input schema", () => {
 
   it("states the 100000 maxChars limit in the parameter description", () => {
     expect(tool.inputSchema.properties.maxChars.description).toMatch(/100,?000/);
+  });
+
+  it("advertises accepted course content filters with a fallback for embedded video topics", async () => {
+    const filters = /typeFilter: '([^']+)' or '([^']+)'/.exec(tool.description)?.slice(1) ?? [];
+    const valid = filters.map(typeFilter => GetCourseContentSchema.safeParse({ courseId: 101, typeFilter }));
+    expect(valid.map(result => result.success)).toEqual([true, true]);
+    const [video, fallback] = filters;
+    const topic = (Id: number, TypeIdentifier: string, Url: string) => ({
+      ...contentFields, Id, Title: `Topic ${Id}`, Type: 1, TopicType: 3, TypeIdentifier, Url,
+    });
+    const { read } = content(101, () => [
+      topic(1, "Link", "https://example.invalid/video/lecture"),
+      topic(2, "ContentService", "/d2l/lti/fixture"),
+    ]);
+
+    const filtered = await read({ typeFilter: video });
+    const recovered = await read({ typeFilter: fallback });
+    expect(filtered.contentTree.map((item: { id: number }) => item.id)).toEqual([1]);
+    expect(recovered.contentTree.map((item: { id: number }) => item.id)).toEqual([1, 2]);
+    expect(recovered.contentTree[1]).toMatchObject({ id: 2, embeddedMedia: true });
   });
 
   it("explains paging to the end of a transcript via offset and nextOffset", () => {

@@ -34,6 +34,21 @@ const OWNER_LOCK = "owner.lock";
 export const CLIENT_ELICITATION_HEADER = "x-brightspace-client-elicitation";
 
 /**
+ * What a log line calls a request: its method, and for a tool call the tool's
+ * name (`tools/call download_course_files`). Never its arguments.
+ */
+export function describeCall(message: unknown): string {
+  const { method, params } = (message ?? {}) as { method?: unknown; params?: { name?: unknown } };
+  if (typeof method !== "string") return "a message";
+  return method === "tools/call" && typeof params?.name === "string" ? `${method} ${params.name}` : method;
+}
+
+/** Whole seconds since `startedAt`, for a log line. */
+export function secondsSince(startedAt: number): number {
+  return Math.round((Date.now() - startedAt) / 1000);
+}
+
+/**
  * The directory one shared runtime lives in: one per account (inside its
  * session directory), settings, and package version. Two chats share a
  * runtime only when they would have built the same one themselves, and an
@@ -95,7 +110,8 @@ export async function serveSharedRuntime(
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
       clearTimeout(idleTimer);
-      await fs.unlink(stateFile).catch(() => {});
+      // Only its own address: a runtime that was frozen may wake up after another one took its place.
+      if ((await readRuntimeAddress(dir))?.token === token) await fs.unlink(stateFile).catch(() => {});
       await server?.close();
       await releaseLock();
       markStopped();
@@ -160,7 +176,7 @@ async function claimOwnership(dir: string): Promise<(() => Promise<void>) | unde
  * refused or timed-out connection, or a 401 from another server now on that
  * port, counts: a runtime that is shutting down (503) is still alive.
  */
-async function answers(address: RuntimeAddress): Promise<boolean> {
+export async function answers(address: RuntimeAddress): Promise<boolean> {
   try {
     const response = await fetch(address.url, {
       headers: { Authorization: `Bearer ${address.token}` },

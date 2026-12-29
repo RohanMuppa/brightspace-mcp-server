@@ -50,6 +50,8 @@ The step-by-step install an agent follows, including the `--prepare --json` resu
 - `--prepare` and `--sign-in` together is an error.
 - The wizard and `--sign-in` need terminal input and output. If either is redirected, they exit 2 and print the corresponding `--prepare` command. Cancelling a prompt with Ctrl+C or closing its input exits 130. Settings saved before cancellation remain on disk. If you choose to sign in and that attempt fails, both modes exit 1 and print a retry command. Choosing to sign in later still completes the wizard.
 
+For JSON-based desktop app configurations, setup backs up a malformed root or a present `mcpServers` value that is not an object before rebuilding it. The warning names the backup. Other top-level settings in a valid root object are kept. If creating the backup fails, setup leaves that app's configuration unchanged.
+
 For Antigravity, setup prefers the [current global config](https://antigravity.google/docs/mcp/) at `~/.gemini/config/mcp_config.json` when its directory exists and falls back to `~/.gemini/antigravity/mcp_config.json` for older installations.
 
 For Codex, setup uses the `codex` CLI when available and falls back to `config.toml` in `$CODEX_HOME` (or `~/.codex`) when the directory exists without the CLI on `PATH`. Both paths report a disabled Brightspace entry as `different_left`. Setup keeps it disabled unless you explicitly replace it. `--replace` installs the default command, including when the disabled entry points to a shared server.
@@ -67,7 +69,7 @@ The `config.toml` fallback edits only a plain `[mcp_servers.brightspace]` table.
 | `auth --logout --this-computer` | The same local sign-out, without the question |
 | `auth --logout --everywhere` | The local sign-out, then end the saved session on the school's Brightspace server, and print the Microsoft link for other devices. Keeps the password and authenticator key. Exits 1 if it could not confirm the server side, after still signing out locally |
 
-Giving both `--this-computer` and `--everywhere` prints the usage line and exits 2.
+Giving both `--this-computer` and `--everywhere` prints the usage line and exits 2. Each scope flag requires `--logout`; otherwise the command exits 2 with usage rather than starting a sign-in.
 
 The auth CLI re-runs itself through the pinned `@latest` command when it detects that it is a stale copy (`src/utils/self-update.ts`). `D2L_NO_UPDATE_CHECK` turns that off.
 
@@ -106,9 +108,9 @@ Downloads a whole course into folders named after its modules, using the saved s
 | `--existing <mode>` | `skip` (default), `replace` or `keep_both` |
 | `--module <id>` | Only this module and the modules inside it |
 | `--dry-run` | List what would be downloaded and download nothing |
-| `--json` | Print only the result object on stdout. Progress and the summary go to stderr |
+| `--json` | Print only the result object on stdout. Progress and the summary go to stderr. `tocUnreadEntries` is set when some of the Content file list could not be read |
 | `--max-files <n>` | Most files to download in one run (default 300) |
-| `--notify` | macOS notification when new files arrive or the sign-in has expired; says it could not check (never "0 new files") when a run failed or left files unchecked; quiet when nothing changed |
+| `--notify` | macOS notification when new files arrive or the sign-in has expired; says it could not check (never "0 new files") when a run failed or left files unchecked; quiet when nothing changed. A dry run sends no notification |
 | `--help` | Print the flags |
 
 With `--json`, stdout contains one JSON object: the sync result if one is available (even if some files failed), or `{"error":"…"}` if the command could not return a result. Progress, summaries, and error messages go to stderr. `--help` still prints the usage text to stdout.
@@ -116,9 +118,11 @@ With `--json`, stdout contains one JSON object: the sync result if one is availa
 | Exit | Meaning |
 |------|---------|
 | 0 | Everything was done |
-| 1 | Something failed or was not attempted. A sign-in lost partway counts |
-| 2 | Usage error. An unknown module, a refused destination, or a sync already running into the same folder all count |
+| 1 | Something failed or was not attempted, the Content file list could not be read in full, or sign-in was lost partway |
+| 2 | Usage error. An unknown module, a `--module` that could not be checked because the file list was unreadable, a refused destination, or a sync already running into the same folder all count |
 | 130 | Stopped by Ctrl-C or SIGTERM, with no partial file left behind |
+
+If the command cannot create `--dest` because its disk is full, locked, or read-only, it reports the reason and exits 1 before reading the course.
 
 The CLI has no time limit; the `download_course_files` tool does. The rules for where files may be saved and what `replace` may overwrite are in [docs/internals/downloads.md](../internals/downloads.md).
 
@@ -138,7 +142,7 @@ schedule --remove --course <id>
 - It checks `--dest` with the sync's destination rule before writing anything.
 - It loads the agent with `launchctl bootstrap gui/<uid>`, falling back to `load`, and replaces an existing schedule for that course.
 - The course id must be a positive integer. Values are XML-escaped. The plist is written atomically, mode 0600.
-- `--list` lists the schedules this tool created. `--remove --course <id>` stops one and deletes its plist.
+- `--list` lists the schedules this tool created. A missing schedule directory counts as empty; other directory read failures are reported on stderr and exit 1. `--remove --course <id>` stops one and deletes its plist.
 - Only files named `com.brightspace-mcp-server.sync.<id>.plist` are checked. If `--list` reads a non-empty file whose `Label` does not match, it warns on stderr and omits that entry; the warning alone does not make listing fail. Removing or replacing a file requires its `Label` to match; otherwise the file is left unchanged and the command exits 1.
 - `--remove` and a replacement first stop the loaded agent and check with `launchctl print` that it is gone. If launchd still has it, nothing is changed and the command exits 1 and prints `launchctl bootout gui/<uid>/<label>`.
 - If `launchctl` cannot load a new schedule, the plist just written is removed again and the command exits 1.
@@ -150,7 +154,8 @@ schedule --remove --course <id>
 
 - Each check prints one ✓ or ✗ line with one plain-English next step.
 - One more line reports the 2FA shortcuts (remember this device, saved authenticator key). It is informational and never changes the exit code.
-- `--json` prints `{checks: [{id, ok, line}], allOk, notes}` instead.
+- `--json` prints `{checks: [{id, ok, line}], allOk, notes}` instead. A completed check exits 0 if all checks passed, or 1 if any failed.
+- `--help` prints plain usage and exits 0 without running checks (including with `--json`). An unknown flag or unexpected argument prints usage on stderr and exits 2 before any checks.
 
 ## repair
 

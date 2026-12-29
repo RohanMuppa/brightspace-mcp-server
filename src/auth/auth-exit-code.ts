@@ -25,3 +25,11 @@ export function authExitCode(error: unknown): number {
               : code === "AUTH_STUCK" ? 10
                 : error instanceof MfaApprovalError ? 7 : 1;
 }
+
+/** Terminal next steps: transport and unsettled-page failures preserve the
+ * saved sign-in, so do not suggest updating saved credentials for them.
+ */
+export function authFailureAdvice(exitCode: number): { setup: boolean; retry: boolean } {
+  const retry = exitCode !== 8 && exitCode !== 9;
+  return { setup: retry && exitCode !== 6 && exitCode !== 10, retry };
+}

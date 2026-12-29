@@ -6,7 +6,7 @@ For a student who uses Codex, or who wants to run one Brightspace server and poi
 
 Each chat launches the usual command, but that command is only a small relay. The first question from any chat starts one shared background server for this computer, and every other chat (Claude Desktop, Codex, Cursor, …) uses it. That means one sign-in, one saved session and one cache. Two chats starting at the same moment still end up with one server, and closing a chat never interrupts another chat's question.
 
-After 10 minutes with no question running, the shared server stops by itself, and the next question starts it again. Change the wait with `D2L_RUNTIME_IDLE_SECONDS`. Chats share a server only when they use the same `D2L_*` settings and the same package version. Its log is `runtime.log` under `<session dir>/shared-runtime/<hash>/` (the session dir is `~/.d2l-session` by default).
+After 10 minutes with no question running, the shared server stops by itself, and the next question starts it again. Change the wait with `D2L_RUNTIME_IDLE_SECONDS`. If it freezes, a fresh one takes over within about a minute; a question that was already running may end with an error, and asking again works. Chats share a server only when they use the same `D2L_*` settings and the same package version. Its log is `runtime.log` under `<session dir>/shared-runtime/<hash>/` (the session dir is `~/.d2l-session` by default).
 
 ## Running the shared server yourself (optional)
 

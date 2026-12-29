@@ -17,7 +17,7 @@ import { writeFileAtomic } from "../utils/atomic-write.js";
 import { localTimezone } from "../utils/timezone.js";
 import { openContentTopic, parseContentDispositionFilename } from "../tools/download-file.js";
 import { isAuthUnavailable, sanitizeError } from "../tools/tool-helpers.js";
-import { DownloadError } from "../utils/download-errors.js";
+import { diskWriteFailure, DownloadError } from "../utils/download-errors.js";
 import { expectedLength, secureStreamDownload } from "../utils/download-helpers.js";
 import { DISK_MAX_FILE_SIZE } from "../utils/file-validator.js";
 import { sensitiveDestination, sensitiveDestinationMessage } from "../utils/sensitive-paths.js";
@@ -135,6 +135,8 @@ export interface SyncResult {
   authError?: string;
   /** The table of contents was larger than the sync reads; the rest of it was ignored. */
   tocTruncated?: boolean;
+  /** Unreadable parts of the Content table, omitted when none were detected. */
+  tocUnreadEntries?: number;
   /** Set only when an extra phase was asked for: which ones ran, so the summary lists only what is still not covered. */
   included?: { submissions: boolean; assignmentFiles: boolean; announcementFiles: boolean };
   /** Set only when assignments were asked for: what the assignments phase saw and saved. */
@@ -273,7 +275,11 @@ export function planFiles(toc: unknown, moduleId: number | undefined, caps: Name
     for (const { module, folder } of children) walk(module, [...segments, folder], [...sources, module]);
   };
 
-  if (isRecord(toc)) {
+  if (!isRecord(toc) || (toc.Modules == null && toc.Topics == null)) {
+    // An empty list is a valid inventory; an unrecognizable response is not.
+    unreadEntries++;
+    if (moduleId !== undefined) throw new SyncInputError(`Module ${moduleId} could not be checked because the course's table of contents could not be read.`);
+  } else {
     let root = toc;
     if (moduleId !== undefined) {
       const found = findModule(toc, moduleId, 0);
@@ -360,7 +366,7 @@ export async function locateFolder(root: string, segments: string[], create: boo
       } catch (mkdirError) {
         const code = (mkdirError as NodeJS.ErrnoException).code;
         if (code === "ENAMETOOLONG" || code === "ENOENT") throw new RefusedFolder("The path is too long for this filesystem.");
-        throw mkdirError;
+        throw diskWriteFailure(mkdirError) ?? mkdirError;
       }
       current = next;
       continue;
@@ -593,6 +599,7 @@ async function runSync(
     const plan = planWithinBudget(toc, moduleId, root.length, budget, reservedRoots);
     result.nonFiles = plan.nonFiles;
     if (plan.truncated) result.tocTruncated = true;
+    if (plan.unreadEntries > 0) result.tocUnreadEntries = plan.unreadEntries;
     result.tocTopicCount = plan.topicsSeen;
 
     let total = plan.files.length;
@@ -752,7 +759,11 @@ async function runSync(
       if (dryRun) return preview(target);
       try {
         const folder = await locateFolder(root, segments, true);
-        await writeFileAtomic(path.join(folder!, saveAs), spec.content);
+        try {
+          await writeFileAtomic(path.join(folder!, saveAs), spec.content);
+        } catch (error) {
+          throw diskWriteFailure(error) ?? error;
+        }
         const written = await fs.stat(path.join(folder!, saveAs));
         spec.onWritten({ path: target, size: written.size, mtimeMs: written.mtimeMs, hash });
         result.downloaded.push({ path: target, bytes: written.size });
@@ -820,8 +831,8 @@ async function runSync(
       if (assignments || announcements) {
         const roots = await extraRoots();
         if (!dryRun) {
-          if (assignments && manifest.extrasRoot(courseId, "assignments") === undefined) manifest.setExtrasRoot(courseId, "assignments", roots.assignments);
-          if (announcements && manifest.extrasRoot(courseId, "announcements") === undefined) manifest.setExtrasRoot(courseId, "announcements", roots.announcements);
+          if (assignments) manifest.setExtrasRoot(courseId, "assignments", roots.assignments);
+          if (announcements) manifest.setExtrasRoot(courseId, "announcements", roots.announcements);
         }
         const context: PhaseContext = {
           apiClient, courseId, signal, dryRun, manifest,
@@ -905,7 +916,12 @@ async function downloadOne(
     return { kind: "duplicate" };
   }
 
-  const dir = await locateFolder(where.root, where.segments, true);
+  const dir = await locateFolder(where.root, where.segments, true).catch((error: unknown) => {
+    // The response is already open, but the stream writer will never receive it.
+    // A failed or slow cancellation must not replace or delay the folder error.
+    void response.body?.cancel().catch(() => {});
+    throw error;
+  });
   const { replaceEntry } = where;
   let result: Awaited<ReturnType<typeof secureStreamDownload>>;
   try {

@@ -35,8 +35,20 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
 
     let rawSubmissions: DropboxSubmission[];
     try {
-      const raw = await apiClient.get<Submissions>(submissionsPath);
-      rawSubmissions = flattenDropboxSubmissions(raw);
+      const raw = await apiClient.get<Submissions | null>(submissionsPath);
+      const rows = Array.isArray(raw) ? raw : raw?.Objects;
+      if (!Array.isArray(rows)) {
+        diagnostic()?.partial("submissions");
+        return toolResponse({
+          courseId,
+          folderId,
+          userId,
+          submissions: [],
+          submissionsUnavailable: true,
+          note: "Brightspace did not return a readable submission list. Do not report that nothing was submitted.",
+        });
+      }
+      rawSubmissions = flattenDropboxSubmissions(rows);
     } catch (error) {
       if (error instanceof ApiError && error.status === 403) {
         return errorResponse(
@@ -51,8 +63,11 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
           folderId,
           userId,
           submissions: [],
-          note: `No submissions found for user ${userId} in dropbox folder ${folderId}. ` +
-            "The user may not have submitted, or the folder may not exist.",
+          submissionsUnavailable: true,
+          note: "Brightspace returned 404 for this user's submission lookup. " +
+            "The user may not have submitted, the lookup may not be available for this role or tenant, or the user or folder may not exist. " +
+            "Do not report this as no submission or discard a submission confirmed elsewhere. " +
+            "For your own work, check get_assignments or Brightspace.",
         });
       }
       throw error;

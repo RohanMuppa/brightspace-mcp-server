@@ -71,7 +71,15 @@ export async function readFolders(api: D2LApiClient, courseId: number, missing: 
     const raw = await api.get<FolderList>(path, {
       ttl: DEFAULT_CACHE_TTLS.assignments,
     });
-    return { folders: Array.isArray(raw) ? raw : raw.Objects ?? [] };
+    const folders = Array.isArray(raw) ? raw : raw?.Objects;
+    if (!Array.isArray(folders)) {
+      diagnostic()?.fail("unreadable");
+      return { error: errorResponse(
+        "Brightspace returned an unreadable assignment folder list. Do not treat this as no folders " +
+        "or as a missing assignment. Check the course in Brightspace.", "unknown"
+      ) };
+    }
+    return { folders };
   } catch (error) {
     if (error instanceof ApiError && error.status === 403) {
       return { error: errorResponse(

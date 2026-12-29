@@ -9,6 +9,11 @@ import {
   body, captureTool, courseTool, le,
 } from "./course-tool-fixtures.js";
 import { ApiError } from "../../src/api/errors.js";
+vi.mock("node:fs/promises", async importOriginal => {
+  const real = await importOriginal<typeof fs>();
+  return { ...real, mkdir: vi.fn(real.mkdir) };
+});
+
 const notFound = () => Object.assign(new Error("Not found"), { status: 404 });
 const serverError = () => Object.assign(new Error("Server error"), { status: 500 });
 
@@ -275,6 +280,24 @@ describe("export_due_dates_calendar: the file", () => {
 });
 
 describe("export_due_dates_calendar: where it may write", () => {
+  it.each([
+    ["ENOSPC", /storage limit is full/], ["EDQUOT", /storage limit is full/],
+    ["EACCES", /permission was denied/], ["EPERM", /permission was denied/],
+    ["EROFS", /read-only drive/], ["EBUSY", /Another program is using/],
+    ["EIO", /unexpected error/i],
+  ])("explains %s when creating the default calendar folder", async (code, guidance) => {
+    const defaultFolder = path.join(dir, "first-export");
+    const { callRaw } = setup({ 101: homework() }, { defaultFolder });
+    vi.mocked(fs.mkdir).mockRejectedValueOnce(Object.assign(new Error("fixture-private-detail"), { code, syscall: "mkdir" }));
+
+    const result = await callRaw({ daysAhead: 7 });
+    expect(fs.mkdir).toHaveBeenCalledWith(defaultFolder, { recursive: true });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toMatch(guidance);
+    expect(text(result)).not.toContain("fixture-private-detail");
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
+
   it("refuses a protected folder and writes nothing", async () => {
     const { callRaw } = setup({ 101: homework() });
     const result = await callRaw({ downloadPath: os.homedir(), daysAhead: 7 });
@@ -440,6 +463,27 @@ describe("export_due_dates_calendar: submission shapes", () => {
 });
 
 describe("export_due_dates_calendar: never complete when something was left unread", () => {
+  it("marks an unread assignment list incomplete without writing a calendar", async () => {
+    const { result, answer } = await exportWeek({
+      folders: {},
+      quizzes: { Objects: [quiz(4, "Completed quiz", 2)] },
+      attempts: { 4: { Objects: [{ AttemptId: 1, AttemptNumber: 1, IsCompleted: true }] } },
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(answer).toMatchObject({
+      exported: false,
+      eventCount: 0,
+      complete: false,
+      unreadCourses: [{ courseId: COURSE_A.Id, sources: ["assignments"] }],
+      skippedAlreadyDone: [{ type: "quiz", title: "Completed quiz" }],
+    });
+    expect(text(result)).toMatch(/do not tell the student they have nothing due/i);
+    expect(requested.filter(p => p.includes("/dropbox/folders/"))).toEqual([le(COURSE_A.Id, "/dropbox/folders/")]);
+    expect(requested).toContain(le(COURSE_A.Id, "/quizzes/4/attempts/"));
+    expect(await fs.readdir(dir)).toEqual([]);
+  });
+
   it("does not say nothing is due when course settings hid courses", async () => {
     const result = await exportExcludingB(() => []);
     expect(body(result)).toMatchObject({ exported: false, complete: false, hiddenCourseIds: [202] });

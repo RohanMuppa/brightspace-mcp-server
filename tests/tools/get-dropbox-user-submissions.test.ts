@@ -59,18 +59,52 @@ describe("get_dropbox_user_submissions", () => {
     expect(result.content[0].text).toContain("Instructor or TA access required for this course");
   });
 
-  it("returns an empty list with a note on 404, not a failure", async () => {
-    const result = await listFailure(notFound);
+  it("marks a per-user 404 as unavailable, not a confirmed empty list", async () => {
+    const { call, requested } = courseTool(registerGetDropboxUserSubmissions, notFound);
+    const result = await call({ courseId: COURSE_ID, folderId: FOLDER_ID, userId: USER_ID });
+
     expect(result.isError).toBeUndefined();
-    const parsed = body(result);
-    expect(parsed.submissions).toEqual([]);
-    expect(parsed.note).toBeTruthy();
+    expect(body(result)).toEqual({
+      courseId: COURSE_ID,
+      folderId: FOLDER_ID,
+      userId: USER_ID,
+      submissions: [],
+      submissionsUnavailable: true,
+      note: "Brightspace returned 404 for this user's submission lookup. " +
+        "The user may not have submitted, the lookup may not be available for this role or tenant, or the user or folder may not exist. " +
+        "Do not report this as no submission or discard a submission confirmed elsewhere. " +
+        "For your own work, check get_assignments or Brightspace.",
+    });
+    expect(requested).toEqual([`/d2l/api/le/1.0/${COURSE_ID}/dropbox/folders/${FOLDER_ID}/submissions/users/${USER_ID}`]);
   });
 
-  it("returns an empty list with a note when the user has nothing submitted", async () => {
-    const parsed = body(await list([]));
+  it.each([
+    { label: "bare empty list", rows: [] },
+    { label: "wrapped empty list", rows: { Objects: [] } },
+  ])("reports a $label as confirmed empty", async ({ rows }) => {
+    const parsed = body(await list(rows));
     expect(parsed.submissions).toEqual([]);
+    expect(parsed).not.toHaveProperty("submissionsUnavailable");
     expect(parsed.note).toBe("No submissions found for this user in the specified folder.");
+  });
+
+  it.each([
+    { label: "missing list", rows: {} },
+    { label: "non-array list", rows: { Objects: "unreadable" } },
+  ])("reports $label as unreadable without asking for feedback", async ({ rows }) => {
+    let feedbackReads = 0;
+    const result = await list(rows, {}, () => { feedbackReads++; return {}; });
+
+    expect(result.isError).toBeUndefined();
+    expect(body(result)).toEqual({
+      courseId: COURSE_ID,
+      folderId: FOLDER_ID,
+      userId: USER_ID,
+      submissions: [],
+      submissionsUnavailable: true,
+      note: "Brightspace did not return a readable submission list. Do not report that nothing was submitted.",
+    });
+    expect(feedbackReads).toBe(0);
   });
 
   it("attaches feedback status when available", async () => {

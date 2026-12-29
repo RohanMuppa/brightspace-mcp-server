@@ -15,6 +15,8 @@ import { D2LApiClient, ApiError } from "../api/index.js";
 import { GetDropboxFeedbackSchema } from "./schemas.js";
 import { toolResponse, errorResponse } from "./tool-helpers.js";
 import { convertHtmlToMarkdown } from "../utils/html-converter.js";
+import { feedbackText, objectRows, type FeedbackText } from "../utils/feedback.js";
+import type { RubricAssessmentDto } from "./get-assignment-rubric.js";
 import { log } from "../utils/logger.js";
 import { fetchCurrentUserId } from "./group-membership.js";
 
@@ -22,14 +24,20 @@ interface D2LRubricCriterionCell {
   CriterionId: number;
   LevelId: number | null;
   Points: number | null;
-  Comments: { Text: string; Html: string } | null;
+  Comments: FeedbackText | null;
 }
 
-interface D2LRubricAssessment {
-  RubricId: number;
+/** Either Criteria and TotalPoints, or the documented block that get-assignment-rubric.ts reads. */
+interface D2LRubricAssessment extends RubricAssessmentDto {
   Name: string;
-  TotalPoints: number | null;
-  Criteria: D2LRubricCriterionCell[];
+  TotalPoints?: number | null;
+  Criteria?: D2LRubricCriterionCell[] | null;
+}
+
+/** The comment's plain text, or its HTML as text when Brightspace sends only that. */
+function commentText(comment?: FeedbackText | null): string | null {
+  const plain = comment?.Text ?? null;
+  return typeof plain === "string" && plain.trim() ? plain : feedbackText(comment) ?? plain;
 }
 
 interface D2LFeedback {
@@ -104,19 +112,25 @@ export function registerGetDropboxFeedback(server: McpServer, apiClient: D2LApiC
       ? convertHtmlToMarkdown(feedback.Feedback.Html).markdown
       : null;
 
-    const rubricAssessments = feedback.RubricAssessments?.map((ra) => ({
+    const rubricAssessments = objectRows(feedback.RubricAssessments).map((ra) => ({
       rubricId: ra.RubricId,
       rubricName: ra.Name,
-      totalPoints: ra.TotalPoints,
-      // Adapted from get-rubrics-for-object.ts's defensive ?? [] — some
-      // tenants return a null Criteria array on an unscored assessment.
-      criteria: (ra.Criteria ?? []).map((c) => ({
-        criterionId: c.CriterionId,
-        selectedLevelId: c.LevelId,
-        points: c.Points,
-        comments: c.Comments?.Text ?? null,
-      })),
-    })) ?? [];
+      totalPoints: ra.TotalPoints ?? ra.OverallOutcome?.Score ?? ra.OverallScore ?? null,
+      // Some tenants return a null Criteria array on an unscored assessment.
+      criteria: objectRows(ra.Criteria).length
+        ? objectRows(ra.Criteria).map((c) => ({
+            criterionId: c.CriterionId,
+            selectedLevelId: c.LevelId,
+            points: c.Points,
+            comments: commentText(c.Comments),
+          }))
+        : objectRows(ra.CriteriaOutcome).map((c) => ({
+            criterionId: c.CriterionId,
+            selectedLevelId: c.LevelId ?? null,
+            points: c.Score ?? null,
+            comments: commentText(c.Feedback),
+          })),
+    }));
 
     log(
       "INFO",

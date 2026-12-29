@@ -5,7 +5,7 @@ import type { SyncOptions } from "../../src/sync/course-sync.js";
 import { SyncManifest } from "../../src/sync/manifest.js";
 import { expectContains, fileTopic, listTree, module_, ok, url } from "./harness.js";
 import {
-  cancelAfterDownload, fbRoute, folder, FOLDERS, mdPath, route, status, subFile, submission,
+  cancelAfterDownload, fbRoute, folder, FOLDERS, markManifestTime, mdPath, route, status, subFile, submission,
   subsRoute, useCourse, WHOAMI, type Extras,
 } from "./extras-harness.js";
 
@@ -150,6 +150,25 @@ describe("full course pull: unknown is never none", () => {
     expect(result.assignments?.listUnreadable).toBeUndefined();
   });
 
+  it("does not save an assignment with a non-scalar id and continues with a valid assignment", async () => {
+    const result = await run({
+      routes: { [FOLDERS]: [
+        folder(5, "Unreadable", { Id: [5] }),
+        folder(6, "Known", { Id: "6", Attachments: [{ FileId: "21", FileName: "Prompt.pdf" }] }),
+      ] },
+      files: { [attFile(6, 21)]: ok("attachment") },
+    }, { includeSubmissions: false, includeAssignmentFiles: true });
+
+    expect(result.assignments).toMatchObject({
+      foldersListed: 2, folders: 1, foldersUnusable: 1, assignmentFilesDownloaded: 1,
+      unknown: [expect.objectContaining({ folderId: 0, name: "Unreadable", reason: expect.stringContaining("no usable id") })],
+    });
+    const manifest = await SyncManifest.load(disk.root);
+    expect(manifest.findAssignment(42, 5)).toBeUndefined();
+    expect(manifest.findAssignment(42, 6)?.files["asg:21"]?.path).toBe("Assignments/Known/assignment files/Prompt.pdf");
+    expect(course.fake.rawRequests).toEqual([attFile(6, 21)]);
+  });
+
   it("a 404 on mysubmissions is a known not-submitted, written as such", async () => {
     const result = await run({ routes: { [FOLDERS]: [folder(5, "Essay 2")], [subsRoute(5)]: status(404), [fbRoute(5)]: status(404) } });
     expect(result.assignments).toMatchObject({ notSubmitted: 1, unknown: [] });
@@ -185,6 +204,44 @@ describe("full course pull: unknown is never none", () => {
     expect(await listTree(disk.root)).toEqual([]);
   });
 
+  it.each([
+    ["comment", { Feedback: { Html: { unexpected: true }, Text: 42 } }, "## Feedback\nunknown (Brightspace sent a comment"],
+    ["comment that is a list", { Feedback: ["Good thesis"] }, "## Feedback\nunknown (Brightspace sent a comment"],
+    ["comment that is only a string", { Feedback: "Good thesis" }, "## Feedback\nunknown (Brightspace sent a comment"],
+    ["rubric criterion comment", { RubricAssessments: [{ RubricId: 1, CriteriaOutcome: [{ CriterionId: 2, Score: 4, Feedback: { Html: 7, Text: null } }] }] }, "| 4 | unknown (Brightspace sent a comment"],
+    ["overall rubric comment", { RubricAssessments: [{ RubricId: 1, OverallScore: 4, OverallFeedback: { Html: ["x"], Text: "" } }] }, "> unknown (Brightspace sent a comment"],
+  ])("a %s in a shape that cannot be read is unknown, and the rest of the feedback is kept", async (_, fields, shown) => {
+    const setup = essay();
+    setup.routes[fbRoute(5)] = { ...(setup.routes[fbRoute(5)] as object), ...fields };
+    const result = await run(setup);
+    expect(result.assignments?.unknown).toEqual([expect.objectContaining({ folderId: 5, what: "feedback", reason: expect.stringContaining("shape") })]);
+    expect(result.assignments?.feedbackFilesDownloaded).toBe(1);
+    const md = await read(mdPath);
+    expect(md).toContain("- Score: 18 / 20");
+    expect(md).toContain(shown);
+    expect(md).not.toContain("No written feedback");
+  });
+
+  it.each([
+    ["criteria that are not a list", [{ RubricId: 1, OverallScore: 4, CriteriaOutcome: {} }]],
+    ["an empty criterion row", [{ RubricId: 1, OverallScore: 4, CriteriaOutcome: [null] }]],
+    ["an empty rubric row", [null, { RubricId: 1, OverallScore: 4 }]],
+  ])("a rubric with %s costs nothing else", async (_, RubricAssessments) => {
+    const setup = essay();
+    setup.routes[fbRoute(5)] = { ...(setup.routes[fbRoute(5)] as object), RubricAssessments };
+    const result = await run(setup);
+    expect(result.assignments).toMatchObject({ submissionFilesDownloaded: 1, feedbackFilesDownloaded: 1, feedbackWritten: 1, unknown: [] });
+    expect(await read(mdPath)).toContain("> Overall: score 4");
+  });
+
+  it("an empty comment is still no written feedback", async () => {
+    const setup = essay();
+    setup.routes[fbRoute(5)] = { IsGraded: true, Score: 18, Feedback: { Html: "", Text: "" }, Files: [] };
+    const result = await run(setup);
+    expect(result.assignments?.unknown).toEqual([]);
+    expect(await read(mdPath)).toContain("No written feedback");
+  });
+
   it("a group folder saves files, names the submitter, and marks the skipped student feedback route as unknown", async () => {
     const setup = essay();
     setup.routes[FOLDERS] = [folder(5, "Group project", { GroupTypeId: 9 })];
@@ -216,6 +273,19 @@ describe("full course pull: unknown is never none", () => {
     setup.routes[FOLDERS] = [folder(5, "Essay 2", { Attachments: "oops" })];
     const result = await run(setup, { includeAssignmentFiles: true });
     expect(result.assignments?.unknown).toEqual(expect.arrayContaining([expect.objectContaining({ what: "attachments" })]));
+  });
+
+  it("reports an attachment with a non-scalar id as unknown and keeps saving other file groups", async () => {
+    const setup = essay();
+    setup.routes[FOLDERS] = [folder(5, "Essay 2", { Attachments: [{ FileId: [21], FileName: "Prompt.pdf" }] })];
+    const result = await run(setup, { includeAssignmentFiles: true });
+
+    expect(result.assignments).toMatchObject({
+      assignmentFilesDownloaded: 0, submissionFilesDownloaded: 1, feedbackFilesDownloaded: 1,
+      unknown: [expect.objectContaining({ folderId: 5, what: "attachments" })],
+    });
+    expect(course.fake.rawRequests).not.toContain(attFile(5, 21));
+    expect(await read(mdPath)).toContain("## Assignment files\nunknown (");
   });
 
   it("one file refused is failed by name, the others are saved", async () => {
@@ -294,11 +364,13 @@ describe("full course pull: feedback.md refresh and reruns", () => {
 
   it("a rerun skips files on disk and writes nothing when feedback.md is unchanged", async () => {
     await run(essay());
+    const manifestUnchanged = await markManifestTime(disk.root);
     const before = await fs.stat(path.join(disk.root, ...mdPath.split("/")));
     const result = await sync();
     expect(result.assignments).toMatchObject({ feedbackUnchanged: 1, feedbackWritten: 0, submissionFilesDownloaded: 0 });
     // The submitted file and the feedback attachment are on disk; feedback.md is unchanged, which is not a skip.
     expect(result.skippedExisting).toBe(2);
+    expect(await manifestUnchanged()).toBe(true);
     expect((await fs.stat(path.join(disk.root, ...mdPath.split("/")))).mtimeMs).toBe(before.mtimeMs);
   });
 

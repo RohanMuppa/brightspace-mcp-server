@@ -105,21 +105,46 @@ function stripCaptionTags(text: string): string {
   return out + text.slice(kept);
 }
 
+/** A shorter gap is how rolling captions round their times, not a pause between two sentences. */
+const MIN_GAP_MS = 250;
+
+/**
+ * A clear gap between two known positive-duration intervals is evidence
+ * that the same words were captioned separately. Missing duration is also
+ * represented by a zero-length interval; do not infer a gap from that,
+ * inverted ranges or unreadable times.
+ */
+function separatedCueTimes(a: TranscriptCue, b: TranscriptCue): boolean {
+  return Number.isFinite(a.startMs) && Number.isFinite(a.endMs) && a.startMs < a.endMs &&
+    Number.isFinite(b.startMs) && Number.isFinite(b.endMs) && b.startMs < b.endMs &&
+    (b.startMs - a.endMs >= MIN_GAP_MS || a.startMs - b.endMs >= MIN_GAP_MS);
+}
+
 /**
  * YouTube's auto-generated tracks roll: each cue repeats the tail of the one
- * before it, so a naive join says every line two or three times. Drop a cue
- * whose text the previous cue already ended with.
+ * before it, so a naive join says every line two or three times. Collapse
+ * repeats or extensions unless their cue windows are known to be separate.
  */
 function dropRollingRepeats(cues: TranscriptCue[]): TranscriptCue[] {
   const out: TranscriptCue[] = [];
+  // Until when the last line was on screen, dropped repeats included. Without them, the third of three
+  // cues in a row would look as if it came after a pause.
+  let coveredUntil = NaN;
   for (const cue of cues) {
     const previous = out[out.length - 1];
-    if (previous?.text.endsWith(cue.text)) continue;
-    if (previous && cue.text.startsWith(previous.text)) {
-      out[out.length - 1] = { ...previous, endMs: cue.endMs, text: cue.text };
-      continue;
+    if (previous && !separatedCueTimes({ ...previous, endMs: coveredUntil }, cue)) {
+      if (previous.text.endsWith(cue.text)) {
+        if (cue.endMs > cue.startMs) coveredUntil = Math.max(coveredUntil, cue.endMs);
+        continue;
+      }
+      if (cue.text.startsWith(previous.text)) {
+        out[out.length - 1] = { ...previous, endMs: cue.endMs, text: cue.text };
+        coveredUntil = cue.endMs;
+        continue;
+      }
     }
     out.push(cue);
+    coveredUntil = cue.endMs;
   }
   return out;
 }

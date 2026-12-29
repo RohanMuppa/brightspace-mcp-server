@@ -63,8 +63,9 @@ function search({
   news = NEWS_ITEMS,
   forums = FORUMS,
   forumTopics = { [FORUM_ID]: FORUM_TOPICS },
-}: Sources = {}, args: object = { query: "midterm review", limit: 50 }) {
+}: Sources = {}, args: object = { query: "midterm review", limit: 50 }, requested?: string[]) {
   function response(path: string) {
+    requested?.push(path);
     if (path.endsWith("/content/root/")) return rootModules;
     if (path.endsWith("/news/")) return news;
     if (path.endsWith("/discussions/forums/")) return forums;
@@ -113,6 +114,70 @@ describe("search_course ranking", () => {
     // The "Exams" module itself has no title/description match for either
     // query term, so it should never appear in results.
     expect(body.results.find((r: any) => r.kind === "module" && r.title === "Exams")).toBeUndefined();
+  });
+});
+
+describe("search_course uploaded file names", () => {
+  const target = { ...topic(210, "Week four resource"), Url: "/content/enforced/fixture-folder/stability%20matrix%20#notes.pdf?querymarker=FixtureValue" };
+  const sources = {
+    moduleStructures: {
+      [MODULE_ID]: [
+        target,
+        topic(211, "Stability Matrix Guide"),
+        { ...topic(212, "Other resource"), TopicType: 2, Url: target.Url },
+        { ...topic(213, "Embedded recording"), TypeIdentifier: "ContentService", Url: target.Url },
+        { ...topic(214, "Malformed file"), Url: "/content/enforced/fixture-folder/stability%2Fmatrix.pdf" },
+        { ...topic(215, "Broken file"), IsBroken: true, Url: target.Url },
+        { ...topic(216, "Another resource"), TopicType: undefined, TypeIdentifier: "File", Url: "diagrams/layout-guide.pdf" },
+      ],
+    },
+    news: [],
+    forums: [],
+  };
+
+  it("finds the basename of a real file and keeps title matches first", async () => {
+    const paths: string[] = [];
+    const { results } = parse(await search(sources, { query: "stability matrix" }, paths));
+    expect(results.map((r: any) => r.id)).toEqual([211, target.Id]);
+    expect(results[1]).toMatchObject({ title: target.Title, snippet: "stability matrix #notes.pdf" });
+    expect(results[1]).not.toHaveProperty("url");
+    expect(JSON.stringify(results)).not.toMatch(/fixture-folder|querymarker|FixtureValue|\/content\/enforced/i);
+    expect(paths.sort()).toEqual([
+      "/d2l/api/le/1.0/55/content/modules/10/structure/",
+      "/d2l/api/le/1.0/55/content/root/",
+      "/d2l/api/le/1.0/55/discussions/forums/",
+      "/d2l/api/le/1.0/55/news/",
+    ]);
+    const identifier = parse(await search(sources, { query: "layout guide" }));
+    expect(identifier.results.map((r: any) => r.id)).toEqual([216, 211]);
+  });
+
+  it("keeps the prior title snippet and never indexes the folder or query text", async () => {
+    const title = parse(await search(sources, { query: "week" }));
+    expect(title.results).toEqual([expect.objectContaining({ id: target.Id, snippet: target.Title })]);
+    const privateParts = parse(await search(sources, { query: "fixture-folder querymarker fixturevalue" }));
+    expect(privateParts.results).toEqual([]);
+  });
+});
+
+describe("search_course file extensions", () => {
+  const search10 = (query: string) => search({
+    moduleStructures: {
+      [MODULE_ID]: [
+        ...Array.from({ length: 12 }, (_, i) => ({ ...topic(300 + i, `Reading ${i}`), Url: `/content/enforced/fixture/page${i}.html` })),
+        { ...topic(400, "Lab one"), Description: { Text: "Introduction to HTML", Html: "" } },
+        { ...topic(401, "Homework answers"), Url: "/content/enforced/fixture/HW12_sol.pdf" },
+      ],
+    },
+    news: [],
+    forums: [],
+  }, { query, limit: 10 });
+
+  it("does not take a file type for a match, so real matches stay inside the limit", async () => {
+    expect(parse(await search10("html")).results.map((r: any) => r.id)).toEqual([400]);
+  });
+  it("still finds a file by its whole name", async () => {
+    expect(parse(await search10("HW12_sol.pdf")).results[0]).toMatchObject({ id: 401, snippet: "HW12_sol.pdf" });
   });
 });
 
