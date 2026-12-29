@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setTimeout as realSleep } from "node:timers/promises";
+import { setImmediate as realTurn } from "node:timers/promises";
 import { spawn, execFileSync } from "node:child_process";
 import { AuthRunner } from "../../src/auth/auth-runner.js";
 import { lockOps } from "../../src/auth/auth-lock.js";
@@ -52,15 +52,16 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 /**
  * Advance the fake clock a second at a time. The poll's file calls settle in
  * microtasks (see the node:fs/promises mock above), so advanceTimersByTimeAsync
- * runs each poll to completion before its next timer is due. The short real
- * pause lets the mocked children's stdout events through.
+ * runs each poll to completion before its next timer is due. The real turn of
+ * the event loop lets the mocked children's stdout events through. A pause of
+ * a millisecond did too, but on Windows the shortest one takes 15.
  */
 async function pass(ms: number): Promise<void> {
   for (let left = ms; left > 0; left -= 1000) {
     await vi.advanceTimersByTimeAsync(Math.min(1000, left));
-    await realSleep(1);
+    await realTurn();
   }
-  await realSleep(1);
+  await realTurn();
 }
 
 /** What this process's child prints when it finds another process's sign-in holding the lock. */

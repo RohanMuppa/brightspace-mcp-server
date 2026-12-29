@@ -46,6 +46,14 @@ describe.skipIf(!existsSync(indexJs))("entry point subcommand routing", () => {
     expect(result.homeEntries).toEqual([]);
   });
 
+  it("routes `repair` to its own usage check and exits 2 on an unknown option", () => {
+    const result = run("repair", "--bogus");
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("Usage: brightspace-mcp-server repair");
+    expect(result.stderr).not.toContain("Unknown command");
+    expect(result.homeEntries).toEqual([]);
+  });
+
   it("lists sync in the usage for an unknown command", () => {
     expect(run("htp").stderr).toContain("sync");
   });

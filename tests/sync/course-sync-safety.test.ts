@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { writeFileAtomic } from "../../src/utils/atomic-write.js";
 import { LOCK_NAME, MANIFEST_NAME } from "../../src/sync/manifest.js";
-import { SyncInputError, locateFolder, syncCourse, type SyncOptions, type SyncProgress } from "../../src/sync/course-sync.js";
+import { SyncInputError, locateFolder, planFiles, syncCourse, type SyncOptions, type SyncProgress } from "../../src/sync/course-sync.js";
 import { fakeBrightspace, fileTopic, listTree, module_, ok, pdf, useDestination, type Step } from "./harness.js";
 
 // Wrapped so the number of manifest writes can be counted; it still writes for real.
@@ -136,10 +136,15 @@ describe("lock", () => {
 
   it("two overlapping syncs: one runs, one is refused", async () => {
     const fake = await fakeBrightspace(toc, { 10: ok() });
-    const outcomes = await Promise.allSettled([
-      syncCourse(fake.client, { courseId: 42, destination: disk.root }),
-      syncCourse(fake.client, { courseId: 42, destination: disk.root }),
-    ]);
+    const download = fake.client.getRaw;
+    const syncs: Promise<unknown>[] = [];
+    // The one that runs waits until the other is refused. On a busy machine it could be done before the other looked.
+    fake.client.getRaw = async (file: string) => {
+      await Promise.race(syncs).catch(() => {});
+      return download(file);
+    };
+    for (let i = 0; i < 2; i++) syncs.push(syncCourse(fake.client, { courseId: 42, destination: disk.root }));
+    const outcomes = await Promise.allSettled(syncs);
     expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
     const refused = outcomes.find((o) => o.status === "rejected") as PromiseRejectedResult;
     expect(refused.reason).toBeInstanceOf(SyncInputError);
@@ -310,12 +315,15 @@ describe("bounds", () => {
     await expect(syncCourse(fake.client, { courseId: 42, destination: disk.root, maxTotalBytes: 0 })).rejects.toThrow(SyncInputError);
   });
 
-  it("cuts off a table of contents of an absurd size and says so", async () => {
+  it("cuts off a table of contents of an absurd size", () => {
+    // The plan alone: a sync also looks for each of the 50,000 files on disk, 10 seconds and more on
+    // Windows. The next test covers what a sync says about a plan that was cut off.
     const topics = Array.from({ length: 50_500 }, (_, i) => fileTopic(1000 + i, url(`f${i}.pdf`)));
-    const { result } = await run({ Modules: [module_(1, "M", topics)] }, {}, { dryRun: true, maxFiles: 5 });
-    expect(result.tocTruncated).toBe(true);
-    expect(result.planned).toHaveLength(5);
-  }, 60_000);
+    const plan = planFiles({ Modules: [module_(1, "M", topics)] }, undefined, new Map());
+    expect(plan.truncated).toBe(true);
+    // 50,000 entries: the module and its first 49,999 topics.
+    expect(plan.files).toHaveLength(49_999);
+  });
 
   it("cuts off modules nested absurdly deep and says so", async () => {
     let nested: any = module_(99, "leaf", [fileTopic(10, url("A.pdf"))]);

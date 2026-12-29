@@ -1,0 +1,18 @@
+name: Set up Node
+description: actions/setup-node, downloaded only by a job that runs this step.
+
+# GitHub downloads every action a workflow names before the job starts, even for a
+# step the job then skips. On 2026-12-25 that hung for 100 seconds, in a job that did
+# not need it. What an action of this repository uses waits until its step runs.
+inputs:
+  version:
+    description: The major version of Node
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.version }}
+        package-manager-cache: false

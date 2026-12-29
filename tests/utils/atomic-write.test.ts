@@ -1,9 +1,11 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, onTestFinished, vi } from "vitest";
 import * as fs from "node:fs/promises";
-import * as fsSync from "node:fs";
+import nodeFs, * as fsSync from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import { writeFileAtomic, writeFileAtomicSync } from "../../src/utils/atomic-write.js";
+import { forceWrites } from "../setup/busy-machine.js";
 
 /**
  * A crash or a second writer mid-write must never leave a truncated
@@ -20,6 +22,55 @@ async function expectNoStaging(target: string) {
   expect(files.filter((name) => name.includes(".tmp-"))).toEqual([]);
 }
 const isWindows = process.platform === "win32";
+
+forceWrites(true);
+describe("forcing the content to the disk", () => {
+  // Before the rename: at a power cut, a renamed file whose bytes are not on the disk yet is a truncated one.
+  const checkOrder = (target: string, size: number) => {
+    expect(size).toBe(3);
+    expect(fsSync.readFileSync(target, "utf-8")).toBe("old");
+  };
+
+  it("happens after the write and before the rename, and when it fails the old file stays", async () => {
+    const target = await targetFile("session.json");
+    const file = await fs.open(target, "w");
+    await file.writeFile("old");
+    await file.close();
+    await expect(file.sync(), "the setup's stand-in never fails").rejects.toThrow("closed");
+    const force = vi.spyOn(Object.getPrototypeOf(file) as fs.FileHandle, "sync").mockImplementation(async function (this: fs.FileHandle) {
+      checkOrder(target, (await this.stat()).size);
+    });
+    onTestFinished(() => force.mockRestore());
+    await writeFileAtomic(target, "new");
+    expect(force).toHaveBeenCalledTimes(1);
+    expect(await fs.readFile(target, "utf-8")).toBe("new");
+
+    force.mockRejectedValueOnce(new Error("disk failure"));
+    await expect(writeFileAtomic(target, "newer")).rejects.toThrow("disk failure");
+    expect(await fs.readFile(target, "utf-8")).toBe("new");
+    await expectNoStaging(target);
+  });
+
+  it("does the same in the synchronous one", async () => {
+    const target = await targetFile("config.json");
+    await fs.writeFile(target, "old");
+    expect(() => fsSync.fsyncSync(2 ** 30), "the setup's stand-in never fails").toThrow("EBADF");
+    const force = vi.spyOn(nodeFs, "fsyncSync").mockImplementation((fd) => checkOrder(target, fsSync.fstatSync(fd).size));
+    syncBuiltinESMExports();
+    onTestFinished(() => {
+      force.mockRestore();
+      syncBuiltinESMExports();
+    });
+    writeFileAtomicSync(target, "new");
+    expect(force).toHaveBeenCalledTimes(1);
+    expect(await fs.readFile(target, "utf-8")).toBe("new");
+
+    force.mockImplementationOnce(() => { throw new Error("disk failure"); });
+    expect(() => writeFileAtomicSync(target, "newer")).toThrow("disk failure");
+    expect(await fs.readFile(target, "utf-8")).toBe("new");
+    await expectNoStaging(target);
+  });
+});
 
 describe("writeFileAtomic", () => {
   it("writes the content and leaves no temp file behind", async () => {

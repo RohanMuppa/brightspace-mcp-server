@@ -1,58 +1,179 @@
 name: CI
 
+# Tests the code, for the workflow that calls it. On a pull request, pr-rules.yml runs
+# every test on Linux when the program changes, and ci-windows-macos.yml runs the ones
+# the change can affect on the other two systems. publish.yml runs every test on every
+# system before a release. docs/internals/releasing.md says what runs where, and why.
 on:
-  pull_request:
+  # The check before a release, on any branch: gh workflow run ci.yml --ref <branch>
+  workflow_dispatch:
   workflow_call:
+    inputs:
+      machines:
+        description: Runner images and their Node version, as a JSON list. Without it, everything
+        type: string
+      rules:
+        description: Also check the pull request's text and diff
+        type: boolean
+    outputs:
+      rules:
+        description: What the check of the text and diff said. "success" when the rules are kept
+        value: ${{ jobs.test.outputs.rules }}
+
+permissions:
+  contents: read
 
 jobs:
   test:
     # Windows and macOS are not decoration here: the setup wizard wraps npx in
     # cmd /c only on Windows, and the config and session stores skip file modes
     # there. None of that was exercised by anything before this workflow.
+    name: test (${{ matrix.os }}, Node ${{ matrix.node }}${{ matrix.then && format(' and {0}', matrix.then) }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        node: [22, 24]
-
+        # Before a release: every system with both Node versions, one after the other. A second
+        # machine would have to get ready too.
+        include: >-
+          ${{ fromJSON(inputs.machines || '[
+            {"os": "ubuntu-latest", "node": 24, "then": 22},
+            {"os": "macos-latest", "node": 24, "then": 22},
+            {"os": "windows-latest", "node": 24, "then": 22}
+          ]') }}
     runs-on: ${{ matrix.os }}
-
+    timeout-minutes: 15
+    outputs:
+      rules: ${{ steps.rules.outcome }}
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
+      # Faster than installing, most of all on Windows. It runs while git downloads the code,
+      # so it can only take the newest copy. The step after the wait looks whether that copy fits.
+      - name: Restore node_modules
+        id: cache
+        background: true
+        uses: actions/cache/restore@v6
         with:
-          node-version: ${{ matrix.node }}
-          cache: npm
+          path: node_modules
+          key: node_modules-${{ runner.os }}-${{ runner.arch }}-
 
+      # Plain git: on Windows actions/checkout takes 6 seconds, and 2 more to clean up
+      # after the job. This takes 3.5. Two commits deep, because affected-tests.mjs
+      # compares with the base branch. The rules need all of the history, which is 4 MB.
+      - name: Check out the code
+        id: code
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          # The images keep several Node versions ready. setup-node is slow on Windows.
+          shopt -s nullglob
+          folder() { set -- "$RUNNER_TOOL_CACHE/node/$1".*/*/{node.exe,bin/node}; echo "${1%/*}"; }
+          node=$(folder ${{ matrix.node }})
+          echo "$node" >> "$GITHUB_PATH"
+          echo "then=$(folder ${{ matrix.then }})" >> "$GITHUB_OUTPUT"
+          # Without the sample hooks and the tags, which takes a second less on Windows.
+          git init -q --template= .
+          # Windows has its programs on a slow disk and reads them bit by bit while they run. Eight readers have all
+          # of Node in memory after a second. Everything that starts it from here on is 2 seconds faster in all.
+          if [ -f "$node/node.exe" ]; then for i in {0..7}; do dd if="$node/node.exe" of=/dev/null bs=12M skip="$i" count=1 status=none & done; fi
+          "${node:+$node/}node" -p process.version > "$RUNNER_TEMP/node" &
+          login=$(printf 'x-access-token:%s' "$TOKEN" | base64)
+          login=${login//$'\n'/}
+          # Windows asks for a second whether the certificate was withdrawn. Git on the other systems never does.
+          fetch() {
+            git -c http.extraheader="Authorization: basic $login" -c http.schannelCheckRevoke=false \
+              fetch -q --no-tags --no-auto-maintenance ${{ !inputs.rules && '--depth 2' || '' }} "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          }
+          fetch || { sleep 5; fetch; }
+          git checkout -q FETCH_HEAD
+          wait
+          # Not for a change to setup-node itself, which then runs in the next step.
+          git diff --quiet HEAD^1 HEAD -- .github/actions/setup-node && echo "node=$(cat "$RUNNER_TEMP/node")" >> "$GITHUB_OUTPUT"
+          # The name of the saved node_modules that fits. The package's own version is left out, because it changes
+          # nothing there. package.json is in it, so that a lockfile that does not fit it is installed, and fails.
+          echo "packages=node_modules-$RUNNER_OS-$RUNNER_ARCH-$(cat package-lock.json package.json | sed '9{/"version":/d;}; /^  "version":/d' | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          # npm's usual cache is on a slow drive on Windows, where the install test then takes 60 seconds instead of 45.
+          echo "npm_config_cache=$RUNNER_TEMP/npm" >> "$GITHUB_ENV"
+
+      # Otherwise skipped on every machine of 2026-12-26. It is for the day an image drops a version.
+      - if: ${{ !startsWith(steps.code.outputs.node, format('v{0}.', matrix.node)) }}
+        uses: ./.github/actions/setup-node
+        with:
+          version: ${{ matrix.node }}
+
+      # This and the next one run on the side, and the job ends when they are done too. When
+      # the rules are broken it still tests the code, and pr-rules.yml starts the job that
+      # says what is wrong.
+      - name: Check the pull request against the rules
+        id: rules
+        if: inputs.rules
+        background: true
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/pr-rules
+      # Gate only on what ships to users. Dev-only advisories (test tooling,
+      # the build pipeline) are not a supply-chain risk for an installed copy.
+      # security.yml repeats this on main and once a week.
+      - name: Audit production dependencies (fail on high/critical)
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        background: true
+        run: npm audit --package-lock-only --omit=dev --audit-level=high
+
+      - name: Wait for node_modules
+        wait: cache
       # Skips the postinstall Playwright chromium download. Nothing in the
       # default test suite launches a browser. Real-browser fixtures run opt-in.
-      - run: npm ci --ignore-scripts
+      - if: steps.cache.outputs.cache-matched-key != steps.code.outputs.packages
+        id: install
+        run: npm ci --ignore-scripts
 
       # rule:build-and-tests
       # rule:browser-tests-opt-in: no Chromium here, and the browser opt-in is never switched on
+      # GitHub's Linux images come with the libraries that the install test's Chromium needs.
+      # Playwright's install-deps took 19 seconds here, only to add fonts.
+      - name: Type check, and test what the pull request can affect
+        if: github.event_name == 'pull_request'
+        run: node .github/scripts/affected-tests.mjs
+
+      # What `npm run build` and `npm run test:run` run, but npm itself takes 4 seconds to start on Windows.
+      # Not `node --run`: on macOS it reports success for a program that crashed (2026-12-26).
       - name: Type check
-        run: npm run build
-
-      - name: Test
-        run: npm run test:run
-
-  install-recovery:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm run build
-      - name: Linux browser system dependencies
-        if: runner.os == 'Linux'
-        run: node node_modules/playwright/cli.js install-deps chromium
+        if: github.event_name != 'pull_request'
+        run: node node_modules/typescript/bin/tsc
+      # Before a release. On the side, because then Linux is done 20 seconds sooner.
       - name: Published-package install and cleanup recovery (no sign-in)
+        if: github.event_name != 'pull_request'
+        background: true
+        env:
+          # It installs into a temporary folder. The usual one is on the slow drive on Windows too.
+          TEMP: ${{ runner.temp }}
         run: npm run test:install
+      - name: Test everything
+        id: everything
+        if: github.event_name != 'pull_request'
+        run: node --version | grep '^v${{ matrix.node }}\.' && node node_modules/vitest/vitest.mjs run
+      # The other version runs even when a test failed with the first: which of them fail helps to find out why.
+      - name: Switch to the other Node version
+        if: ${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}
+        run: echo "${{ steps.code.outputs.then }}" >> "$GITHUB_PATH"
+      - if: ${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' && !steps.code.outputs.then }}
+        uses: ./.github/actions/setup-node
+        with:
+          version: ${{ matrix.then }}
+      - name: Test everything with the other Node version
+        if: ${{ !cancelled() && matrix.then && steps.everything.outcome != 'skipped' }}
+        run: node --version | grep '^v${{ matrix.then }}\.' && node node_modules/vitest/vitest.mjs run
+
+      # Only main saves. Every pull request can read that copy, and a copy for
+      # each of them would push it out of the repository's 10 GB. Only after the
+      # tests passed: installing also succeeds when it could not download an
+      # optional package, and vitest needs some. vitest leaves in it how long each
+      # file took, and starts the next runs with the longest. security.yml saves
+      # the copy for Linux, because main runs these tests on another kind of Linux.
+      - name: Save node_modules
+        if: runner.os != 'Linux' && steps.install.outcome == 'success' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: node_modules
+          key: ${{ steps.code.outputs.packages }}

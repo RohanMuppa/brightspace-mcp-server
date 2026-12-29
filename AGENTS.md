@@ -18,7 +18,7 @@ Find the area you are changing. Read its doc first, and update that doc in the s
 | A setting, a saved file or an environment variable: `src/utils/config.ts` | [docs/reference/settings.md](docs/reference/settings.md) | `.env.example`; README "Settings you might want" |
 | A school preset: `src/setup/presets.ts` | [Adding a school](docs/internals/architecture.md#adding-a-school) | the school tables in `README.md` and `LLMs.md` |
 | The shared server: `src/runtime-relay.ts`, `src/shared-runtime.ts`, `src/http-server.ts` | [docs/internals/architecture.md](docs/internals/architecture.md) | `docs/shared-server.md` |
-| CI, versions, publishing: `.github/workflows/` | [docs/internals/releasing.md](docs/internals/releasing.md) | |
+| CI, versions, publishing: `.github/workflows/`, `.github/actions/`, `.github/scripts/` | [docs/internals/releasing.md](docs/internals/releasing.md) | |
 
 New to the code? Start with [docs/internals/architecture.md](docs/internals/architecture.md).
 
@@ -73,6 +73,6 @@ Every fact has one home, and everywhere else links to it. Do not paste a fact in
 - a name the code defines is missing from its doc: an `AuthFailureKind` (`docs/sign-in.md` or `docs/troubleshooting.md`), a `D2L_*` variable (`docs/reference/settings.md` and `.env.example`), a school preset (`README.md` and `LLMs.md`), or a tool (`README.md` and `docs/reference/tools.md`);
 - a rule above has no entry in `.github/contributing-rules.json`, or its text changed and its entry did not (an entry names the check, or why only a reviewer can).
 
-`pr-rules.yml` checks each PR: conventional title and commits, no AI attribution, a version bump for anything that ships, and a warning when a table area changed with no doc (answer it with `Not user-visible: <why>` in the PR text).
+`pr-rules.yml` checks each PR: conventional title and commits, no AI attribution, no committed secrets, a version bump for anything that ships, and a warning when a table area changed with no doc (answer it with `Not user-visible: <why>` in the PR text).
 
 These check names and links, not wording. Whether the text is right is still a review job.

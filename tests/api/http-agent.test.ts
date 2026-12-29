@@ -97,7 +97,8 @@ describe("the Brightspace connection pool", () => {
     const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"], cwd: fileURLToPath(new URL("../..", import.meta.url)) });
     let out = "";
     child.stdout.on("data", (chunk) => { out += chunk; });
-    await new Promise((resolve) => child.once("exit", resolve));
+    // Not "exit": the last output can arrive after it.
+    await new Promise((resolve) => child.once("close", resolve));
 
     const { count, fetch } = JSON.parse(out.trim()) as { count: number; fetch: boolean };
     expect(fetch).toBe(false);
@@ -137,7 +138,8 @@ describe("a command that exits when it is done", () => {
     const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "inherit"] });
     let out = "";
     child.stdout.on("data", (chunk) => { out += chunk; });
-    await new Promise((resolve) => child.once("exit", resolve));
+    // Not "exit": the last output can arrive after it.
+    await new Promise((resolve) => child.once("close", resolve));
 
     expect(Number(out.trim())).toBeLessThan(15_000);
   }, 30_000);

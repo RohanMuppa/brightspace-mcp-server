@@ -66,9 +66,10 @@ describe("warm-up prefetch", () => {
   const readEnrollments = (client: D2LApiClient) =>
     client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
 
-  /** Let every warm-up promise settle. */
+  /** Let every warm-up promise settle. One pause of 20 ms, not 20 of none: on Windows each takes 15. */
   const settle = async () => {
-    for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 20));
   };
 
   const sessionStore = (saved: TokenData) => ({
@@ -430,10 +431,9 @@ describe("warm-up prefetch", () => {
         return jsonResponse(GRADES);
       };
       const client = startPrefetch();
-      for (let i = 0; i < 60; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+      await vi.waitFor(() => expect(client.cacheSize).toBe(81));
 
       expect(peak).toBe(12);
-      expect(client.cacheSize).toBe(81);
     });
 
     it("a grade read that arrives while its warm-up read is on its way joins it", async () => {

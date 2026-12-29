@@ -113,10 +113,12 @@ describe("time from the approval number existing to the number in a tool answer"
     const sentAt = Date.now();
     const numberAt = sentAt + NUMBER_AFTER_MS;
     const answers = await Promise.all(calls.map(async (call) => {
+      let tooLong: NodeJS.Timeout | undefined;
       const answer = await Promise.race([
         client.callTool(call).then((result) => ({ at: Date.now(), text: JSON.stringify(result.content) })),
-        new Promise<{ at: number; text: string }>((resolve) => setTimeout(() => resolve({ at: Infinity, text: "" }), 60_000)),
+        new Promise<{ at: number; text: string }>((resolve) => { tooLong = setTimeout(() => resolve({ at: Infinity, text: "" }), 60_000); }),
       ]);
+      clearTimeout(tooLong);
       return answer.text.includes(`enter ${NUMBER}`) ? answer.at - numberAt : Infinity;
     }));
     const promptMs = prompted.length ? prompted[0] - numberAt : undefined;

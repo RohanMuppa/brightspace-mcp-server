@@ -1,6 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { beforeAll, describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packedFilePaths } from "./pack-json.js";
@@ -31,7 +32,12 @@ function packedPaths(): string[] {
 }
 
 describe("npm pack", () => {
-  const paths = packedPaths();
+  // Not while the file loads: vitest does not count that time, so it starts this
+  // file last, and on Windows every other test then waits 3 seconds for npm.
+  let paths: string[];
+  beforeAll(() => {
+    paths = packedPaths();
+  }, 120_000);
 
   it("ships the runtime files", () => {
     for (const required of ["package.json", "README.md", "LICENSE", "build/index.js"]) {
@@ -44,6 +50,19 @@ describe("npm pack", () => {
       (p) => p.startsWith("src/") || p.startsWith("tests/") || p.startsWith("node_modules/")
     );
     expect(leaked).toEqual([]);
+  });
+
+  it("imports only packages that package.json declares for users", () => {
+    // Any other works here, because a development package brought it in, and fails for users.
+    // test:install does not notice: it starts only the commands that install and repair.
+    const { dependencies } = JSON.parse(readFileSync(resolve(root, "package.json"), "utf-8"));
+    const IMPORT = /(?:^(?:import|export)\b(?:[^"'`;=]*\bfrom)?\s*|\b(?:import|require(?:\.resolve)?)\s*\(\s*)["']((?:@[^/"']+\/)?[^./"'][^/"']*)/gm;
+    const imports = paths
+      .filter((p) => /\.c?js$/.test(p))
+      .flatMap((p) => [...readFileSync(resolve(root, p), "utf-8").matchAll(IMPORT)].map(([, name]) => ({ file: p, name })))
+      .filter(({ name }) => !isBuiltin(name));
+    expect(new Set(imports.map(({ name }) => name)).size).toBeGreaterThan(5);
+    expect(imports.filter(({ name }) => !(name in dependencies))).toEqual([]);
   });
 
   it("points every bin entry at a built file", () => {

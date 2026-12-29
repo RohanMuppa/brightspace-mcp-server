@@ -1,9 +1,9 @@
 version: 2
 updates:
   # npm dependencies. Minor/patch bumps are grouped into a single PR per
-  # week so the portability matrix (ci.yml) runs once per batch instead of
-  # once per package. Major bumps open their own PR since they're more
-  # likely to need a src/ change.
+  # week so CI runs every test once per batch instead of once per package.
+  # Major bumps open their own PR since they're more likely to need a src/
+  # change.
   - package-ecosystem: npm
     directory: "/"
     schedule:
@@ -17,8 +17,8 @@ updates:
           - minor
           - patch
 
-  # The Actions pinned in ci.yml, publish.yml, and security.yml.
+  # The Actions pinned in .github/workflows/ and .github/actions/.
   - package-ecosystem: github-actions
-    directory: "/"
+    directories: ["/", "/.github/actions/*"]
     schedule:
       interval: weekly

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -14,6 +14,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
  */
 
 const entry = resolve(__dirname, "..", "..", "build", "index.js");
+const POWERSHELL = ["-NoProfile", "-NonInteractive", "-Command"];
 
 function alive(pid: number): boolean {
   try {
@@ -31,7 +32,7 @@ function alive(pid: number): boolean {
 function processesUsing(home: string): string[] {
   const script = "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like $env:BS_HOME_PATTERN } | " +
     "ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }";
-  const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+  const out = execFileSync("powershell.exe", [...POWERSHELL, script], {
     encoding: "utf8", env: { ...process.env, BS_HOME_PATTERN: `*${home}*` }, windowsHide: true,
   });
   return out.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.includes("Get-CimInstance"));
@@ -40,16 +41,17 @@ function processesUsing(home: string): string[] {
 describe.skipIf(!existsSync(entry))("brightspace-mcp-server default command (real processes)", () => {
   const homes: string[] = [];
   const clients: Client[] = [];
-  const pids: number[] = [];
 
   afterEach(async () => {
     await Promise.all(clients.splice(0).map((client) => client.close().catch(() => {})));
-    // A runtime that lost the start race can still take over once the winner
-    // idles out on a slow runner, so stop whatever is published as well.
-    for (const home of homes) pids.push(...runtimeStates(home).map((state) => state.pid));
-    for (const pid of pids.splice(0)) {
+    // Stop whatever is published: a runtime that lost the start race can still
+    // take over once the winner idles out on a slow runner. Nothing else:
+    // Windows gives the number of a process that ended to a new one, so
+    // killing by an old number could stop another test's process.
+    for (const { pid } of homes.flatMap(runtimeStates)) {
       if (alive(pid)) process.kill(pid);
-      await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 10_000 });
+      // On Windows the check below waits until it is gone, by name.
+      if (process.platform !== "win32") await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 10_000 });
     }
     for (const home of homes.splice(0)) {
       if (process.platform === "win32") {
@@ -72,7 +74,7 @@ describe.skipIf(!existsSync(entry))("brightspace-mcp-server default command (rea
     // on a slow Windows runner, which then timed out before naming anything.
   }, 60_000);
 
-  function runtimeStates(home: string): Array<{ pid: number }> {
+  function runtimeStates(home: string): Array<{ pid: number; token: string }> {
     const root = join(home, "sessions", "shared-runtime");
     if (!existsSync(root)) return [];
     return readdirSync(root)
@@ -109,9 +111,12 @@ describe.skipIf(!existsSync(entry))("brightspace-mcp-server default command (rea
 
     const states = runtimeStates(home);
     expect(states).toHaveLength(1);
-    const { pid } = states[0];
-    pids.push(pid);
+    const { pid, token } = states[0];
     expect(alive(pid)).toBe(true);
+
+    // PowerShell takes 3 seconds to start for the first time on a fresh machine, and the check
+    // after this test needs it. Do that while the test waits anyway.
+    if (process.platform === "win32") execFile("powershell.exe", [...POWERSHELL, "Get-CimInstance Win32_Process | Out-Null"], { windowsHide: true }, () => {});
 
     // Idle: the runtime goes away by itself while the chats stay connected.
     await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 30_000, interval: 200 });
@@ -120,7 +125,6 @@ describe.skipIf(!existsSync(entry))("brightspace-mcp-server default command (rea
     // The next request starts a fresh one.
     expect((await chats[1].listTools()).tools).toHaveLength(32);
     const [restarted] = runtimeStates(home);
-    pids.push(restarted.pid);
-    expect(restarted.pid).not.toBe(pid);
+    expect(restarted.token).not.toBe(token);
   }, 120_000);
 });

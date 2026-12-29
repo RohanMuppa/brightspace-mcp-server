@@ -1,4 +1,4 @@
-import { afterEach } from "vitest";
+import { afterAll, afterEach, beforeAll } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
@@ -8,7 +8,7 @@ import {
   setStoredTotpUri,
 } from "../../src/auth/credential-store.js";
 import { accountSessionDirectory } from "../../src/utils/config.js";
-import { createHarness, codexStdioEntry, treeState, type Harness } from "./harness.js";
+import { createHarness, codexStdioEntry, treeState, writeFakeClis, type Harness } from "./harness.js";
 
 export const BASE_URL = "https://purdue.brightspace.com";
 export const USERNAME = "jdoe@example.edu";
@@ -20,14 +20,20 @@ export const DESKTOP_ENTRY = { command: "npx", args: ["-y", "brightspace-mcp-ser
 export const CLAUDE_USER_ENTRY = { type: "stdio", command: "npx", args: ["-y", "brightspace-mcp-server@latest"], env: { D2L_USERNAME: "${D2L_USERNAME}" } };
 export const CLAUDE_LOCAL_ENTRY = { type: "stdio", command: "node", args: ["/opt/dev/brightspace/build/index.js"], env: {} };
 
+let clis: string;
+beforeAll(() => {
+  clis = writeFakeClis();
+});
+afterAll(() => fs.rmSync(clis, { recursive: true, force: true }));
+
 let harness: Harness | undefined;
 afterEach(() => {
   if (harness) fs.rmSync(harness.root, { recursive: true, force: true });
   harness = undefined;
 });
 
-export function setup(options?: { withClis?: boolean }) {
-  harness = createHarness(options);
+export function setup({ withClis = true }: { withClis?: boolean } = {}) {
+  harness = createHarness(withClis ? clis : undefined);
   return harness;
 }
 
