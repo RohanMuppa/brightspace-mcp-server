@@ -12,6 +12,7 @@
  *   review-only reason);
  * - a rule's text changed since its entry was written, so its check has to be
  *   read again, or an entry names text that is gone (a removed rule);
+ * - two entries point to the same rule text or heading;
  * - an entry is both enforced and review-only, or neither;
  * - an enforcer file is missing or never names the rule as `rule:<id>`;
  * - a check names a `rule:<id>` that has no entry (a check for a removed rule);
@@ -141,13 +142,20 @@ describe("the rules in AGENTS.md and the checks that enforce them agree", () => 
     expect(problems).toEqual([]);
   });
 
-  it("makes each entry either enforced or review-only, with ids that are unique", () => {
+  it("makes each entry either enforced or review-only, with unique ids and rule targets", () => {
     const problems: string[] = [];
     const seen = new Set<string>();
+    const targets = new Map<string, string>();
     for (const entry of entries) {
       if (!/^[a-z][a-z0-9-]*$/.test(entry.id)) problems.push(`"${entry.id}" is not a lower-case kebab-case id`);
       if (seen.has(entry.id)) problems.push(`rule:${entry.id} appears twice`);
       seen.add(entry.id);
+      for (const target of [entry.hash && `hash ${entry.hash}`, entry.heading && `heading "${entry.heading}"`]) {
+        if (!target) continue;
+        const previous = targets.get(target);
+        if (previous) problems.push(`${target} is registered by both rule:${previous} and rule:${entry.id}. Keep one entry per rule.`);
+        else targets.set(target, entry.id);
+      }
       const enforced = (entry.enforcedBy?.length ?? 0) > 0;
       const reviewOnly = (entry.reviewOnly?.trim().length ?? 0) >= 20;
       if (enforced && entry.reviewOnly) problems.push(`rule:${entry.id} is both enforced and review-only. Keep one, and put the other half in "note".`);
