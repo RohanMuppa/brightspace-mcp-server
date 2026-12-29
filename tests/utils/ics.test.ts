@@ -50,12 +50,8 @@ describe("foldIcsLine", () => {
   it("counts octets, not characters, and never splits a multi-byte character", () => {
     const text = `SUMMARY:${"中文\u{1f600}".repeat(40)}`;
     const folded = foldIcsLine(text);
-    const lines = folded.split("\r\n");
-    for (const line of lines) {
-      expect(Buffer.byteLength(line, "utf8")).toBeLessThanOrEqual(75);
-      expect(line).not.toContain("�");
-    }
-    expect(folded.replace(/\r\n /g, "")).toBe(text);
+    for (const line of folded.split("\r\n")) expect(Buffer.byteLength(line, "utf8")).toBeLessThanOrEqual(75);
+    expect(Buffer.from(folded, "utf8").toString("utf8").replace(/\r\n /g, "")).toBe(text);
   });
 });
 
@@ -76,8 +72,9 @@ describe("icsUid", () => {
 });
 
 describe("buildIcs", () => {
-  it("is a CRLF-terminated VCALENDAR with the required properties", () => {
+  it("is a CRLF-terminated VCALENDAR with the required properties and no reminder by default", () => {
     const ics = build([event()]);
+    expect(ics).not.toContain("VALARM");
     expect(ics.endsWith("\r\n")).toBe(true);
     expect(ics).not.toMatch(/[^\r]\n/);
     const lines = unfold(ics);
@@ -137,9 +134,7 @@ describe("buildIcs", () => {
     expect(unfold(build([event({ url: "https://a.example.edu/x\r\nEND:VEVENT" })])).some((line) => line.startsWith("URL:"))).toBe(false);
   });
 
-  it("adds a display reminder before the due time only when asked", () => {
-    expect(build([event()])).not.toContain("VALARM");
-
+  it("adds a requested display reminder before the due time", () => {
     const lines = unfold(build([event({ reminderMinutesBefore: 90 })]));
     const at = lines.indexOf("BEGIN:VALARM");
     expect(at).toBeGreaterThan(lines.indexOf("BEGIN:VEVENT"));
