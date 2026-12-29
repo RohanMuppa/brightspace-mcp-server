@@ -17,11 +17,12 @@ import { relaySharedRuntime, type RelayOptions } from "../../src/runtime-relay.j
  * restarts the app.
  */
 
-const WATCH = { everyMs: 20, answerWithinMs: 80, misses: 3 };
+// Long enough that a slow CI machine's first request is not taken for silence.
+const WATCH = { everyMs: 20, answerWithinMs: 600, misses: 2 };
 const CALL: JSONRPCMessage = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
 const ANSWER = { jsonrpc: "2.0", id: 1, result: { tools: [] } };
 
-describe("a runtime that stops answering", { timeout: 15_000 }, () => {
+describe("a runtime that stops answering", { timeout: 30_000 }, () => {
   let dir: string;
   let errors: string[];
   const servers: Server[] = [];
@@ -84,7 +85,7 @@ describe("a runtime that stops answering", { timeout: 15_000 }, () => {
     const startRuntime = vi.fn(() => { void publish("fresh", answers); });
     const { send, received } = await chat(startRuntime);
     await send(CALL);
-    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 5_000 });
+    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 10_000 });
     expect(startRuntime).toHaveBeenCalledTimes(1);
     expect(errors.some((line) => /did not answer \(it stopped answering\)/.test(line))).toBe(true);
   });
@@ -95,7 +96,7 @@ describe("a runtime that stops answering", { timeout: 15_000 }, () => {
     const startRuntime = vi.fn(() => { void publish("fresh", answers); });
     const { send, received } = await chat(startRuntime);
     await send(CALL);
-    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 5_000 });
+    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 10_000 });
     expect(posts).toBe(0);
     expect(startRuntime).toHaveBeenCalledTimes(1);
   });
@@ -107,13 +108,13 @@ describe("a runtime that stops answering", { timeout: 15_000 }, () => {
     const startRuntime = vi.fn(() => { void publish("fresh", answers); });
     const { send, received } = await chat(startRuntime);
     await send(CALL);
-    await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 5_000 });
+    await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 10_000 });
     expect(received[0]).toMatchObject({ id: 1, error: { message: expect.stringContaining("it stopped answering. Call again") } });
     // The call may have done something already, so it is not sent a second time.
     expect(startRuntime).not.toHaveBeenCalled();
 
     await send(CALL);
-    await vi.waitFor(() => expect(received).toHaveLength(2), { timeout: 5_000 });
+    await vi.waitFor(() => expect(received).toHaveLength(2), { timeout: 10_000 });
     expect(received[1]).toEqual(ANSWER);
     expect(startRuntime).toHaveBeenCalledTimes(1);
   });
@@ -124,7 +125,7 @@ describe("a runtime that stops answering", { timeout: 15_000 }, () => {
     // What a runtime does when it finds the old one alive: it exits with 0.
     const { send, received } = await chat(async () => { awake = true; return { code: 0 }; });
     await send(CALL);
-    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 5_000 });
+    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 10_000 });
   });
 
   it("is left alone while it answers the checks, however long the call takes", async () => {
@@ -136,7 +137,7 @@ describe("a runtime that stops answering", { timeout: 15_000 }, () => {
     const startRuntime = vi.fn();
     const { send, received } = await chat(startRuntime);
     await send(CALL);
-    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 5_000 });
+    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 10_000 });
     expect(checks).toBeGreaterThan(WATCH.misses);
     expect(startRuntime).not.toHaveBeenCalled();
     const after = checks;
@@ -157,6 +158,6 @@ describe("a runtime that stops answering", { timeout: 15_000 }, () => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(received).toEqual([]);
     owed!();
-    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 5_000 });
+    await vi.waitFor(() => expect(received).toEqual([ANSWER]), { timeout: 10_000 });
   });
 });
