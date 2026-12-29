@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { ApiError } from "../../src/api/errors.js";
+import * as atomicWrite from "../../src/utils/atomic-write.js";
+import { MANIFEST_NAME } from "../../src/sync/manifest.js";
 import type { SyncOptions, SyncResult } from "../../src/sync/course-sync.js";
 import { summarizeSync } from "../../src/sync/summary.js";
 import { expectContains, fileTopic, listTree, ok, pdf, url, type Step } from "./harness.js";
@@ -252,6 +254,50 @@ describe("M6: feedback.md in every existing mode", () => {
     expect(result.assignments?.feedbackRefreshed).toBe(1);
     expect(await read(mdPath)).toContain("> Again.");
     expect((await fs.readdir(path.join(disk.root, "Assignments", "Essay 2"))).filter((n) => n.startsWith("feedback") && n.endsWith(".md"))).toEqual(["feedback.md"]);
+  });
+
+  it.each([
+    ["EDQUOT", /storage limit is full/],
+    ["EIO", /Unexpected error/],
+  ] as const)("keeps old feedback and continues when its final rename fails (%s)", async (code, guidance) => {
+    await run(essay());
+    const file = await fs.realpath(feedbackPath());
+    const oldText = await read(mdPath);
+    const trackedFeedback = async () => JSON.parse(await read(MANIFEST_NAME)).extras["42"].assignments["5"].feedback;
+    const oldEntry = await trackedFeedback();
+    expect(oldEntry).toMatchObject({ path: mdPath, hash: expect.stringMatching(/^[a-f0-9]{64}$/) });
+
+    const renameImpl = vi.fn(async (from: string, to: string) => {
+      expect(to).toBe(file);
+      expect(await fs.readFile(from, "utf8")).toContain("> Again.");
+      throw Object.assign(new Error("synthetic feedback rename detail"), { code, syscall: "rename" });
+    });
+    const realWrite = atomicWrite.writeFileAtomic;
+    const write = vi.spyOn(atomicWrite, "writeFileAtomic").mockImplementation((target, data, options) =>
+      realWrite(target, data, target === file ? { ...options, renameImpl } : options)
+    );
+    extras.routes[fbRoute(5)] = changed;
+    const result = await sync({ existing: "skip", includeAnnouncementFiles: true }).finally(() => write.mockRestore());
+
+    expect(renameImpl).toHaveBeenCalledTimes(1);
+    const tmp = renameImpl.mock.calls[0][0];
+    expect(path.dirname(tmp)).toBe(path.dirname(file));
+    await expect(fs.lstat(tmp)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(result.failed).toEqual([{ path: mdPath, error: expect.stringMatching(guidance) }]);
+    expect(summarizeSync(result)).toMatch(guidance);
+    expect(summarizeSync(result)).not.toContain("synthetic feedback rename detail");
+    expect(result.assignments).toMatchObject({ feedbackWritten: 0, feedbackRefreshed: 0 });
+    expect(await read(mdPath)).toBe(oldText);
+    expect(await trackedFeedback()).toEqual(oldEntry);
+    expect(result.announcements?.filesDownloaded).toBe(1);
+    expect(result.downloaded).toEqual([{ path: expect.stringMatching(/^Announcements\/.+\/Slides\.pdf$/), bytes: pdf("news").length }]);
+    expect(await fs.readFile(path.join(disk.root, ...result.downloaded[0].path.split("/")))).toEqual(pdf("news"));
+
+    const retry = await sync({ existing: "skip" });
+    expect(retry.failed).toEqual([]);
+    expect(retry.assignments?.feedbackRefreshed).toBe(1);
+    expect(await read(mdPath)).toContain("> Again.");
+    expect((await trackedFeedback()).hash).not.toBe(oldEntry.hash);
   });
 
   it.each(["skip", "replace"] as const)("leaves an edited feedback.md alone under %s and reports it", async (existing) => {

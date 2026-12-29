@@ -752,7 +752,11 @@ async function runSync(
       if (dryRun) return preview(target);
       try {
         const folder = await locateFolder(root, segments, true);
-        await writeFileAtomic(path.join(folder!, saveAs), spec.content);
+        try {
+          await writeFileAtomic(path.join(folder!, saveAs), spec.content);
+        } catch (error) {
+          throw diskWriteFailure(error) ?? error;
+        }
         const written = await fs.stat(path.join(folder!, saveAs));
         spec.onWritten({ path: target, size: written.size, mtimeMs: written.mtimeMs, hash });
         result.downloaded.push({ path: target, bytes: written.size });
