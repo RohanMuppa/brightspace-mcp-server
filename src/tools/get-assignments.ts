@@ -937,8 +937,9 @@ async function fetchCourseInventory(
             apiClient.le(courseId, `/quizzes/${quiz.QuizId}/attempts/`),
             { ttl: DEFAULT_CACHE_TTLS.assignments }
           );
-          // D2L attempts endpoint may return paged { Objects: [...] } or flat array
-          attempts = Array.isArray(attemptsRaw) ? attemptsRaw : (attemptsRaw as any).Objects ?? [];
+          // An unreadable envelope is not an empty attempt list.
+          const rows = Array.isArray(attemptsRaw) ? attemptsRaw : attemptsRaw?.Objects;
+          if (Array.isArray(rows)) attempts = rows;
         } catch (error: any) {
           if (isAuthUnavailable(error)) throw error;
           if (error?.status === 404) {

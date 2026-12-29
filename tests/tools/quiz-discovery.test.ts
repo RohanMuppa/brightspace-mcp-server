@@ -770,6 +770,30 @@ describe("get_assignments quiz discovery: attempts for quizzes the list did not 
   });
 });
 
+describe("get_assignments quiz attempts: list response shape", () => {
+  it.each([
+    { label: "missing list", response: {}, state: "unknown", count: null },
+    { label: "non-array list", response: { Objects: "unreadable" }, state: "unknown", count: null },
+    { label: "empty list", response: { Objects: [] }, state: "known", count: 0 },
+  ])("distinguishes $label from other attempt responses", async ({ response, state, count }) => {
+    const path = `${LE}/quizzes/7/attempts/`;
+    const { quizzes, requested } = await discover({ ...quizList(quiz7()), [path]: response });
+
+    expect(requested.filter(p => p.endsWith("/attempts/"))).toEqual([path]);
+    expect(quizzes).toHaveLength(1);
+    expect(quizzes[0]).toMatchObject({
+      id: 7,
+      source: "quizList",
+      url: `${BASE}/d2l/lms/quizzing/user/quiz_summary.d2l?qi=7&ou=${COURSE_A.Id}`,
+      attemptStatus: state,
+      attemptsUsed: count,
+      attemptsAvailable: state === "known",
+    });
+    if (state === "unknown") expect(quizzes[0].attemptStatusNote).toMatch(/unknown/i);
+    else expect(quizzes[0]).not.toHaveProperty("attemptStatusNote");
+  });
+});
+
 describe("get_assignments quiz discovery: items that are deliberately not shown", () => {
 
   it("lists no gradeOnly row for the column of a listed quiz the instructor marked inactive", async () => {
