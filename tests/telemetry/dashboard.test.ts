@@ -94,6 +94,8 @@ describe("private dashboard page", () => {
     for (const email of ["someone@example.test", `x${owner}`, `${owner}.evil.test`, "", null, [owner], { [owner]: true }, undefined]) {
       expect(await open({ email }), JSON.stringify(email)).toBe(403);
     }
+    expect(await open({ email: "KIM@example.test" }, "kim@example.test")).toBe(200);
+    expect(await open({ email: "\u212Aim@example.test" }, "kim@example.test")).toBe(403);
     // A service token carries a common name and no email.
     expect(await open({ email: undefined, sub: "", common_name: owner })).toBe(403);
     for (const unset of ["", " \n"]) {

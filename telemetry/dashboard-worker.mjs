@@ -40,7 +40,8 @@ async function isOwner(request, { ACCESS_TEAM, ACCESS_AUD, OWNER_EMAIL }) {
     const now = Date.now() / 1000;
     const audiences = [claims.aud].flat();
     return header.alg === "RS256" && claims.iss === `https://${ACCESS_TEAM}` && audiences.includes(ACCESS_AUD) &&
-      typeof claims.email === "string" && claims.email.toLowerCase() === owner &&
+      // Plain ASCII only: lowercasing turns the Kelvin sign into a "k".
+      typeof claims.email === "string" && /^[!-~]+$/.test(claims.email) && claims.email.toLowerCase() === owner &&
       claims.exp > now && !(claims.nbf > now + 60) &&
       await crypto.subtle.verify("RSASSA-PKCS1-v1_5", await keyFor(ACCESS_TEAM, header.kid),
         decode(signature), new TextEncoder().encode(`${head}.${body}`));
