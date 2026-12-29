@@ -50,12 +50,13 @@ export async function resolveCourses(
 export async function resolveCoursesWithHidden(
   apiClient: D2LApiClient,
   config: AppConfig,
-  courseId?: number
+  courseId?: number,
+  onIncomplete?: () => void,
 ): Promise<ResolvedCourses> {
   let items: EnrollmentItem[] = [];
 
   try {
-    items = await readEnrollments(apiClient, config.courseFilter.activeOnly);
+    items = await readEnrollments(apiClient, config.courseFilter.activeOnly, onIncomplete);
   } catch (error) {
     // Without enrollments there is no course list to walk, so only the explicit
     // single-course case can continue (with an unnamed course).
