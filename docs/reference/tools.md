@@ -730,6 +730,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 - Returns every submission made by one student or group in a dropbox folder.
 - If Brightspace returns no readable submissions list, `submissionsUnavailable: true` and a note distinguish that from a confirmed empty list. No feedback is fetched on that result.
 - Staff-only.
+- A `404` from the per-user lookup returns `submissionsUnavailable: true` with an explanatory note, not a confirmed empty list. The lookup may be unavailable for the role or tenant, or the user or folder may not exist. Do not discard other confirmation that the user submitted; for the caller's own work, check `get_assignments` or Brightspace.
 
 ### get_dropbox_feedback
 
