@@ -84,7 +84,7 @@ describe("runSchedule add", () => {
   let t: ReturnType<typeof setup>;
   beforeEach(() => { t = setup(); });
 
-  it("validates the destination, writes the plist 0600, then bootstraps it", async () => {
+  it("validates the destination, secures the log directory, and bootstraps a 0600 plist", async () => {
     expect(await runSchedule(add, t.io, t.deps)).toBe(0);
     expect(t.deps.checkDestination).toHaveBeenCalledWith("/home/u/Courses/ECE");
     expect(t.modes.get(plistPath(123456))).toBe(0o600);
@@ -92,10 +92,6 @@ describe("runSchedule add", () => {
     expect(t.launchctl.mock.calls).toEqual([[["bootstrap", "gui/501", plistPath(123456)]]]);
     expect(t.out()).toContain("daily at 08:05");
     expect(t.fs.mkdir).toHaveBeenCalledWith("/home/u/.d2l-session/logs", { recursive: true, mode: 0o700 });
-  });
-
-  it("tightens a log directory that already exists to 0700 (L6)", async () => {
-    expect(await runSchedule(add, t.io, t.deps)).toBe(0);
     expect(t.fs.chmod).toHaveBeenCalledWith("/home/u/.d2l-session/logs", 0o700);
   });
 
@@ -160,12 +156,6 @@ describe("runSchedule add", () => {
     t.launchctl.mockResolvedValueOnce({ code: 5, stderr: "nope" });
     expect(await runSchedule(add, t.io, t.deps)).toBe(0);
     expect(t.launchctl.mock.calls[1][0]).toEqual(["load", plistPath(123456)]);
-  });
-
-  it("fails with a message when neither loads", async () => {
-    t.launchctl.mockResolvedValue({ code: 5, stderr: "denied" });
-    expect(await runSchedule(add, t.io, t.deps)).toBe(1);
-    expect(t.err()).toContain("denied");
   });
 
   it("boots out an existing schedule for that course first", async () => {

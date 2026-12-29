@@ -11,6 +11,7 @@ import { LOCK_NAME } from "../../src/sync/manifest.js";
  */
 const write = vi.hoisted(() => ({
   gate: undefined as undefined | Promise<void>,
+  delayMs: 0,
   entered: undefined as undefined | (() => void),
   landed: undefined as undefined | (() => void),
 }));
@@ -21,6 +22,7 @@ vi.mock("../../src/utils/atomic-write.js", async (importOriginal) => {
     writeFileAtomic: async (...args: Parameters<typeof original.writeFileAtomic>) => {
       write.entered?.();
       await write.gate;
+      if (write.delayMs) await new Promise((resolve) => setTimeout(resolve, write.delayMs));
       try {
         return await original.writeFileAtomic(...args);
       } finally {
@@ -46,7 +48,7 @@ beforeEach(async () => {
   root = await tempRoot("bs-lock-");
   clock = Date.parse("2026-11-29T10:00:00.000Z");
 });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); write.delayMs = 0; });
 
 const startedAt = async (): Promise<number> => JSON.parse(await fs.readFile(path.join(root, LOCK_NAME), "utf8")).startedAt;
 
@@ -81,6 +83,16 @@ describe("the sync lock of a long run", () => {
     await expect(fs.stat(path.join(root, LOCK_NAME))).rejects.toThrow();
     // Free again.
     await (await acquireSyncLock(root, now))();
+  });
+
+  it("counts a renewal however long its write takes, as a slow disk on Windows CI makes it", async () => {
+    // A poll of the lock file gives up after one second; waiting on the write itself does not.
+    write.delayMs = 1200;
+    const release = await acquireSyncLock(root, now);
+    await beat();
+    write.delayMs = 0;
+    await beat();
+    await release();
   });
 
   it("is what keeps the lock: without a renewal, a lock over an hour old is taken over", async () => {

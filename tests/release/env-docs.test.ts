@@ -29,33 +29,46 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
+function environmentNames(source: string): string[] {
+  return source.match(/\bD2L_[A-Z0-9_]+\b/g) ?? [];
+}
+
+function settingRows(section: string): Set<string> {
+  return new Set(
+    Array.from(section.matchAll(/^ {0,3}\|[ \t]*`(D2L_[A-Z0-9_]+)`[ \t]*\|/gm), ([, name]) => name)
+  );
+}
+
 const namesInSource = new Set(
-  sourceFiles(join(root, "src")).flatMap((file) => readFileSync(file, "utf-8").match(/\bD2L_[A-Z_]+\b/g) ?? [])
+  sourceFiles(join(root, "src")).flatMap((file) => environmentNames(readFileSync(file, "utf-8")))
 );
 
 // Windows checkouts may convert to CRLF; match on LF regardless.
-const llms = readFileSync(join(root, "docs", "reference", "settings.md"), "utf-8").replace(/\r\n/g, "\n");
+const reference = readFileSync(join(root, "docs", "reference", "settings.md"), "utf-8").replace(/\r\n/g, "\n");
 
 function section(heading: string): string {
-  const start = llms.indexOf(`## ${heading}\n`);
+  const start = reference.indexOf(`## ${heading}\n`);
   expect(start, `docs/reference/settings.md has no "## ${heading}" section`).toBeGreaterThanOrEqual(0);
-  const next = llms.indexOf("\n## ", start + 1);
-  return llms.slice(start, next === -1 ? undefined : next);
+  const next = reference.indexOf("\n## ", start + 1);
+  return reference.slice(start, next === -1 ? undefined : next);
 }
 
 describe("docs/reference/settings.md environment variable reference", () => {
-  const table = section("Environment variables");
+  const documented = settingRows(section("Environment variables"));
 
   it("finds the variables it is meant to guard", () => {
     // A broken scan would make the check below pass vacuously.
     expect(namesInSource).toContain("D2L_BASE_URL");
     expect(namesInSource).toContain("D2L_CURRENT_ONLY");
+    expect(environmentNames("process.env.D2L_DOCUMENTATION_V2")).toEqual(["D2L_DOCUMENTATION_V2"]);
+    expect([...settingRows("See | `D2L_MENTION_ONLY` | in another document.\n| `D2L_DOCUMENTATION_V2` | none | A setting |")])
+      .toEqual(["D2L_DOCUMENTATION_V2"]);
   });
 
   it("names every user-facing D2L_* variable the server reads", () => {
     const missing = [...namesInSource]
       .filter((name) => !INTERNAL.has(name))
-      .filter((name) => !table.includes(`| \`${name}\` |`))
+      .filter((name) => !documented.has(name))
       .sort();
     expect(missing, "add these to the Environment variables tables in docs/reference/settings.md, or to INTERNAL here").toEqual([]);
   });

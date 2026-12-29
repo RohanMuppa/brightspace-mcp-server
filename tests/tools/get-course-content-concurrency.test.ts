@@ -1,8 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { moduleFields, moduleTree } from "./content-fixtures.js";
+import { content, moduleFields, moduleTree } from "./content-fixtures.js";
 import { reverseReplies } from "./tool-fixtures.js";
 import { ApiError } from "../../src/api/index.js";
-import { registerGetCourseContent } from "../../src/tools/get-course-content.js";
 
 /**
  * A course's modules used to be read one after another: about 25 round trips,
@@ -15,21 +14,12 @@ const mod = (id: number) => ({ ...moduleFields, Id: id, Title: `Module ${id}`, T
 const topic = (id: number) => ({ ...moduleFields, Id: id, Title: `Topic ${id}`, Type: 1, TopicType: 1 });
 
 function setup(roots: unknown[] | Promise<unknown[]>, structureFor: (moduleId: number) => Promise<unknown> | unknown, progress: unknown = []) {
-  const apiClient = {
-    le: (orgUnitId: number, p: string) => `/d2l/api/le/1.0/${orgUnitId}${p}`,
-    get: vi.fn(async (path: string) => {
-      if (path.endsWith("/content/userprogress/")) return progress;
-      if (path.endsWith("/content/root/")) return roots;
-      const m = path.match(/\/content\/modules\/(\d+)\/structure\//);
-      if (m) return structureFor(Number(m[1]));
-      return [];
-    }),
-  };
-  let handler: (args: unknown) => Promise<any>;
-  const server = { registerTool: (_n: string, _m: unknown, fn: (args: unknown) => Promise<any>) => { handler = fn; } };
-  registerGetCourseContent(server as any, apiClient as any);
-  const raw = () => handler!({ courseId: COURSE_ID });
-  return { raw, call: async () => JSON.parse((await raw()).content[0].text) };
+  const { raw, read } = content(COURSE_ID, path => {
+    if (path.endsWith("/content/root/")) return roots;
+    const m = path.match(/\/content\/modules\/(\d+)\/structure\//);
+    return m ? structureFor(Number(m[1])) : [];
+  }, () => progress);
+  return { raw, call: read };
 }
 
 describe("get_course_content reads sibling modules together", () => {

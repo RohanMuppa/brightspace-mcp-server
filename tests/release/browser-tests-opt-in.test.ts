@@ -42,9 +42,12 @@ describe("browser tests stay opt-in", () => {
   });
 
   it("gates every test that launches a real browser on BRIGHTSPACE_TEST_BROWSER", () => {
-    const launching = files("tests", /\.test\.ts$/).filter((file) => /\b(?:chromium|firefox|webkit)\.launch\(|launchPersistentContext\(/.test(read(file)));
+    // A fixture can bind a real launcher before calling it through an alias.
+    const launch = /\b(?:chromium|firefox|webkit)\.launch\s*(?:\(|\.bind\()|\blaunchPersistentContext\s*\(/;
+    const launching = files("tests", /\.test\.ts$/).filter((file) => launch.test(read(file)));
     expect(launching.length, "no browser-launching tests found: the scan is broken").toBeGreaterThan(0);
-    const problems = launching.filter((file) => !/process\.env\.BRIGHTSPACE_TEST_BROWSER/.test(read(file)))
+    const explicitOptIn = /process\.env\.BRIGHTSPACE_TEST_BROWSER\s*===\s*["']1["']/;
+    const problems = launching.filter((file) => !explicitOptIn.test(read(file)))
       .map((file) => `${file} launches a browser without checking BRIGHTSPACE_TEST_BROWSER. Skip it unless process.env.BRIGHTSPACE_TEST_BROWSER === "1".`);
     expect(problems).toEqual([]);
   });

@@ -10,20 +10,20 @@ How a change reaches users, for anyone merging a PR or touching `.github/workflo
 
 Every PR that ships takes its own version number. If another PR merged first and took the number you chose, merge `main` into your branch and take the next one. Never add your line to a version that is already on `main`: that version is already published.
 
-A PR needs the bump when it changes what ships in the npm package: anything under `src/`, `README.md`, or `package.json`. Users run `npx -y brightspace-mcp-server@latest`, so they get a change only after a publish, and the workflow skips publishing when the version is unchanged. A PR that touches only tests, CI or files under `docs/` does not need one.
+A PR needs the bump when it changes what ships in the npm package: compiled source under `src/`, bundled `skills/`, `scripts/install-browser.cjs`, `README.md`, `LICENSE`, or `package.json`. Users run `npx -y brightspace-mcp-server@latest`, so they get a change only after a publish, and the workflow skips publishing when the version is unchanged. A PR that touches only tests, CI or files under `docs/` does not need one.
 
 [LLMs.md](../../LLMs.md) starts on `main` and sends installing agents to the guide at npm's `gitHead`. That commit is available before the GitHub release job creates the tag. Ship changes to the setup steps with a version bump so npm can point agents to them. Keep the initial release lookup usable with the previous release.
 
 ## What happens next
 
-`.github/workflows/publish.yml` runs on every push to `main`. Its `publish` job runs `.github/scripts/npm-release.sh`, which makes every npm decision.
+`.github/workflows/publish.yml` runs only on a push to `main`. `tests/release/publish-workflow.test.ts` checks the entire trigger block. Its `publish` job runs `.github/scripts/npm-release.sh`, which makes every npm decision.
 
 - It publishes only when `version` in `package.json` changed, and only after every test passes on macOS, Windows and Linux ([CI](#ci)).
 - A stable version reaches users in three steps:
   1. `npm publish --tag staged`. The version is on npm, but `latest` still points at the previous one, so `npx -y brightspace-mcp-server@latest` keeps serving the previous version.
   2. `.github/scripts/wait-for-npm.sh` asks npm every 5 seconds, up to 15 minutes, until the metadata for the exact version exists and the `dist.tarball` URL in it answers 200. It adds a new query string to the URL each time: npm's servers remember a 404 for 5 minutes.
   3. `npm dist-tag add brightspace-mcp-server@<version> latest`. The script then reads `dist-tags.latest` back, for up to 5 minutes, until it shows the version. `staged` is left where it is.
-- A prerelease (a version containing `-`) is published with `--tag next` and stops there.
+- A prerelease (a version containing `-`) is published to npm with `--tag next`; `latest` stays unchanged. The GitHub release and MCP Registry jobs for that prerelease are enabled only if its npm publish succeeds and sets `published=true`.
 - Once npm is done, the `github-release` job tags that run's commit `v<version>` and creates the GitHub release with generated notes, and the `registry` job publishes `server.json` to the MCP Registry. Both run only when the `publish` job's `published` output is `true`.
 
 ## How the publish job signs in to npm
@@ -108,6 +108,7 @@ To confirm a release:
 
 `@modelcontextprotocol/server` and `@modelcontextprotocol/node` are pinned to exact versions in `package.json`, with no `^`.
 
+- `tests/release/sdk-pins.test.ts` checks both dependency specs against the exact versions in the lockfile that CI installs.
 - **Bump them deliberately,** in a PR of their own, with `tests/contract/` as the gate. Never let a range pick a new version.
 - **Why:** `src/tools/legacy-wire.ts` depends on the SDK's exact error texts and on `_requestHandlers`, and the package ships no lockfile, so a range would take a new version on the next install. A bump must leave every snapshot in `tests/contract/__snapshots__/` unchanged.
 - **Also check** that `tests/http/protocol-versions.test.ts` still passes: the served revisions are listed in `src/server.ts`, so a newer SDK cannot add one by itself, and an older client must still be offered exactly the five older ones.
@@ -150,7 +151,7 @@ If a newer version ships before a stuck release is finished, re-running the stuc
   - on every system, when the code that installs or repairs the server changes;
   - on Linux only, when what users install changes. That is `package.json` without the version and `devDependencies`. The lockfile alone does not count, because the package ships without it. A change to `tsconfig.json`, `.gitattributes`, the picker or the workflows that test pull requests counts too.
   - **Why only Linux:** next to the tests it takes almost a minute on Windows and 45 seconds on macOS (2026-12-26). It runs on all three before a release.
-- Packages are installed with `npm ci --ignore-scripts`, so no Chromium is downloaded and no test in the default suite may need a browser. Browser tests run only with `BRIGHTSPACE_TEST_BROWSER=1`.
+- Packages are installed with `npm ci --ignore-scripts`, so no Chromium is downloaded and no test in the default suite may need a browser. Browser tests run only with `BRIGHTSPACE_TEST_BROWSER=1`. `tests/release/browser-tests-opt-in.test.ts` checks the opt-in on both direct launches and fixtures that bind the browser launcher.
 - Linux uses an ARM machine on pull requests. It starts in 4 seconds, where the x64 one takes 8, and runs the same tests a quarter faster (2026-12-25). The release check stays on x64, which most users have.
 - Every job restores `node_modules` from a cache while git downloads the code. That takes 4 seconds on Windows and macOS and 1.5 on Linux. Installing starts only after git, and takes about 10, 5 and 2 (2026-12-26). Only x64 Linux always installs, because nothing saves a copy for it.
   - The name of a copy ends with a hash of `package-lock.json` and `package.json` without the package's own version. A job takes the newest copy, before it has these files, and installs when the copy is not the one that fits. So pull requests take 10 seconds longer on Windows after `main` goes back to older dependencies.
@@ -217,12 +218,13 @@ The checks run in the Linux job, on the side while it gets ready and tests the c
 |------|-----------|
 | `rule:conventional-commits` | the PR title or any commit subject is not `type: subject` or `type(scope): subject`. Merge commits are not read. A commit (never the title) may be a GitHub `Revert "..."` or start with `fixup!`. A dependency bot's PR is exempt. Squash merge makes the title the commit on `main`. |
 | `rule:no-ai-attribution` | a commit message (merge commits included, since a squash merge copies their trailers to `main`), the title or the description has a `Co-Authored-By` trailer naming an AI tool (a bare first name like Devin is not enough), or "Generated with" followed by one. |
-| `rule:version-bump` | the PR changes `src/`, `README.md` or `package.json` and its `version` is not newer than the one on the base branch. A dependency bot's PR is exempt. |
+| `rule:version-bump` | the PR changes a file listed under [What you do](#what-you-do) as shipping to users and its `version` is not newer than the one on the base branch. A dependency bot's PR is exempt. |
 | `rule:docs-updated` | a warning only: a file in the "Read before you change" table changed, and none of the docs on its row did. A line `Not user-visible: <why>` in the description silences it. |
 
 - **The script never passes by not looking.** A shallow clone, a missing base ref, no changed files, no commits of its own, an unset `PR_TITLE` or `BASE_REF`, or a table it cannot read ends with exit code 2 and an error, not a green check.
 - **The output is safe to print.** PR text reaches the log inside `::error` annotations, so `%`, `\r` and `\n` are escaped and a title cannot start a workflow command. Commits are read with `git log -z`, so no message can hide the commits after it. Renames are read as a delete and an add, so moving a file out of `src/` still counts. A new run replaces an older one for the same PR (`concurrency`), and the check stops after 3 minutes in the Linux job, or 5 in its own.
 - **The table is data.** The script reads the "Read before you change" table in `AGENTS.md` itself, and a file goes to its most specific row, so a new row needs no other edit. `tests/docs/contributing-rules.test.ts` fails if the table stops parsing.
+- **The MCP Registry verifies npm ownership by name.** `tests/release/server-json.test.ts` catches a missing or mismatched `package.json` `mcpName` and `server.json` `name` in CI, before the publish workflow reaches the registry step.
 - **The version files agreeing** (`package.json`, `package-lock.json`, `server.json`, `gemini-extension.json`) and **the changelog entry** are checked by `tests/release/server-json.test.ts` and `tests/docs/doc-structure.test.ts`, which run in CI like any test.
 - Run it by hand: `BASE_REF=origin/main PR_TITLE="fix: x" PR_BODY="" node .github/scripts/check-pr.mjs`. `tests/release/pr-rules.test.ts` runs it against a throwaway git repository.
 

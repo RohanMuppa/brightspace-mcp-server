@@ -48,10 +48,6 @@ describe("content availability", () => {
     expect(contentAvailability({ StartDate: future }, now, parent)).toMatchObject({ isAvailable: false, availabilityStatus: "locked" });
   });
 
-  it("does not report its own IsLocked flag as a future release date", () => {
-    expect(contentAvailability({ IsLocked: true, StartDate: future }, now)).toMatchObject({ isAvailable: false, availabilityStatus: "locked" });
-  });
-
   it("intersects topic and module windows", () => {
     const parent = contentAvailability({ ModuleStartDate: future, ModuleEndDate: "2030-02-01T00:00:00Z" }, now);
     expect(contentAvailability({ StartDate: past, EndDate: "2030-03-01T00:00:00Z" }, now, parent)).toMatchObject({

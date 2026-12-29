@@ -66,11 +66,9 @@ describe("warm-up prefetch", () => {
   const readEnrollments = (client: D2LApiClient) =>
     client.get(myEnrollmentsPath(client, true), { ttl: DEFAULT_CACHE_TTLS.enrollments });
 
-  /** Let every warm-up promise settle. One pause of 20 ms, not 20 of none: on Windows each takes 15. */
-  const settle = async () => {
-    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  };
+  // The mocked fetches and token store use promises. Drain them without
+  // advancing the clock or releasing a request held on a test's explicit gate.
+  const settle = () => vi.advanceTimersByTimeAsync(0);
 
   const sessionStore = (saved: TokenData) => ({
     load: vi.fn(async () => saved),
@@ -96,6 +94,7 @@ describe("warm-up prefetch", () => {
   };
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     fetched = [];
     enrollmentFetches = 0;
     respond = async (url) => {
@@ -111,6 +110,7 @@ describe("warm-up prefetch", () => {
 
   afterEach(() => {
     global.fetch = originalFetch;
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -215,7 +215,7 @@ describe("warm-up prefetch", () => {
     await settle();
     expect(enrollmentFetches).toBe(1);
 
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await vi.advanceTimersByTimeAsync(60);
     await client.get(myEnrollmentsPath(client, true), { ttl: 30 });
 
     expect(enrollmentFetches).toBe(2);
@@ -431,9 +431,11 @@ describe("warm-up prefetch", () => {
         return jsonResponse(GRADES);
       };
       const client = startPrefetch();
-      await vi.waitFor(() => expect(client.cacheSize).toBe(81));
+      // Advance only the simulated request delays, not unrelated expiry timers.
+      await vi.advanceTimersByTimeAsync(300);
 
       expect(peak).toBe(12);
+      expect(client.cacheSize).toBe(81);
     });
 
     it("a grade read that arrives while its warm-up read is on its way joins it", async () => {

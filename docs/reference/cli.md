@@ -16,7 +16,7 @@ Always include `@latest`. Without it, `npx` prefers a copy already on `PATH` and
 | [(no command)](#no-command-the-server) | Run the MCP server. This is what AI apps start |
 | [`http`](#http) | Run one shared server yourself, over HTTP |
 
-An unknown command exits with an error that lists the valid ones (`src/index.ts`).
+An unrecognized subcommand name exits 2 before starting the server and prints the available public commands to stderr (`src/index.ts`).
 
 ## setup
 
@@ -102,7 +102,7 @@ Downloads a whole course into folders named after its modules, using the saved s
 | Flag | Meaning |
 |------|---------|
 | `--course <id>` | Course (org unit) id. Required |
-| `--dest <dir>` | Folder to save into. Created if it does not exist. Required |
+| `--dest <dir>` | Folder to save into. Created if it does not exist, except in a dry run. Required |
 | `--existing <mode>` | `skip` (default), `replace` or `keep_both` |
 | `--module <id>` | Only this module and the modules inside it |
 | `--dry-run` | List what would be downloaded and download nothing |
@@ -110,6 +110,8 @@ Downloads a whole course into folders named after its modules, using the saved s
 | `--max-files <n>` | Most files to download in one run (default 300) |
 | `--notify` | macOS notification when new files arrive or the sign-in has expired; says it could not check (never "0 new files") when a run failed or left files unchecked; quiet when nothing changed |
 | `--help` | Print the flags |
+
+With `--json`, stdout contains one JSON object: the sync result if one is available (even if some files failed), or `{"error":"…"}` if the command could not return a result. Progress, summaries, and error messages go to stderr. `--help` still prints the usage text to stdout.
 
 | Exit | Meaning |
 |------|---------|
@@ -137,7 +139,7 @@ schedule --remove --course <id>
 - It loads the agent with `launchctl bootstrap gui/<uid>`, falling back to `load`, and replaces an existing schedule for that course.
 - The course id must be a positive integer. Values are XML-escaped. The plist is written atomically, mode 0600.
 - `--list` lists the schedules this tool created. `--remove --course <id>` stops one and deletes its plist.
-- Only files named `com.brightspace-mcp-server.sync.<id>.plist` are ever read, replaced or removed, and only when the file's own `Label` matches. A plist that is not ours is left alone and the command exits 1.
+- Only files named `com.brightspace-mcp-server.sync.<id>.plist` are checked. If `--list` reads a non-empty file whose `Label` does not match, it warns on stderr and omits that entry; the warning alone does not make listing fail. Removing or replacing a file requires its `Label` to match; otherwise the file is left unchanged and the command exits 1.
 - `--remove` and a replacement first stop the loaded agent and check with `launchctl print` that it is gone. If launchd still has it, nothing is changed and the command exits 1 and prints `launchctl bootout gui/<uid>/<label>`.
 - If `launchctl` cannot load a new schedule, the plist just written is removed again and the command exits 1.
 - Only non-secret `D2L_*` settings are copied into the plist. `D2L_SESSION_COOKIE` and `D2L_ACCESS_TOKEN` are not, so a scheduled run cannot use them: it uses the saved sign-in, and if there is none you get a "sign-in needed" notification.

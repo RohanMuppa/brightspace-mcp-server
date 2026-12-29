@@ -47,9 +47,10 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Code: `src/tools/get-my-courses.ts`.
 - Arguments: `activeOnly` (boolean, optional). Omit it to use the server's configured setting, which is true unless changed (`D2L_ACTIVE_ONLY` or `config.json`). The schema has no default, so a default here would override that setting.
-- Each course has `id`, `name`, `code`, `role`, `isActive`, `canAccess`, `startDate`, `endDate` and `lastAccessed`.
-- `startDate` and `endDate` are the enrollment's `Access.StartDate` and `Access.EndDate`. They are always present, whatever `activeOnly` is.
+- Course fields are `id`, `name`, `code`, `role`, `isActive`, `canAccess` and `lastAccessed`, plus the enrollment dates below.
+- `startDate` and `endDate` come from the enrollment's `Access.StartDate` and `Access.EndDate`. A date key is omitted if Brightspace omits that field. Explicit `null` and returned date strings are preserved. `activeOnly` selects courses, not which date fields are returned.
 - When `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removes courses, the array is unchanged and a second content block names how many were hidden, by which settings, and their ids. Courses removed only by `activeOnly` are not counted. **Why:** the agent never sees the settings, so a hidden course read as one the student is not enrolled in (#484).
+- `canAccess` is omitted if Brightspace does not provide it. With `activeOnly: true`, an explicit `false` excludes the course, but a missing value does not by itself.
 
 ### get_my_grades
 
@@ -70,7 +71,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - When the gradebook `comments` is null, the row also has `feedbackNote`. It says feedback may still exist on the quiz's submissions page. The student API cannot read that page, and it can need a restricted viewer such as Respondus LockDown Browser.
 - A null `comments` with no `feedbackNote` means no comment was returned and no quiz was linked. It never proves that published feedback is absent.
 - Rows not linked to a quiz keep their gradebook source and retrieval status.
-- A refused quiz list loses only the quiz link. Grades and gradebook links still come back.
+- When grades were read but the quiz list could not be read, `quizzesUnavailable: true` is set at the top level for a single course, or on the affected `courses` entry for all courses. The response includes a `notice`. Grades and gradebook links still come back. A successful quiz list, even when empty, omits the flag.
 - Grade rows also carry the feedback fields in [Feedback fields](#feedback-fields).
 
 ### get_upcoming_due_dates
@@ -81,7 +82,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - Assignments: `DueDate ?? Availability.EndDate`. An instructor may set only an end date, and the folder stops taking submissions then. `endDate` is `Availability.EndDate`. **Why:** #460.
   - Quizzes: `DueDate ?? EndDate`.
   - Discussion topics: `DueDate`, with `type: "discussion"`. A topic with no `DueDate` is an ungraded forum and is left out.
-  - Calendar events: `type: "event"`. `dueDate` is the event start. `endDate` and `location` are added when set. All-day events follow the [calendar window rules](#get_calendar_events).
+  - Calendar events: `type: "event"`. `dueDate` is the event start. `endDate` is the event end or `null` if no end is set; `location` is added when set. All-day events follow the [calendar window rules](#get_calendar_events).
 - Brightspace makes a calendar event for every dated assignment, quiz and discussion. An event made from an item already in the list is dropped, so each deadline appears once. Hand-made events (exams, labs) always stay.
 - The tool makes no submission, feedback or attempt requests.
 - Each due date has `dueIn` ([Shared behaviour](#duein)). Each item has `url` ([Links into Brightspace](#links-into-brightspace)).
@@ -135,7 +136,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `courseId` (optional). Omit it for all enrolled courses.
   - `from` and `to` (ISO 8601 with offset). They default to now and to 7 days after `from`.
   - `includeGenerated` (default `false`).
-- Each event is `{ id, title, courseId, courseName, start, end?, location?, description? (markdown), url, generatedFrom? }`. Events are sorted by `start`.
+- Each event is `{ id, title, courseId, courseName, start, end?, location?, description? (markdown), url, generatedFrom? }`. In a single-course call, `courseName` is `null` if the name could not be resolved from enrollments. Events are sorted by `start`.
 - `generatedFrom: { type, id }` marks an event that Brightspace made from another item. `type` is `assignment`, `quiz`, `discussion`, `module`, `topic`, and so on.
 - Events with `generatedFrom` are hidden unless `includeGenerated` is true.
 - The tool reads `/calendar/events/myEvents/`, the per-user feed that honours event visibility. With several courses it asks the all-courses form of that feed once per 25 courses (`orgUnitIdsCSV`), which tags each event with its course. If that request fails, comes back with no events at all, or has an event with no course, each course is read on its own route instead, so a failure is still named per course.
@@ -160,7 +161,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 **Dropbox assignments**
 
-- `linkAttachments: [{ name, url }]` is added when the instructor attached URL links to the folder (D2L's `LinkAttachments`). The values come from `Title` and `Href`. A link with no `Href` is dropped.
+- `linkAttachments: [{ name, url }]` is added when the instructor attached URL links to the folder (D2L's `LinkAttachments`). The `url` comes from `Href`. The `name` uses `LinkName`, then `Title`, then the URL when neither name is supplied. A link with no `Href` is dropped.
 - The field is left out entirely, not sent as an empty array, when a folder has no link attachments.
 - `feedback.score` and `feedback.feedback` are kept.
 - `feedback.rubricAssessments` holds the rubric id, the overall score and comment, and the criterion outcomes when supplied.
@@ -175,7 +176,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 **Submissions and attempts**
 
-- `submissionStatus` is `"submitted"`, `"not_submitted"` or `"unknown"`. `submissionStatusNote` is set only when it is `"unknown"`.
+- `submissionStatus` is `"submitted"`, `"not_submitted"` or `"unknown"`. `submissionStatusNote` explains an unknown status, or explains why a submission confirmed by the feedback page still has no submission details.
 - `submission` is the latest submission by submission date, or `null`. **Why:** Brightspace promises no order, so a resubmitted assignment could show an old attempt.
 - `submissions` lists every submission, newest first, each with `submittedDate`, `files` (`name`, `size`, `fileId`), `comment` and `submittedBy` (the submitter's name, or `null` when Brightspace gives none; in a group folder it tells members apart). `submissionCount` is its length.
 - `submissions: []` and `submissionCount: 0` mean Brightspace answered that there are none. Both are `null` when the list was not read, including an entry with no submission date and no files.
@@ -242,7 +243,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - The rubric comes from the folder's embedded `Assessment.Rubrics`. If the tenant omits them there, the tool falls back to the `/rubrics?objectType=Dropbox&objectId=` listing.
 - The student's own graded outcome comes from the same `myFeedback` route that `get_assignments` calls. It is never read from the per-assessment rubric route, which is unstable.
 - The outcome is merged in per criterion when the tenant exposes it.
-- A folder that answers 403 or 404, or has no rubric at all, returns `{ rubrics: [], note }`. It is not an error.
+- A folder that answers 403 or 404, or has no rubric at all, returns `{ rubrics: [], note }`. It is not an error. If the fallback rubric listing fails with a server or network error, the response also sets `rubricsUnreadable: true`: the empty list does not establish that the assignment has no rubric.
 
 ### get_assignment_files
 
@@ -250,7 +251,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Reads the files attached to an assignment, such as the spec, rubric or starter workbook, and returns their text.
 - Arguments:
   - `courseId` (required).
-  - `folderId` (optional). Omit it to list every assignment in the course that has attachments.
+  - `folderId` (optional). Omit it to list assignments in the course that have attachments and are not marked hidden.
   - `fileId` (optional, requires `folderId`). Omit it to list files without reading them.
   - `extractText` (default `true`). Works for PDF, DOCX, XLSX, PPTX, plain text and [Jupyter notebooks](#download_file) (`kind: "ipynb"`).
   - `maxChars` (default 12000, max 100000). The response reports whether the text was truncated.
@@ -287,7 +288,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - Response shape:
   - Without `modifiedSince`, `content[0]` is the announcement array. A separate JSON text block holds `pagination`.
   - With `modifiedSince`, `pagination` is a field in the response object.
-- `pagination` has `returned`, `total` (matching posts fetched), `truncated`, `coverageComplete` and `unavailableCourseIds`. It also has `offset`, `count` and `nextOffset`.
+- `pagination` has `returned`, `total` (matching posts fetched, or `null` when a single-course read is still waiting for sign-in), `truncated`, `coverageComplete` and `unavailableCourseIds`. It also has `offset`, `count` and `nextOffset`.
 - If a course could not be read, `coverageComplete` is false, even when `nextOffset` is null. Recover access, then restart from offset 0.
 - Without `courseId`, a course whose announcements could not be read (a 403, a server error, a network error) is named in `unreadCourses: [{ courseId, courseName, status }]`, with a sentence in the notice. Both are omitted when every course answered.
   - Without `modifiedSince`, `unreadCourses` sits next to `pagination` in the JSON block, and the notice is its own text block.
@@ -318,7 +319,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Code: `src/tools/get-discussions.ts`.
 - Arguments:
-  - `courseId` (required).
+  - `courseId` (required). When supplied on its own, lists forums and their topics without reading posts.
   - `forumId` (optional). Returns topics and posts for that forum. Omit it for all forums.
   - `topicId` (optional, requires `forumId`). Returns posts for that topic.
 - Returns discussion forums and recent posts.
@@ -349,7 +350,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - A module with nothing newer is left out when the tool checked all its children.
   - The topics inside a dropped module are listed nowhere. Only the parent's `hiddenModulesByFilter` counts it, or just `filteredOut` for a root module.
   **Why:** `lastModified` is when the instructor last edited an item, not when it became visible. A PDF uploaded weeks before release, then un-hidden, keeps its old date and no `startDate`, so no date filter can return it. An agent told a student HW12 had no problems PDF (course 1632232, 2026-11-19). The tool description and the response `notice` tell an agent never to conclude a file is absent from a `modifiedSince` result.
-- A module or topic that is not available now carries `isAvailable`, `availabilityStatus` (`available`, `not_yet_open`, `ended`, `hidden` or `locked`), `availabilityMessage`, and `startDate` and `endDate` when known. The release window includes restrictions inherited from enclosing modules. With none of these fields, the item is available now.
+- A module or topic that is not available now carries `isAvailable: false`, `availabilityStatus` (`not_yet_open`, `ended`, `hidden` or `locked`), `availabilityMessage`, and `startDate` and `endDate` when known. The release window includes restrictions inherited from enclosing modules. With none of these fields, the item is available now.
 - `ContentService` topics (embedded video) carry `embeddedMedia: true` and a `note`. The note says `download_file` cannot fetch them.
 - Module descriptions are Markdown. Embedded links are kept, with a plain-text fallback.
 - A module that links course files from its description also carries `courseFiles`. These are the paths to pass to `download_file` as `coursePath`.
@@ -362,7 +363,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 #### moduleTitle at any depth
 
-- Each module whose title matches is returned in `contentTree` with its subtree up to the depth limit and a `path` such as `Homeworks > HW12`. A top-level match has `path` equal to its title and is returned as before.
+- Titles are matched in the tree after `typeFilter` is applied. A non-`all` type filter removes a fully read module with no remaining children before its title is tested; unreadable or truncated modules stay eligible. Each match is selected with its subtree up to the depth limit and a `path` such as `Homeworks > HW12`, before the separate `modifiedSince` filtering. A top-level match has `path` equal to its title.
 - The walk does not descend into a match, so a matching module inside another match is listed once, within its parent.
 - Matching needs the tree below the root modules, so the call builds the full tree (the same fetches and cache entries as a call without `moduleTitle`) and then picks matches. A `moduleTitle` call therefore costs what the full tree costs, not less.
 - When nothing matches, `contentTree` is `[]` and a `notice` says no module title matched at any level, that the module is not empty or missing because of that, and to try `search_course`. If the depth limit stopped the search, the notice explains how to check deeper modules.
@@ -475,7 +476,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - Excel worksheets include cell addresses and stored values. Sheet numbers follow the workbook's internal filenames. Dates may appear as Excel serial numbers. The reader uses cached formula results when available and never evaluates formulas.
   - Jupyter notebooks (`.ipynb`) return Markdown, code and raw source cells in order. The server never runs the code and omits stored outputs and metadata. If it cannot read any cells, it returns `representation: "notebook_text_extraction_failed"` and a note. The attachment tools return `text: null` and a note in that case.
   - Other text files, including JSON, return their original text.
-  - `jpeg`, `png`, `gif` and `webp` images return an image block.
+  - `jpeg`, `png`, `gif` and `webp` images up to 3.5 MiB return an image block. A larger image that still fits the 10 MiB inline file limit returns `representation: "binary_description_only"` with a note to use `downloadPath` instead.
   - Anything else returns a short description. The description points back to disk mode.
   - It never sends an MCP `EmbeddedResource`.
   - Limits: 10MB of file and 400,000 characters of extracted text. Each limit has an explicit truncation or oversize message. Ask where to save the file and retry with an absolute `downloadPath`. If the reported size exceeds 2 GB, open it in Brightspace in a browser instead.
@@ -510,7 +511,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `dryRun` (default `false`). Lists the planned files. Nothing is downloaded or created. Use it first on a large course.
   - `maxFiles` (default 300, 1 to 5000). Files already on disk do not count.
   - `maxMinutes` (default 8, 1 to 120). A wall-clock deadline. When it passes, the call stops cleanly. Call again to continue.
-  - `maxTotalMB` (default 5120, 1 to 1048576). Counts `Content-Length` before any write.
+  - `maxTotalMB` (default 5120, 1 to 1048576). Limits the downloaded file bytes saved in the run, in MiB (1 MiB = 1,048,576 bytes), even when `Content-Length` is absent. See [byte limits](../internals/downloads.md#limits-deadlines-and-cancel).
   - `includeSubmissions` (default `false`). Also saves the student's own submitted files, a `feedback.md` per assignment and the feedback attachments Brightspace lists.
   - `includeAssignmentFiles` (default `false`). Also saves the instructor's attachments on each assignment.
   - `includeAnnouncementFiles` (default `false`). Also saves the files attached to published announcements.
@@ -648,10 +649,10 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Code: `src/tools/get-my-groups.ts`.
 - Argument: `courseId` (required).
-- Returns the current user's project and discussion groups in a course, with each group's members.
+- Returns the current user's project and discussion groups in a course. Each group's `members` lists `{ userId, name }`, where a name not resolved from the classlist is `null`. An optional `memberNames` list from the group's member page is not paired with user IDs; do not match the lists by position.
 - An empty `groups` is only "in no group" when neither of these fields is present:
   - `groupsUnavailable: { status }`: the course's group list answered 403 or 404, so membership is unknown.
-  - `unreadCategories`: names of group categories whose groups answered 403 or 404. Any group the user has there is not listed.
+  - `unreadCategories`: names of group categories whose groups answered 403 or 404, or category IDs as strings when a name is missing. Any group the user has there is not listed.
   - **Why:** an empty list read as "you're in no group" when the server never read the groups (#442, 2026-11-13).
 - The group membership lookup is cached. [Links into Brightspace](#links-into-brightspace) uses the same lookup.
 
@@ -673,7 +674,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 
 - Code: `src/tools/get-classlist-emails.ts`.
 - Argument: `courseId` (required).
-- Returns the emails of classmates and instructors.
+- Returns the email addresses Brightspace makes visible to you for classmates and instructors. Entries without a visible email are omitted from the array; when any are omitted, a separate text notice reports their count. An empty array with this notice is not proof the classlist is empty.
 - Read-only.
 
 ## Dropbox (instructors and TAs)
@@ -684,7 +685,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 
 - Code: `src/tools/get-dropbox-folders.ts`.
 - Argument: `courseId` (required).
-- Returns every dropbox (assignment) folder in a course, with its due dates, submission type, visibility, and whether rubrics are attached.
+- Returns every dropbox (assignment) folder in a course, with its due dates, submission type, visibility, and whether rubrics are attached. `submissionType` is `file`, `text`, `on_paper` or `observed_in_person`; a missing or unrecognised type is returned as `unknown`, not inferred from the other fields.
 - Use it to find the `folderId` values that the other dropbox tools need.
 - A 404 returns `folders: []` with the note "No dropbox folders found for this course."
 - Students can read this list, so the tool is not gated to staff. A 403 is a `permission` error that names the likely causes: the student is not enrolled in that course, or the course hides its Assignments tool from their role. See [Instructor and TA access](#instructor-and-ta-access).
@@ -698,7 +699,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - `activeOnly` (default `false`). When true, skips submissions that already have feedback published with a score.
   - `ignoreFeedback` (default `false`). When true, omits the feedback status from each entry, to make the response smaller.
   - `limit` (default 100, max 1000).
-- Returns every student's or group's submission to a folder. Each entry has the submitter, the submitted date, the late status, the files, and the feedback or grading status.
+- Returns every student's or group's submission to a folder. Each entry has the submitter, the submitted date, the late status, the files, and the feedback or grading status. `files` lists `{ fileId, name, size }` metadata, not file contents, and is empty if no files are listed for that submission. To download a file, pass the entry's `submissionId` and the file's `fileId` to [`download_dropbox_submission_file`](#download_dropbox_submission_file).
 - The response reports the true total and whether the result was truncated.
 - Feedback is fetched only for the returned slice.
 - Staff-only.
@@ -898,7 +899,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 ### Update notice
 
 - Applies to: every tool.
-- An available-update notice, when there is one, rides along as a second text block on the first successful result.
+- An available-update notice, when due, is an additional, throttled text block on a tool result, including some sign-in errors. Its block index is not fixed: for example, inline file output can already have metadata and file-content blocks before the notice.
 
 ## Skills
 

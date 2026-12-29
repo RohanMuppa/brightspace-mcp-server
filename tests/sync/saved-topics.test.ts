@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, vi } from "vitest";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { registerDownloadCourseFiles } from "../../src/tools/download-course-files.js";
+import { settleSavedTopicRecords } from "../../src/tools/download-file.js";
 import { registerGetCourseContent } from "../../src/tools/get-course-content.js";
 import { FIND_NEW_FILES_GUIDANCE } from "../../src/tools/tool-helpers.js";
 import { markTopics, readSavedState, recordSyncRoot, useLedgerFile } from "../../src/sync/saved-topics.js";
@@ -541,19 +542,26 @@ describe("recording a sync folder never delays the sync (release fix)", () => {
 });
 
 describe("recording a download_file save never holds up the answer", () => {
-  it("answers promptly while the ledger lock is held, and records once it is free", async ({ course }) => {
+  it("answers while the ledger lock is held, and records once it is free", async ({ course }) => {
+    // The lock stays held until the test lets go, so the answer cannot have waited for it. Nothing here
+    // reads a clock: how long the download itself takes (slow on Windows CI) does not matter.
     const lock = `${ledger}.lock`;
     await fs.writeFile(lock, JSON.stringify({ pid: process.pid, startedAt: Date.now(), token: "other" }));
     const target = await makeDir("out");
-    const started = Date.now();
     const response = await course.downloadFile().callRaw({ courseId: COURSE, topicId: 12, downloadPath: target });
-    expect(Date.now() - started).toBeLessThan(2000);
     expect(json(response).success).toBe(true);
     expect((await fs.readdir(target)).length).toBe(1);
-    // The record still lands once the lock is free, if that is within the ledger's 3 seconds. So it is freed right
-    // after the answer: freed after 2 seconds, a machine that stalled for one was enough to fail this.
+
+    const stillWriting = await Promise.race([
+      settleSavedTopicRecords().then(() => false),
+      new Promise<boolean>((resolve) => setImmediate(() => resolve(true))),
+    ]);
+    expect(stillWriting).toBe(true);
+    expect((await readSavedState(ORIGIN, COURSE)).topics.has(12)).toBe(false);
+
     await fs.rm(lock);
-    await vi.waitFor(async () => expect((await readSavedState(ORIGIN, COURSE)).topics.has(12)).toBe(true));
+    await settleSavedTopicRecords();
+    expect((await readSavedState(ORIGIN, COURSE)).topics.has(12)).toBe(true);
   });
 });
 

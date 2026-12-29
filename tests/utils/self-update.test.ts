@@ -121,15 +121,11 @@ describe("reexecLatestIfStale", () => {
     ...overrides,
   }, "3.7.5");
 
-  it("stays on this version when launched by the server for automatic sign-in", async () => {
+  it("stays on the server version without querying the registry for automatic sign-in", async () => {
     const spawnImpl = vi.fn();
-    expect(await automatic({ spawnImpl })).toBeNull();
-    expect(spawnImpl).not.toHaveBeenCalled();
-  });
-
-  it("does not query the registry for automatic sign-in", async () => {
     const fetchImpl = registry("3.7.5");
-    await automatic({ fetchImpl, spawnImpl: vi.fn() });
+    expect(await automatic({ fetchImpl, spawnImpl })).toBeNull();
+    expect(spawnImpl).not.toHaveBeenCalled();
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
