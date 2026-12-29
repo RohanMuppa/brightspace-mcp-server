@@ -114,15 +114,6 @@ describe("get_roster while sign-in is pending", () => {
     expect(parsed.users.map((u: any) => u.name)).toEqual(["prof"]);
     expect(parsed.notice).toContain("Authentication expired");
   });
-
-  it("still returns instructors when the TA route fails for a non-auth reason", async () => {
-    const { result } = await failedRole(135, forbidden);
-
-    expect(result.isError).toBeUndefined();
-    const parsed = parse(result);
-    expect(parsed.authPending).toBeUndefined();
-    expect(parsed.users.map((u: any) => u.name)).toEqual(["prof"]);
-  });
 });
 
 /**
@@ -255,9 +246,13 @@ describe("get_roster when a role route fails", () => {
     expect(parsed.notice).toBeUndefined();
   });
 
-  it("stays quiet on a 403, which means the role list is restricted", async () => {
-    const parsed = parse((await failedRole(135, forbidden)).result);
+  it("keeps the instructor without an unavailable or sign-in notice when the TA list is restricted", async () => {
+    const { result } = await failedRole(135, forbidden);
 
+    expect(result.isError).toBeUndefined();
+    const parsed = parse(result);
+    expect(parsed.users.map((u: any) => u.name)).toEqual(["prof"]);
+    expect(parsed.authPending).toBeUndefined();
     expect(parsed.unavailable).toBeUndefined();
     expect(parsed.notice).toBeUndefined();
   });
