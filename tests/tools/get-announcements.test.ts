@@ -483,7 +483,7 @@ describe("get_announcements names courses it could not read", () => {
   });
 
   it("adds nothing when every course answered", async () => {
-    const { call } = setup(manyCourses({ [COURSE_A.Id]: [], [COURSE_B.Id]: [] }));
+    const { call } = setup(manyCourses({ [COURSE_A.Id]: [post(1, "Welcome", sept(1))], [COURSE_B.Id]: [] }));
 
     const result = await call({});
 
@@ -522,7 +522,7 @@ describe("get_announcements courses hidden by the course settings", () => {
   });
 
   it("adds nothing when the settings hide no course", async () => {
-    const { call } = setup(twoCourses, withFilter({ excludeCourseIds: [999] }));
+    const { call } = setup(manyCourses({ [COURSE_A.Id]: [post(1, "Welcome", sept(1))], [COURSE_B.Id]: [] }), withFilter({ excludeCourseIds: [999] }));
 
     const result = await call({});
 
@@ -542,5 +542,88 @@ describe("get_announcements courses hidden by the course settings", () => {
 
     expect(parsed.hiddenCourseIds).toEqual([COURSE_A.Id]);
     expect(parsed.notice).not.toContain(String(COURSE_B.Id));
+  });
+});
+
+/**
+ * An empty list cannot tell "none" from "could not read". When Brightspace
+ * answered for everything that was asked and there is nothing, the answer says
+ * so in plain words and sets confirmedNone. The shape callers get is unchanged.
+ */
+describe("get_announcements says when there are none", () => {
+  const nothing = manyCourses({ [COURSE_A.Id]: [], [COURSE_B.Id]: [] });
+
+  it("confirms none for one course and keeps the bare array", async () => {
+    const result = await single([]).call({ courseId: COURSE_A.Id });
+
+    expect(body(result)).toEqual([]);
+    expect(notice(result)).toContain("this course has no announcements");
+    expect(notice(result)).toContain("not a failed read");
+    expect(pageBlock(result).confirmedNone).toBe(true);
+    expect(pagination(result)).toMatchObject({ total: 0, coverageComplete: true });
+  });
+
+  it("counts a course with only drafts as having none", async () => {
+    const result = await single([post(1, "Draft", sept(1), { IsPublished: false })]).call({ courseId: COURSE_A.Id });
+
+    expect(pageBlock(result).confirmedNone).toBe(true);
+  });
+
+  it("adds confirmedNone and the notice to the modifiedSince object for one course", async () => {
+    const parsed = body(await single([]).call({ courseId: COURSE_A.Id, modifiedSince: "2026-01-01T00:00:00Z" }));
+
+    expect(parsed).toMatchObject({ announcements: [], returned: 0, confirmedNone: true });
+    expect(parsed.notice).toContain("this course has no announcements");
+  });
+
+  it("confirms none across courses when every course answered", async () => {
+    const result = await setup(nothing).call({});
+
+    expect(body(result)).toEqual([]);
+    expect(notice(result)).toContain("none of them has an announcement");
+    expect(pageBlock(result).confirmedNone).toBe(true);
+  });
+
+  it("adds confirmedNone and the notice to the modifiedSince object across courses", async () => {
+    const parsed = body(await setup(nothing).call({ modifiedSince: "2026-01-01T00:00:00Z" }));
+
+    expect(parsed.confirmedNone).toBe(true);
+    expect(parsed.notice).toContain("none of them has an announcement");
+  });
+
+  it("does not confirm none when a post exists", async () => {
+    const result = await single([post(1, "Welcome", sept(1))]).call({ courseId: COURSE_A.Id });
+
+    expect(pageBlock(result).confirmedNone).toBeUndefined();
+    expect(result.content).toHaveLength(2);
+  });
+
+  it("does not confirm none when posts exist but none changed since modifiedSince", async () => {
+    const parsed = body(await single([post(1, "Old", sept(1))]).call({ courseId: COURSE_A.Id, modifiedSince: "2030-01-01T00:00:00Z" }));
+
+    expect(parsed).toMatchObject({ returned: 0, filteredOut: 1 });
+    expect(parsed.confirmedNone).toBeUndefined();
+  });
+
+  it.each([
+    ["a course that could not be read", () => setup(failingB(() => new ApiError(500, "/news/", "Server error"), [])).call({})],
+    ["a course whose sign-in is pending", () => setup((path) => {
+      if (path.includes("/enrollments/")) return enrollments(COURSE_A, COURSE_B);
+      if (path.includes(`/le/1.0/${COURSE_B.Id}/`)) throw mfaPending();
+      return [];
+    }).call({})],
+    ["a course the settings hide", () => setup(nothing, withFilter({ excludeCourseIds: [COURSE_B.Id] })).call({})],
+  ])("never confirms none with %s", async (_label, run) => {
+    const result = await run();
+
+    expect(pageBlock(result).confirmedNone).toBeUndefined();
+    expect(result.content.map((item: any) => item.text).join(" ")).not.toContain("not a failed read");
+  });
+
+  it("never confirms none for one course whose sign-in is pending", async () => {
+    const result = await setup(() => { throw mfaPending(); }).call({ courseId: COURSE_A.Id });
+
+    expect(pageBlock(result).confirmedNone).toBeUndefined();
+    expect(pageBlock(result).pagination).toMatchObject({ coverageComplete: false });
   });
 });

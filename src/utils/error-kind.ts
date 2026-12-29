@@ -18,6 +18,8 @@ export const ERROR_KINDS = ["invalidInput", "destination", "notFound", "permissi
   "transport", "providerBlocked", "unsupportedFormat", "rejectedFile", "unknown"] as const;
 export type ErrorKind = typeof ERROR_KINDS[number];
 
+const DISK_KINDS: ReadonlySet<string> = new Set(["diskFull", "diskPermission", "readOnly", "fileBusy"]);
+
 const API_STATUS_KINDS: Partial<Record<number, ErrorKind>> = {
   401: "auth", 403: "permission", 404: "notFound", 429: "rateLimited",
 };
@@ -28,7 +30,8 @@ export function errorKind(error: unknown): ErrorKind {
   if (error instanceof ApiError) return API_STATUS_KINDS[error.status] ?? "http";
   if (error instanceof NetworkError) return "transport";
   if (error instanceof DownloadError) {
-    return error.kind === "unsupportedType" || error.kind === "undetectableType" ? "unsupportedFormat" : "rejectedFile";
+    if (error.kind === "unsupportedType" || error.kind === "undetectableType") return "unsupportedFormat";
+    return DISK_KINDS.has(error.kind) ? "destination" : "rejectedFile";
   }
   return "unknown";
 }

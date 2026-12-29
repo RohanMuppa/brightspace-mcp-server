@@ -33,13 +33,15 @@ function arrayPage(
   pagination: ReturnType<typeof pageInfo>,
   notice?: string,
   unreadCourses: UnreadCourse[] = [],
-  hiddenCourseIds: number[] = []
+  hiddenCourseIds: number[] = [],
+  confirmedNone = false
 ) {
   const result = notice ? toolResponseWithNotice(items, notice) : toolResponse(items);
   result.content.push({
     type: "text",
     text: JSON.stringify({
       pagination,
+      ...(confirmedNone ? { confirmedNone } : {}),
       ...(unreadCourses.length > 0 ? { unreadCourses } : {}),
       ...(hiddenCourseIds.length > 0 ? { hiddenCourseIds } : {}),
     }),
@@ -55,6 +57,16 @@ function unreadCoursesNotice(unreadCourses: UnreadCourse[]): string {
     "call get_announcements again with that courseId, or tell them to check Brightspace."
   );
 }
+
+/**
+ * Said only when every course asked about answered and none has a post. An
+ * empty list alone cannot tell "none" from "could not read", so this is the
+ * one case that states it.
+ */
+const noAnnouncementsNotice = (scope: "course" | "courses") =>
+  scope === "course"
+    ? "Brightspace answered: this course has no announcements. That is a real answer, not a failed read, so tell the student there are none."
+    : "Brightspace answered for every course it was asked about, and none of them has an announcement. That is a real answer, not a failed read, so tell the student there are none.";
 
 export interface NewsItem {
   Id: number;
@@ -171,7 +183,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     annotations: { readOnlyHint: true },
     inputSchema: GetAnnouncementsSchema,
     description:
-      "Fetch announcements from one course with courseId, or all courses when omitted, newest first. count is 1-50 per page. Each body is the full announcement text as markdown (links kept); pagination.truncated only means more announcements remain, never that a body was cut. Continue with offset= pagination.nextOffset until it is null. Pagination metadata is in a separate JSON text block for array responses, or the pagination field with modifiedSince. A false coverageComplete means some courses were not fetched: retry from offset 0 after recovery. Without courseId, courses in unreadCourses could not be read at all; never report them as having no announcements. Offsets reflect the current filtered list; new posts can shift pages. Attachments are listed per announcement; fetch them with download_file (newsId + fileId) or read them with get_announcement_files.",
+      "Fetch announcements from one course with courseId, or all courses when omitted, newest first. count is 1-50 per page. Each body is the full announcement text as markdown (links kept); pagination.truncated only means more announcements remain, never that a body was cut. Continue with offset= pagination.nextOffset until it is null. Pagination metadata is in a separate JSON text block for array responses, or the pagination field with modifiedSince. A false coverageComplete means some courses were not fetched: retry from offset 0 after recovery. Without courseId, courses in unreadCourses could not be read at all; never report them as having no announcements. confirmedNone: true (with a notice) means Brightspace answered for everything asked and there are no announcements: tell the student there are none. Offsets reflect the current filtered list; new posts can shift pages. Attachments are listed per announcement; fetch them with download_file (newsId + fileId) or read them with get_announcement_files.",
   },
   async ({ courseId, count, offset, modifiedSince }) => {
     diagnostic()?.begin(courseId === undefined ? "acrossCourses" : "course", courseId ? "news" : "enrollments");
@@ -195,6 +207,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
           "INFO",
           `get_announcements: Retrieved ${announcements.length} announcements for course ${courseId}`
         );
+        const none = published.length === 0;
         return modifiedSince
             ? toolResponse({
                 announcements,
@@ -202,8 +215,9 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
                 modifiedSince,
                 returned: announcements.length,
                 filteredOut: published.length - matched.length,
+                ...(none ? { confirmedNone: true, notice: noAnnouncementsNotice("course") } : {}),
               })
-            : arrayPage(announcements, pagination);
+            : arrayPage(announcements, pagination, none ? noAnnouncementsNotice("course") : undefined, [], [], none);
       } catch (error) {
         // A pending sign-in is not an empty course: the route never
         // answered, so the result says so instead of reporting zero
@@ -290,9 +304,12 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
         "get_announcements again with that courseId, which reads a hidden course."
       );
     }
+    // Only when nothing was left unread, pending or hidden: otherwise "none" is a guess.
+    const confirmedNone = allAnnouncements.length === 0 && notices.length === 0;
+    if (confirmedNone) notices.push(noAnnouncementsNotice("courses"));
     const notice = notices.length > 0 ? notices.join(" ") : undefined;
     if (!modifiedSince) {
-      return arrayPage(announcements, pagination, notice, unreadCourses, hiddenCourseIds);
+      return arrayPage(announcements, pagination, notice, unreadCourses, hiddenCourseIds, confirmedNone);
     }
 
     const response: Record<string, unknown> = {
@@ -308,6 +325,7 @@ export function registerGetAnnouncements(server: McpServer, apiClient: D2LApiCli
     }
     if (unreadCourses.length > 0) response.unreadCourses = unreadCourses;
     if (hiddenCourseIds.length > 0) response.hiddenCourseIds = hiddenCourseIds;
+    if (confirmedNone) response.confirmedNone = true;
     if (notice) response.notice = notice;
     return toolResponse(response);
   });

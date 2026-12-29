@@ -20,7 +20,7 @@ import {
 } from "./file-validator.js";
 import type { CallDiagnostic } from "./diagnostics.js";
 import { currentUsage } from "./dev-activity.js";
-import { DownloadError } from "./download-errors.js";
+import { DownloadError, diskWriteFailure } from "./download-errors.js";
 import { log } from "./logger.js";
 import { sensitiveDestination } from "./sensitive-paths.js";
 
@@ -139,7 +139,11 @@ export async function secureDownload(options: {
   log("DEBUG", `secureDownload: resolved filename to ${resolvedFilename}`);
 
   // Write file to disk
-  await fs.writeFile(finalPath, data);
+  try {
+    await fs.writeFile(finalPath, data);
+  } catch (error) {
+    throw diskWriteFailure(error) ?? error;
+  }
   currentUsage()?.file?.(size);
   log("INFO", `Downloaded file to ${finalPath} (${size} bytes, ${mime})`);
 
@@ -263,6 +267,9 @@ export async function secureStreamDownload(options: {
       );
     } catch (error) {
       file?.measure(size, "lowerBound");
+      // A full or locked disk stops the body short too, but the connection is fine.
+      const disk = diskWriteFailure(error);
+      if (disk) throw disk;
       // fetch reports a connection cut mid-body as a bare "terminated".
       if (expectedBytes !== undefined && size < expectedBytes && !(error instanceof DownloadError)) {
         throw incomplete(error);
@@ -290,6 +297,8 @@ export async function secureStreamDownload(options: {
     log("INFO", `Downloaded file to ${finalPath} (${size} bytes, ${mime})`);
     currentUsage()?.file?.(size);
     return { path: finalPath, size, mime };
+  } catch (error) {
+    throw diskWriteFailure(error) ?? error;
   } finally {
     await fs.rm(partialPath, { force: true });
   }
