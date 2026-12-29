@@ -569,7 +569,7 @@ npx -y brightspace-mcp-server@latest auth --logout
 
 **Scope**
 
-- Without `--everywhere`, this is a local sign-out only. It does not log out of Microsoft or Brightspace on their servers. What `--everywhere` adds is in [Signing out everywhere](#signing-out-everywhere).
+- Local sign-out does not log out of Microsoft or Brightspace on their servers. The [CLI scope rules](../reference/cli.md#auth) also let a terminal user select everywhere from the unflagged command. See [Signing out everywhere](#signing-out-everywhere) for what that wider scope adds.
 - Every MCP server already running on this computer notices on its next request.
   - Before it uses its in-memory token or a cached response, it checks that `session.json` still exists.
   - A deleted file means signed out.
