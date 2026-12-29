@@ -50,6 +50,8 @@ The step-by-step install an agent follows, including the `--prepare --json` resu
 - `--prepare` and `--sign-in` together is an error.
 - The wizard and `--sign-in` need terminal input and output. If either is redirected, they exit 2 and print the corresponding `--prepare` command. Cancelling a prompt with Ctrl+C or closing its input exits 130. Settings saved before cancellation remain on disk. If you choose to sign in and that attempt fails, both modes exit 1 and print a retry command. Choosing to sign in later still completes the wizard.
 
+For JSON-based desktop app configurations, setup backs up a malformed root or a present `mcpServers` value that is not an object before rebuilding it. The warning names the backup. Other top-level settings in a valid root object are kept. If creating the backup fails, setup leaves that app's configuration unchanged.
+
 For Antigravity, setup prefers the [current global config](https://antigravity.google/docs/mcp/) at `~/.gemini/config/mcp_config.json` when its directory exists and falls back to `~/.gemini/antigravity/mcp_config.json` for older installations.
 
 For Codex, setup uses the `codex` CLI when available and falls back to `config.toml` in `$CODEX_HOME` (or `~/.codex`) when the directory exists without the CLI on `PATH`. Both paths report a disabled Brightspace entry as `different_left`. Setup keeps it disabled unless you explicitly replace it. `--replace` installs the default command, including when the disabled entry points to a shared server.
