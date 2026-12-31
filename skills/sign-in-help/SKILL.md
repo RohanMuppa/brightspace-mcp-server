@@ -31,7 +31,7 @@ You can also call `sign_in` yourself to start or finish a sign-in without asking
 |------|---------------|------------|
 | `mfaPending` | Waiting for the student to approve on their phone. | Give the number, call again right away. |
 | `mfaHeld` | Microsoft shows "We're having trouble verifying your account" and holds a new prompt until an earlier one expires, up to 5 minutes. Nothing is waiting to approve yet. | Say so, then call again; each call returns the new number when Microsoft sends it. If a prompt the student did not start shows on the phone, they should deny it. Cancelling does not make it sooner. |
-| `automaticPending` | The sign-in is answering its own verification code. | Ask for nothing. Call again right away. |
+| `automaticPending` | The sign-in is answering its own verification code. | Ask for nothing. In an unattended grade check, retry the same call now at most once, alone; pause and report unread grades if still pending. Other tools: call again right away. |
 | `inProgress` | The sign-in is still starting, before any prompt. | Call again right away. |
 | `cancelled` | The sign-in was stopped (for example by `sign_out`), so its number no longer works. | Call again to start a new sign-in. A new number can take up to 5 minutes. |
 | `timeout` | A prompt went unanswered and the sign-in stopped. | Do not open a window. The next call starts a new sign-in, or says automatic sign-in is paused. |

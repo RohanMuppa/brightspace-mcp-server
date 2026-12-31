@@ -61,6 +61,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - For a missing-credit check, verify the rows in the browser at `gradeUrl`. A missing row or zero does not establish that a submission was missed.
   - **Why:** Brightspace can include a zero in a category total while omitting the corresponding row from the student API (#543).
 - Single course: a 403 keeps the plain error-result shape. The error text names the course's gradebook URL, so the student can open grades directly.
+- When `authPending` marks unread grades, the notice distinguishes automatic sign-in still pending from an expired session. For automatic sign-in, it shows the local attempt's elapsed time when known and gives [bounded unattended retry guidance](../troubleshooting.md#automaticpending).
 - An all-course response includes `courses` and `restrictedCourses`. It can also include `failedCourses` and `hiddenCourseIds`.
   - `restrictedCourses` (`[{ courseId, courseName, gradeUrl }]`) lists courses where the grade API answers 403. This is an institutional access policy, not a missing enrollment. These courses are no longer silently dropped.
   - `failedCourses` (`[{ courseId, courseName, gradeUrl }]`) lists any other per-course failure (404, 5xx, network error). It comes with a `notice`. Only failed requests add this array. The response always includes `restrictedCourses`, even when empty (#245).

@@ -19,7 +19,7 @@ import {
   sanitizeError,
   errorResponse,
   isAuthUnavailable,
-  authPendingNotice,
+  gradeAuthReadNotice,
   throwIfCredentialRejected,
 } from "./tool-helpers.js";
 import { log } from "../utils/logger.js";
@@ -189,10 +189,7 @@ export function registerGetMyGrades(server: McpServer, apiClient: D2LApiClient, 
                 courseId,
                 grades: [],
                 authPending: true,
-                notice:
-                  "Sign-in to Brightspace is still in progress, so grades for this course " +
-                  `could not be fetched yet. ${authPendingNotice(error)} Call get_my_grades again ` +
-                  "once sign-in finishes.",
+                notice: gradeAuthReadNotice(error, "grades for this course"),
               });
             }
             throw error;
@@ -321,7 +318,7 @@ export function registerGetMyGrades(server: McpServer, apiClient: D2LApiClient, 
         if (notices.length > 0) response.notice = notices.join(" ");
         return toolResponse(response);
       } catch (error) {
-        return sanitizeError(error);
+        return sanitizeError(error, "grades");
       }
     }
   );

@@ -1,6 +1,6 @@
 import type { EnrollmentItem } from "../api/enrollments.js";
 import { log } from "../utils/logger.js";
-import { authPendingNotice, isAuthUnavailable, throwIfCredentialRejected } from "./tool-helpers.js";
+import { authPendingNotice, gradeAuthReadNotice, isAuthUnavailable, throwIfCredentialRejected } from "./tool-helpers.js";
 
 const subjects = { get_announcements: "announcements", get_assignments: "assignments", get_my_grades: "grades" };
 type Tool = keyof typeof subjects;
@@ -69,6 +69,10 @@ export async function readCourses<T>(
 export function pendingNotice(tool: Tool, pending: Pending[]): string {
   const { authError } = pending[0];
   throwIfCredentialRejected(authError);
+  if (tool === "get_my_grades") {
+    return gradeAuthReadNotice(authError,
+      `grades for ${pending.length} course(s) (${pending.map((c) => c.courseId).join(", ")})`);
+  }
   return `Sign-in to Brightspace is still in progress, so ${subjects[tool]} for ` +
     `${pending.length} course(s) (${pending.map((c) => c.courseId).join(", ")}) could not be ` +
     `fetched yet. ${authPendingNotice(authError)} Call ${tool} again once sign-in finishes.`;

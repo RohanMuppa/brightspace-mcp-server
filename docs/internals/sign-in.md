@@ -371,7 +371,10 @@ This is the only full explanation in this file. Other sections point here.
 - Fifteen seconds in (`AUTOMATIC_PENDING_NOTICE_MS`), the flow reports progress.
   - It prints `AUTH_AUTOMATIC_PENDING` on the auth child's stdout (`AUTOMATIC_PENDING_MARKER`).
   - It writes a `{"kind":"automatic"}` challenge into the lock directory, so other processes can relay it.
-  - A tool call receives this as the `automaticPending` failure kind. The text is "no phone approval is being requested, retry to join the same login".
+  - A tool call receives this as the `automaticPending` failure kind. There is no phone approval to request.
+  - Grade reads report the local attempt's elapsed time at observation when known, measured monotonically from spawning the owned child. A relayed owner has no locally measured attempt age. This is distinct from the 55-second budget for each auth call and its polling windows of up to 45 seconds.
+  - For unattended grade reads, retry the same call now at most once, alone, while the attempt is running. If it is still pending, keep readable grades, report unread courses and pause rather than retrying indefinitely or starting an automatic `sign_in`. A retry returning the requested data without pending is the result to use. Follow a different status if one appears.
+  - A relayed lock disappearing does not prove a usable session: the API client rechecks it. A residual 401 in a grade read gives the existing authentication-expired guidance, not a claim that sign-in is ongoing. **Why:** #674 reported repeat pending grade reads without a successful response.
 - A failed automatic sign-in records the same MFA cooldown.
 - Dev mode logs `mfa_method_selected` and `mfa_code_submitted`. It never logs the code or the seed.
 - **Security:** the seed beside the password collapses two factors into one on that machine.
