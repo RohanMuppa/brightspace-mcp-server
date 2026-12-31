@@ -359,7 +359,8 @@ async function publishExclusively(
 }
 
 /**
- * Read a response body into memory, refusing to hold more than `maxBytes`.
+ * Read a response body up to `maxBytes`, returning a buffer by default or its
+ * byte count when the caller does not consume the file contents.
  *
  * response.arrayBuffer() buffers whatever the server sends, so a missing or
  * understated Content-Length let an arbitrarily large body be allocated before
@@ -368,15 +369,17 @@ async function publishExclusively(
  *
  * @throws DownloadError("tooLarge") once the body passes maxBytes
  */
-export async function readBodyCapped(response: Response, maxBytes: number, file?: CallDiagnostic): Promise<Buffer> {
+export function readBodyCapped(response: Response, maxBytes: number, file?: CallDiagnostic): Promise<Buffer>;
+export function readBodyCapped(response: Response, maxBytes: number, file: CallDiagnostic | undefined, countOnly: true): Promise<number>;
+export async function readBodyCapped(response: Response, maxBytes: number, file?: CallDiagnostic, countOnly = false): Promise<Buffer | number> {
   file?.step("stream");
   if (!response.body) {
     file?.measure(0, "actual");
-    return Buffer.alloc(0);
+    return countOnly ? 0 : Buffer.alloc(0);
   }
 
   const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const chunks: Uint8Array[] | undefined = countOnly ? undefined : [];
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read().catch(error => {
@@ -390,8 +393,8 @@ export async function readBodyCapped(response: Response, maxBytes: number, file?
       await reader.cancel().catch(() => {});
       throw new DownloadError("tooLarge", `File exceeds ${maxBytes} bytes`);
     }
-    chunks.push(value);
+    chunks?.push(value);
   }
   file?.measure(size, "actual");
-  return Buffer.concat(chunks, size);
+  return chunks ? Buffer.concat(chunks, size) : size;
 }

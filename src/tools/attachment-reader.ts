@@ -78,7 +78,7 @@ export async function readAttachment(
   diagnostic()?.step("metadata");
   if (!extract) return { ...base, text: null, note: "Text extraction was not requested." };
 
-  // Extraction holds the whole file in memory, so it is capped: refused from
+  // Extraction can hold the whole file in memory, so it is capped: refused from
   // the listed size when that is already over, and cut off mid-read when the
   // listed size (or Content-Length) understated it.
   const tooLarge = {
@@ -96,9 +96,12 @@ export async function readAttachment(
   diagnostic()?.step("fetch");
 
   const response = await apiClient.getRaw(sourcePath);
-  let buffer: Buffer;
+  const countOnly = base.kind === "image" || base.kind === "other";
+  let body: Buffer | number;
   try {
-    buffer = await readBodyCapped(response, MAX_FILE_SIZE, diagnostic());
+    body = countOnly
+      ? await readBodyCapped(response, MAX_FILE_SIZE, diagnostic(), true)
+      : await readBodyCapped(response, MAX_FILE_SIZE, diagnostic());
   } catch (error) {
     if (error instanceof DownloadError && error.kind === "tooLarge") {
       diagnostic()?.fallback("stream", "tooLarge");
@@ -107,6 +110,9 @@ export async function readAttachment(
     throw error;
   }
 
+  // These two kinds report the size and never consume the file contents.
+  const bytes = typeof body === "number" ? body : body.length;
+  const buffer = typeof body === "number" ? Buffer.alloc(0) : body;
   let text: string | null = null;
   let note: string | undefined;
 
@@ -144,7 +150,7 @@ export async function readAttachment(
   if (truncated) diagnostic()?.partial("extract", "truncated");
   return {
     ...base,
-    bytes: buffer.length,
+    bytes,
     text: truncated ? text!.slice(0, maxChars) : text,
     truncated,
     ...(note ? { note } : {}),

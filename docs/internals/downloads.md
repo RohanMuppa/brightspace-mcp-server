@@ -128,6 +128,8 @@ Everything not refused. The code's comments name `/tmp`, `/private/tmp`, `/var/f
   **Why:** some clients send an embedded `application/pdf` into a document pipeline that rejects PDFs with JBIG2-compressed images. That can fail the whole tool response.
 - **Why** for the image cap: base64 would push a large image past the model API's per-image limit, and that fails the whole response.
 
+The assignment and announcement text readers in `src/tools/attachment-reader.ts` still read a selected image or other unsupported text format to the existing 50 MiB cap and report the actual bytes received. Their capped reader counts bytes without retaining or concatenating file chunks when no text extractor will use them. The listed-size refusal, read errors, cancellation, and byte-count diagnostics are unchanged. Other download and text-extraction reads still retain the body.
+
 ### Other single-file writers
 
 - `download_dropbox_submission_file` always saves to disk. It uses `secureStreamDownload` and the 2 GB `DISK_MAX_FILE_SIZE` cap. It checks the listed size, the Content-Length, and the bytes actually received.
