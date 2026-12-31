@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { SyncOptions } from "../../src/sync/course-sync.js";
 import { SyncManifest } from "../../src/sync/manifest.js";
+import { summarizeSync } from "../../src/sync/summary.js";
 import { expectContains, fileTopic, listTree, module_, ok, url } from "./harness.js";
 import {
   cancelAfterDownload, fbRoute, folder, FOLDERS, markManifestTime, mdPath, route, status, subFile, submission,
@@ -183,6 +184,50 @@ describe("full course pull: unknown is never none", () => {
     const md = await read(mdPath);
     expect(md).toContain("- Submitted: unknown (");
     expect(md).not.toContain("not submitted");
+  });
+
+  it("does not count unreadable own submission lists as not submitted in the shared sync", async () => {
+    const result = await run({
+      routes: {
+        [FOLDERS]: [folder(5, "Missing"), folder(6, "Null list"), folder(7, "Empty"), folder(8, "Wrapped empty")],
+        [subsRoute(5)]: {}, [fbRoute(5)]: status(404),
+        [subsRoute(6)]: { Objects: null }, [fbRoute(6)]: status(404),
+        [subsRoute(7)]: [], [fbRoute(7)]: status(404),
+        [subsRoute(8)]: { Objects: [] }, [fbRoute(8)]: status(404),
+      },
+    });
+    expect(result.assignments?.folders).toBe(4);
+    expect(result.assignments?.submissionFilesDownloaded).toBe(0);
+    expect(course.fake.rawRequests).toEqual([]);
+    expect(course.getPaths().filter((p) => p.includes("/dropbox/folders/"))).toEqual([
+      FOLDERS, subsRoute(5), fbRoute(5), subsRoute(6), fbRoute(6),
+      subsRoute(7), fbRoute(7), subsRoute(8), fbRoute(8),
+    ]);
+    const reason = "Brightspace could not be reached or answered unexpectedly";
+    const feedbackReason = "the submission list could not be read, so the other feedback routes were not tried";
+    const lines = async (name: string) => (await read(`Assignments/${name}/feedback.md`))
+      .split("\n").filter((line) => /^- (?:Status|Score|Submitted|Files):/.test(line));
+    const summary = summarizeSync(result);
+    expect([
+      result.assignments?.notSubmitted, result.assignments?.unknown,
+      await lines("Missing"), await lines("Null list"), await lines("Empty"), await lines("Wrapped empty"),
+      summary.includes("2 assignments had nothing submitted (Brightspace said so)."),
+      summary.includes("Not fully saved: some of this course could not be read"),
+    ]).toEqual([
+      2, [
+        { folderId: 5, name: "Missing", what: "submissions", reason },
+        { folderId: 5, name: "Missing", what: "feedback", reason: feedbackReason },
+        { folderId: 6, name: "Null list", what: "submissions", reason },
+        { folderId: 6, name: "Null list", what: "feedback", reason: feedbackReason },
+      ],
+      [`- Status: unknown (${feedbackReason})`, `- Score: unknown (${feedbackReason})`,
+        `- Submitted: unknown (${reason})`, `- Files: unknown (${reason})`],
+      [`- Status: unknown (${feedbackReason})`, `- Score: unknown (${feedbackReason})`,
+        `- Submitted: unknown (${reason})`, `- Files: unknown (${reason})`],
+      ["- Status: not graded yet", "- Score: not graded yet", "- Submitted: not submitted", "- Files: none"],
+      ["- Status: not graded yet", "- Score: not graded yet", "- Submitted: not submitted", "- Files: none"],
+      true, true,
+    ]);
   });
 
   it("a 403 on feedback is unknown; a 404 is known not graded", async () => {

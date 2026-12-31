@@ -462,6 +462,39 @@ describe("export_due_dates_calendar: submission shapes", () => {
   });
 });
 
+it("keeps unreadable outer submission lists as unknown without dropping other calendar items", async () => {
+  const { result, answer } = await exportWeek({
+    folders: [
+      folder(9, "Missing outer list", 1), folder(10, "Null outer list", 2),
+      folder(11, "Bare empty", 3), folder(12, "Wrapped empty", 4),
+      folder(13, "404", 5), folder(14, "Submitted", 6),
+    ],
+    submissions: {
+      9: {}, 10: { Objects: null }, 11: [], 12: { Objects: [] }, 13: notFound(),
+      14: [{ Id: 1, SubmissionDate: daysFromNow(-1), Files: [] }],
+    },
+  });
+  expect(answer.eventCount).toBe(5);
+  expect(answer.skippedAlreadyDone.map((i: any) => i.title)).toEqual(["Submitted"]);
+  expect(requested.filter((p) => p.endsWith("/mysubmissions/"))).toEqual(
+    [9, 10, 11, 12, 13, 14].map((id) => le(101, `/dropbox/folders/${id}/submissions/mysubmissions/`)),
+  );
+  const ics = await read(answer.path);
+  for (const title of ["Missing outer list", "Null outer list", "Bare empty", "Wrapped empty", "404"]) {
+    expect(ics).toContain(`SUMMARY:${title} (CS 180)`);
+  }
+  expect(ics).not.toContain("SUMMARY:Submitted (CS 180)");
+  expect([
+    answer.items.map((i: any) => [i.title, i.done]),
+    answer.statusUnknown.map((i: any) => i.title),
+    text(result).includes("could not tell whether 2 item(s) are already done"),
+  ]).toEqual([
+    [["Missing outer list", "unknown"], ["Null outer list", "unknown"], ["Bare empty", "notDone"],
+      ["Wrapped empty", "notDone"], ["404", "notDone"]],
+    ["Missing outer list", "Null outer list"], true,
+  ]);
+});
+
 describe("export_due_dates_calendar: never complete when something was left unread", () => {
   it("marks an unread assignment list incomplete without writing a calendar", async () => {
     const { result, answer } = await exportWeek({
