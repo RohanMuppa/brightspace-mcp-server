@@ -189,6 +189,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - `"unknown"` covers any non-404 failure on the submission lookup (403, 5xx and so on). It also covers a `ContentMetadataOnly` quiz, whose attempts route is never called. It means Brightspace did not return the data. It does not mean nothing was submitted.
 - When the submission lookup is refused for one assignment, the student's feedback page (`folder_user_view_feedback.d2l`) is read with the stored session cookie.
   - If the page lists a submission ID, the row says `"submitted"` with `submissionSource: "feedbackPage"`. `submission` stays `null`, because the page gives no file details.
+  - When that individual feedback page confirmed the submission, `submissionFeedbackPageUrl` links to the same page on the configured Brightspace origin if a safe link can be formed. Share it with the student to open in their own browser; it does not mean the API can download the file. **Why:** #556 (reported 2026-12-14).
   - Otherwise the status stays `"unknown"`.
 - Quiz rows carry `attemptStatus` (`"known"` or `"unknown"`). `attemptStatusNote` is set only when it is `"unknown"`.
 - A successful attempts request without a readable list is `"unknown"`. A readable empty list is `"known"` with zero attempts.

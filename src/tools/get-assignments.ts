@@ -725,12 +725,28 @@ async function fetchCourseInventory(
       // still show it. Only a listed submission counts: a page with none, or
       // no page at all, leaves the state unknown rather than "not submitted".
       let submissionSource: "feedbackPage" | null = null;
+      let submissionFeedbackPageUrl: string | undefined;
       if (!submissionsKnown && (folder.GroupTypeId === null || folder.GroupTypeId === undefined)) {
         try {
-          const html = await apiClient.getPage(
-            `/d2l/lms/dropbox/user/folder_user_view_feedback.d2l?db=${folder.Id}&grpid=0&ou=${courseId}`
-          );
-          if (html !== null && feedbackPageListsSubmission(html)) submissionSource = "feedbackPage";
+          const feedbackPagePath = `/d2l/lms/dropbox/user/folder_user_view_feedback.d2l?db=${folder.Id}&grpid=0&ou=${courseId}`;
+          const html = await apiClient.getPage(feedbackPagePath);
+          if (html !== null && feedbackPageListsSubmission(html)) {
+            submissionSource = "feedbackPage";
+            // **Why:** #556 (reported 2026-12-14): give the student the page that
+            // confirmed their submission, not a guessed file or group link.
+            if (typeof baseUrl === "string" && Number.isSafeInteger(courseId) && courseId > 0
+              && Number.isSafeInteger(folder.Id) && folder.Id > 0) {
+              try {
+                const { protocol, origin } = new URL(baseUrl);
+                if (protocol === "https:" && (baseUrl === origin || baseUrl === origin + "/")
+                  && apiClient.origin === origin) {
+                  submissionFeedbackPageUrl = origin + feedbackPagePath;
+                }
+              } catch {
+                // An optional browser link must not erase a confirmed submission.
+              }
+            }
+          }
         } catch (error: any) {
           if (isAuthUnavailable(error)) throw error;
           log("DEBUG", `Feedback-page fallback failed for folder ${folder.Id}`, error);
@@ -804,6 +820,7 @@ async function fetchCourseInventory(
               : "not_submitted",
         ...(submissionSource ? {
           submissionSource,
+          ...(submissionFeedbackPageUrl ? { submissionFeedbackPageUrl } : {}),
           submissionStatusNote:
             "Brightspace did not return this assignment's submission list, but its feedback page lists a " +
             "submission, so it was submitted. File details are only shown on that page.",
