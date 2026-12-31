@@ -644,6 +644,25 @@ async function downloadContentFile(
   return finishDownload(response, filename, downloadPath, customFilename, "Content file", { origin: apiClient.origin, courseId, topicId });
 }
 
+/** A refusal at either own-submission request, not a claim about the account's access.
+ * **Why:** #556 (reported 2026-12-14) could not tell which request was denied.
+ */
+function submissionPermissionResponse(error: unknown, stage: "submissionList" | "submissionFile"): CallToolResult {
+  if (!(error instanceof ApiError) || error.status !== 403) throw error;
+  const result = sanitizeError(error);
+  result.content.push({
+    type: "text",
+    text: JSON.stringify({
+      status: 403,
+      stage,
+      message: stage === "submissionList"
+        ? "Brightspace denied the request to list your submissions. The requested file could not be checked."
+        : "Brightspace listed the requested submission file but denied the request to download it. No file was saved or returned.",
+    }),
+  });
+  return result;
+}
+
 /**
  * Download a submission/feedback file using folderId + fileId
  */
@@ -670,9 +689,13 @@ async function downloadSubmissionFile(
     `/dropbox/folders/${folderId}/submissions/mysubmissions/`
   );
 
-  const submissions = flattenDropboxSubmissions(
-    await apiClient.get<DropboxSubmission[] | { Objects: DropboxSubmission[] }>(submissionsPath)
-  );
+  let listed: DropboxSubmission[] | { Objects: DropboxSubmission[] };
+  try {
+    listed = await apiClient.get<DropboxSubmission[] | { Objects: DropboxSubmission[] }>(submissionsPath);
+  } catch (error) {
+    return submissionPermissionResponse(error, "submissionList");
+  }
+  const submissions = flattenDropboxSubmissions(listed);
 
   if (submissions.length === 0) {
     return errorResponse(
@@ -725,7 +748,12 @@ async function downloadSubmissionFile(
 
   // Fetch file
   diagnostic()?.step("fetch");
-  const response = await apiClient.getRaw(downloadApiPath);
+  let response: Response;
+  try {
+    response = await apiClient.getRaw(downloadApiPath);
+  } catch (error) {
+    return submissionPermissionResponse(error, "submissionFile");
+  }
 
   return finishDownload(response, file.FileName, downloadPath, customFilename, "Submission file");
 }
