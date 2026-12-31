@@ -669,7 +669,12 @@ export class D2LApiClient {
 
   /** One HTTP refresh and at most one browser login per caller. */
   private async withAuthentication<T>(path: string, request: (token: TokenData) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    // Version discovery and a shared session lookup may have outlasted this
+    // request. Stop at the next boundary instead of starting another recovery
+    // for a caller that has already cancelled. Do not cancel a shared login.
+    signal?.throwIfAborted();
     let token = await this.tokenManager.getToken();
+    signal?.throwIfAborted();
     let authenticated = false;
     if (!token) {
       token = await this.tryAutoReauth(path);
@@ -690,11 +695,13 @@ export class D2LApiClient {
     // mint attempt and a browser login to land a token the server accepts --
     // `refreshed` tracks whether this cascade has already been counted so the
     // fallback to tryAutoReauth below doesn't count it a second time.
+    signal?.throwIfAborted();
     const fresh = await this.tokenManager.getToken(token.accessToken);
     let refreshed = false;
     if (fresh && fresh.accessToken !== token.accessToken) {
       this.statsData.tokenRefreshes++;
       refreshed = true;
+      signal?.throwIfAborted();
       try {
         return await send(fresh);
       } catch (error) {
@@ -702,6 +709,7 @@ export class D2LApiClient {
       }
     }
 
+    signal?.throwIfAborted();
     const loggedIn = await this.tryAutoReauth(path, fresh?.accessToken ?? token.accessToken);
     if (!refreshed) this.statsData.tokenRefreshes++;
     return send(loggedIn);
