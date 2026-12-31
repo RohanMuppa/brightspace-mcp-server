@@ -658,6 +658,60 @@ describe("fetchCourseAssignments submission fallback to the feedback page", () =
     expect((await readFeedback(page)).submissionStatus).toBe(expected);
   });
 
+  it("uses the existing individual fallback for an unreadable successful outer list", async () => {
+    const cases = [
+      ["missing", {}, emptyPage], ["null list", { Objects: null }, submittedPage],
+      ["empty", [], submittedPage], ["wrapped empty", { Objects: [] }, submittedPage],
+      ["404", notFound(), submittedPage],
+    ] as const;
+    const observed = [];
+    for (const [label, raw, page] of cases) {
+      const { call, apiClient } = setupTool((p) => {
+        if (p.endsWith("/dropbox/folders/")) return [folder()];
+        if (p.endsWith("/quizzes/") || p.endsWith("/grades/")) return [];
+        if (p.includes("/content/toc")) return { Modules: [] };
+        if (p.endsWith("/mysubmissions/")) {
+          if (raw instanceof Error) throw raw;
+          return raw;
+        }
+        if (p.endsWith("/feedback/myFeedback/")) return { Score: 4, IsGraded: true, Feedback: { Text: "Read feedback", Html: "" } };
+        throw new Error(`Unexpected route ${p}`);
+      });
+      const getPage = vi.fn(async (p: string) => p === FEEDBACK_PAGE ? page : null);
+      Object.assign(apiClient, { getPage });
+      const result = await call({ courseId: COURSE_ID });
+      expect(result.isError).toBeUndefined();
+      const { assignments } = body(result);
+      expect(assignments).toHaveLength(1);
+      const row = assignments[0];
+      expect(row.submission).toBeNull();
+      expect(row.feedback).toEqual({ score: 4, feedback: "Read feedback", rubricAssessments: [] });
+      expect(row.feedbackStatus).toBe("retrieved");
+      expect(row.feedbackSource).toBe("myFeedback");
+      expect(apiClient.get.mock.calls).toEqual([
+        [le(COURSE_ID, "/dropbox/folders/"), { ttl: 600_000 }],
+        [le(COURSE_ID, "/quizzes/"), { ttl: 600_000 }],
+        [le(COURSE_ID, "/grades/"), { ttl: 600_000 }],
+        [le(COURSE_ID, "/content/toc?ignoreDateRestrictions=true&ignoreModuleDateRestrictions=true"), { ttl: 1_800_000 }],
+        [le(COURSE_ID, "/dropbox/folders/55/submissions/mysubmissions/"), { ttl: 600_000 }],
+        [le(COURSE_ID, "/dropbox/folders/55/feedback/myFeedback/"), { ttl: 600_000 }],
+      ]);
+      observed.push([label, row.submissionStatus, row.submissionCount, row.submissions,
+        row.submissionSource ?? null, row.submissionStatusNote ?? null, getPage.mock.calls]);
+    }
+    const unknown = "Brightspace did not return this assignment's submission list, so whether it was submitted " +
+      "is unknown. Do not report it as missing or unsubmitted - tell the user to check Brightspace directly.";
+    const found = "Brightspace did not return this assignment's submission list, but its feedback page lists a " +
+      "submission, so it was submitted. File details are only shown on that page.";
+    expect(observed).toEqual([
+      ["missing", "unknown", null, null, null, unknown, [[FEEDBACK_PAGE]]],
+      ["null list", "submitted", null, null, "feedbackPage", found, [[FEEDBACK_PAGE]]],
+      ["empty", "not_submitted", 0, [], null, null, []],
+      ["wrapped empty", "not_submitted", 0, [], null, null, []],
+      ["404", "not_submitted", 0, [], null, null, []],
+    ]);
+  });
+
   it("says the submitted state came from the feedback page", async () => {
     expect((await readFeedback(submittedPage)).submissionSource).toBe("feedbackPage");
   });

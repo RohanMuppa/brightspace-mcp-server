@@ -93,8 +93,8 @@ export interface MySubmissionsRead {
 
 /**
  * The student's own submissions to one assignment folder. A 404 is how D2L says
- * nothing was submitted (known, empty); any other failure is not known. A lost
- * sign-in is rethrown.
+ * nothing was submitted (known, empty); any other failure or answer without
+ * a readable outer list is not known. A lost sign-in is rethrown.
  */
 export async function readMySubmissions(
   apiClient: D2LApiClient,
@@ -107,7 +107,8 @@ export async function readMySubmissions(
       apiClient.le(courseId, `/dropbox/folders/${folderId}/submissions/mysubmissions/`),
       options
     );
-    const entries: DropboxSubmission[] = Array.isArray(raw) ? raw : (raw as any).Objects ?? [];
+    const entries = Array.isArray(raw) ? raw : raw?.Objects;
+    if (!Array.isArray(entries)) throw new Error("The submission list was not a list");
     // D2L documents EntityDropbox ({ Feedback, Submissions: [...] }) for this
     // route; older tenants answer with the flat submissions. Accept both.
     return {

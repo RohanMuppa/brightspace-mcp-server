@@ -390,7 +390,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
   **Why:** a phase that reads nothing must not come back as "0 assignments read", which is what "there are none" looks like (review of #470).
 - `feedback.md` goes through `saveText`. It is not a download, so it does not use the file cap, but it respects stop and cancel.
 - A file listed but not saved is described by what it was in `feedback.md`: could not be saved, empty on Brightspace (0 bytes), or not saved yet because the run stopped.
-- The student's submissions and feedback are read by `readMySubmissions` and `readMyFeedback` in `src/utils/dropbox-submissions.ts`, which `get_assignments` also calls, so both read the same routes the same way. A 404 on `mysubmissions` is a known "nothing submitted". Any other failure is not known.
+- The student's submissions and feedback are read by `readMySubmissions` and `readMyFeedback` in `src/utils/dropbox-submissions.ts`, which `get_assignments` also calls, so both read the same routes the same way. A 404 on `mysubmissions` is a known "nothing submitted". Any other failure, or a successful response without a readable list, is not known.
   **Why:** a refused read used to look like an empty one (#447). The sync records it as `unknown` and writes "unknown (reason)" in `feedback.md`.
 - `readMyFeedback` also says when its fallback routes failed (`fallbackUnknown`): the user lookup or `feedback/user/{me}` answering anything but a 404 with no feedback found. `get_assignments` ignores the field, so its output is unchanged. The sync treats it as feedback unknown.
   **Why:** otherwise a 403 or 500 on the fallback read "not graded yet" into `feedback.md` as a fact.

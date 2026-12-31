@@ -69,6 +69,30 @@ describe("readMySubmissions", () => {
     expect((await readMySubmissions(client, 7, 5)).submissions).toEqual([{ Id: 4 }]);
   });
 
+  it("distinguishes an unreadable outer list from a readable empty list", async () => {
+    const cases = [
+      ["missing Objects", {}], ["null Objects", { Objects: null }],
+      ["non-list Objects", { Objects: {} }], ["null answer", null],
+      ["bare empty", []], ["wrapped empty", { Objects: [] }],
+      ["empty entity", [{ Entity: {}, Submissions: [] }]],
+    ] as const;
+    const observed = [];
+    for (const [label, raw] of cases) {
+      const client = fakeClient({ "/mysubmissions/": raw });
+      const out = await readMySubmissions(client, 7, 5, { ttl: 123 });
+      expect(client.calls).toEqual([["/le/7/dropbox/folders/5/submissions/mysubmissions/", { ttl: 123 }]]);
+      expect(out.submissions).toEqual([]);
+      expect(out.embeddedFeedback).toBeNull();
+      observed.push([label, out.known, Object.hasOwn(out, "status") ? out.status : "absent"]);
+    }
+    expect(observed).toEqual([
+      ["missing Objects", false, null], ["null Objects", false, null],
+      ["non-list Objects", false, null], ["null answer", false, null],
+      ["bare empty", true, "absent"], ["wrapped empty", true, "absent"],
+      ["empty entity", true, "absent"],
+    ]);
+  });
+
   it("treats a 404 as known: nothing submitted", async () => {
     const out = await readMySubmissions(fakeClient({}), 7, 5);
     expect(out).toMatchObject({ known: true, submissions: [] });
