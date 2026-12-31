@@ -52,7 +52,11 @@ When a sign-in can't finish in the chat, the assistant gets one of the kinds bel
 
 **What is happening:** no phone approval is being requested, so there is nothing for you to approve.
 
-**What to do:** nothing. The assistant calls again right away, joins the same sign-in, and gets the answer when it completes.
+**What to do:** nothing. A retry joins the same sign-in while it is running.
+
+For an unattended grade check, retry that grade call now at most once, alone. If still pending, keep grades already read, report unread courses and pause; do not start a new `sign_in` automatically. If the retry returns requested data without pending, use it. Follow a different status if returned.
+
+Grade responses show the local sign-in's elapsed time at observation when known, not the age of a relayed owner's attempt or a completion deadline. Each auth call has a 55-second budget, with polling windows up to 45 seconds.
 
 ### `inProgress`
 

@@ -420,6 +420,15 @@ interface Wave { openedAt: number; delivered: Map<string, Instructions>; closed:
 // tool formats an answer, separately from the runner's retry timing.
 const instructions = new WeakMap<AuthProcessError, Instructions>();
 
+// An observation of a locally owned automatic sign-in, not the age of the
+// calling tool or of an owner in another process. Do not add data to the error
+// object or the relay protocol; only the grade recovery guidance needs it.
+const automaticElapsed = new WeakMap<AuthProcessError, number>();
+
+export function automaticPendingElapsedMs(error: AuthProcessError): number | undefined {
+  return error.kind === "automaticPending" && !error.relayed ? automaticElapsed.get(error) : undefined;
+}
+
 export function claimChallengeInstructions(error: AuthProcessError): boolean {
   const batch = instructions.get(error);
   if (!batch) return !error.duplicate;
@@ -448,6 +457,8 @@ function dedupeChallenge(error: unknown, wave: Wave): unknown {
   }
   const sibling = new AuthProcessError(error.kind, error.message, error.numberMatch, true, error.relayed);
   instructions.set(sibling, existing);
+  const elapsed = automaticPendingElapsedMs(error);
+  if (elapsed !== undefined) automaticElapsed.set(sibling, elapsed);
   return sibling;
 }
 
@@ -489,6 +500,9 @@ export class AuthRunner {
    * caller who joins after the answer already exists resolves immediately.
    */
   private childDone: Promise<boolean> | null = null;
+  // This belongs to one locally owned child, and is set only after its
+  // automatic-progress marker confirms the attempt is answering its code.
+  private automaticAttempt: { childDone: Promise<boolean>; startedAt: number } | null = null;
   /**
    * The last MFA challenge the current background child reported, if any.
    * Set the moment a marker settles a caller early, cleared alongside
@@ -1013,6 +1027,16 @@ export class AuthRunner {
     return this.awaitBackgroundChild(childDone, Math.max(0, pollWindowMs(Date.now() - startedAt)), this.challengeToldKey);
   }
 
+  private observedAutomaticPending(error: AuthProcessError, childDone: Promise<boolean>): AuthProcessError {
+    const attempt = this.automaticAttempt;
+    if (attempt?.childDone === childDone && this.childDone === childDone &&
+        this.pendingChallenge?.kind === "automaticPending" && !this.relayProbe && !error.relayed) {
+      const elapsed = performance.now() - attempt.startedAt;
+      if (Number.isFinite(elapsed) && elapsed >= 0) automaticElapsed.set(error, elapsed);
+    }
+    return error;
+  }
+
   /**
    * Race a background child already past its MFA challenge against a wait
    * of graceMs. The child's own outcome wins if it lands in time; otherwise
@@ -1041,7 +1065,9 @@ export class AuthRunner {
         settled = true;
         this.challengeWatchers.delete(watchNumber);
         const pending = this.pendingChallenge ?? challenge;
-        if (pending?.kind === "automaticPending") return reject(automaticPendingFailure());
+        if (pending?.kind === "automaticPending") {
+          return reject(this.observedAutomaticPending(automaticPendingFailure(), childDone));
+        }
         if (pending?.kind === "mfaHeld") return reject(mfaHeldFailure());
         reject(latestApproval());
       }, graceMs);
@@ -1097,6 +1123,7 @@ export class AuthRunner {
     log("INFO", "Auto-launching brightspace-auth...");
 
     return await new Promise<boolean>((resolve, reject) => {
+      const childStartedAt = performance.now();
       const child = spawn(
         process.execPath, // use the same Node binary
         [this.scriptPath, "--automatic", ...(userRequested ? ["--requested"] : [])],
@@ -1279,6 +1306,10 @@ export class AuthRunner {
         resolveChallengeSignal();
         const answer = automaticPendingFailure(relayed);
         if (relayed) this.relayProbe = answer;
+        else if (!childFinished && this.childDone === trackedCompletion) {
+          this.automaticAttempt = { childDone: trackedCompletion, startedAt: childStartedAt };
+          this.observedAutomaticPending(answer, trackedCompletion);
+        }
         settleCaller(answer);
       };
 
@@ -1302,6 +1333,7 @@ export class AuthRunner {
       const finishChild = (error?: AuthProcessError) => {
         if (childFinished) return;
         childFinished = true;
+        if (this.automaticAttempt?.childDone === trackedCompletion) this.automaticAttempt = null;
         const elapsedMs = Date.now() - started;
         const outcome = error ? "error" : "success";
         devActivity("recovery_finished", { outcome, reason: error?.kind, elapsedMs, recoveryId });

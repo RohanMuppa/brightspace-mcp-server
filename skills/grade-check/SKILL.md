@@ -9,7 +9,7 @@ Reads only. Use it for one course or all of them.
 
 ## Steps
 
-1. Call `get_my_grades`. Pass `courseId` for one course, or leave it out for all. If a name was given, find the id with `get_my_courses`.
+1. Call `get_my_grades`. Pass `courseId` for one course, or leave it out for all. If a name was given, find the id with `get_my_courses`. If automatic sign-in is pending, follow the bounded recovery guidance below before continuing.
 2. Call `get_assignments` with the same `courseId` and cross-reference the two:
    - an assignment or quiz with no grade returned by the API;
    - a score well below the student's own average or the class average, when the answer carries one;
@@ -30,9 +30,9 @@ Never treat an unread course as a course with no grades, and a missing comment a
 - `restrictedCourses` (the school blocks grade reads there), `failedCourses`, `hiddenCourseIds`, and `unreadCourses` or `assignmentListUnavailable` on assignments: name each course and say its grades or assignments were not read. Give the `gradeUrl` so the student can open the gradebook. For a hidden course, offer to call again with that `courseId`.
 - `submissionStatus` of `unknown` is not "not submitted". It means Brightspace did not answer.
 - A null comment or a `feedbackStatusNote` does not prove no feedback exists. Some quiz feedback sits on a page the server cannot read, so point the student to the `feedbackUrl`.
-- A course still loading (`authPending`) is unknown. Say so and ask again shortly.
+- An unread course (`authPending`) is unknown. Keep any readable grades. If automatic sign-in is pending during an unattended check, retry the same call now at most once, alone; if still pending, report what was unread and pause. A returned `authPending` marker is not successful data recovery. Follow different sign-in or refusal guidance if returned.
 - Close with a line on what the check did not cover.
 
 ## When sign-in is needed
 
-Follow the `sign-in-help` skill, then repeat the call. Never ask for a password or a code in the chat, and never answer as if the grades were empty while sign-in is unfinished.
+Follow the `sign-in-help` skill and the bounded retry guidance above for automatic sign-in. Never ask for a password or a code in the chat, and never answer as if the grades were empty while sign-in is unfinished.

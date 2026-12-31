@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.4.4 (2026-12-31)
+
+- fix: grade reads blocked by automatic sign-in now show the local attempt's elapsed time when known and tell unattended checks to retry once or report grades that could not be read. Readable grades stay available, and an expired session is not described as an active sign-in.
+
 ## 8.4.0 (2026-12-29)
 
 - feat: ask "what's new in all my classes?" and get every active course's new files in one answer. `get_whats_new` now works without a `courseId`: it lists each course in `courses`, and names any course it could not read in `unreadCourses` instead of calling it empty. Your course settings still apply, and a course they hide is named so your AI app can ask for it. A call with a `courseId` works as before.

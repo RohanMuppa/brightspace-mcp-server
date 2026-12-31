@@ -8,7 +8,7 @@ import { CallToolResult } from "@modelcontextprotocol/server";
 import { ZodError } from "zod";
 import { ApiError, RateLimitError, NetworkError } from "../api/index.js";
 import { CredentialRejectedError, TokenRefreshError } from "../api/errors.js";
-import { approvalStep, AuthProcessError, claimChallengeInstructions, type AuthFailureKind } from "../auth/auth-runner.js";
+import { approvalStep, AuthProcessError, automaticPendingElapsedMs, claimChallengeInstructions, type AuthFailureKind } from "../auth/auth-runner.js";
 import { log } from "../utils/logger.js";
 import { AUTH_COMMAND, SETUP_COMMAND } from "../utils/commands.js";
 import { dependencyRepairHint, PLAYWRIGHT_INSTALL_HINT } from "../utils/browser-install.js";
@@ -251,7 +251,26 @@ const AUTOMATIC_ALREADY_REPORTED =
   "possibly in another open chat, has the details. Retry this call once the sign-in completes. " +
   "Don't ask the user to approve anything.";
 
-function authFailureMessage(error: AuthProcessError): string {
+// For unattended grade reads, repeatedly asking for the same unread courses
+// can hide partial results and outlast a recoverable attempt. Keep this advice
+// specific to grades; the ordinary approval and sign-in paths are unchanged.
+function gradeAutomaticMessage(error: AuthProcessError, full: boolean): string {
+  const guidance = full
+    ? "Brightspace sign-in is answering its own verification code. No phone approval is being requested. " +
+      "A retry joins the same attempt while it is running; each auth call has a 55-second budget, with polls up to 45 seconds. " +
+      "In an unattended run retry this grade call now at most once, alone. If still pending, keep readable grades, report unread grades and pause. " +
+      "Do not call sign_in automatically. Use the retry result if it returns requested data without pending; follow a different status."
+    : "Brightspace sign-in is already in progress, answering its own verification code. No phone approval. " +
+      "Unattended: retry at most once now, alone; pause if pending. No auto sign_in. " +
+      "Keep known grades; use nonpending result; follow new status.";
+  const elapsed = automaticPendingElapsedMs(error);
+  const seconds = elapsed === undefined ? undefined : Math.floor(elapsed / 1000);
+  return seconds !== undefined && Number.isSafeInteger(seconds)
+    ? `${guidance} Local sign-in elapsed at observation: ${seconds}s.`
+    : guidance;
+}
+
+function authFailureMessage(error: AuthProcessError, context?: "grades"): string {
   const usage = currentUsage();
   if (usage) usage.authFailure = error.kind;
   // Another call in this parallel batch (which, behind the shared HTTP
@@ -259,7 +278,11 @@ function authFailureMessage(error: AuthProcessError): string {
   // instructions (issue #212). Repeating them in every response made a batch
   // unreadable; one short line is enough for this call.
   if (error.kind === "mfaPending" && !claimChallengeInstructions(error)) return mfaAlreadyReported(error.numberMatch);
-  if (error.kind === "automaticPending" && !claimChallengeInstructions(error)) return AUTOMATIC_ALREADY_REPORTED;
+  if (error.kind === "automaticPending") {
+    const full = claimChallengeInstructions(error);
+    if (context === "grades") return gradeAutomaticMessage(error, full);
+    if (!full) return AUTOMATIC_ALREADY_REPORTED;
+  }
   if (error.kind === "mfaPending") {
     return withShortcutTip(mfaPendingMessage(error));
   }
@@ -360,9 +383,9 @@ export function isAuthUnavailable(error: unknown): boolean {
  * tool reported isError or not; only the framing differs. Only call this once
  * isAuthUnavailable(error) is true; it has no fallback for other errors.
  */
-export function authPendingNotice(error: unknown): string {
+export function authPendingNotice(error: unknown, context?: "grades"): string {
   if (error instanceof AuthProcessError) {
-    return authFailureMessage(error);
+    return authFailureMessage(error, context);
   }
   currentUsage()?.diagnostic?.caught("auth", error);
   if (error instanceof TokenRefreshError) {
@@ -373,6 +396,19 @@ export function authPendingNotice(error: unknown): string {
   // automatic re-authentication was attempted and failed.
   return "Authentication expired. Auto-reauthentication was attempted but failed. " +
     `Please run \`${AUTH_COMMAND}\` in your terminal, then try again.`;
+}
+
+/** Grades can be unread even after a relayed lock disappeared without a usable session. */
+export function gradeAuthReadNotice(error: unknown, subject: string): string {
+  if (error instanceof ApiError && error.status === 401) {
+    // A residual 401 is not evidence of an ongoing sign-in.
+    return `Brightspace could not return ${subject}. ${authPendingNotice(error)}`;
+  }
+  const prefix = `Sign-in to Brightspace is still in progress, so ${subject} could not be fetched yet. `;
+  if (error instanceof AuthProcessError && error.kind === "automaticPending") {
+    return prefix + authPendingNotice(error, "grades");
+  }
+  return prefix + authPendingNotice(error) + " Call get_my_grades again once sign-in finishes.";
 }
 
 /**
@@ -390,14 +426,14 @@ export function throwIfCredentialRejected(error: unknown): void {
  *
  * SECURITY: Never include stack traces, raw API responses, or token values
  */
-export function sanitizeError(error: unknown): CallToolResult {
+export function sanitizeError(error: unknown, context?: "grades"): CallToolResult {
   // Log full error to stderr for debugging (token redaction handled by logger)
   log("ERROR", "Tool error", error);
   if (!(error instanceof AuthProcessError)) currentUsage()?.diagnostic?.fail(failureReason(error));
-  return withErrorKind(describeError(error), error);
+  return withErrorKind(describeError(error, context), error);
 }
 
-function describeError(error: unknown): CallToolResult {
+function describeError(error: unknown, context?: "grades"): CallToolResult {
 
   // Authentication runs inside the tool call now, so its failures surface
   // here rather than from a dedicated auth tool. Checked first: the kind
@@ -406,6 +442,9 @@ function describeError(error: unknown): CallToolResult {
     // A pending approval is not a failure, and the number has to be the first
     // thing the agent reads (T3 Code, 2026-11-30).
     if (error.kind === "mfaPending") return errorResponse(authFailureMessage(error));
+    if (context === "grades" && error.kind === "automaticPending") {
+      return errorResponse(`Grades could not be read yet. ${authFailureMessage(error, context)}`);
+    }
     return errorResponse(
       `Could not sign in to Brightspace automatically. ${authFailureMessage(error)}`
     );
