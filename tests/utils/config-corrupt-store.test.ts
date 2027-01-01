@@ -22,6 +22,7 @@ describe("loadConfig when config.json cannot be read", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.resetModules();
     for (const key of Object.keys(process.env).filter((key) => key.startsWith("D2L_"))) vi.stubEnv(key, undefined);
     fake.password.mockResolvedValue("native-password");
     fake.migrate.mockResolvedValue({ tokenState: "absent", browserState: "encrypted" });
@@ -29,6 +30,7 @@ describe("loadConfig when config.json cannot be read", () => {
     tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "bsp-config-test-"));
     vi.stubEnv("HOME", tmpHome);
     vi.stubEnv("USERPROFILE", tmpHome);
+    expect(os.homedir()).toBe(tmpHome);
   });
 
   afterEach(() => {
@@ -57,5 +59,113 @@ describe("loadConfig when config.json cannot be read", () => {
     );
 
     warn.mockRestore();
+  });
+
+  it("treats syntactically valid non-object roots as unreadable settings", async () => {
+    vi.stubEnv("DO_NOT_TRACK", undefined);
+    vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", undefined);
+    vi.stubEnv("D2L_BASE_URL", "https://school.example");
+
+    const { getConfigStorePath, loadConfigStore } = await import("../../src/utils/config-store.js");
+    const { loadConfig } = await import("../../src/utils/config.js");
+    const { readExistingConfig, buildConfigToSave } = await import("../../src/setup/config.js");
+    const configFile = getConfigStorePath();
+    expect(configFile).toBe(path.join(tmpHome, ".brightspace-mcp", "config.json"));
+    fs.mkdirSync(path.dirname(configFile), { recursive: true });
+
+    const answers = { baseUrl: "https://school.example", username: "fixture-user", headless: true };
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const results: string[] = [];
+      for (const raw of ["null", "[]", "0", "false", '"fixture"']) {
+        fs.writeFileSync(configFile, raw);
+        let root = "accepted";
+        try {
+          loadConfigStore();
+        } catch (error) {
+          expect(error).toBeInstanceOf(TypeError);
+          expect((error as Error).message).toBe("Configuration must contain a JSON object.");
+          root = "rejected";
+        }
+        warn.mockClear();
+        const config = await loadConfig({ credentials: false });
+        expect(config.baseUrl).toBe(answers.baseUrl);
+        expect(config.username).toBeUndefined();
+        expect(config.password).toBeUndefined();
+        expect(config.totpUri).toBeUndefined();
+        expect(config.telemetryExtras).toBeUndefined();
+        const warned = warn.mock.calls.some(([line]) =>
+          typeof line === "string" && line.startsWith("[config] WARN:") && line.includes("Configuration must contain a JSON object.")
+        );
+        const existing = readExistingConfig();
+        const saved = buildConfigToSave(existing, answers);
+        results.push([
+          root, warned ? "warn" : "quiet", config.telemetry ? "on" : "off",
+          existing?.telemetryConsent === false ? "false" : "unset",
+          saved.telemetryInstallation ?? "unset", saved.telemetryConsent === false ? "false" : "unset",
+        ].join("/"));
+      }
+      expect(fake.password).not.toHaveBeenCalled();
+      expect(fake.migrate).not.toHaveBeenCalled();
+      expect(results.join("|")).toBe(Array(5).fill("rejected/warn/off/false/existing/false").join("|"));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("keeps missing, valid-object and syntax-corrupt settings on their existing paths", async () => {
+    vi.stubEnv("DO_NOT_TRACK", undefined);
+    vi.stubEnv("D2L_ANONYMOUS_TELEMETRY", undefined);
+    vi.stubEnv("D2L_BASE_URL", "https://school.example");
+
+    const { getConfigStorePath, loadConfigStore } = await import("../../src/utils/config-store.js");
+    const { loadConfig } = await import("../../src/utils/config.js");
+    const { readExistingConfig, buildConfigToSave } = await import("../../src/setup/config.js");
+    const configFile = getConfigStorePath();
+    expect(configFile).toBe(path.join(tmpHome, ".brightspace-mcp", "config.json"));
+    fs.mkdirSync(path.dirname(configFile), { recursive: true });
+
+    const answers = { baseUrl: "https://school.example", username: "fixture-user", headless: true };
+    const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(fs.existsSync(configFile)).toBe(false);
+      expect(readExistingConfig()).toBeNull();
+      expect((await loadConfig({ credentials: false })).telemetry).toBe(true);
+      expect(buildConfigToSave(null, answers).telemetryInstallation).toBe("new");
+
+      const controls = [
+        { settings: {}, telemetry: true },
+        { settings: { telemetryConsent: false }, telemetry: false },
+        { settings: { telemetryConsent: true }, telemetry: true },
+        { settings: { telemetryConsent: "not-a-boolean" }, telemetry: false },
+      ];
+      for (const { settings, telemetry } of controls) {
+        fs.writeFileSync(configFile, JSON.stringify(settings));
+        warn.mockClear();
+        const config = await loadConfig({ credentials: false });
+        expect(config.baseUrl).toBe(answers.baseUrl);
+        expect(config.telemetry).toBe(telemetry);
+        expect(warn.mock.calls.some(([line]) => typeof line === "string" && line.startsWith("[config] WARN:"))).toBe(false);
+        expect(loadConfigStore()).toEqual(settings);
+        const existing = readExistingConfig();
+        expect(existing).toEqual(settings);
+        const saved = buildConfigToSave(existing, answers);
+        expect(saved.telemetryInstallation).toBe("existing");
+        expect(saved.telemetryConsent).toBe(settings.telemetryConsent);
+      }
+
+      fs.writeFileSync(configFile, "{");
+      warn.mockClear();
+      expect(() => loadConfigStore()).toThrow(SyntaxError);
+      expect((await loadConfig({ credentials: false })).telemetry).toBe(false);
+      expect(warn.mock.calls.some(([line]) => typeof line === "string" && line.startsWith("[config] WARN:"))).toBe(true);
+      const unreadable = readExistingConfig();
+      expect(unreadable).toEqual({ telemetryConsent: false });
+      expect(buildConfigToSave(unreadable, answers)).toMatchObject({ telemetryInstallation: "existing", telemetryConsent: false });
+      expect(fake.password).not.toHaveBeenCalled();
+      expect(fake.migrate).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
