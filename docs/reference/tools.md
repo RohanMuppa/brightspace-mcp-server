@@ -721,6 +721,7 @@ With no `courseId`, the courses are the same ones `get_upcoming_due_dates` and `
 - Code: `src/tools/get-classlist-emails.ts`.
 - Argument: `courseId` (required).
 - Returns the email addresses Brightspace makes visible to you for classmates and instructors. Entries without a visible email are omitted from the array; when any are omitted, a separate text notice reports their count. An empty array with this notice is not proof the classlist is empty. When Brightspace did not send the whole class list, the same block says that people may be missing.
+- A present, non-null email value that is not a string is unreadable, not evidence that Brightspace hid an email. Those entries are omitted and counted separately in the notice. Returned email strings are unchanged.
 - Read-only.
 
 ## Dropbox (instructors and TAs)
