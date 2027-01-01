@@ -4,6 +4,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import { SessionStore } from "../../src/auth/session-store.js";
 import { NativeCredentialStoreError } from "../../src/auth/credential-store.js";
+import { SessionStoreError } from "../../src/utils/errors.js";
 import { MemoryCredentialBackend, testToken, writeLegacySession } from "./secure-store-fixtures.js";
 
 describe("SessionStore", () => {
@@ -183,5 +184,85 @@ describe("SessionStore", () => {
     ]);
     expect(result.filter(Boolean)).toHaveLength(1);
     expect(["mint-a", "mint-b"]).toContain((await store.load())?.accessToken);
+  });
+
+  it("rejects non-object session roots without replacing them or reading their key", async () => {
+    const file = path.join(dir, "session.json");
+    // Model an existing synthetic installation with a key already saved.
+    await store.save(testToken);
+    expect(backend.writes).toBe(1);
+    const get = vi.spyOn(backend, "getPassword");
+    const set = vi.spyOn(backend, "setPassword");
+    const remove = vi.spyOn(backend, "deletePassword");
+    const actions: Array<() => Promise<unknown>> = [
+      () => store.load(),
+      () => store.peek(),
+      () => store.save(testToken),
+      () => store.saveIfCurrent(testToken, null),
+      () => store.clear(),
+      () => store.clearIfCurrent(testToken),
+    ];
+    const roots = ["null", "false", "0", '""', "[]", "true", "7", '"fixture"'];
+    const results: string[] = [];
+    for (const raw of roots) {
+      for (const action of actions) {
+        await fs.writeFile(file, raw);
+        get.mockClear();
+        set.mockClear();
+        remove.mockClear();
+        let outcome = "A"; // accepted
+        try {
+          await action();
+        } catch (error) {
+          expect(error).toBeInstanceOf(SessionStoreError);
+          expect((error as SessionStoreError).message).toContain("Existing session data was preserved.");
+          const cause = (error as SessionStoreError).cause;
+          outcome = cause instanceof TypeError && cause.message === "Saved session must contain a JSON object." ? "R" : "O";
+        }
+        const kept = await fs.readFile(file, "utf8") === raw;
+        const noKey = get.mock.calls.length === 0 && set.mock.calls.length === 0 && remove.mock.calls.length === 0;
+        // R = root rejected, O = other rejection; K/C = kept/changed bytes; N/T = no/touched key backend.
+        results.push(`${outcome}${kept ? "K" : "C"}${noKey ? "N" : "T"}`);
+      }
+    }
+    expect(results.join("|")).toBe(Array(roots.length * actions.length).fill("RKN").join("|"));
+  });
+
+  it("keeps absence, malformed object handling and explicit removal on their existing paths", async () => {
+    const file = path.join(dir, "session.json");
+    const get = vi.spyOn(backend, "getPassword");
+    const set = vi.spyOn(backend, "setPassword");
+    const remove = vi.spyOn(backend, "deletePassword");
+    expect(await store.load()).toBeNull();
+    expect(await store.peek()).toBeNull();
+    await store.clear();
+    expect(await store.clearIfCurrent(testToken)).toBe(false);
+    expect(await store.remove()).toBe(false);
+
+    for (const [raw, message] of [
+      ["{}", "Unsupported saved session version."],
+      ['{"version":3}', "Unsupported saved session version."],
+      ['{"version":2,"kind":"browser-state"}', "Unsupported encrypted authentication state format."],
+    ]) {
+      await fs.writeFile(file, raw);
+      await expect(store.load()).rejects.toMatchObject({ cause: { message } });
+      await expect(store.save(testToken)).rejects.toMatchObject({ cause: { message } });
+      expect(await fs.readFile(file, "utf8")).toBe(raw);
+    }
+    await fs.writeFile(file, "{");
+    await expect(store.load()).rejects.toMatchObject({ cause: expect.any(SyntaxError) });
+    expect(await fs.readFile(file, "utf8")).toBe("{");
+
+    // An explicit sign-out must still be able to remove damaged state.
+    await fs.writeFile(file, "null");
+    expect(await store.remove()).toBe(true);
+    await expect(fs.access(file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await store.remove()).toBe(false);
+    expect(get).not.toHaveBeenCalled();
+    expect(set).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+
+    expect(await store.saveIfCurrent(testToken, null)).toBe(true);
+    expect(await store.load()).toEqual(testToken);
   });
 });
