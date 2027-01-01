@@ -40,7 +40,9 @@ export function failureReason(error: unknown): Reason {
   }
   if (kind !== "unknown") return kind;
   const code = systemCode(error);
-  return DISK_CODES[code] ?? OTHER_CODES[code] ?? "unknown";
+  return (Object.hasOwn(DISK_CODES, code) ? DISK_CODES[code] : undefined)
+    ?? (Object.hasOwn(OTHER_CODES, code) ? OTHER_CODES[code] : undefined)
+    ?? "unknown";
 }
 
 const bounds = [0, 1, 3.5, 10, 25, 50, 100, 500, 1024, 2048, Infinity].map(mib => mib * 1024 * 1024);

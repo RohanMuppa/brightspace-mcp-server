@@ -79,7 +79,7 @@ const DISK_FAILURE_KINDS: Partial<Record<string, DownloadFailureKind>> = {
 export function diskWriteFailure(error: unknown): DownloadError | undefined {
   if (error instanceof DownloadError) return undefined;
   const { code, syscall } = (error ?? {}) as { code?: unknown; syscall?: unknown };
-  const kind = typeof code === "string" ? DISK_FAILURE_KINDS[code] : undefined;
+  const kind = typeof code === "string" && Object.hasOwn(DISK_FAILURE_KINDS, code) ? DISK_FAILURE_KINDS[code] : undefined;
   if (!kind || syscall === "connect") return undefined;
   const message = error instanceof Error ? error.message : String(error);
   return Object.assign(new DownloadError(kind, `Could not write the file: ${message}`), { cause: error });

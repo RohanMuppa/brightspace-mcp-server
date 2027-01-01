@@ -9,6 +9,7 @@ import { DownloadError, diskWriteFailure, type DownloadFailureKind } from "../..
 import { sanitizeError } from "../../src/tools/tool-helpers.js";
 import { failureReason } from "../../src/utils/diagnostics.js";
 import { errorKind } from "../../src/utils/error-kind.js";
+import { ApiError, NetworkError } from "../../src/api/errors.js";
 
 /**
  * A disk that cannot take the file is not a dropped connection. The stream
@@ -156,5 +157,45 @@ describe("what the student is told", () => {
     expect(failureReason(new DownloadError("readOnly", "x"))).toBe("readOnly");
     expect(failureReason(new DownloadError("fileBusy", "x"))).toBe("fileBusy");
     expect(failureReason(new DownloadError("diskPermission", "x"))).toBe("diskPermission");
+  });
+});
+
+describe("unrecognized system error codes", () => {
+  it("does not turn an unrecognized label into a disk failure", () => {
+    expect(diskWriteFailure(errno("CUSTOM_FAILURE"))).toBeUndefined();
+    const result = diskWriteFailure(errno("constructor")) === undefined ? "unclassified" : "classified";
+    expect(result).toBe("unclassified");
+  });
+
+  it("keeps an unrecognized direct code unknown", () => {
+    const reason = failureReason(Object.assign(errno("toString"), { cause: errno("ENOSPC") }));
+    expect(typeof reason === "string" ? reason : "non-string").toBe("unknown");
+  });
+
+  it("keeps an unrecognized cause code unknown", () => {
+    const reason = failureReason(new Error("simulated", { cause: errno("constructor") }));
+    expect(typeof reason === "string" ? reason : "non-string").toBe("unknown");
+  });
+
+  it("retains known direct and cause reasons and typed priority", () => {
+    const cases = [
+      ["EPERM", "diskPermission"], ["EACCES", "diskPermission"], ["ENOSPC", "diskFull"],
+      ["EDQUOT", "diskFull"], ["ENAMETOOLONG", "pathTooLong"], ["EBUSY", "fileBusy"],
+      ["EROFS", "readOnly"], ["ENOENT", "missing"], ["ENOTDIR", "notDirectory"],
+      ["ETIMEDOUT", "timeout"], ["UND_ERR_BODY_TIMEOUT", "timeout"], ["ABORT_ERR", "cancelled"],
+      ["ECONNRESET", "transport"], ["EPIPE", "transport"], ["UND_ERR_SOCKET", "transport"],
+    ] as const;
+    for (const [code, reason] of cases) {
+      expect(failureReason(errno(code))).toBe(reason);
+      expect(failureReason(new Error("simulated", { cause: errno(code) }))).toBe(reason);
+    }
+
+    expect(failureReason(Object.assign(errno("CUSTOM_FAILURE"), { cause: errno("ENOSPC") }))).toBe("unknown");
+    expect(failureReason(Object.assign(new Error("simulated"), { code: null, cause: errno("ENOSPC") }))).toBe("diskFull");
+    expect(failureReason(Object.assign(new Error("simulated"), { code: 5, cause: errno("ENOSPC") }))).toBe("unknown");
+    expect(failureReason(Object.assign(new DownloadError("tooLarge", "simulated"), { code: "ETIMEDOUT" }))).toBe("tooLarge");
+    expect(failureReason(Object.assign(new ApiError(503, "/synthetic", "simulated"), { code: "ENOSPC" }))).toBe("serverError");
+    expect(failureReason(Object.assign(new ApiError(403, "/synthetic", "simulated"), { code: "ENOSPC" }))).toBe("permission");
+    expect(failureReason(new NetworkError("simulated", errno("ENOSPC")))).toBe("transport");
   });
 });
