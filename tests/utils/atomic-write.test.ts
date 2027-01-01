@@ -1,6 +1,7 @@
 import { describe, it, expect, onTestFinished, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import nodeFs, * as fsSync from "node:fs";
+import nodeCrypto from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -24,6 +25,41 @@ async function expectNoStaging(target: string) {
 const isWindows = process.platform === "win32";
 
 forceWrites(true);
+describe("atomic staging ownership", () => {
+  it.each(["async", "sync"] as const)("keeps an existing staging file on %s open failure", async (kind) => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bmcp-atomic-collision-"));
+    try {
+      const target = path.join(dir, "synthetic.json");
+      const suffix = "a5".repeat(6);
+      const staged = target + ".tmp-" + suffix;
+      await fs.writeFile(target, "old", { flag: "wx" });
+      await fs.writeFile(staged, "other writer", { flag: "wx" });
+      // Force only the otherwise random choice of a staging name. The real
+      // exclusive open must reject a file another writer already created.
+      const random = vi.spyOn(nodeCrypto, "randomBytes").mockReturnValue(Buffer.from(suffix, "hex") as never);
+      try {
+        syncBuiltinESMExports();
+        const attempt = async () => {
+          if (kind === "async") await writeFileAtomic(target, "new");
+          else writeFileAtomicSync(target, "new");
+        };
+        await expect(attempt()).rejects.toMatchObject({ code: "EEXIST" });
+        expect(random).toHaveBeenCalledTimes(1);
+        expect(random).toHaveBeenCalledWith(6);
+        const names = (await fs.readdir(dir)).sort();
+        const stagedText = names.includes(path.basename(staged)) ? await fs.readFile(staged, "utf8") : "<missing>";
+        const actual = [await fs.readFile(target, "utf8"), stagedText, names.join(",")].join("|");
+        expect(actual).toBe("old|other writer|synthetic.json,synthetic.json.tmp-" + suffix);
+      } finally {
+        random.mockRestore();
+        syncBuiltinESMExports();
+      }
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("forcing the content to the disk", () => {
   // Before the rename: at a power cut, a renamed file whose bytes are not on the disk yet is a truncated one.
   const checkOrder = (target: string, size: number) => {
