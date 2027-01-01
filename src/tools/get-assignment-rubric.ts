@@ -269,6 +269,32 @@ function levelNamesOf(rubric: RubricDto): Map<number, string> {
   return map;
 }
 
+/** Resolve a missing level name from the same grouped criterion's flat table. */
+function groupedFlatLevelName(
+  rubric: RubricDto,
+  criterionId: number,
+  levelId: number
+): string | undefined {
+  if (typeof criterionId !== "number" || typeof levelId !== "number") return undefined;
+  let match: RubricCriterionDto | undefined;
+  for (const group of objectRows(rubric.CriteriaGroups)) {
+    for (const criterion of objectRows(group.Criteria)) {
+      if (criterion.Id !== criterionId) continue;
+      if (match) return undefined;
+      match = criterion;
+    }
+  }
+  // Match the table's choice: Cells take precedence over a flat level list.
+  if (!match || match.Cells?.length) return undefined;
+  const names = new Set<string>();
+  for (const level of objectRows(match.Levels)) {
+    if ((level.Id ?? level.LevelId) !== levelId) continue;
+    if (typeof level.Name !== "string" || !level.Name.trim()) return undefined;
+    names.add(level.Name);
+  }
+  return names.size === 1 ? [...names][0] : undefined;
+}
+
 /**
  * The student's own graded outcome on this rubric, resolved against the
  * rubric's own criterion/level names rather than re-sent by the assessment.
@@ -302,7 +328,11 @@ export function toOutputAssessment(
     const entry: OutputCriterionOutcome = {
       criterionName: criterionNames.get(outcome.CriterionId) ?? `Criterion ${outcome.CriterionId}`,
     };
-    const levelName = outcome.LevelId != null ? levelNames.get(outcome.LevelId) : undefined;
+    const levelName = outcome.LevelId == null
+      ? undefined
+      : levelNames.has(outcome.LevelId)
+        ? levelNames.get(outcome.LevelId)
+        : groupedFlatLevelName(rubric, outcome.CriterionId, outcome.LevelId);
     if (levelName) entry.levelName = levelName;
     if (typeof outcome.Score === "number") entry.score = outcome.Score;
     const feedback = textOf(outcome.Feedback);

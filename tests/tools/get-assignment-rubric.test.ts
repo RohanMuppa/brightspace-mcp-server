@@ -307,3 +307,183 @@ describe("fetchAssignmentRubrics (direct)", () => {
     expect(result.rubrics).toHaveLength(1);
   });
 });
+
+describe("get_assignment_rubric: grouped flat outcome level names", () => {
+  type Rubric = import("../../src/tools/get-assignment-rubric.js").RubricDto;
+  type Assessment = import("../../src/tools/get-assignment-rubric.js").RubricAssessmentDto;
+
+  const flat: Rubric = {
+    RubricId: 8001,
+    Name: "Synthetic rubric",
+    ScoringMethod: 3,
+    CriteriaGroups: [{
+      Name: "Analysis",
+      Criteria: [
+        {
+          Id: 8301,
+          Name: "First criterion",
+          Levels: [{ Id: 8201, Name: "  Strong  ", Points: 5, Description: { Text: "First description" } }],
+        },
+        {
+          Id: 8302,
+          Name: "Second criterion",
+          Levels: [{ LevelId: 8201, Name: "Clear", Points: 4, Description: { Text: "Second description" } }],
+        },
+      ],
+    }],
+  };
+
+  it("resolves the student's named level within each grouped flat criterion's own table", async () => {
+    const feedback: Assessment = {
+      RubricId: 8001,
+      OverallScore: 9,
+      OverallLevel: 8201,
+      OverallFeedback: { Text: "Overall feedback" },
+      CriteriaOutcome: [
+        { CriterionId: 8301, LevelId: 8201, Score: 5, Feedback: { Text: "First feedback" } },
+        { CriterionId: 8302, LevelId: 8201, Score: 4, Feedback: { Text: "Second feedback" } },
+      ],
+    };
+    const folderPath = le(COURSE, `/dropbox/folders/${FOLDER}`);
+    const feedbackPath = le(COURSE, `/dropbox/folders/${FOLDER}/feedback/myFeedback/`);
+    const get = vi.fn(async (path: string, _options: { ttl: number }) => {
+      if (path === folderPath) return folderWith({ Rubrics: [flat] });
+      if (path === feedbackPath) return { RubricAssessments: [feedback] };
+      throw new Error("Unexpected synthetic rubric request");
+    });
+    const { call } = captureTool(server => registerGetAssignmentRubric(server, { le, get } as any));
+    const response = await call(args);
+    expect(response.isError).toBeFalsy();
+    const payload = body(response);
+    expect(payload.courseId).toBe(COURSE);
+    expect(payload.assignmentId).toBe(FOLDER);
+    expect(payload.rubrics).toHaveLength(1);
+    const { rubricAssessment, ...table } = payload.rubrics[0];
+    expect(table).toEqual({
+      rubricId: 8001,
+      name: "Synthetic rubric",
+      scoringMethod: 3,
+      scoringMethodName: "CustomPoints",
+      criteriaGroups: [{
+        name: "Analysis",
+        criteria: [
+          { name: "First criterion", levels: [{ name: "  Strong  ", points: 5, description: "First description" }] },
+          { name: "Second criterion", levels: [{ name: "Clear", points: 4, description: "Second description" }] },
+        ],
+      }],
+      totalPoints: 9,
+    });
+    expect(get.mock.calls).toEqual([
+      [folderPath, { ttl: 600_000 }],
+      [feedbackPath, { ttl: 600_000 }],
+    ]);
+    expect(JSON.stringify(rubricAssessment)).toBe(JSON.stringify({
+      criteria: [
+        { criterionName: "First criterion", levelName: "  Strong  ", score: 5, feedback: "First feedback" },
+        { criterionName: "Second criterion", levelName: "Clear", score: 4, feedback: "Second feedback" },
+      ],
+      score: 9,
+      feedback: "Overall feedback",
+    }));
+  });
+
+  function assess(criterionId: number, levelId: number): Assessment {
+    return {
+      RubricId: 8001,
+      OverallScore: 0,
+      OverallLevel: levelId,
+      CriteriaOutcome: [{ CriterionId: criterionId, LevelId: levelId, Score: 0 }],
+    };
+  }
+
+  it("preserves existing shared and root-flat level names and the overall outcome", async () => {
+    const { toOutputAssessment } = await import("../../src/tools/get-assignment-rubric.js");
+    const shared: Rubric = {
+      ...flat,
+      CriteriaGroups: [{
+        Name: "Shared",
+        Levels: [{ Id: 8201, Name: "Shared level" }],
+        Criteria: flat.CriteriaGroups![0].Criteria,
+      }],
+    };
+    const rootFlat: Rubric = {
+      ...shared,
+      Criteria: [{ Id: 8309, Name: "Root criterion", Levels: [{ Id: 8201, Name: "Root level" }] }],
+    };
+    expect(toOutputAssessment(shared, assess(8301, 8201))).toEqual({
+      criteria: [{ criterionName: "First criterion", levelName: "Shared level", score: 0 }],
+      score: 0, levelName: "Shared level",
+    });
+    expect(toOutputAssessment(rootFlat, assess(8301, 8201))).toEqual({
+      criteria: [{ criterionName: "First criterion", levelName: "Root level", score: 0 }],
+      score: 0, levelName: "Root level",
+    });
+    const rootOnly: Rubric = { ...rootFlat, CriteriaGroups: undefined };
+    expect(toOutputAssessment(rootOnly, assess(8309, 8201))).toEqual({
+      criteria: [{ criterionName: "Root criterion", levelName: "Root level", score: 0 }],
+      score: 0, levelName: "Root level",
+    });
+    const blankShared: Rubric = {
+      ...shared,
+      CriteriaGroups: [{ ...shared.CriteriaGroups![0], Levels: [{ Id: 8201, Name: "" }] }],
+    };
+    expect(toOutputAssessment(blankShared, assess(8301, 8201))).toEqual({
+      criteria: [{ criterionName: "First criterion", score: 0 }], score: 0,
+    });
+  });
+
+  it("does not borrow a level from another criterion or from a list hidden by Cells", async () => {
+    const { toOutputAssessment } = await import("../../src/tools/get-assignment-rubric.js");
+    const group = flat.CriteriaGroups![0];
+    const first = group.Criteria![0];
+    const otherLevel: Rubric = {
+      ...flat,
+      CriteriaGroups: [{ ...group, Criteria: [
+        first,
+        { ...group.Criteria![1], Levels: [{ Id: 9201, Name: "Only second criterion" }] },
+      ] }],
+    };
+    expect(toOutputAssessment(otherLevel, assess(8301, 9201))).toEqual({
+      criteria: [{ criterionName: "First criterion", score: 0 }], score: 0,
+    });
+    expect(toOutputAssessment(flat, assess(9999, 8201))).toEqual({
+      criteria: [{ criterionName: "Criterion 9999", score: 0 }], score: 0,
+    });
+    const usesCells: Rubric = {
+      ...flat,
+      CriteriaGroups: [{ ...group, Criteria: [
+        { ...first, Cells: [{ LevelId: 8201, Points: 5 }] },
+      ] }],
+    };
+    expect(toOutputAssessment(usesCells, assess(8301, 8201))).toEqual({
+      criteria: [{ criterionName: "First criterion", score: 0 }], score: 0,
+    });
+    const duplicateCriterion: Rubric = {
+      ...flat,
+      CriteriaGroups: [{ ...group, Criteria: [
+        first,
+        { Id: 8301, Name: "Other criterion", Cells: [{ LevelId: 8201, Points: 5 }] },
+      ] }],
+    };
+    expect(toOutputAssessment(duplicateCriterion, assess(8301, 8201))).toEqual({
+      criteria: [{ criterionName: "Other criterion", score: 0 }], score: 0,
+    });
+  });
+
+  it("does not guess when the exact criterion's local level name is blank or conflicting", async () => {
+    const { toOutputAssessment } = await import("../../src/tools/get-assignment-rubric.js");
+    const group = flat.CriteriaGroups![0];
+    const first = group.Criteria![0];
+    for (const names of [[""], ["  "], ["Strong", "Weak"], ["Strong", "  "], [7]]) {
+      const candidate: Rubric = {
+        ...flat,
+        CriteriaGroups: [{ ...group, Criteria: [
+          { ...first, Levels: names.map(name => ({ Id: 8201, Name: name as unknown as string })) },
+        ] }],
+      };
+      expect(toOutputAssessment(candidate, assess(8301, 8201))).toEqual({
+        criteria: [{ criterionName: "First criterion", score: 0 }], score: 0,
+      });
+    }
+  });
+});
