@@ -77,7 +77,11 @@ export class SessionStore {
 
   private async readFile(): Promise<EncryptedRecord | SessionFile | null> {
     try {
-      return JSON.parse(await fs.readFile(this.sessionFilePath, "utf8"));
+      const parsed: unknown = JSON.parse(await fs.readFile(this.sessionFilePath, "utf8"));
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new TypeError("Saved session must contain a JSON object.");
+      }
+      return parsed as EncryptedRecord | SessionFile;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;

@@ -86,6 +86,7 @@ Each value below was checked against the code on 2026-11-11. The code is the aut
 ## Tokens and when a browser is needed
 
 - Access tokens are re-minted from the stored session cookie. No browser is needed for that.
+- A present `session.json` must contain a non-null JSON object, not an array. A different root is unreadable, not absent. `SessionStore` preserves its bytes on ordinary reads, saves and clears, including conditional saves and clears, without looking up its encryption key. Explicit removal for sign-out still does not decrypt it.
 - The runtime's warm-up may look at the saved session before any tool call, only through `TokenManager.peekToken()`.
   - It reads the saved token and answers it only if it is still valid. It never mints, writes or deletes the session, never starts the auth runner and never opens a browser. A stale, missing or unreadable session answers `null` and is left for the first request to deal with.
   - Each request it makes (the course list, then each visible course's grades and announcements) is dropped on any failure, a 401 included, and never reaches the sign-in path. See [architecture.md](architecture.md).

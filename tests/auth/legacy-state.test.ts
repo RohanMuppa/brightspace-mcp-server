@@ -95,4 +95,17 @@ describe("original-root legacy migration", () => {
     expect(await fs.readFile(target, "utf8")).toBe(JSON.stringify(testBrowserState));
     expect(backend.writes).toBe(0);
   });
+
+  it("reports a present JSON-null legacy token file as preserved, not encrypted", async () => {
+    const file = path.join(root, "session.json");
+    await fs.writeFile(file, "null");
+    const result = await migrateLegacyState(root);
+    expect(result.browserState).toBe("absent");
+    expect(await fs.readFile(file, "utf8")).toBe("null");
+    expect(nativeCredentialBackend.getPassword).not.toHaveBeenCalled();
+    expect(nativeCredentialBackend.setPassword).not.toHaveBeenCalled();
+    expect(nativeCredentialBackend.deletePassword).not.toHaveBeenCalled();
+    expect(backend.writes).toBe(0);
+    expect(result.tokenState).toBe("preserved");
+  });
 });
