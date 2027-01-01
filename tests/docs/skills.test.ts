@@ -11,17 +11,17 @@
  * - names a D2L_* setting missing from docs/reference/settings.md.
  */
 
-import { describe, it, expect } from "vitest";
+import { aroundAll, beforeAll, describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { ROOT, authFailureKinds, listFiles, read, registeredTools } from "./source.js";
+import { ROOT, authFailureKinds, listFiles, read, registeredTools, withSourceParser } from "./source.js";
 import { loadSkills } from "@modelcontextprotocol/server/ext/skills/node";
 
 const SKILLS = path.join(ROOT, "skills");
 
 const skillFolders = fs.readdirSync(SKILLS, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
 
-const tools = new Set(registeredTools().map(({ name }) => name));
+let tools: Set<string>;
 const failureKinds = () => new Set(authFailureKinds().map(({ kind }) => kind));
 
 /** Backticked words that look like a tool (snake_case) or an argument or kind (camelCase). */
@@ -35,6 +35,9 @@ function identifiers(markdown: string): string[] {
 }
 
 describe("bundled skills", () => {
+  aroundAll((runSuite) => withSourceParser(runSuite));
+  beforeAll(() => { tools = new Set(registeredTools().map(({ name }) => name)); });
+
   it("finds the six skills it expects", () => {
     expect(skillFolders).toEqual(["course-summary", "download-course", "grade-check", "sign-in-help", "study-plan", "weekly-briefing"]);
   });
