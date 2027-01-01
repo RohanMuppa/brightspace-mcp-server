@@ -74,7 +74,11 @@ export function configStoreExists(): boolean {
 
 export function loadConfigStore(): ConfigStoreData {
   const raw = fs.readFileSync(CONFIG_FILE, "utf-8");
-  return JSON.parse(raw) as ConfigStoreData;
+  const parsed: unknown = JSON.parse(raw);
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new TypeError("Configuration must contain a JSON object.");
+  }
+  return parsed as ConfigStoreData;
 }
 
 export function saveConfigStore(config: ConfigStoreData): void {
