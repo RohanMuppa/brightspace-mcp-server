@@ -91,7 +91,11 @@ export function registerGetDropboxUserSubmissions(server: McpServer, apiClient: 
       diagnostic()?.step("feedback");
       try {
         const feedbackPath = apiClient.le(courseId, `/dropbox/folders/${folderId}/feedback/user/${userId}`);
-        feedback = await apiClient.get<DropboxFeedback>(feedbackPath);
+        const fb = await apiClient.get<DropboxFeedback>(feedbackPath);
+        if (fb != null && (typeof fb !== "object" || Array.isArray(fb))) {
+          throw new Error("Brightspace did not return a readable feedback record.");
+        }
+        feedback = fb;
       } catch (error) {
         throwIfCredentialRejected(error);
         if (!(error instanceof ApiError && error.status === 404)) {

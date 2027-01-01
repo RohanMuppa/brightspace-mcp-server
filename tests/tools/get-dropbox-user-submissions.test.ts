@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { courseTool, parse as body } from "./tool-fixtures.js";
+import { courseClient, courseTool, le, parse as body, toolHandler } from "./tool-fixtures.js";
 import { registerGetDropboxUserSubmissions } from "../../src/tools/get-dropbox-user-submissions.js";
 import { ApiError, CredentialRejectedError } from "../../src/api/errors.js";
 
@@ -138,5 +138,67 @@ describe("get_dropbox_user_submissions", () => {
     });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain(guidance);
+  });
+});
+
+describe("get_dropbox_user_submissions feedback record boundary", () => {
+  const submissionsPath = le(COURSE_ID, `/dropbox/folders/${FOLDER_ID}/submissions/users/${USER_ID}`);
+  const feedbackPath = le(COURSE_ID, `/dropbox/folders/${FOLDER_ID}/feedback/user/${USER_ID}`);
+  const unreadNote = "Couldn't read this user's feedback, so whether this submission is graded is unknown (feedbackStatus is null).";
+  const noFeedback = { isGraded: false, score: null, hasFeedbackText: false, feedbackText: null };
+
+  async function readFeedback(read: () => unknown, ignoreFeedback = false) {
+    const { get } = courseClient((path) => {
+      if (path === submissionsPath) return [submission()];
+      if (path === feedbackPath) return read();
+      throw new Error("Unexpected synthetic feedback request");
+    });
+    const result = await toolHandler(registerGetDropboxUserSubmissions, { le, get })({
+      courseId: COURSE_ID, folderId: FOLDER_ID, userId: USER_ID, ignoreFeedback,
+    });
+    expect(get.mock.calls).toEqual(ignoreFeedback ? [[submissionsPath]] : [[submissionsPath], [feedbackPath]]);
+    expect(result.isError).toBeUndefined();
+    const parsed = body(result);
+    expect(parsed.submissions).toHaveLength(1);
+    expect(parsed.submissions[0]).toMatchObject({
+      submissionId: 9001, comment: "here you go", files: [{ fileId: 1, name: "hw1.pdf", size: 1024 }],
+    });
+    return parsed;
+  }
+
+  it("keeps confirmed submissions but marks non-record feedback values unreadable", async () => {
+    const values = [false, 0, "", true, 1, "unexpected", [], [{}]];
+    const actual: unknown[] = [];
+    for (const value of values) {
+      const parsed = await readFeedback(() => value);
+      actual.push([parsed.feedbackStatus, parsed.note ?? null]);
+    }
+    expect(JSON.stringify(actual)).toBe(JSON.stringify(values.map(() => [null, unreadNote])));
+  });
+
+  it("preserves absent, ordinary, partial-object and denied feedback outcomes", async () => {
+    const cases = [
+      { read: () => null, status: noFeedback },
+      { read: () => undefined, status: noFeedback },
+      { read: notFound, status: noFeedback },
+      { read: forbidden, status: null, note: unreadNote },
+      { read: () => { throw new ApiError(500, feedbackPath, "Internal Server Error"); }, status: null, note: unreadNote },
+      { read: () => ({ IsGraded: false, Score: 0, Feedback: null }),
+        status: { isGraded: false, score: 0, hasFeedbackText: false, feedbackText: null } },
+      { read: () => ({ IsGraded: true, Score: null, Feedback: { Text: "Reviewed", Html: "" } }),
+        status: { isGraded: true, score: null, hasFeedbackText: true, feedbackText: "Reviewed" } },
+      { read: () => ({ Score: 0, Feedback: null }),
+        status: { score: 0, hasFeedbackText: false, feedbackText: null } },
+      { read: () => ({}), status: { hasFeedbackText: false, feedbackText: null } },
+    ];
+    for (const { read, status, note } of cases) {
+      const parsed = await readFeedback(read);
+      expect(parsed.feedbackStatus).toEqual(status);
+      if (note === undefined) expect(parsed).not.toHaveProperty("note");
+      else expect(parsed.note).toBe(note);
+    }
+    const ignored = await readFeedback(() => { throw new Error("Feedback should not be requested"); }, true);
+    expect(ignored).not.toHaveProperty("feedbackStatus");
+    expect(ignored).not.toHaveProperty("note");
   });
 });
