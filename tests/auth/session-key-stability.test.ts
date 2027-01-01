@@ -77,10 +77,19 @@ describe("native session key stability", () => {
     await fs.mkdir(codeDir);
     await fs.writeFile(path.join(codeDir, "package.json"), JSON.stringify({ type: "module" }));
     const typescript = new API();
-    for (const name of ["credential-store", "auth-lock", "username"]) {
-      const source = await fs.readFile(fileURLToPath(new URL(`../../src/auth/${name}.ts`, import.meta.url)), "utf8");
-      const { outputText } = typescript.transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ES2022 } });
-      await fs.writeFile(path.join(codeDir, `${name}.js`), outputText);
+    try {
+      for (const name of ["credential-store", "auth-lock", "username"]) {
+        const source = await fs.readFile(fileURLToPath(new URL(`../../src/auth/${name}.ts`, import.meta.url)), "utf8");
+        const { outputText } = typescript.transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ES2022 } });
+        await fs.writeFile(path.join(codeDir, `${name}.js`), outputText);
+      }
+    } catch (error) {
+      try {
+        typescript.close();
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], "TypeScript fixture preparation and cleanup both failed", { cause: error });
+      }
+      throw error;
     }
     typescript.close();
     const worker = `
