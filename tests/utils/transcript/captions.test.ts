@@ -125,3 +125,35 @@ describe("paginateText", () => {
     expect(paginateText(text, offset, limit)).toEqual({ window, truncated, nextOffset, totalChars: 10 });
   });
 });
+
+describe("caption named references", () => {
+  function readFormats(body: string) {
+    const inputs = [
+      ["vtt", "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n" + body + "\n"],
+      ["srt", "1\n00:00:01,000 --> 00:00:02,000\n" + body + "\n"],
+      ["timedtext", '<timedtext><text start="1" dur="1">' + body + "</text></timedtext>"],
+    ] as const;
+    return inputs.map(([format, raw]) => {
+      const parsed = parseCaptions(raw);
+      expect(parsed.format).toBe(format);
+      expect(parsed.cues).toHaveLength(1);
+      const cue = parsed.cues[0];
+      expect([cue.startMs, cue.endMs]).toEqual([1000, 2000]);
+      return cue.text;
+    });
+  }
+
+  it("keeps unsupported named references as written in every format", () => {
+    const literal = "Literal: &constructor; &CONSTRUCTOR; &unlisted;";
+    const inherited = ("Literal: " + String(Object) + " " + String(Object) + " &unlisted;").replace(/\s+/g, " ");
+    const observed = readFormats(literal).map(text =>
+      text === literal ? "preserved" : text === inherited ? "inherited" : "unexpected");
+    expect(observed.join("|")).toBe("preserved|preserved|preserved");
+  });
+
+  it("retains supported names, numeric references and single-pass decoding", () => {
+    const body = "A &amp; &LT; &gt; &quot; &apos; &nbsp; &#39; &#x41; &unlisted; &amp;lt;";
+    const expected = "A & < > \" ' ' A &unlisted; &lt;";
+    expect(readFormats(body)).toEqual([expected, expected, expected]);
+  });
+});
