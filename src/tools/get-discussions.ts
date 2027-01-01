@@ -443,6 +443,14 @@ function formatTopic(topic: D2LTopic) {
   };
 }
 
+/** Preserve readable HTML Markdown, falling back to nonblank plain text only when it is blank. */
+function postMessageText(message: D2LPost["Message"] | null | undefined): string {
+  if (!message?.Html) return message?.Text ?? "";
+  const markdown = convertHtmlToMarkdown(message.Html).markdown;
+  const text = message.Text;
+  return typeof text === "string" && text.trim() && !markdown.trim() ? text : markdown;
+}
+
 /**
  * Format posts into a clean thread structure.
  */
@@ -454,9 +462,7 @@ function formatPosts(posts: D2LPost[]): any[] {
       threadId: p.ThreadId,
       parentPostId: p.ParentPostId,
       subject: p.Subject,
-      message: p.Message?.Html
-        ? convertHtmlToMarkdown(p.Message.Html).markdown
-        : p.Message?.Text ?? "",
+      message: postMessageText(p.Message),
       author: p.IsAnonymous ? "Anonymous" : p.PostingUserDisplayName,
       datePosted: p.DatePosted,
       lastEditedDate: p.LastEditedDate,
