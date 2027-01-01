@@ -17,8 +17,9 @@ import * as fsSync from "node:fs";
  * truncated mix. The session store and the config store both hold secrets
  * and are both written by more than one process, which is why they use this.
  *
- * A staging write that fails takes its temp file with it: the names are random,
- * so an orphan is never reused and would sit next to the secret it half-wrote.
+ * A staging write that fails after the exclusive open takes its temp file with
+ * it: an orphan would sit next to the secret it half-wrote. A failed open must
+ * leave a file this writer did not create alone.
  *
  * On Windows a rename can fail transiently while antivirus or an indexer
  * holds the target open, so those errors are retried a few times.
@@ -67,9 +68,9 @@ export async function writeFileAtomic(
   } = options;
 
   const tmp = tempPathFor(target);
+  const handle = await fs.open(tmp, "wx", mode);
 
   try {
-    const handle = await fs.open(tmp, "wx", mode);
     try {
       await handle.writeFile(data);
       // open's mode is subject to the umask; chmod is not.
@@ -108,9 +109,9 @@ export function writeFileAtomicSync(
 ): void {
   const { mode } = options;
   const tmp = tempPathFor(target);
+  const fd = fsSync.openSync(tmp, "wx", mode);
 
   try {
-    const fd = fsSync.openSync(tmp, "wx", mode);
     try {
       fsSync.writeFileSync(fd, data);
       if (mode !== undefined && process.platform !== "win32") {
