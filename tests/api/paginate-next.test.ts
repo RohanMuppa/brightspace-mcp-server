@@ -82,4 +82,60 @@ describe("fetchAllObjects Next shapes", () => {
     expect(all).toEqual(["a", "b"]);
     expect(requested[1]).toBe(second);
   });
+
+  const options = { ttl: 4_321 };
+
+  async function traceNext(next: string) {
+    const requested: unknown[][] = [];
+    const incomplete = vi.fn();
+    vi.mocked(log).mockClear();
+    const get = vi.fn(async (path: string, receivedOptions: unknown) => {
+      requested.push([path, receivedOptions]);
+      return requested.length === 1
+        ? { Objects: ["first"], Next: next }
+        : { Objects: ["second"], Next: null };
+    });
+    const rows = await fetchAllObjects<string>({ get } as unknown as D2LApiClient, first, options, incomplete);
+    return { rows, requested, incomplete: incomplete.mock.calls.length, diagnostics: vi.mocked(log).mock.calls };
+  }
+
+  const continued = (second: string) => ({
+    rows: ["first", "second"], requested: [[first, options], [second, options]],
+    incomplete: 0, diagnostics: [],
+  });
+  const stopped = (nextPath: string) => ({
+    rows: ["first"], requested: [[first, options]], incomplete: 1,
+    diagnostics: [["INFO", "Pagination stopped: Next link left the D2L API", { firstPath: first, nextPath }]],
+  });
+
+  it("keeps fetched rows when a relative Next dot segment resolves outside the API", async () => {
+    const next = "/d2l/api/../outside-placeholder/?opaque=placeholder";
+    expect(JSON.stringify(await traceNext(next))).toBe(JSON.stringify(stopped("/d2l/outside-placeholder/")));
+  });
+
+  it("also stops an encoded relative dot segment outside the API", async () => {
+    const next = "/d2l/api/%2e%2e/outside-placeholder/?opaque=placeholder";
+    expect(JSON.stringify(await traceNext(next))).toBe(JSON.stringify(stopped("/d2l/outside-placeholder/")));
+  });
+
+  it("keeps the original relative path when normalization remains inside the API", async () => {
+    const next = "/d2l/api/synthetic/../next-placeholder/?raw=a%2fb&text=a+b";
+    expect(await traceNext(next)).toEqual(continued(next));
+  });
+
+  it("preserves normalized absolute API pagination paths and their query", async () => {
+    const next = "https://pagination.invalid/d2l/api/synthetic/../next-placeholder/?raw=a%2fb&text=a+b";
+    expect(await traceNext(next)).toEqual(continued("/d2l/api/next-placeholder/?raw=a%2fb&text=a+b"));
+  });
+
+  it("preserves raw bookmark handling and TTL", async () => {
+    expect(await traceNext("next/part+value")).toEqual(continued(first + "?bookmark=next%2Fpart%2Bvalue"));
+  });
+
+  it("retains previously rejected paths and the safe incomplete diagnostic", async () => {
+    const outside = "/d2l/outside-placeholder/";
+    expect(await traceNext(outside + "?opaque=placeholder")).toEqual(stopped(outside));
+    expect(await traceNext("https://pagination.invalid/d2l/api/../outside-placeholder/?opaque=placeholder"))
+      .toEqual(stopped(outside));
+  });
 });

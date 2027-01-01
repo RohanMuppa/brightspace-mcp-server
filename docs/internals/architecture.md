@@ -237,7 +237,7 @@ Read [sign-in.md](sign-in.md) before changing anything here.
 | `src/api/client.ts` | HTTP client with lazy version discovery and sign-in. JSON reads and downloads share HTTP status handling. JSON reads have a total timeout and downloads time out only when progress stops. |
 | `src/api/version-discovery.ts` | Resolves per-product API versions |
 | `src/api/version-cache.ts` | `api-versions-<hash>.json`: the discovered versions kept on disk for 24 hours, checked before use |
-| `src/api/paginate.ts` | Bookmark pagination, bounded by a page ceiling |
+| `src/api/paginate.ts` | Bookmark pagination, bounded by a page ceiling. Absolute and server-relative Next links must resolve within `/d2l/api/`. |
 | `src/api/enrollments.ts` | `readEnrollments` follows every bookmark. The tools and warm-up share the first page, grade and news paths so their cache keys match. `enrollmentFields` keeps course identity and filter fields consistent across these readers |
 | `src/api/retry.ts` | Retry with backoff, jitter and Retry-After |
 | `src/api/cache.ts` | In-memory response cache |
