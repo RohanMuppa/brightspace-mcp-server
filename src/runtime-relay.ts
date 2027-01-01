@@ -15,7 +15,7 @@ import type { Transport } from "@modelcontextprotocol/server";
 // Types only: the SDK's runtime schemas cost every chat's relay about 16 MB,
 // and the runtime validates every message itself.
 import type { JSONRPCMessage, RequestId } from "@modelcontextprotocol/server";
-import { readRuntimeAddress, type RuntimeAddress } from "./runtime-address.js";
+import { isPublishedRuntimeEndpoint, readRuntimeAddress, type RuntimeAddress } from "./runtime-address.js";
 import { answers, CLIENT_ELICITATION_HEADER, describeCall, secondsSince } from "./shared-runtime.js";
 import { log } from "./utils/logger.js";
 import { startupPhase } from "./utils/startup-phase.js";
@@ -129,7 +129,7 @@ export async function relaySharedRuntime(
     if (current && current.token !== failed?.token) return Promise.resolve(current);
     locating ??= (async () => {
       const published = await readRuntimeAddress(dir);
-      if (published && published.token !== failed?.token) {
+      if (published && isPublishedRuntimeEndpoint(published.url) && published.token !== failed?.token) {
         // Asked first, because an app gives up on a new chat after a minute, before the watch on its first
         // call can tell that the runtime is frozen.
         if (!await silent(published, watch.answerWithinMs, disconnected.signal)) return published;
@@ -147,7 +147,7 @@ export async function relaySharedRuntime(
         while (Date.now() < deadline && !disconnected.signal.aborted) {
           await delay(ADDRESS_POLL_MS);
           const started = await readRuntimeAddress(dir);
-          if (started && started.token !== failed?.token) return started;
+          if (started && isPublishedRuntimeEndpoint(started.url) && started.token !== failed?.token) return started;
           // The new one left because the old one answers again after all.
           if (started && exited?.code === 0 && await answers(started)) return started;
           if (exited && exited.code !== 0) {

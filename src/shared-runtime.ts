@@ -10,7 +10,7 @@ import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { acquireProcessLock, AuthenticationInProgressError } from "./auth/auth-lock.js";
 import type { RunningHttpServer } from "./http-server.js";
-import { publishRuntimeAddress, readRuntimeAddress, STATE_FILE, type RuntimeAddress } from "./runtime-address.js";
+import { isPublishedRuntimeEndpoint, publishRuntimeAddress, readRuntimeAddress, STATE_FILE, type RuntimeAddress } from "./runtime-address.js";
 import type { ServerRuntime } from "./server.js";
 import type { AppConfig } from "./types/index.js";
 import type { AtomicWriteOptions } from "./utils/atomic-write.js";
@@ -157,11 +157,12 @@ async function claimOwnership(dir: string): Promise<(() => Promise<void>) | unde
   const deadline = Date.now() + CLAIM_WAIT_MS;
   for (;;) {
     const published = await readRuntimeAddress(dir);
-    if (published && await answers(published)) return undefined;
+    const knownEndpoint = published !== undefined && isPublishedRuntimeEndpoint(published.url);
+    if (published && knownEndpoint && await answers(published)) return undefined;
     try {
       return await acquireProcessLock(path.join(dir, OWNER_LOCK), {
         mode: "exclusive",
-        abandoned: (pid) => pid === published?.pid,
+        abandoned: (pid) => knownEndpoint && pid === published?.pid,
       });
     } catch (error) {
       if (!(error instanceof AuthenticationInProgressError)) throw error;
@@ -177,6 +178,7 @@ async function claimOwnership(dir: string): Promise<(() => Promise<void>) | unde
  * port, counts: a runtime that is shutting down (503) is still alive.
  */
 export async function answers(address: RuntimeAddress): Promise<boolean> {
+  if (!isPublishedRuntimeEndpoint(address.url)) return false;
   try {
     const response = await fetch(address.url, {
       headers: { Authorization: `Bearer ${address.token}` },

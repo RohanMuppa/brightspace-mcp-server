@@ -22,6 +22,13 @@ export interface RuntimeAddress {
   token: string;
 }
 
+/** The internal runtime publishes only the literal loopback endpoint. Keep
+ * the raw record for ownership and cleanup even when its URL is unreadable. */
+export function isPublishedRuntimeEndpoint(url: string): boolean {
+  const match = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})\/mcp$/.exec(url);
+  return match !== null && match[0] === url && Number(match[1]) <= 65535;
+}
+
 /** Errors that mean the file is held open for a moment (antivirus, an indexer, a replace in progress on Windows). */
 const TRANSIENT_FILE_ERRORS = new Set(["EPERM", "EBUSY", "EACCES"]);
 const READ_ATTEMPTS = 6;
