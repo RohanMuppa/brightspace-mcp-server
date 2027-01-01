@@ -28,8 +28,8 @@
  * returned nothing fails the test instead of passing it.
  */
 
-import { describe, it, expect } from "vitest";
-import { authFailureKinds, registeredTools, read, listFiles, parse, sourceFiles, walk } from "./source.js";
+import { aroundAll, describe, it, expect } from "vitest";
+import { authFailureKinds, registeredTools, read, listFiles, parse, sourceFiles, walk, withSourceParser } from "./source.js";
 import * as ts from "typescript/ast";
 import { SCHOOL_PRESETS } from "../../src/setup/presets.js";
 
@@ -77,6 +77,8 @@ function containsWord(text: string, word: string): boolean {
 }
 
 describe("documentation covers the user-visible surface", () => {
+  aroundAll((runSuite) => withSourceParser(runSuite));
+
   it("documents every AuthFailureKind in sign-in.md or troubleshooting.md", () => {
     const kinds = authFailureKinds();
     expect(kinds.length, "AuthFailureKind parsed to no members").toBeGreaterThan(0);

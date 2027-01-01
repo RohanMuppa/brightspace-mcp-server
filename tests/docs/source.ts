@@ -24,9 +24,23 @@ export function sourceFiles(): string[] {
   return listFiles("src", (file) => file.endsWith(".ts") && !file.endsWith(".d.ts"));
 }
 
-const typescript = new API();
+let typescript: API | undefined;
+
+/** Keep the parser and its source-file leases alive for one running suite only. */
+export async function withSourceParser(runSuite: () => Promise<void>): Promise<void> {
+  if (typescript) throw new Error("Source parser is already active");
+  const parser = new API();
+  typescript = parser;
+  try {
+    await runSuite();
+  } finally {
+    typescript = undefined;
+    parser.close();
+  }
+}
 
 export function parse(relative: string): ts.SourceFile {
+  if (!typescript) throw new Error("Source parser is not active");
   return typescript.createSourceFile(relative, read(relative)).sourceFile;
 }
 
