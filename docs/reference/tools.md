@@ -341,6 +341,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   **Why:** an empty list could mean "none" or "could not read" (PR #560).
 - Every forum and topic `description` is the description's HTML as markdown, so links keep their URLs. When the HTML is missing or has no text, it is Brightspace's plain-text form.
   **Why:** #481. Forum descriptions, and topic descriptions in the course-wide list, used only the plain-text form. It has no link targets and can be empty while the HTML holds the text.
+- Each post `message` uses HTML as Markdown when conversion produces a nonblank result. Missing or empty HTML still falls back to plain text; if HTML converts to blank Markdown and the plain-text field is nonblank, the plain text is preserved.
 - A 403 on discussions does not fail [search_course](#search_course). That tool skips the source and names it in `note`.
 
 ## Course content

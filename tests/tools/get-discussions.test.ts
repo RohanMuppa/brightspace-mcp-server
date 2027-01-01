@@ -326,3 +326,78 @@ describe("get_discussions says when there are none", () => {
     expect(postsFailed.confirmedNone).toBeUndefined();
   });
 });
+
+describe("get_discussions post message fallback", () => {
+  const link = "https://fixture.invalid/resource";
+  const messages = [
+    { ...post(11, false), DatePosted: "2026-09-11T12:00:00.000Z", Message: { Text: "  " } },
+    { ...post(10, false), DatePosted: "2026-09-10T12:00:00.000Z", Message: { Text: "", Html: "" } },
+    { ...post(9, false), Message: { Text: "  Null HTML.  ", Html: null } },
+    { ...post(2, true), Message: { Text: "Deleted fallback", Html: "<p> </p>" } },
+    { ...post(3, false), IsAnonymous: true, Message: { Text: "Prefer the readable link.", Html: `<p>Read <a href="${link}">the link</a>.</p>` } },
+    { ...post(1, false), Message: { Text: "  Plain text survives.  ", Html: "<p> </p>" } },
+    { ...post(8, false), Message: { Html: "<p> </p>" } },
+    { ...post(5, false), Message: { Text: "", Html: "<p> </p>" } },
+    { ...post(4, false), Message: { Text: "  Plain only.  ", Html: "" } },
+    { ...post(7, false), Message: { Text: null, Html: "<p> </p>" } },
+    { ...post(6, false), Message: { Text: "  ", Html: " \t " } },
+  ];
+
+  const expectedMessages = JSON.stringify([
+    "  Plain text survives.  ", `Read [the link](${link}).`, "  Plain only.  ",
+    "", "", "", "", "  Null HTML.  ", "", "  ",
+  ]);
+
+  async function checkPosts(topicOnly: boolean) {
+    const routes: Record<string, unknown> = {
+      [FORUM_PATH]: FORUM, [TOPICS_PATH]: [TOPIC], [POSTS_PATH]: messages,
+    };
+    const get = vi.fn(async (path: string, _options: { ttl: number }) => {
+      if (!(path in routes)) throw new Error(`Unexpected path requested: ${path}`);
+      return routes[path];
+    });
+    const apiClient = { le: (id: number, path: string) => `${LE_PREFIX}/${id}${path}`, get };
+    const { call } = captureTool(server => registerGetDiscussions(server, apiClient as any));
+    const response = await call(topicOnly ? TOPIC_ARGS : FORUM_ARGS);
+    expect(response.isError).toBeFalsy();
+
+    const payload = parse(response);
+    expect(payload.courseId).toBe(COURSE_ID);
+    const view = topicOnly ? payload : payload.topics[0];
+    if (topicOnly) {
+      expect(payload.forumId).toBe(FORUM_ID);
+      expect(payload.topic).toMatchObject({ topicId: TOPIC_ID, name: TOPIC.Name });
+    } else {
+      expect(payload.forum).toMatchObject({ forumId: FORUM_ID, name: FORUM.Name });
+      expect(payload.topicCount).toBe(1);
+      expect(view).toMatchObject({ topicId: TOPIC_ID, name: TOPIC.Name });
+    }
+    expect(payload.confirmedNone).toBeUndefined();
+    expect(view.confirmedNone).toBeUndefined();
+    expect(view.notice).toBeUndefined();
+    expect(view.postsUnavailable).toBeUndefined();
+    expect(view.postCount).toBe(10);
+    expect(get.mock.calls).toEqual([
+      ...(topicOnly ? [] : [[FORUM_PATH, { ttl: 1_800_000 }]]),
+      [TOPICS_PATH, { ttl: 1_800_000 }],
+      [POSTS_PATH, { ttl: 300_000 }],
+    ]);
+    expect(view.posts.map(({ message: _message, ...rest }: any) => rest)).toEqual(
+      [1, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(id => ({
+        postId: id, threadId: id, parentPostId: null, subject: `Post ${id}`,
+        author: id === 3 ? "Anonymous" : "Ada Lovelace",
+        datePosted: `2026-09-${String(id).padStart(2, "0")}T12:00:00.000Z`, lastEditedDate: null,
+        replyCount: 0, wordCount: 2, attachmentCount: 0, isRead: true,
+      }))
+    );
+    return JSON.stringify(view.posts.map((p: any) => p.message));
+  }
+
+  it("keeps readable plain text in selected-topic posts when HTML conversion is blank", async () => {
+    expect(await checkPosts(true)).toBe(expectedMessages);
+  });
+
+  it("keeps readable plain text in forum posts when HTML conversion is blank", async () => {
+    expect(await checkPosts(false)).toBe(expectedMessages);
+  });
+});
