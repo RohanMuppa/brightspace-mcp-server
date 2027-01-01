@@ -341,7 +341,7 @@ This is the only full explanation in this file. Other sections point here.
   - `note`, a plain sentence. It says that staying signed in alone does not skip 2FA, and what the `rememberMfa` outcome means for it.
   - **Why:** users read "stay signed in" as "no 2FA" (#227).
 - The summary is read from `microsoft-session.json`, which holds no cookie values. It sits beside the browser state.
-- The `microsoftSession` field is left out when no browser state is saved.
+- The `microsoftSession` field is left out when no browser state is saved or its optional summary is unreadable. A future positive expiry that cannot be represented as a date is an unreadable summary, not a reason to lose the rest of the local status response.
 
 ## Authenticator key (automatic codes)
 

@@ -127,9 +127,11 @@ export async function readMicrosoftSession(sessionDir: string, now = Date.now())
   if (!summary) return undefined;
   const expires = summary.persistentExpires;
   const staySignedIn = expires !== null && (expires === -1 || expires * 1000 > now);
+  const expiryDate = staySignedIn && expires! > 0 ? new Date(expires! * 1000) : null;
+  if (expiryDate && !Number.isFinite(expiryDate.getTime())) return undefined;
   return {
     staySignedIn,
-    staySignedInExpires: staySignedIn && expires! > 0 ? new Date(expires! * 1000).toISOString() : null,
+    staySignedInExpires: expiryDate?.toISOString() ?? null,
     rememberMfa: summary.rememberMfa?.outcome ?? "unknown",
     rememberMfaAt: summary.rememberMfa?.at ?? null,
     note: `${STAY_SIGNED_IN_NOTE} ${REMEMBER_MFA_NOTES[summary.rememberMfa?.outcome ?? "unknown"]}`,

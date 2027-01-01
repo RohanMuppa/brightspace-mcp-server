@@ -848,7 +848,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
   - The config and session paths, the configured school URL, and whether a credential is stored.
   - `localTimezone` and `utcOffsetMinutes`, from the server's local timezone.
   - `signedInAs` (`uniqueName` and `displayName`), once known.
-  - `microsoftSession`, once a browser sign-in has been saved. It says what Microsoft remembered. It is omitted when there is no saved state.
+  - `microsoftSession`, once a browser sign-in has been saved. It says what Microsoft remembered. It is omitted when there is no saved state or its optional summary is unreadable; the other local status fields still come back.
   - `requests`, the API client counters described below.
 - `requests` is `D2LApiClient.stats()`:
   - `statusClasses`: counts for `2xx`, `401`, `403`, `404`, `429` and `5xx`. `other` counts anything outside that list.
