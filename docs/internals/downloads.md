@@ -217,7 +217,7 @@ Names are in `src/sync/names.ts`.
   - Invisible and format characters are removed. These are bidi controls, zero-width and joiner characters, tags, variation selectors and invisible fillers.
   - `< > : " / \ | ? *`, control characters, noncharacters, private-use and unassigned code points become `_`.
   - A lone surrogate becomes U+FFFD.
-  - Leading combining marks and whitespace are removed. Trailing dots and spaces are removed.
+  - Leading combining marks and whitespace are removed, including when they alternate. Trailing dots and spaces are removed.
   - The result is NFC normalised.
   - A leading dot becomes `_` followed by the rest of the name.
     **Why:** "a course can never create a dot-folder or dot-file ('.ssh', '.zshrc') in the destination."

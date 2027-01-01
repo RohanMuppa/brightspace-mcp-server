@@ -84,7 +84,7 @@ function fit(name: string, maxChars: number): string {
 export function sanitizeComponent(raw: string, fallback: string, maxChars: number = MAX_NAME_CHARS): string {
   let name = String(raw).replace(LONE_SURROGATE, "\ufffd").normalize("NFC").replace(INVISIBLE, "").replace(WINDOWS_INVALID, "_").replace(UNSUPPORTED, "_");
   // A combining mark with nothing to combine with could sit in front of a dot.
-  name = trimEnds(name.replace(/^\p{M}+/u, ""));
+  name = trimEnds(name.replace(/^[\s\p{M}]+/u, ""));
   if (name === "") return fallback;
   if (name.startsWith(".")) name = `_${name}`;
 

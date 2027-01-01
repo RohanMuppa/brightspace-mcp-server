@@ -254,3 +254,28 @@ describe("fileNameFromTopic: escapes are never left for a second decode", () => 
     expect(name).not.toMatch(/[\\/]/);
   });
 });
+
+describe("sanitizeComponent: mixed leading whitespace and combining marks", () => {
+  it("removes an orphan combining mark after leading whitespace", () => {
+    expect(sanitizeComponent(" \u0301 Notes.pdf", "File 1")).toBe("Notes.pdf");
+    const names = new NameSet(16);
+    expect(names.add(sanitizeComponent("LectureNotes.pdf", "File 1", 16))).toBe("LectureNotes.pdf");
+    const duplicate = names.add(sanitizeComponent(" \u0301 LectureNotes.pdf", "File 2", 16));
+    expect(duplicate).toBe("LectureN (2).pdf");
+    expect(Array.from(duplicate)).toHaveLength(16);
+    expect(Buffer.byteLength(duplicate)).toBe(16);
+  });
+
+  it("removes an interleaved leading mark and whitespace prefix", () => {
+    expect(sanitizeComponent("\u0301 \u0308 Notes.pdf", "File 1")).toBe("Notes.pdf");
+  });
+
+  it("uses the fallback when only whitespace and combining marks remain", () => {
+    expect(sanitizeComponent(" \u0301 \u0308  ", "File 1")).toBe("File 1");
+  });
+
+  it("keeps combining marks attached to text and NFC normalization", () => {
+    expect(sanitizeComponent("  Cafe\u0301.pdf ", "File 1")).toBe("Café.pdf");
+    expect(sanitizeComponent(" q\u0301.pdf ", "File 1")).toBe("q\u0301.pdf");
+  });
+});
