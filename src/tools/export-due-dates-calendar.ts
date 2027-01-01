@@ -52,11 +52,11 @@ type ExportedType = keyof typeof TYPE_LABEL;
 const isExportedType = (type: UpcomingItem["type"]): type is ExportedType => type !== "event";
 
 /**
- * Every attempt on every page. Throws on an answer that is not a list, and on a
- * later page that is missing, so neither reads as "no attempts". Only the first
- * page's 404 keeps its status.
+ * Read attempts and record if pagination stops early. Throws on an answer that
+ * is not a list, and on a later page that is missing, so neither reads as "no
+ * attempts". Only the first page's 404 keeps its status.
  */
-async function readAttempts(apiClient: D2LApiClient, firstPath: string): Promise<QuizAttempt[]> {
+async function readAttempts(apiClient: D2LApiClient, firstPath: string): Promise<{ attempts: QuizAttempt[]; incomplete: boolean }> {
   let pages = 0;
   const strict = {
     get: async (pagePath: string) => {
@@ -76,7 +76,9 @@ async function readAttempts(apiClient: D2LApiClient, firstPath: string): Promise
       return page;
     },
   } as unknown as D2LApiClient;
-  return fetchAllObjects<QuizAttempt>(strict, firstPath);
+  let incomplete = false;
+  const attempts = await fetchAllObjects<QuizAttempt>(strict, firstPath, undefined, () => { incomplete = true; });
+  return { attempts, incomplete };
 }
 
 /**
@@ -109,8 +111,8 @@ function doneChecker(
   const quizState = async (item: UpcomingItem): Promise<DoneState> => {
     if (attemptsForbidden.has(item.courseId)) return "unknown";
     try {
-      const attempts = await readAttempts(apiClient, apiClient.le(item.courseId, `/quizzes/${item.id}/attempts/`));
-      return attempts.some((attempt) => attempt?.IsCompleted === true) ? "done" : "notDone";
+      const { attempts, incomplete } = await readAttempts(apiClient, apiClient.le(item.courseId, `/quizzes/${item.id}/attempts/`));
+      return attempts.some((attempt) => attempt?.IsCompleted === true) ? "done" : incomplete ? "unknown" : "notDone";
     } catch (error) {
       const status = (error as { status?: unknown } | null)?.status;
       // D2L answers 404 for a quiz nobody has attempted: a known "not done".

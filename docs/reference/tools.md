@@ -104,7 +104,8 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
     If creating it fails because the disk is full, read-only or locked, the answer gives the same [disk guidance as a failed file write](#download_file).
 - Which items: assignments, quizzes and graded discussion topics, read by the same code as [`get_upcoming_due_dates`](#get_upcoming_due_dates) (`readUpcomingItems`), minus calendar events.
   - An assignment with a submission is left out. A quiz with a completed attempt is left out. Both are listed in `skippedAlreadyDone`.
-  - An item whose submission list or attempts could not be read is kept, with `done: "unknown"`, and listed in `statusUnknown`. "Could not read it" is never "done". That includes a submissions entry with no submission date and no files (a wrapper whose submission list is missing), an attempts answer that is not a list, and a later page of attempts that failed. Every page of attempts is read, and neither check is answered from the cache.
+  - An item whose submission list or attempts could not be read is kept, with `done: "unknown"`, and listed in `statusUnknown`. "Could not read it" is never "done". That includes a submissions entry with no submission date and no files (a wrapper whose submission list is missing), an attempts answer that is not a list, and a later page of attempts that failed. Neither check is answered from the cache.
+  - If pagination stops early and returns the attempts already read, a confirmed completed attempt still proves the quiz is done. Otherwise the quiz is kept with `done: "unknown"`.
   - Once a course's first quiz answers 403 for its attempts (some schools refuse students), the course's other quizzes are not asked and are kept as `unknown`.
   - A discussion topic is never left out, and no posts are read. Its `done` is `notChecked`. How many posts a topic needs is not in the data, so one post would not prove it is finished. `discussionsNotChecked` counts them.
 - One `VEVENT` per item:
@@ -118,8 +119,9 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - The file is `brightspace-due-dates.ics`, or `brightspace-due-dates-course-<id>.ics` with `courseId`. It is written atomically.
   - A rerun replaces the tool's own earlier file. A file with that name that the tool did not write (no `PRODID` of this server) is never overwritten: the new file is named `brightspace-due-dates(1).ics`, and later runs replace that one.
 - Fields in the answer: `exported`, `complete`, `eventCount`, `path`, `folder`, `fileName`, `window`, `courseId`, `reminderMinutesBefore`, `items` (`type`, `courseId`, `courseName`, `title`, `dueDate`, `url`, `done`), `skippedAlreadyDone`, `statusUnknown`, `discussionsNotChecked`. `content[1]` is a notice with what the agent must tell the student.
-- When something could not be read, the answer says so, and no partial file passes as complete:
-  - `complete` is `false` when anything was not read:
+- Even with `complete: true`, `statusUnknown` can list items whose submission state is not known; those items may already be done.
+- When deadline coverage is incomplete or sign-in is still pending, the answer says so, and no partial file passes as complete:
+  - `complete` is `false` in these cases:
     - a source of a course failed with anything but a 403 (`unreadCourses`, `[{ courseId, sources }]`);
     - a course refused (403) its assignments, quizzes and discussions, so nothing about it is known (`refusedCourseIds`). One refused source among readable ones is a tool that is switched off, and misses nothing;
     - a sign-in is still pending, while reading due dates or while checking what is done (`authPending: true`, `unavailableCourseIds`);
