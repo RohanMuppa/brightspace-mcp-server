@@ -6,6 +6,10 @@ A change that can break something a caller relied on is marked **Changed behavio
 
 Entries up to 5.2.1 were generated from the merged PR titles. Versions before 5.0.0 are in the [GitHub releases](https://github.com/RohanMuppa/brightspace-mcp-server/releases) and the git history.
 
+## 8.4.25 (2026-12-31)
+
+- fix: recognize percent-encoded names of the existing D2L session query parameters in returned links, while preserving the original encoding of other query fields.
+
 ## 8.4.0 (2026-12-29)
 
 - feat: ask "what's new in all my classes?" and get every active course's new files in one answer. `get_whats_new` now works without a `courseId`: it lists each course in `courses`, and names any course it could not read in `unreadCourses` instead of calling it empty. Your course settings still apply, and a course they hide is named so your AI app can ask for it. A call with a `courseId` works as before.

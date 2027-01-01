@@ -944,7 +944,7 @@ These tools are read-only views of a course's dropbox folders. Most of them are 
 
 - Applies to: every tool that returns course content, announcements, discussions or descriptions as Markdown.
 - A `javascript:` or `data:` link becomes plain text. The link is dropped, not followed.
-- D2L's per-session query parameters (`d2lSessionVal`, `d2lSecureSessionVal`, and the cache-busting `_`) are stripped from every remaining link and image (`src/utils/html-converter.ts`).
+- D2L's per-session query parameters (`d2lSessionVal`, `d2lSecureSessionVal`, and the cache-busting `_`) are stripped from every remaining link and image. Names are matched case-insensitively after one percent-decoding step; remaining query fields keep their original encoding (`src/utils/session-params.ts`).
 
 ### Update notice
 
