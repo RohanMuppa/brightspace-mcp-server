@@ -44,7 +44,7 @@ const ENTITIES: Record<string, string> = {
 function cueText(text: string): string {
   const decoded = text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, body: string) => {
     const key = body.toLowerCase();
-    if (!key.startsWith("#")) return ENTITIES[key] ?? whole;
+    if (!key.startsWith("#")) return Object.hasOwn(ENTITIES, key) ? ENTITIES[key] : whole;
     const code = key.startsWith("#x")
       ? Number.parseInt(key.slice(2), 16)
       : Number.parseInt(key.slice(1), 10);
