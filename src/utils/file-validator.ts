@@ -357,7 +357,7 @@ function allowTextHead(
   allowedTypes: string[]
 ): { mime: string; ext: string } {
   const noBom = decoded.charCodeAt(0) === 0xfeff ? decoded.slice(1) : decoded;
-  const head = noBom.trimStart().toLowerCase();
+  const head = noBom.trimStart().slice(0, TEXT_HEAD_CHARS).toLowerCase();
   let mime = "text/plain";
   let ext = "txt";
   if (head.startsWith("<!doctype html") || head.startsWith("<html")) {
