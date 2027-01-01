@@ -263,6 +263,101 @@ describe("keeping results", () => {
   });
 });
 
+describe("retention clock", () => {
+  it.each([
+    ["ordinary, backward", false, TASK_TTL_MS, -1],
+    ["sensitive, backward", true, SENSITIVE_KEEP_MS, -1],
+    ["ordinary, forward", false, TASK_TTL_MS, 1],
+    ["sensitive, forward", true, SENSITIVE_KEEP_MS, 1],
+  ] as const)("expires at the elapsed retention boundary (%s)", async (_, sensitive, keep, direction) => {
+    const store = new TaskStore();
+    const seen: number[] = [];
+    store.onActivityChange((active) => seen.push(active));
+    const held = startHeld(store);
+    if (sensitive) held.run().markSensitive();
+    await held.complete(answer("synthetic result"));
+
+    const elapsedStart = performance.now();
+    const wallAfter = Date.now() + direction * 2 * keep;
+    vi.setSystemTime(wallAfter);
+    expect(Date.now()).toBe(wallAfter);
+    expect(performance.now()).toBe(elapsedStart);
+    // No lookup before the deadline in backward cases. The forward cases
+    // explicitly exercise lazy expiration without consuming a sensitive answer.
+    const keptAfterJump = direction === 1 ? store.has(held.task.taskId) : store.active === 1;
+
+    await vi.advanceTimersByTimeAsync(keep - 1);
+    expect(performance.now() - elapsedStart).toBe(keep - 1);
+    const justBefore = store.active;
+    const seenBefore = [...seen];
+    await vi.advanceTimersByTimeAsync(2);
+    expect(performance.now() - elapsedStart).toBe(keep + 1);
+    // Observe the timer and activity first: has() could lazily prune a result.
+    const atExpiry = store.active;
+    const seenAtExpiry = [...seen];
+    const knownAfter = store.has(held.task.taskId);
+    expect(JSON.stringify({ keptAfterJump, justBefore, seenBefore, atExpiry, seenAtExpiry, knownAfter })).toBe(
+      JSON.stringify({ keptAfterJump: true, justBefore: 1, seenBefore: [1, 1],
+        atExpiry: 0, seenAtExpiry: [1, 1, 0], knownAfter: false }),
+    );
+  });
+
+  it("rearms a result timer while an injected clock is held still", async () => {
+    let clock = Date.now();
+    const store = new TaskStore({ now: () => clock });
+    const seen: number[] = [];
+    store.onActivityChange((active) => seen.push(active));
+    const timerBase = vi.getTimerCount();
+    const held = startHeld(store);
+    await held.complete(answer("synthetic result"));
+
+    await vi.advanceTimersByTimeAsync(TASK_TTL_MS + 1);
+    const first = { active: store.active, seen: [...seen], timers: vi.getTimerCount() - timerBase };
+    clock += TASK_TTL_MS;
+    await vi.advanceTimersByTimeAsync(TASK_TTL_MS + 1);
+    const second = { active: store.active, seen: [...seen], timers: vi.getTimerCount() - timerBase };
+    const knownAfter = store.has(held.task.taskId);
+    expect(JSON.stringify({ first, second, knownAfter })).toBe(JSON.stringify({
+      first: { active: 1, seen: [1, 1], timers: 1 },
+      second: { active: 0, seen: [1, 1, 0], timers: 0 },
+      knownAfter: false,
+    }));
+  });
+
+  it.each(["sensitive read", "eviction"] as const)("clears a rearmed expiry timer on %s", async (dropBy) => {
+    const clock = Date.now();
+    const store = new TaskStore({ now: () => clock, max: 1 });
+    const seen: number[] = [];
+    store.onActivityChange((active) => seen.push(active));
+    const timerBase = vi.getTimerCount();
+    const held = startHeld(store);
+    const sensitive = dropBy === "sensitive read";
+    const keep = sensitive ? SENSITIVE_KEEP_MS : TASK_TTL_MS;
+    if (sensitive) held.run().markSensitive();
+    await held.complete(answer("synthetic result"));
+
+    await vi.advanceTimersByTimeAsync(keep + 1);
+    const before = { active: store.active, seen: [...seen], timers: vi.getTimerCount() - timerBase };
+    if (sensitive) {
+      expect(store.get(held.task.taskId)).toMatchObject({ status: "completed", result: answer("synthetic result") });
+    } else {
+      const replacement = startHeld(store);
+      expect(replacement.task.status).toBe("working");
+    }
+    const originalKnown = store.has(held.task.taskId);
+    const afterDrop = { active: store.active, seen: [...seen], timers: vi.getTimerCount() - timerBase };
+    await vi.advanceTimersByTimeAsync(keep + 1);
+    const afterWait = { active: store.active, seen: [...seen], timers: vi.getTimerCount() - timerBase };
+    const expectedAfter = sensitive
+      ? { active: 0, seen: [1, 1, 0], timers: 0 }
+      : { active: 1, seen: [1, 1, 1], timers: 1 };
+    expect(JSON.stringify({ before, originalKnown, afterDrop, afterWait })).toBe(JSON.stringify({
+      before: { active: 1, seen: [1, 1], timers: 1 },
+      originalKnown: false, afterDrop: expectedAfter, afterWait: expectedAfter,
+    }));
+  });
+});
+
 describe("bounds", () => {
   it("makes room by dropping the oldest task whose work has ended, never one still running", async () => {
     const store = new TaskStore({ max: 3 });

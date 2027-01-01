@@ -986,9 +986,9 @@ Only `download_course_files` answers with a task, and only a 2026-07-28 client t
 - **`tasks/update {taskId, inputResponses}`:** acknowledged with an empty result and otherwise ignored. No task here ever asks its client for input, so nothing is outstanding.
 - **An unknown or expired `taskId`** is JSON-RPC error -32602 ("Failed to retrieve task: Task not found"). A client that did not list the extension and calls `tasks/get`, `tasks/cancel` or `tasks/update` gets -32021.
 - **Sign-in during a task:** if the session ends mid-run and the sign-in needs your phone, the task ends `completed` with an `isError` result that has the approval number in its text, the same as a client that cannot be asked gets. Relay the number, wait for the approval, and call `download_course_files` again: files already saved are skipped.
-  - That answer is handed over once. The first `tasks/get` that reads it completed removes it, and one never read is removed after 10 minutes, so an approval number is not kept around.
+  - That answer is handed over once. The first `tasks/get` that reads it completed removes it, and one never read is removed after 10 minutes of monotonic elapsed time, so an approval number is not kept around.
   - If the response to that `tasks/get` is lost, the retry sees "unknown task" (-32602). Just call `download_course_files` again: files already saved are skipped.
-- **How long a task is kept:** a finished task and its result are kept for one hour after it finished, then removed. A working task is not removed: it ends with its own time limit (`maxMinutes`).
+- **How long a task is kept:** a finished task and its result are kept for one hour of monotonic elapsed time after it finished, then removed. A working task is not removed: it ends with its own time limit (`maxMinutes`).
   - Tasks live in memory in the shared runtime, at most 32 at once. The runtime does not stop while a task is working or a result is still kept, so it stays up for at most an hour after the last task finished. A result is lost if the runtime stops some other way (a restart, the computer sleeping).
   - When the runtime stops, working tasks are asked to stop, and it waits up to 30 seconds for them.
 - Not offered: `tasks/result`, `tasks/list`, `notifications/tasks`.

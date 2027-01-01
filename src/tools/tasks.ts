@@ -94,6 +94,8 @@ interface TaskRecord {
   createdAt: number;
   lastUpdatedAt: number;
   finishedAt?: number;
+  /** Elapsed clock instant when result retention started, separate from the wire clock. */
+  finishedRetentionAt?: number;
   /** The task's own time limit, from its creation. */
   maxRunMs: number;
   result?: CallToolResult;
@@ -159,11 +161,14 @@ export class TaskStore {
   private working = 0;
   private closed = false;
   private readonly now: () => number;
+  private readonly retentionNow: () => number;
   private readonly max: number;
   private readonly newId: () => string;
 
   constructor(options: TaskStoreOptions = {}) {
     this.now = options.now ?? Date.now;
+    // Keep the injected clock for deterministic callers; production retention measures elapsed time.
+    this.retentionNow = options.now ?? (() => Math.floor(performance.now()));
     this.max = options.max ?? MAX_TASKS;
     this.newId = options.newId ?? (() => `bst1.${randomBytes(24).toString("base64url")}`);
   }
@@ -356,6 +361,8 @@ export class TaskStore {
     }
     record.status = status;
     record.finishedAt = this.now();
+    const finishedRetentionAt = this.retentionNow();
+    record.finishedRetentionAt = finishedRetentionAt;
     record.lastUpdatedAt = record.finishedAt;
     if (fields.result) record.result = fields.result;
     if (fields.error) record.error = fields.error;
@@ -363,12 +370,26 @@ export class TaskStore {
     record.statusMessage = fields.statusMessage ?? (status === "completed" ? "Finished" : record.statusMessage);
     // Gone an hour after it finished (ten minutes, for an answer holding an approval number),
     // even if no one asks again.
+    this.armExpiry(record, finishedRetentionAt, this.keepMs(record) + 1);
+  }
+
+  private armExpiry(record: TaskRecord, finishedRetentionAt: number, delayMs: number): void {
     clearTimeout(record.expiry);
-    const keep = this.keepMs(record);
     record.expiry = setTimeout(() => {
+      if (this.tasks.get(record.id) !== record) return;
+      const activeBefore = this.active;
       this.prune();
-      this.notify();
-    }, keep + 1);
+      if (this.tasks.get(record.id) === record) {
+        // A clock injected by a caller may not have advanced with the timer.
+        // Keep the same result scheduled, without spinning or rearming a dropped record.
+        const keep = this.keepMs(record);
+        const remaining = keep - (this.retentionNow() - finishedRetentionAt);
+        this.armExpiry(record, finishedRetentionAt, Math.min(keep + 1, Math.max(1, remaining + 1)));
+        if (this.active !== activeBefore) this.notify();
+      } else {
+        this.notify();
+      }
+    }, delayMs);
     record.expiry.unref();
   }
 
@@ -394,10 +415,10 @@ export class TaskStore {
 
   /** Forget results that have been kept long enough. Never a record whose work is still running. */
   private prune(): void {
-    const now = this.now();
+    const now = this.retentionNow();
     for (const record of [...this.tasks.values()]) {
-      if (record.finishedAt === undefined || !(record.done || record.abandoned)) continue;
-      if (now - record.finishedAt >= this.keepMs(record)) this.drop(record);
+      if (record.finishedRetentionAt === undefined || !(record.done || record.abandoned)) continue;
+      if (now - record.finishedRetentionAt >= this.keepMs(record)) this.drop(record);
     }
   }
 
