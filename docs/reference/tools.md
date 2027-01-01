@@ -621,6 +621,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
   - `stateUnreadable`: something that records saves could not be read. Each has `source` (`ledger`, `manifest` or `syncFolder`), `where` and `reason`. The `unsaved` topics may then already be saved.
     - A damaged or newer-version ledger, a manifest that is not valid JSON or has no `courses` object, or a remembered sync folder that is not found.
     - A saved topic record is malformed, in the ledger or a manifest, for a topic that is still in the course. Other valid records still count.
+      - If more uncovered damaged-topic checks remain after eight scans of a nonempty file plan, the diff uses one local index of its file-topic IDs. This reduces only repeated local membership checks; saved-state notices, file order, results and Brightspace requests are unchanged.
     - Saving or marking that topic clears the warning. Until then the malformed record is kept.
     - A ledger that was damaged and set aside appears here with `lostRecords: true`. It stays until the student deletes the `saved-topics.json.corrupt-<time>` file in `~/.brightspace-mcp/`. Earlier saves are unknown until then.
   - `tocTruncated`: the table of contents was cut off at the sync's limits.
