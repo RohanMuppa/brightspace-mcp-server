@@ -87,6 +87,38 @@ describe("reexecLatestIfStale", () => {
     expect(options.env![REEXEC_SENTINEL]).toBe("1");
   });
 
+  it.each([
+    ["plain versions", "1.2.6", "2.0.0"],
+    ["versions with trailing metadata", "1.2.6 local build", "2.0.0-beta.1 registry note"],
+  ])("uses canonical version labels in the re-exec notice for %s", async (_, installedVersion, latest) => {
+    const fetchImpl = registry(latest);
+    const spawnImpl = vi.fn<NonNullable<ReexecDeps["spawnImpl"]>>(() => fakeChild(3) as never);
+    const stdout = vi.spyOn(console, "log").mockImplementation(() => {});
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await run({
+        argv: ["node", "auth-cli.js", "auth", "--verbose"],
+        installedVersion, fetchImpl, runningFromNpxCache: false, platform: "darwin", spawnImpl,
+      }, latest)).toBe(3);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(fetchImpl).toHaveBeenCalledWith("https://registry.npmjs.org/brightspace-mcp-server/latest", {
+        headers: { accept: "application/json" }, signal: expect.any(AbortSignal),
+      });
+      expect(spawnImpl).toHaveBeenCalledTimes(1);
+      expect(spawnImpl.mock.calls[0]).toEqual([
+        "npx", ["-y", "brightspace-mcp-server@latest", "auth", "--verbose"],
+        { stdio: "inherit", env: { [REEXEC_SENTINEL]: "1" }, shell: false },
+      ]);
+      expect(stdout).not.toHaveBeenCalled();
+      expect(stderr).toHaveBeenCalledTimes(1);
+      expect(stderr.mock.calls[0]).toHaveLength(1);
+      expect(stderr.mock.calls[0][0]).toBe("\nThis copy is v1.2.6; v2.0.0 is available. Running the newer version instead.\n");
+    } finally {
+      stderr.mockRestore();
+      stdout.mockRestore();
+    }
+  });
+
   function spawnChild(spawn: () => EventEmitter) {
     return run({ argv: ["node", "auth-cli.js"], runningFromNpxCache: false, spawnImpl: vi.fn(spawn) as never });
   }
