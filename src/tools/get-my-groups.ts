@@ -174,7 +174,11 @@ export function registerGetMyGroups(server: McpServer, apiClient: D2LApiClient):
     // members have no names", and may report the group as anonymous.
     if (namesUnavailable && pageNames.size < matches.length) diagnostic()?.partial("groupPage");
     else if (namesUnavailable) diagnostic()?.fallback("groupPage", "fallback");
-    const namesNote = !namesUnavailable ? undefined
+    const namesNote = !namesUnavailable
+      ? groups.some(({ members }) => members.some(({ name }) => name === null))
+        ? "Some group member names could not be resolved from the classlist response; their user IDs are still listed. " +
+          "A null name alone does not say whether a member is anonymous."
+        : undefined
       : pageNames.size === matches.length
         ? "Couldn't read this course's classlist, so member names are null; memberNames lists each group's " +
           "members from its member page, which doesn't say which name belongs to which user id."
