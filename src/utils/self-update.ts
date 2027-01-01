@@ -27,7 +27,7 @@
 
 import { spawn, type SpawnOptions, type ChildProcess } from "node:child_process";
 import { PACKAGE_NAME } from "./commands.js";
-import { fetchLatestVersion, isNewerVersion, ownNpxCacheDir } from "./update-checker.js";
+import { fetchLatestVersion, isNewerVersion, ownNpxCacheDir, safeVersionLabel } from "./update-checker.js";
 
 /** Set in the child's environment so a re-exec can never recurse. */
 export const REEXEC_SENTINEL = "D2L_REEXECED";
@@ -105,8 +105,9 @@ export async function reexecLatestIfStale(deps: ReexecDeps = {}): Promise<number
 
   const args = ["-y", `${PACKAGE_NAME}@latest`, "auth", ...passthroughFlags(argv)];
 
+  // Compare the original version strings above, but only show canonical labels.
   console.error(
-    `\nThis copy is v${installedVersion}; v${latest} is available. ` +
+    `\nThis copy is v${safeVersionLabel(installedVersion)}; v${safeVersionLabel(latest ?? "")} is available. ` +
     `Running the newer version instead.\n`
   );
 
