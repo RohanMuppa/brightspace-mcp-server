@@ -134,12 +134,23 @@ function nextPath(firstPath: string, next: string): string | null {
   // Appending it as one would ask for a page that does not exist.
   if (next.startsWith("/")) {
     const nextPathOnly = next.split("?")[0] ?? next;
-    if (!isApiPath(nextPathOnly)) {
+    let pathname = nextPathOnly;
+    // Fetch resolves dot segments before requesting a relative path. Validate
+    // that resolved pathname but keep the original request and cache key.
+    if (isApiPath(nextPathOnly)) {
+      try {
+        pathname = new URL(next, "https://pagination.invalid").pathname;
+      } catch {
+        log("WARN", "Pagination stopped: Next link was not a valid URL", { firstPath });
+        return null;
+      }
+    }
+    if (!isApiPath(pathname)) {
       log("INFO", "Pagination stopped: Next link left the D2L API", {
         firstPath,
         // Log only the path, not the query string: a rejected server-relative
         // Next can carry a `d2lSessionVal=` token in its query.
-        nextPath: nextPathOnly,
+        nextPath: pathname,
       });
       return null;
     }
