@@ -51,6 +51,7 @@ Tools are registered in `src/tools/index.ts`, and their input schemas are in `sr
 - `startDate` and `endDate` come from the enrollment's `Access.StartDate` and `Access.EndDate`. A date key is omitted if Brightspace omits that field. Explicit `null` and returned date strings are preserved. `activeOnly` selects courses, not which date fields are returned.
 - When `D2L_CURRENT_ONLY`, `D2L_INCLUDE_COURSES` or `D2L_EXCLUDE_COURSES` removes courses, the array is unchanged and a second content block names how many were hidden, by which settings, and their ids. Courses removed only by `activeOnly` are not counted. **Why:** the agent never sees the settings, so a hidden course read as one the student is not enrolled in (#484).
 - `canAccess` is omitted if Brightspace does not provide it. With `activeOnly: true`, an explicit `false` excludes the course, but a missing value does not by itself.
+- If later enrollment pages repeat the exact same returned course details, that identical row is listed once in its original order. Rows with differing returned details are preserved even if they share a course ID.
 
 ### get_my_grades
 

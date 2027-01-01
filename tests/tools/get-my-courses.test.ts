@@ -226,3 +226,121 @@ describe("get_my_courses notice for courses hidden by settings", () => {
     expect(result.content).toHaveLength(1);
   });
 });
+
+describe("get_my_courses exact enrollment row repeats", () => {
+  const COURSE_A = {
+    OrgUnit: { Id: 101, Name: "Synthetic course A", Code: "SYN-A" },
+    Access: {
+      ClasslistRoleName: "Student", IsActive: true, CanAccess: true,
+      StartDate: "2026-01-01T00:00:00Z", EndDate: null, LastAccessed: "2026-02-01T00:00:00Z",
+    },
+  };
+  const COURSE_B = {
+    OrgUnit: { Id: 202, Name: "Synthetic course B", Code: "SYN-B" },
+    Access: { ...COURSE_A.Access, LastAccessed: null },
+  };
+  const HIDDEN = {
+    OrgUnit: { Id: 303, Name: "Synthetic hidden course", Code: "SYN-H" },
+    Access: { ...COURSE_A.Access },
+  };
+
+  const projectedA = {
+    id: 101, name: "Synthetic course A", code: "SYN-A", role: "Student",
+    isActive: true, canAccess: true, startDate: "2026-01-01T00:00:00Z", endDate: null,
+    lastAccessed: "2026-02-01T00:00:00Z",
+  };
+  const projectedB = {
+    ...projectedA, id: 202, name: "Synthetic course B", code: "SYN-B", lastAccessed: null,
+  };
+  const hiddenNotice = "1 enrolled course is hidden by this server's course settings (D2L_EXCLUDE_COURSES), so not listed: 303. Do not tell the user they are not enrolled in a course missing from this list. Other tools still read a hidden course when given its courseId.";
+
+  function pages(first: unknown[], second: unknown[], config: AppConfig) {
+    const requestedFirst = "/d2l/api/lp/1.0/enrollments/myenrollments/?orgUnitTypeId=3"
+      + (config.courseFilter.activeOnly ? "&isActive=true" : "");
+    const requestedSecond = requestedFirst + "&bookmark=next%2Bpage%2F2";
+    const get = vi.fn(async (path: string, _options: { ttl: number }) => {
+      if (path === requestedFirst) {
+        return { Items: first, PagingInfo: { HasMoreItems: true, Bookmark: "next+page/2" } };
+      }
+      if (path === requestedSecond) {
+        return { Items: second, PagingInfo: { HasMoreItems: false, Bookmark: "" } };
+      }
+      throw new Error("Unexpected synthetic enrollment request");
+    });
+    return {
+      call: toolHandler(registerGetMyCourses, { lp, get }, config),
+      get,
+      expectedReads: [[requestedFirst, { ttl: 3_600_000 }], [requestedSecond, { ttl: 3_600_000 }]],
+    };
+  }
+
+  function excludingHidden() {
+    const config = makeConfig(true);
+    config.courseFilter.excludeCourseIds = [303];
+    return config;
+  }
+
+  it("lists identical course details once when a complete final page repeats them", async () => {
+    const { call, get, expectedReads } = pages(
+      [COURSE_A, COURSE_B, HIDDEN], [COURSE_A, HIDDEN], excludingHidden(),
+    );
+    const result = await call({});
+    expect(get.mock.calls).toEqual(expectedReads);
+    expect(result.content).toHaveLength(2);
+    expect(result.content[1]).toEqual({ type: "text", text: hiddenNotice });
+    expect(result.content[0].type).toBe("text");
+    expect(result.content[0].text).toBe(JSON.stringify([projectedA, projectedB]));
+  });
+
+  it("preserves conflicting same-ID role, access, dates and other course details", async () => {
+    const otherRole = { ...COURSE_A, Access: { ...COURSE_A.Access, ClasslistRoleName: "Instructor" } };
+    const otherAccess = { ...COURSE_A, Access: { ...COURSE_A.Access, CanAccess: false } };
+    const omittedAccess = {
+      ...COURSE_A, Access: {
+        ClasslistRoleName: "Student", IsActive: true, StartDate: COURSE_A.Access.StartDate,
+        EndDate: COURSE_A.Access.EndDate, LastAccessed: COURSE_A.Access.LastAccessed,
+      },
+    };
+    const otherActive = { ...COURSE_A, Access: { ...COURSE_A.Access, IsActive: false } };
+    const otherStart = { ...COURSE_A, Access: { ...COURSE_A.Access, StartDate: null } };
+    const otherEnd = { ...COURSE_A, Access: { ...COURSE_A.Access, EndDate: "2026-12-31T00:00:00Z" } };
+    const otherLastAccess = { ...COURSE_A, Access: { ...COURSE_A.Access, LastAccessed: null } };
+    const otherName = { ...COURSE_A, OrgUnit: { ...COURSE_A.OrgUnit, Name: "Synthetic alternate name" } };
+    const otherCode = { ...COURSE_A, OrgUnit: { ...COURSE_A.OrgUnit, Code: "SYN-ALT" } };
+    const otherId = { ...COURSE_A, OrgUnit: { ...COURSE_A.OrgUnit, Id: 404 } };
+    const { call, get, expectedReads } = pages(
+      [COURSE_A, otherRole, otherAccess, omittedAccess, otherActive],
+      [otherStart, otherEnd, otherLastAccess, otherName, otherCode, otherId, COURSE_B],
+      makeConfig(false),
+    );
+    const result = await call({});
+    expect(get.mock.calls).toEqual(expectedReads);
+    expect(result.content).toEqual([{ type: "text", text: JSON.stringify([
+      projectedA,
+      { ...projectedA, role: "Instructor" },
+      { ...projectedA, canAccess: false },
+      { ...projectedA, canAccess: undefined },
+      { ...projectedA, isActive: false },
+      { ...projectedA, startDate: null },
+      { ...projectedA, endDate: "2026-12-31T00:00:00Z" },
+      { ...projectedA, lastAccessed: null },
+      { ...projectedA, name: "Synthetic alternate name" },
+      { ...projectedA, code: "SYN-ALT" },
+      { ...projectedA, id: 404 },
+      projectedB,
+    ]) }]);
+  });
+
+  it("keeps the accessible row and the original hidden-course notice after filtering", async () => {
+    const inaccessibleRepeat = { ...COURSE_A, Access: { ...COURSE_A.Access, CanAccess: false } };
+    const { call, get, expectedReads } = pages(
+      [COURSE_A, HIDDEN], [inaccessibleRepeat, COURSE_B], excludingHidden(),
+    );
+    const result = await call({});
+    expect(get.mock.calls).toEqual(expectedReads);
+    expect(result.content).toEqual([
+      { type: "text", text: JSON.stringify([projectedA, projectedB]) },
+      { type: "text", text: hiddenNotice },
+    ]);
+  });
+});
