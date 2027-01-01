@@ -38,14 +38,23 @@ export function registerGetMyCourses(server: McpServer, apiClient: D2LApiClient,
       return { id, name, code, role: item.Access.ClasslistRoleName, ...access, lastAccessed: item.Access.LastAccessed };
     });
     diagnostic()?.step("filter");
-    const courses = applyCourseFilter(enrolled, { ...config.courseFilter, activeOnly });
+    const filtered = applyCourseFilter(enrolled, { ...config.courseFilter, activeOnly });
+    // A complete later enrollment page can repeat an earlier course row. Compare the actual
+    // JSON projection, not just id, so differing roles, dates, or other details stay visible.
+    const seen = new Set<string>();
+    const courses = filtered.filter((course) => {
+      const key = JSON.stringify(course);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 
     log("INFO", `get_my_courses: Retrieved ${courses.length} courses`);
 
     // The caller can lift activeOnly with the argument above, but not the
     // other course settings, and the agent never sees those settings. A
     // course they hide must not read as one the student is not in (#484).
-    const notice = settingsHiddenNotice(enrolled, courses, activeOnly, config);
+    const notice = settingsHiddenNotice(enrolled, filtered, activeOnly, config);
     if (notice) diagnostic()?.fallback("filter", "filtered");
     return notice ? toolResponseWithNotice(courses, notice) : toolResponse(courses);
   });
