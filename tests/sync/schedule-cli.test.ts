@@ -325,3 +325,34 @@ describe("runSchedule list and remove", () => {
     expect(t.fs.rm).not.toHaveBeenCalled();
   });
 });
+
+describe("saved schedule destination readability", () => {
+  it("treats an empty saved destination as unreadable", () => {
+    expect(JSON.stringify(parsePlist(ours(7, ""), 7))).toBe("null");
+  });
+
+  it("treats a space-only saved destination as unreadable", () => {
+    expect(JSON.stringify(parsePlist(ours(7, "   "), 7))).toBe("null");
+  });
+
+  it("preserves the exact nonblank escaped destination with outer spaces", () => {
+    const destination = `  /home/u/A&B <course> "q" 'z'  `;
+    expect(parsePlist(ours(7, destination), 7)).toEqual({ courseId: 7, time: "09:00", destination });
+  });
+
+  it("lists blank saved destinations as unreadable beside a readable schedule", async () => {
+    const destination = "/home/u/A&B <course>";
+    const t = setup({}, { [plistPath(9)]: ours(9, destination), [plistPath(8)]: ours(8, "   "), [plistPath(7)]: ours(7, "") });
+    const before = [...t.files.entries()];
+
+    expect(await runSchedule(["--list"], t.io, t.deps)).toBe(0);
+    expect(t.err()).toBe("");
+    expect(t.fs.readdir.mock.calls).toEqual([[AGENTS]]);
+    expect(t.fs.readFile.mock.calls).toEqual([[plistPath(7)], [plistPath(8)], [plistPath(9)]]);
+    for (const fn of [t.fs.mkdir, t.fs.chmod, t.fs.writeFileAtomic, t.fs.rm, t.fs.exists, t.launchctl, t.deps.checkDestination, t.deps.sleep]) {
+      expect(fn).not.toHaveBeenCalled();
+    }
+    expect([...t.files.entries()]).toEqual(before);
+    expect(t.out()).toBe("course 7  daily at ?  (unreadable)\ncourse 8  daily at ?  (unreadable)\ncourse 9  daily at 09:00  " + destination + "\n");
+  });
+});
