@@ -449,7 +449,7 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
 - The CLI applies the 5 GB byte default. It has no time limit.
 - Exit codes:
   - 0: everything done.
-  - 1: something failed or was not attempted, including a lost sign-in.
+  - 1: something failed or was not attempted, including a lost sign-in or an unreadable or truncated Content list.
   - 2: a usage error, a refused destination, a sync already running into the folder, or an unknown module.
   - 130: interrupted by SIGINT or SIGTERM.
 
