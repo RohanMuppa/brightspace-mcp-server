@@ -453,6 +453,8 @@ Added in 5.2.21. The options are in the [tool reference](../reference/tools.md#d
   - 2: a usage error, a refused destination, a sync already running into the folder, or an unknown module.
   - 130: interrupted by SIGINT or SIGTERM.
 
+The [schedule](../reference/cli.md#schedule) list uses the existing unreadable row when a matching saved schedule has a blank or whitespace-only destination. The parser preserves a nonblank destination as read; existing list formatting and read-only behavior are unchanged.
+
 ## What is already saved
 
 `get_whats_new` (`src/tools/get-whats-new.ts`) answers "which content topics do I not have yet?" by topic id, for one course or, with no `courseId`, for every active course (`whatsNewAcrossCourses`: the course list from `resolveCoursesWithHidden`, `diffCourse` on each at most four at a time, a failed course kept in `unreadCourses`). Its state comes from two places, joined in `readSavedState` (`src/sync/saved-topics.ts`).

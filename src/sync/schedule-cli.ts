@@ -229,7 +229,7 @@ export function parsePlist(text: string, courseId: number): ListedSchedule | nul
   if (array === undefined || hour === undefined || minute === undefined) return null;
   const args = [...array.matchAll(/<string>([\s\S]*?)<\/string>/g)].map((m) => xmlUnescape(m[1]));
   const dest = args[args.indexOf("--dest") + 1];
-  if (args.indexOf("--dest") < 0 || dest === undefined) return null;
+  if (args.indexOf("--dest") < 0 || dest === undefined || !dest.trim()) return null;
   return { courseId, time: `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`, destination: dest };
 }
 
