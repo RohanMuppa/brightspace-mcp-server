@@ -140,7 +140,7 @@ export function cleanLine(text: string): string {
 }
 
 const exitCodeFor = (result: SyncResult): number =>
-  result.failed.length === 0 && result.notAttempted === 0 && !result.authError && !result.tocUnreadEntries ? 0 : 1;
+  result.failed.length === 0 && result.notAttempted === 0 && !result.authError && !result.tocUnreadEntries && !result.tocTruncated ? 0 : 1;
 
 const MAX_LABEL = 60;
 const NAME_LOOKUP_MS = 5000;
