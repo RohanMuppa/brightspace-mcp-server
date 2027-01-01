@@ -16,7 +16,17 @@ let processScope: ProcessScope;
 beforeAll(async () => {
   const source = await fs.readFile(new URL("../../src/auth/auth-lock.ts", import.meta.url), "utf8");
   const typescript = new API();
-  const compiled = typescript.transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ES2022 } }).outputText;
+  let compiled: string;
+  try {
+    compiled = typescript.transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ES2022 } }).outputText;
+  } catch (error) {
+    try {
+      typescript.close();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "TypeScript fixture preparation and cleanup both failed", { cause: error });
+    }
+    throw error;
+  }
   typescript.close();
   moduleUrl = `data:text/javascript;base64,${Buffer.from(compiled).toString("base64")}`;
 });
