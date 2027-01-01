@@ -4,8 +4,18 @@
  * Licensed under MIT — see LICENSE file for details.
  */
 
-/** D2L's per-session query params, matched case-insensitively by name. */
+/** D2L's per-session query params, matched case-insensitively by percent-decoded name. */
 const SESSION_QUERY_PARAMS = new Set(["d2lsessionval", "d2lsecuresessionval", "_"]);
+
+function isSessionQueryParam(name: string): boolean {
+  // Decode the name once for comparison only; don't reserialize any field.
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    // Leave malformed names literal rather than breaking public URL output.
+  }
+  return SESSION_QUERY_PARAMS.has(name.toLowerCase());
+}
 
 /**
  * Strip D2L's per-session query params (`d2lSessionVal`, `d2lSecureSessionVal`,
@@ -30,6 +40,6 @@ export function stripD2lSessionParams(url: string): string {
   const hash = hashStart < 0 ? "" : url.slice(hashStart);
   const kept = query
     .split("&")
-    .filter((param) => param !== "" && !SESSION_QUERY_PARAMS.has(param.split("=")[0].toLowerCase()));
+    .filter((param) => param !== "" && !isSessionQueryParam(param.split("=", 1)[0]));
   return url.slice(0, queryStart) + (kept.length > 0 ? `?${kept.join("&")}` : "") + hash;
 }

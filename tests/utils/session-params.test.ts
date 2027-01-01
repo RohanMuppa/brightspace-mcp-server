@@ -24,4 +24,29 @@ describe("stripD2lSessionParams", () => {
     expect(stripD2lSessionParams("/x?ou=1&type=lti")).toBe("/x?ou=1&type=lti");
     expect(stripD2lSessionParams("/x#frag?d2lSessionVal=a")).toBe("/x#frag?d2lSessionVal=a");
   });
+
+  it("matches percent-encoded session names without rewriting retained fields", () => {
+    const encode = (name: string) =>
+      Array.from(name, (ch) => `%${ch.charCodeAt(0).toString(16)}`).join("");
+    const session = encode("D2L") + "SESSIONVAL";
+    const secure = encode("d2lSecureSessionVal");
+    const cache = encode("_");
+    const discarded = `${session}=placeholder&${secure}&${cache}=placeholder`;
+    const mixed = `/synthetic?route=a%2fb&${discarded}&route=a+b&d2lSessionVal=placeholder&other%3dname=x=y#top`;
+    const only = `/synthetic?${discarded}#top`;
+    expect([stripD2lSessionParams(mixed), stripD2lSessionParams(only)].join("|")).toBe(
+      "/synthetic?route=a%2fb&route=a+b&other%3dname=x=y#top|/synthetic#top",
+    );
+  });
+
+  it("keeps malformed and nonmatching names, encoded values, and fragments literal", () => {
+    const name = "d2lSessionVal";
+    const encoded = `%${name.charCodeAt(0).toString(16)}${name.slice(1)}`;
+    const twice = encodeURIComponent(encoded);
+    const query = `other%2fname=x%ZZ&bad%ZZ=placeholder&bad%FF=placeholder&${twice}=placeholder&note=${encoded}`;
+    const raw = `/synthetic?${query}#fragment?name=placeholder`;
+    const fragmentOnly = `/synthetic#fragment?${encoded}=placeholder`;
+    expect(stripD2lSessionParams(raw)).toBe(raw);
+    expect(stripD2lSessionParams(fragmentOnly)).toBe(fragmentOnly);
+  });
 });
