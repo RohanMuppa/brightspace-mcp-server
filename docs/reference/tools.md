@@ -695,6 +695,7 @@ With no `courseId`, the courses are the same ones `get_upcoming_due_dates` and `
 - Code: `src/tools/get-my-groups.ts`.
 - Argument: `courseId` (required).
 - Returns the current user's project and discussion groups in a course. Each group's `members` lists `{ userId, name }`, where a name not resolved from the classlist is `null`. An optional `memberNames` list from the group's member page is not paired with user IDs; do not match the lists by position.
+- When the classlist read returns but some listed names remain `null`, the note says those names could not be resolved from the classlist response. Their user IDs are still listed; a null name alone does not say the member is anonymous.
 - An empty `groups` is only "in no group" when neither of these fields is present:
   - `groupsUnavailable: { status }`: the course's group list answered 403 or 404, so membership is unknown.
   - `unreadCategories`: names of group categories whose groups answered 403 or 404, or category IDs as strings when a name is missing. Any group the user has there is not listed.
